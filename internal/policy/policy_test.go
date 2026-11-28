@@ -5,67 +5,198 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
-func write(t *testing.T, body string) string {
-	p := filepath.Join(t.TempDir(), "policy.yaml")
-	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
+// folder writes files (path under the folder -> body) and returns the folder.
+func folder(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	return p
+	return dir
 }
 
-func TestLoadValid(t *testing.T) {
-	p, err := Load(write(t, `
+const github = `
 tools:
   github:
     hosts: [api.github.com, uploads.github.com]
-    secret: op://Gateway/github/token
+    secrets:
+      agent: op://Gateway/github-agent/token
+      you: op://Gateway/github-you/token
+      spare: op://Gateway/github-spare/token
+`
+
+func TestLoadJoinsFilesAtAnyDepth(t *testing.T) {
+	dir := folder(t, map[string]string{
+		"tools.yaml": github + `
   newrelic:
     hosts: [api.newrelic.com]
-    secret: op://Gateway/newrelic/key
     header: Api-Key
-`))
+    secrets: {default: op://Gateway/newrelic/key}
+`,
+		"callers/gleb.yaml":        "callers:\n  gleb: {kind: human, grants: {github: you}}\n",
+		"callers/deep/coding.yaml": "callers:\n  coding: {kind: agent, session_ttl: 12h, grants: {github: agent}}\n",
+		"callers/triage.yaml":      "callers:\n  triage: {kind: agent, proof: approval}\n",
+		"notes.txt":                "not yaml, not read",
+	})
+	p, err := Load(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tool, ok := p.ToolFor("uploads.github.com")
-	if !ok || tool.Name != "github" || tool.Header != "Authorization" {
+	if !ok || tool.Name != "github" || tool.Header != "Authorization" || tool.File != filepath.Join(dir, "tools.yaml") {
 		t.Fatalf("got %+v %v", tool, ok)
 	}
 	if tool, _ := p.ToolFor("api.newrelic.com"); tool.Header != "Api-Key" {
 		t.Fatalf("header %q", tool.Header)
 	}
-	if _, ok := p.ToolFor("example.com"); ok {
-		t.Fatal("unknown host matched")
-	}
-	if len(p.Hosts()) != 3 {
+	if _, ok := p.ToolFor("example.com"); ok || len(p.Hosts()) != 3 {
 		t.Fatalf("hosts %v", p.Hosts())
+	}
+	gleb, _ := p.Caller("gleb")
+	coding, _ := p.Caller("coding")
+	triage, _ := p.Caller("triage")
+	if gleb.Kind != Human || gleb.Proof != ProofNone || gleb.SessionTTL != 0 ||
+		coding.Kind != Agent || coding.SessionTTL != 12*time.Hour ||
+		triage.Proof != ProofApproval || triage.SessionTTL != DefaultSessionTTL ||
+		coding.File != filepath.Join(dir, "callers", "deep", "coding.yaml") {
+		t.Fatalf("callers %+v %+v %+v", gleb, coding, triage)
+	}
+	if id, ok := p.Grant("coding", "github"); !ok || id.String() != "github/agent" {
+		t.Fatalf("grant %v %v", id, ok)
+	}
+	if _, ok := p.Grant("coding", "newrelic"); ok {
+		t.Fatal("grant to a tool that was not granted")
+	}
+	if _, ok := p.Grant("nobody", "github"); ok {
+		t.Fatal("grant for an unknown caller")
+	}
+	if _, ok := p.Caller("nobody"); ok {
+		t.Fatal("unknown caller found")
+	}
+}
+
+func TestGrantedReferencesHoldOnlySecretsThatAGrantNames(t *testing.T) {
+	p, err := Load(folder(t, map[string]string{
+		"a.yaml": github + "callers:\n  gleb: {kind: human, grants: {github: you}}\n  coding: {kind: agent, grants: {github: agent}}\n",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[SecretID]secrets.Reference{
+		{Tool: "github", Name: "you"}:   "op://Gateway/github-you/token",
+		{Tool: "github", Name: "agent"}: "op://Gateway/github-agent/token",
+	}
+	got := p.GrantedReferences()
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for id, ref := range want {
+		if got[id] != ref {
+			t.Fatalf("got %v", got)
+		}
 	}
 }
 
 func TestLoadRejects(t *testing.T) {
-	cases := map[string]string{
-		"duplicate host": "tools:\n a: {hosts: [x.com], secret: op://a/b/c}\n b: {hosts: [x.com], secret: op://a/b/c}\n",
-		"uppercase host": "tools:\n a: {hosts: [X.com], secret: op://a/b/c}\n",
-		"host with port": "tools:\n a: {hosts: ['x.com:443'], secret: op://a/b/c}\n",
-		"plain secret":   "tools:\n a: {hosts: [x.com], secret: hunter2}\n",
-		"bad header":     "tools:\n a: {hosts: [x.com], secret: op://a/b/c, header: 'Bad Header'}\n",
-		"no tools":       "tools: {}\n",
-		"unknown key":    "tools:\n a: {hosts: [x.com], secret: op://a/b/c, extra: 1}\n",
+	cases := map[string]map[string]string{
+		"duplicate host":       {"a.yaml": "tools:\n a: {hosts: [x.com], secrets: {s: op://a/b/c}}\n b: {hosts: [x.com], secrets: {s: op://a/b/c}}\n"},
+		"uppercase host":       {"a.yaml": "tools:\n a: {hosts: [X.com], secrets: {s: op://a/b/c}}\n"},
+		"host with port":       {"a.yaml": "tools:\n a: {hosts: ['x.com:443'], secrets: {s: op://a/b/c}}\n"},
+		"plain secret":         {"a.yaml": "tools:\n a: {hosts: [x.com], secrets: {s: hunter2}}\n"},
+		"no secrets":           {"a.yaml": "tools:\n a: {hosts: [x.com]}\n"},
+		"old single secret":    {"a.yaml": "tools:\n a: {hosts: [x.com], secret: op://a/b/c}\n"},
+		"bad header":           {"a.yaml": "tools:\n a: {hosts: [x.com], secrets: {s: op://a/b/c}, header: 'Bad Header'}\n"},
+		"no tools":             {"a.yaml": "callers:\n c: {kind: human}\n"},
+		"no files":             {"a.txt": "tools: {}"},
+		"unknown key":          {"a.yaml": "tools:\n a: {hosts: [x.com], secrets: {s: op://a/b/c}, extra: 1}\n"},
+		"bad kind":             {"a.yaml": github + "callers:\n c: {kind: robot}\n"},
+		"no kind":              {"a.yaml": github + "callers:\n c: {}\n"},
+		"ttl on a human":       {"a.yaml": github + "callers:\n c: {kind: human, session_ttl: 1h}\n"},
+		"bad ttl":              {"a.yaml": github + "callers:\n c: {kind: agent, session_ttl: soon}\n"},
+		"bad proof":            {"a.yaml": github + "callers:\n c: {kind: agent, proof: password}\n"},
+		"grant unknown tool":   {"a.yaml": github + "callers:\n c: {kind: agent, grants: {todoist: default}}\n"},
+		"grant unknown secret": {"a.yaml": github + "callers:\n c: {kind: agent, grants: {github: root}}\n"},
+		"slash in name":        {"a.yaml": "tools:\n 'a/b': {hosts: [x.com], secrets: {s: op://a/b/c}}\n"},
 	}
-	for name, body := range cases {
+	for name, files := range cases {
 		t.Run(name, func(t *testing.T) {
-			if _, err := Load(write(t, body)); err == nil {
+			if _, err := Load(folder(t, files)); err == nil {
 				t.Fatal("expected an error")
 			}
 		})
 	}
 }
 
+func TestDuplicatesNameBothFiles(t *testing.T) {
+	cases := map[string]map[string]string{
+		"caller": {
+			"one.yaml": github + "callers:\n  c: {kind: human}\n",
+			"two.yaml": "callers:\n  c: {kind: agent}\n",
+		},
+		"tool": {
+			"one.yaml": github,
+			"two.yaml": "tools:\n  github: {hosts: [other.com], secrets: {s: op://a/b/c}}\n",
+		},
+		"host": {
+			"one.yaml": github,
+			"two.yaml": "tools:\n  other: {hosts: [api.github.com], secrets: {s: op://a/b/c}}\n",
+		},
+	}
+	for name, files := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := folder(t, files)
+			_, err := Load(dir)
+			if err == nil || !strings.Contains(err.Error(), filepath.Join(dir, "one.yaml")) || !strings.Contains(err.Error(), filepath.Join(dir, "two.yaml")) {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+}
+
+func TestErrorNamesTheFile(t *testing.T) {
+	dir := folder(t, map[string]string{"x/bad.yaml": github + "callers:\n c: {kind: robot}\n"})
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), filepath.Join(dir, "x", "bad.yaml")) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestLoadErrorNamesNoSecret(t *testing.T) {
-	_, err := Load(write(t, "tools:\n a: {hosts: [x.com], secret: hunter2}\n"))
+	_, err := Load(folder(t, map[string]string{"a.yaml": "tools:\n a: {hosts: [x.com], secrets: {s: hunter2}}\n"}))
 	if err == nil || strings.Contains(err.Error(), "hunter2") {
 		t.Fatalf("error leaks the value: %v", err)
+	}
+}
+
+func TestTokenTTL(t *testing.T) {
+	agent := Caller{Name: "coding", Kind: Agent, SessionTTL: 12 * time.Hour, Proof: ProofNone}
+	human := Caller{Name: "gleb", Kind: Human, Proof: ProofNone}
+	for name, tc := range map[string]struct {
+		c    Caller
+		ask  time.Duration
+		want time.Duration
+		fail bool
+	}{
+		"agent default":      {agent, 0, 12 * time.Hour, false},
+		"agent shorter":      {agent, time.Hour, time.Hour, false},
+		"agent longer":       {agent, 13 * time.Hour, 0, true},
+		"human no expiry":    {human, 0, 0, false},
+		"human with ttl":     {human, time.Hour, time.Hour, false},
+		"approval is closed": {Caller{Name: "x", Kind: Agent, SessionTTL: time.Hour, Proof: ProofApproval}, 0, 0, true},
+	} {
+		got, err := tc.c.TokenTTL(tc.ask)
+		if (err != nil) != tc.fail || got != tc.want {
+			t.Errorf("%s: %v %v", name, got, err)
+		}
 	}
 }

@@ -1,97 +1,264 @@
-// Package policy owns the list of tools. It parses and checks the policy file
-// at the boundary; the rest of vakhter trusts a Policy it gets.
+// Package policy owns the tools, the callers and their grants. It reads the
+// policy folder, parses and checks it at the boundary; the rest of vakhter
+// trusts a Policy it gets.
 package policy
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/glebglazov/vakhter/internal/secrets"
 	"gopkg.in/yaml.v3"
 )
 
-const DefaultHeader = "Authorization"
+const (
+	DefaultHeader     = "Authorization"
+	DefaultSessionTTL = 8 * time.Hour
+)
 
-type Policy struct{ Tools []Tool }
+// Kind is who a caller is: a person or an agent.
+type Kind string
+
+const (
+	Human Kind = "human"
+	Agent Kind = "agent"
+)
+
+// Proof is what a caller shows one time to get a gateway token.
+type Proof string
+
+const (
+	ProofNone     Proof = "none"
+	ProofApproval Proof = "approval"
+)
+
+// SecretID names one secret of one tool. It prints as "github/agent".
+type SecretID = secrets.ID
+
+type Policy struct {
+	Tools   []Tool
+	Callers []Caller
+}
 
 type Tool struct {
-	Name   string
-	Hosts  []string
-	Secret secrets.Reference
-	Header string
+	Name    string
+	Hosts   []string
+	Header  string
+	Secrets map[string]secrets.Reference // by secret name
+	File    string
+}
+
+type Caller struct {
+	Name       string
+	Kind       Kind
+	SessionTTL time.Duration // agents only
+	Proof      Proof
+	Grants     map[string]string // tool name -> secret name
+	File       string
 }
 
 type fileTool struct {
-	Hosts  []string `yaml:"hosts"`
-	Secret string   `yaml:"secret"`
-	Header string   `yaml:"header"`
+	Hosts   []string          `yaml:"hosts"`
+	Header  string            `yaml:"header"`
+	Secrets map[string]string `yaml:"secrets"`
+}
+
+type fileCaller struct {
+	Kind       string            `yaml:"kind"`
+	SessionTTL string            `yaml:"session_ttl"`
+	Proof      string            `yaml:"proof"`
+	Grants     map[string]string `yaml:"grants"`
 }
 
 type file struct {
-	Tools map[string]fileTool `yaml:"tools"`
+	Tools   map[string]fileTool   `yaml:"tools"`
+	Callers map[string]fileCaller `yaml:"callers"`
 }
 
 var (
 	headerName = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 	hostName   = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
+	entryName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 )
 
-// Load reads and checks the policy file. Tools come out sorted by name.
-func Load(path string) (Policy, error) {
+// Load reads every *.yaml file under dir, at any depth in sorted order, joins
+// them and checks the result. No file overrides another: a tool, a caller or a
+// host in two files is an error that names both. Tools and callers come out
+// sorted by name.
+func Load(dir string) (Policy, error) {
+	var paths []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && filepath.Ext(path) == ".yaml" {
+			paths = append(paths, path)
+		}
+		return nil
+	})
+	if err != nil {
+		return Policy{}, fmt.Errorf("read policy folder: %w", err)
+	}
+
+	var p Policy
+	toolFile := map[string]string{}
+	callerFile := map[string]string{}
+	hostOwner := map[string]*Tool{}
+	for _, path := range paths {
+		f, err := parseFile(path)
+		if err != nil {
+			return Policy{}, err
+		}
+		for name, ft := range f.Tools {
+			if other, dup := toolFile[name]; dup {
+				return Policy{}, fmt.Errorf("policy: tool %s is in %s and %s", name, other, path)
+			}
+			toolFile[name] = path
+			t, err := checkTool(name, ft, path)
+			if err != nil {
+				return Policy{}, err
+			}
+			p.Tools = append(p.Tools, t)
+		}
+		for name, fc := range f.Callers {
+			if other, dup := callerFile[name]; dup {
+				return Policy{}, fmt.Errorf("policy: caller %s is in %s and %s", name, other, path)
+			}
+			callerFile[name] = path
+			c, err := checkCaller(name, fc, path)
+			if err != nil {
+				return Policy{}, err
+			}
+			p.Callers = append(p.Callers, c)
+		}
+	}
+	sort.Slice(p.Tools, func(i, j int) bool { return p.Tools[i].Name < p.Tools[j].Name })
+	sort.Slice(p.Callers, func(i, j int) bool { return p.Callers[i].Name < p.Callers[j].Name })
+
+	if len(p.Tools) == 0 {
+		return Policy{}, fmt.Errorf("policy folder %s lists no tools", dir)
+	}
+	for i := range p.Tools {
+		t := &p.Tools[i]
+		for _, h := range t.Hosts {
+			if other, dup := hostOwner[h]; dup {
+				return Policy{}, fmt.Errorf("policy: host %s is in tool %s (%s) and tool %s (%s)", h, other.Name, other.File, t.Name, t.File)
+			}
+			hostOwner[h] = t
+		}
+	}
+	for _, c := range p.Callers {
+		if err := p.checkGrants(c); err != nil {
+			return Policy{}, err
+		}
+	}
+	return p, nil
+}
+
+func parseFile(path string) (file, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return Policy{}, fmt.Errorf("read policy: %w", err)
+		return file{}, fmt.Errorf("read policy: %w", err)
 	}
 	var f file
 	dec := yaml.NewDecoder(strings.NewReader(string(data)))
 	dec.KnownFields(true)
-	if err := dec.Decode(&f); err != nil {
-		return Policy{}, fmt.Errorf("parse policy %s: %w", path, err)
+	if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
+		return file{}, fmt.Errorf("parse policy %s: %w", path, err)
 	}
-	if len(f.Tools) == 0 {
-		return Policy{}, fmt.Errorf("policy %s lists no tools", path)
-	}
+	return f, nil
+}
 
-	names := make([]string, 0, len(f.Tools))
-	for n := range f.Tools {
-		names = append(names, n)
+func checkTool(name string, ft fileTool, path string) (Tool, error) {
+	if !entryName.MatchString(name) {
+		return Tool{}, fmt.Errorf("policy %s: %q is not a valid tool name", path, name)
 	}
-	sort.Strings(names)
+	if len(ft.Hosts) == 0 {
+		return Tool{}, fmt.Errorf("policy %s: tool %s has no hosts", path, name)
+	}
+	for _, h := range ft.Hosts {
+		if !hostName.MatchString(h) {
+			return Tool{}, fmt.Errorf("policy %s: tool %s: host %q must be lowercase with no port", path, name, h)
+		}
+	}
+	header := ft.Header
+	if header == "" {
+		header = DefaultHeader
+	} else if !headerName.MatchString(header) {
+		return Tool{}, fmt.Errorf("policy %s: tool %s: %q is not a valid header name", path, name, header)
+	}
+	if len(ft.Secrets) == 0 {
+		return Tool{}, fmt.Errorf("policy %s: tool %s has no secrets", path, name)
+	}
+	refs := make(map[string]secrets.Reference, len(ft.Secrets))
+	for sname, ref := range ft.Secrets {
+		if !entryName.MatchString(sname) {
+			return Tool{}, fmt.Errorf("policy %s: tool %s: %q is not a valid secret name", path, name, sname)
+		}
+		if !strings.HasPrefix(ref, "op://") {
+			return Tool{}, fmt.Errorf("policy %s: tool %s: secret %s must start with op://", path, name, sname)
+		}
+		refs[sname] = secrets.Reference(ref)
+	}
+	return Tool{Name: name, Hosts: ft.Hosts, Header: header, Secrets: refs, File: path}, nil
+}
 
-	var p Policy
-	owner := map[string]string{}
-	for _, name := range names {
-		ft := f.Tools[name]
-		if name == "" {
-			return Policy{}, fmt.Errorf("policy: tool with an empty name")
-		}
-		if len(ft.Hosts) == 0 {
-			return Policy{}, fmt.Errorf("policy: tool %s has no hosts", name)
-		}
-		for _, h := range ft.Hosts {
-			if !hostName.MatchString(h) {
-				return Policy{}, fmt.Errorf("policy: tool %s: host %q must be lowercase with no port", name, h)
-			}
-			if other, dup := owner[h]; dup {
-				return Policy{}, fmt.Errorf("policy: host %s is in tools %s and %s", h, other, name)
-			}
-			owner[h] = name
-		}
-		if !strings.HasPrefix(ft.Secret, "op://") {
-			return Policy{}, fmt.Errorf("policy: tool %s: secret must start with op://", name)
-		}
-		header := ft.Header
-		if header == "" {
-			header = DefaultHeader
-		} else if !headerName.MatchString(header) {
-			return Policy{}, fmt.Errorf("policy: tool %s: %q is not a valid header name", name, header)
-		}
-		p.Tools = append(p.Tools, Tool{Name: name, Hosts: ft.Hosts, Secret: secrets.Reference(ft.Secret), Header: header})
+func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
+	if !entryName.MatchString(name) {
+		return Caller{}, fmt.Errorf("policy %s: %q is not a valid caller name", path, name)
 	}
-	return p, nil
+	c := Caller{Name: name, Kind: Kind(fc.Kind), Proof: Proof(fc.Proof), Grants: fc.Grants, File: path}
+	switch c.Kind {
+	case Human, Agent:
+	default:
+		return Caller{}, fmt.Errorf("policy %s: caller %s: kind must be human or agent, got %q", path, name, fc.Kind)
+	}
+	switch c.Proof {
+	case "":
+		c.Proof = ProofNone
+	case ProofNone, ProofApproval:
+	default:
+		return Caller{}, fmt.Errorf("policy %s: caller %s: proof must be none or approval, got %q", path, name, fc.Proof)
+	}
+	switch {
+	case fc.SessionTTL != "" && c.Kind == Human:
+		return Caller{}, fmt.Errorf("policy %s: caller %s: session_ttl is for agents only", path, name)
+	case c.Kind == Agent && fc.SessionTTL == "":
+		c.SessionTTL = DefaultSessionTTL
+	case fc.SessionTTL != "":
+		ttl, err := time.ParseDuration(fc.SessionTTL)
+		if err != nil || ttl <= 0 {
+			return Caller{}, fmt.Errorf("policy %s: caller %s: session_ttl %q must be a positive duration such as 12h", path, name, fc.SessionTTL)
+		}
+		c.SessionTTL = ttl
+	}
+	return c, nil
+}
+
+func (p Policy) checkGrants(c Caller) error {
+	for tool, secret := range c.Grants {
+		var t *Tool
+		for i := range p.Tools {
+			if p.Tools[i].Name == tool {
+				t = &p.Tools[i]
+			}
+		}
+		if t == nil {
+			return fmt.Errorf("policy %s: caller %s: grant to unknown tool %s", c.File, c.Name, tool)
+		}
+		if _, ok := t.Secrets[secret]; !ok {
+			return fmt.Errorf("policy %s: caller %s: tool %s has no secret %s", c.File, c.Name, tool, secret)
+		}
+	}
+	return nil
 }
 
 // ToolFor finds the tool that owns a host.
@@ -106,6 +273,44 @@ func (p Policy) ToolFor(host string) (Tool, bool) {
 	return Tool{}, false
 }
 
+func (p Policy) Caller(name string) (Caller, bool) {
+	for _, c := range p.Callers {
+		if c.Name == name {
+			return c, true
+		}
+	}
+	return Caller{}, false
+}
+
+// Grant finds the secret that a caller may use for a tool.
+func (p Policy) Grant(caller, tool string) (SecretID, bool) {
+	c, ok := p.Caller(caller)
+	if !ok {
+		return SecretID{}, false
+	}
+	name, ok := c.Grants[tool]
+	if !ok {
+		return SecretID{}, false
+	}
+	return SecretID{Tool: tool, Name: name}, true
+}
+
+// GrantedReferences maps each secret that some grant names to its reference,
+// for secrets.Load. A secret that no grant names is not loaded.
+func (p Policy) GrantedReferences() map[SecretID]secrets.Reference {
+	refs := map[SecretID]secrets.Reference{}
+	for _, c := range p.Callers {
+		for tool, secret := range c.Grants {
+			for _, t := range p.Tools {
+				if t.Name == tool {
+					refs[SecretID{Tool: tool, Name: secret}] = t.Secrets[secret]
+				}
+			}
+		}
+	}
+	return refs
+}
+
 // Hosts lists the hosts of all tools.
 func (p Policy) Hosts() []string {
 	var hs []string
@@ -115,11 +320,20 @@ func (p Policy) Hosts() []string {
 	return hs
 }
 
-// References maps each tool name to its secret reference, for secrets.Load.
-func (p Policy) References() map[string]secrets.Reference {
-	m := make(map[string]secrets.Reference, len(p.Tools))
-	for _, t := range p.Tools {
-		m[t.Name] = t.Secret
+// TokenTTL is the lifetime of a gateway token that a caller gets when it asks
+// for requested (0: not set). Zero in the answer means no expiry.
+func (c Caller) TokenTTL(requested time.Duration) (time.Duration, error) {
+	if c.Proof == ProofApproval {
+		return 0, fmt.Errorf("caller %s needs an approval, and vakhter cannot ask for one yet", c.Name)
 	}
-	return m
+	if c.Kind == Human {
+		return requested, nil
+	}
+	switch {
+	case requested == 0:
+		return c.SessionTTL, nil
+	case requested > c.SessionTTL:
+		return 0, fmt.Errorf("--ttl %s is longer than the session_ttl %s of caller %s", requested, c.SessionTTL, c.Name)
+	}
+	return requested, nil
 }

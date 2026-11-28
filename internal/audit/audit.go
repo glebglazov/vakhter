@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/glebglazov/vakhter/internal/callers"
+	"github.com/glebglazov/vakhter/internal/policy"
 )
 
 type Outcome string
@@ -23,7 +23,9 @@ const (
 type Entry struct {
 	Time       time.Time
 	Caller     string
-	CallerKind callers.Kind
+	CallerKind policy.Kind
+	Secret     string // name of the secret that was used, never its value
+	Token      string // callers.TokenID: groups the entries of one agent session
 	Tool       string
 	Host       string
 	Method     string
@@ -36,17 +38,19 @@ type Entry struct {
 
 // line is the stored shape of an Entry.
 type line struct {
-	Time       time.Time    `json:"time"`
-	Caller     string       `json:"caller,omitempty"`
-	CallerKind callers.Kind `json:"caller_kind,omitempty"`
-	Tool       string       `json:"tool,omitempty"`
-	Host       string       `json:"host"`
-	Method     string       `json:"method,omitempty"`
-	Path       string       `json:"path,omitempty"`
-	Status     int          `json:"status,omitempty"`
-	Outcome    Outcome      `json:"outcome"`
-	Reason     string       `json:"reason,omitempty"`
-	DurationMS int64        `json:"duration_ms"`
+	Time       time.Time   `json:"time"`
+	Caller     string      `json:"caller,omitempty"`
+	CallerKind policy.Kind `json:"caller_kind,omitempty"`
+	Secret     string      `json:"secret,omitempty"`
+	Token      string      `json:"token,omitempty"`
+	Tool       string      `json:"tool,omitempty"`
+	Host       string      `json:"host"`
+	Method     string      `json:"method,omitempty"`
+	Path       string      `json:"path,omitempty"`
+	Status     int         `json:"status,omitempty"`
+	Outcome    Outcome     `json:"outcome"`
+	Reason     string      `json:"reason,omitempty"`
+	DurationMS int64       `json:"duration_ms"`
 }
 
 type Log struct {
@@ -67,7 +71,7 @@ func Open(path string) (*Log, error) {
 // happened, so it goes to stderr and not back to the caller of Write.
 func (l *Log) Write(e Entry) {
 	b, err := json.Marshal(line{
-		Time: e.Time.UTC(), Caller: e.Caller, CallerKind: e.CallerKind, Tool: e.Tool,
+		Time: e.Time.UTC(), Caller: e.Caller, CallerKind: e.CallerKind, Secret: e.Secret, Token: e.Token, Tool: e.Tool,
 		Host: e.Host, Method: e.Method, Path: e.Path, Status: e.Status,
 		Outcome: e.Outcome, Reason: e.Reason, DurationMS: e.Duration.Milliseconds(),
 	})

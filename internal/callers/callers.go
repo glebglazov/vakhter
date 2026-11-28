@@ -1,4 +1,5 @@
 // Package callers owns the token store: which gateway token names which caller.
+// The policy owns what a caller is and may do; the store keeps only the name.
 package callers
 
 import (
@@ -15,27 +16,6 @@ import (
 	"time"
 )
 
-type Kind string
-
-const (
-	Human Kind = "human"
-	Agent Kind = "agent"
-)
-
-// ParseKind checks a kind at the boundary (a CLI flag).
-func ParseKind(s string) (Kind, error) {
-	switch k := Kind(s); k {
-	case Human, Agent:
-		return k, nil
-	}
-	return "", fmt.Errorf("kind must be human or agent, got %q", s)
-}
-
-type Caller struct {
-	Name string
-	Kind Kind
-}
-
 var (
 	ErrUnknownToken = errors.New("unknown gateway token")
 	ErrExpiredToken = errors.New("expired gateway token")
@@ -47,7 +27,6 @@ const tokenPrefix = "vkt_"
 type entry struct {
 	Hash    string     `json:"sha256"`
 	Name    string     `json:"name"`
-	Kind    Kind       `json:"kind"`
 	Expires *time.Time `json:"expires,omitempty"`
 }
 
@@ -86,12 +65,9 @@ func readEntries(path string) ([]entry, error) {
 }
 
 // Issue makes a new gateway token and stores its hash. ttl 0 means no expiry.
-func (s *Store) Issue(c Caller, ttl time.Duration, now time.Time) (string, error) {
-	if c.Name == "" {
+func (s *Store) Issue(name string, ttl time.Duration, now time.Time) (string, error) {
+	if name == "" {
 		return "", errors.New("caller name is empty")
-	}
-	if _, err := ParseKind(string(c.Kind)); err != nil {
-		return "", err
 	}
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
@@ -105,7 +81,7 @@ func (s *Store) Issue(c Caller, ttl time.Duration, now time.Time) (string, error
 	if err != nil {
 		return "", err
 	}
-	e := entry{Hash: hashOf(token), Name: c.Name, Kind: c.Kind}
+	e := entry{Hash: hashOf(token), Name: name}
 	if ttl > 0 {
 		exp := now.Add(ttl)
 		e.Expires = &exp
@@ -136,21 +112,25 @@ func (s *Store) Issue(c Caller, ttl time.Duration, now time.Time) (string, error
 	return token, nil
 }
 
-// Identify names the caller of a gateway token.
-func (s *Store) Identify(token string, now time.Time) (Caller, error) {
+// TokenID is the first 8 hex characters of the token's SHA-256. It tells the
+// entries of one agent session apart and cannot be used as the token.
+func TokenID(token string) string { return hashOf(token)[:8] }
+
+// Identify returns the name of the caller of a gateway token.
+func (s *Store) Identify(token string, now time.Time) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.refresh(); err != nil {
-		return Caller{}, err
+		return "", err
 	}
 	e, ok := s.entries[hashOf(token)]
 	if !ok {
-		return Caller{}, ErrUnknownToken
+		return "", ErrUnknownToken
 	}
 	if e.Expires != nil && !now.Before(*e.Expires) {
-		return Caller{}, ErrExpiredToken
+		return "", ErrExpiredToken
 	}
-	return Caller{Name: e.Name, Kind: e.Kind}, nil
+	return e.Name, nil
 }
 
 func (s *Store) refresh() error {

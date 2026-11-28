@@ -44,25 +44,30 @@ func OpCLI(ctx context.Context, ref Reference) (string, error) {
 	return out.String(), nil
 }
 
-// Vault holds the secret of each tool, by tool name.
-type Vault map[string]Secret
+// ID names one secret of one tool. It prints as "github/agent".
+type ID struct{ Tool, Name string }
 
-// Load resolves every reference, keyed by tool name. It fails with each tool
-// that did not resolve and the resolver's reason, never with a value.
-func Load(ctx context.Context, refs map[string]Reference, resolve Resolver) (Vault, error) {
+func (id ID) String() string { return id.Tool + "/" + id.Name }
+
+// Vault holds each secret, by its ID.
+type Vault map[ID]Secret
+
+// Load resolves every reference. It fails with each secret that did not
+// resolve and the resolver's reason, never with a value.
+func Load(ctx context.Context, refs map[ID]Reference, resolve Resolver) (Vault, error) {
 	v := Vault{}
 	var failed []string
-	for name, ref := range refs {
+	for id, ref := range refs {
 		val, err := resolve(ctx, ref)
 		switch {
 		case err != nil:
-			failed = append(failed, fmt.Sprintf("%s (%s): %v", name, ref, err))
+			failed = append(failed, fmt.Sprintf("%s (%s): %v", id, ref, err))
 			continue
 		case val == "":
-			failed = append(failed, fmt.Sprintf("%s (%s): the value is empty", name, ref))
+			failed = append(failed, fmt.Sprintf("%s (%s): the value is empty", id, ref))
 			continue
 		}
-		v[name] = Secret{value: val}
+		v[id] = Secret{value: val}
 	}
 	if len(failed) > 0 {
 		sort.Strings(failed)

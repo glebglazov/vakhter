@@ -155,8 +155,8 @@ func (g *Gateway) intercept(w http.ResponseWriter, authority, host string, tool 
 	srv.Serve(l)
 }
 
-// forward does one request of a caller: identify, swap the token for the
-// secret, send upstream, scrub the answer, and audit.
+// forward does one request of a caller: identify, find its grant, swap the
+// token for the granted secret, send upstream, scrub the answer, and audit.
 func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, host string, tool policy.Tool) {
 	start := g.now()
 	entry := audit.Entry{Time: start, Tool: tool.Name, Host: host, Method: r.Method, Path: r.URL.Path}
@@ -174,7 +174,8 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 		refuse("no gateway token")
 		return
 	}
-	caller, err := g.Callers.Identify(fields[len(fields)-1], g.now())
+	gatewayToken := fields[len(fields)-1]
+	callerName, err := g.Callers.Identify(gatewayToken, g.now())
 	switch {
 	case errors.Is(err, callers.ErrUnknownToken):
 		refuse("unknown gateway token")
@@ -187,9 +188,22 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 		http.Error(w, "vakhter: token store failed", http.StatusBadGateway)
 		return
 	}
-	entry.Caller, entry.CallerKind = caller.Name, caller.Kind
+	entry.Caller, entry.Token = callerName, callers.TokenID(gatewayToken)
+	caller, ok := g.Policy.Caller(callerName)
+	if !ok {
+		refuse("caller not in policy")
+		return
+	}
+	entry.CallerKind = caller.Kind
+	id, ok := g.Policy.Grant(caller.Name, tool.Name)
+	if !ok {
+		entry.Outcome, entry.Reason, entry.Status = audit.Refused, "no grant", http.StatusForbidden
+		http.Error(w, "vakhter: this caller has no grant for this tool", http.StatusForbidden)
+		return
+	}
+	entry.Secret = id.Name
 
-	secret := g.Vault[tool.Name].Value()
+	secret := g.Vault[id].Value()
 	fields[len(fields)-1] = secret
 
 	body := r.Body

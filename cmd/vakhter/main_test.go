@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,25 +23,120 @@ type syncBuf struct {
 func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
 func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
 
-func TestTokenIssue(t *testing.T) {
+const testPolicy = `
+tools:
+  github:
+    hosts: [api.github.com]
+    secrets:
+      agent: op://Gateway/github-agent/token
+      you: op://Gateway/github-you/token
+callers:
+  gleb:
+    kind: human
+    grants: {github: you}
+  coding:
+    kind: agent
+    session_ttl: 12h
+    grants: {github: agent}
+  triage:
+    kind: agent
+    proof: approval
+    grants: {github: agent}
+`
+
+// homeWithPolicy makes a home whose policy.d has one file.
+func homeWithPolicy(t *testing.T, body string) string {
+	t.Helper()
 	home := t.TempDir()
-	var out bytes.Buffer
-	if err := run(context.Background(), []string{"token", "issue", "--home", home, "--name", "gleb", "--kind", "human", "--ttl", "12h"}, &out, nil); err != nil {
+	if err := os.MkdirAll(filepath.Join(home, "policy.d"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	tok := strings.TrimSpace(out.String())
+	if err := os.WriteFile(filepath.Join(home, "policy.d", "all.yaml"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return home
+}
+
+// issue runs `token issue` and returns the token and the expiry stored for it.
+func issue(t *testing.T, home string, args ...string) (token string, expires *time.Time, err error) {
+	t.Helper()
+	var out bytes.Buffer
+	args = append([]string{"token", "issue", "--home", home}, args...)
+	if err := run(context.Background(), args, &out, nil); err != nil {
+		return "", nil, err
+	}
+	token = strings.TrimSpace(out.String())
 	data, _ := os.ReadFile(filepath.Join(home, "tokens.json"))
-	if !strings.HasPrefix(tok, "vkt_") || strings.Contains(string(data), tok) {
-		t.Fatalf("token %q, file %s", tok, data)
+	if !strings.HasPrefix(token, "vkt_") || strings.Contains(string(data), token) {
+		t.Fatalf("token %q, file %s", token, data)
+	}
+	var entries []struct {
+		Name    string     `json:"name"`
+		Kind    string     `json:"kind"`
+		Expires *time.Time `json:"expires"`
+	}
+	if err := json.Unmarshal(data, &entries); err != nil || len(entries) == 0 {
+		t.Fatalf("%v %s", err, data)
+	}
+	last := entries[len(entries)-1]
+	if last.Kind != "" {
+		t.Fatalf("the token file holds a kind: %s", data)
+	}
+	return token, last.Expires, nil
+}
+
+func TestAgentTokenExpiresAtSessionTTL(t *testing.T) {
+	home := homeWithPolicy(t, testPolicy)
+	before := time.Now()
+	_, exp, err := issue(t, home, "--as", "coding")
+	if err != nil || exp == nil {
+		t.Fatalf("%v %v", exp, err)
+	}
+	if d := exp.Sub(before); d < 12*time.Hour || d > 12*time.Hour+time.Minute {
+		t.Fatalf("expires in %v", d)
+	}
+	_, exp, err = issue(t, home, "--as", "coding", "--ttl", "1h")
+	if err != nil || exp == nil || exp.Sub(before) > time.Hour+time.Minute {
+		t.Fatalf("%v %v", exp, err)
+	}
+}
+
+func TestHumanTokenHasNoExpiryUnlessAsked(t *testing.T) {
+	home := homeWithPolicy(t, testPolicy)
+	if _, exp, err := issue(t, home, "--as", "gleb"); err != nil || exp != nil {
+		t.Fatalf("%v %v", exp, err)
+	}
+	if _, exp, err := issue(t, home, "--as", "gleb", "--ttl", "1h"); err != nil || exp == nil {
+		t.Fatalf("%v %v", exp, err)
+	}
+}
+
+func TestTokenIssueRefusals(t *testing.T) {
+	home := homeWithPolicy(t, testPolicy)
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"ttl past session_ttl": {[]string{"--as", "coding", "--ttl", "13h"}, "session_ttl"},
+		"needs approval":       {[]string{"--as", "triage"}, "approval"},
+		"unknown caller":       {[]string{"--as", "nobody"}, "no caller"},
+		"no caller":            {nil, "--as is required"},
+		"negative ttl":         {[]string{"--as", "gleb", "--ttl", "-1h"}, "negative"},
+		"old flags":            {[]string{"--name", "gleb", "--kind", "human"}, "flag provided but not defined"},
+	} {
+		_, _, err := issue(t, home, tc.args...)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if data, _ := os.ReadFile(filepath.Join(home, "tokens.json")); len(data) != 0 {
+		t.Fatalf("a refused request stored a token: %s", data)
 	}
 }
 
 func TestFlagsAreChecked(t *testing.T) {
 	home := t.TempDir()
 	for name, args := range map[string][]string{
-		"no kind":      {"token", "issue", "--home", home, "--name", "x"},
-		"bad kind":     {"token", "issue", "--home", home, "--name", "x", "--kind", "robot"},
-		"no name":      {"token", "issue", "--home", home, "--kind", "agent"},
 		"non loopback": {"serve", "--home", home, "--listen", "0.0.0.0:7841"},
 		"no command":   {},
 	} {
@@ -50,9 +146,19 @@ func TestFlagsAreChecked(t *testing.T) {
 	}
 }
 
-func TestServeStartsAndPrintsTheCAPath(t *testing.T) {
+func TestOldPolicyFileIsNotRead(t *testing.T) {
 	home := t.TempDir()
 	os.WriteFile(filepath.Join(home, "policy.yaml"), []byte("tools:\n  github:\n    hosts: [api.github.com]\n    secret: op://Gateway/github/token\n"), 0o600)
+	for _, args := range [][]string{{"serve", "--listen", "127.0.0.1:0"}, {"token", "issue", "--as", "gleb"}} {
+		err := run(context.Background(), append(args, "--home", home), &bytes.Buffer{}, nil)
+		if err == nil || !strings.Contains(err.Error(), "policy.d") {
+			t.Errorf("%v: err = %v", args, err)
+		}
+	}
+}
+
+func TestServeStartsAndPrintsTheCAPath(t *testing.T) {
+	home := homeWithPolicy(t, testPolicy)
 	resolve := func(context.Context, secrets.Reference) (string, error) { return "s3cr3t", nil }
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -88,11 +194,10 @@ func TestServeStartsAndPrintsTheCAPath(t *testing.T) {
 }
 
 func TestServeFailsWithEachToolAndItsReason(t *testing.T) {
-	home := t.TempDir()
-	os.WriteFile(filepath.Join(home, "policy.yaml"), []byte("tools:\n  github:\n    hosts: [api.github.com]\n    secret: op://Gateway/github/token\n"), 0o600)
+	home := homeWithPolicy(t, testPolicy)
 	resolve := func(context.Context, secrets.Reference) (string, error) { return "", context.DeadlineExceeded }
 	err := run(context.Background(), []string{"serve", "--home", home, "--listen", "127.0.0.1:0"}, &bytes.Buffer{}, resolve)
-	if err == nil || !strings.Contains(err.Error(), "github (op://Gateway/github/token): context deadline exceeded") {
+	if err == nil || !strings.Contains(err.Error(), "github/agent (op://Gateway/github-agent/token): context deadline exceeded") {
 		t.Fatalf("err = %v", err)
 	}
 }

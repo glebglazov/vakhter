@@ -25,7 +25,49 @@ import (
 	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
-const realSecret = "ghp_realsecret_0123456789abcdef"
+const (
+	realSecret    = "ghp_realsecret_0123456789abcdef"  // github/you
+	agentSecret   = "ghp_agentsecret_0123456789abcdef" // github/agent
+	todoistSecret = "td_secret_0123456789abcdef"
+)
+
+const policyFile = `
+tools:
+  github:
+    hosts: [api.github.com]
+    secrets:
+      agent: op://Gateway/github-agent/token
+      you: op://Gateway/github-you/token
+      unused: op://Gateway/github-unused/token
+  todoist:
+    hosts: [api.todoist.com]
+    secrets:
+      default: op://Gateway/todoist/token
+callers:
+  gleb:
+    kind: human
+    grants: {github: you, todoist: default}
+  coding:
+    kind: agent
+    grants: {github: agent}
+`
+
+// resolve is the 1Password double. It fails the test when the gateway loads
+// a secret that no grant names.
+func resolve(t *testing.T) secrets.Resolver {
+	return func(_ context.Context, ref secrets.Reference) (string, error) {
+		switch ref {
+		case "op://Gateway/github-you/token":
+			return realSecret, nil
+		case "op://Gateway/github-agent/token":
+			return agentSecret, nil
+		case "op://Gateway/todoist/token":
+			return todoistSecret, nil
+		}
+		t.Errorf("resolver asked for %s, which no grant names", ref)
+		return "", io.EOF
+	}
+}
 
 // upstreamSeen is what the fake upstream got.
 type upstreamSeen struct {
@@ -44,7 +86,8 @@ type rig struct {
 	gateway  *httptest.Server
 	client   *http.Client
 	upstream *upstreamSeen
-	token    string
+	token    string // gleb, a human
+	tokens   *callers.Store
 	auditLog string
 	ca       *gatewayca.CA
 }
@@ -63,18 +106,19 @@ func newRig(t *testing.T, upstreamHandler func(http.ResponseWriter, *http.Reques
 	upTransport.TLSClientConfig.ServerName = "example.com" // the name in httptest's certificate
 
 	home := t.TempDir()
-	policyPath := filepath.Join(home, "policy.yaml")
-	os.WriteFile(policyPath, []byte("tools:\n  github:\n    hosts: [api.github.com]\n    secret: op://Gateway/github/token\n"), 0o600)
-	pol, err := policy.Load(policyPath)
+	policyDir := filepath.Join(home, "policy.d")
+	os.MkdirAll(policyDir, 0o700)
+	os.WriteFile(filepath.Join(policyDir, "all.yaml"), []byte(policyFile), 0o600)
+	pol, err := policy.Load(policyDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	vault, err := secrets.Load(context.Background(), pol.References(), func(context.Context, secrets.Reference) (string, error) { return realSecret, nil })
+	vault, err := secrets.Load(context.Background(), pol.GrantedReferences(), resolve(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	store := callers.Open(filepath.Join(home, "tokens.json"))
-	token, err := store.Issue(callers.Caller{Name: "gleb", Kind: callers.Human}, time.Hour, time.Now())
+	token, err := store.Issue("gleb", time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,12 +145,27 @@ func newRig(t *testing.T, upstreamHandler func(http.ResponseWriter, *http.Reques
 		TLSClientConfig: &tls.Config{RootCAs: roots, NextProtos: []string{"h2", "http/1.1"}},
 	}}
 	t.Cleanup(client.CloseIdleConnections)
-	return &rig{gateway: gw, client: client, upstream: seen, token: token, auditLog: auditPath, ca: ca}
+	return &rig{gateway: gw, client: client, upstream: seen, token: token, tokens: store, auditLog: auditPath, ca: ca}
 }
 
 func (r *rig) get(t *testing.T, token string) (*http.Response, string) {
 	t.Helper()
-	req, _ := http.NewRequest("GET", "https://api.github.com/issues?state=open", nil)
+	return r.getURL(t, "https://api.github.com/issues?state=open", token)
+}
+
+// issue makes a gateway token for a name, as `vakhter token issue` does.
+func (r *rig) issue(t *testing.T, name string) string {
+	t.Helper()
+	token, err := r.tokens.Issue(name, time.Hour, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+func (r *rig) getURL(t *testing.T, url, token string) (*http.Response, string) {
+	t.Helper()
+	req, _ := http.NewRequest("GET", url, nil)
 	if token != "" {
 		req.Header.Set("Authorization", "token "+token)
 	}
@@ -157,6 +216,58 @@ func TestSecretStaysInTheGateway(t *testing.T) {
 	raw, _ := os.ReadFile(r.auditLog)
 	if strings.Contains(string(raw), realSecret) || strings.Contains(string(raw), r.token) {
 		t.Fatal("audit log holds a secret or a gateway token")
+	}
+}
+
+func TestEachCallerGetsItsGrantedSecret(t *testing.T) {
+	r := newRig(t, echoHandler)
+	coding := r.issue(t, "coding")
+	_, agentBody := r.get(t, coding)
+	_, humanBody := r.get(t, r.token)
+	if got := r.upstream.all(); len(got) != 2 || got[0] != "token "+agentSecret || got[1] != "token "+realSecret {
+		t.Fatalf("upstream got %q", got)
+	}
+	if agentBody != "you sent: token "+Redacted || humanBody != "you sent: token "+Redacted {
+		t.Fatalf("bodies %q %q", agentBody, humanBody)
+	}
+	entries := readAudit(t, r.auditLog)
+	if len(entries) != 2 ||
+		entries[0]["caller"] != "coding" || entries[0]["caller_kind"] != "agent" || entries[0]["secret"] != "agent" || entries[0]["token"] != callers.TokenID(coding) ||
+		entries[1]["caller"] != "gleb" || entries[1]["caller_kind"] != "human" || entries[1]["secret"] != "you" || entries[1]["token"] != callers.TokenID(r.token) {
+		t.Fatalf("audit %v", entries)
+	}
+	raw, _ := os.ReadFile(r.auditLog)
+	for _, leak := range []string{realSecret, agentSecret, coding, r.token} {
+		if strings.Contains(string(raw), leak) {
+			t.Fatal("audit log holds a secret or a gateway token")
+		}
+	}
+}
+
+func TestCallerWithNoGrantGets403AndNothingGoesUpstream(t *testing.T) {
+	r := newRig(t, echoHandler)
+	resp, body := r.getURL(t, "https://api.todoist.com/tasks", r.issue(t, "coding"))
+	if resp.StatusCode != 403 || strings.Contains(body, todoistSecret) {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	if got := r.upstream.all(); len(got) != 0 {
+		t.Fatalf("upstream got %q", got)
+	}
+	entries := readAudit(t, r.auditLog)
+	if len(entries) != 1 || entries[0]["outcome"] != "refused" || entries[0]["reason"] != "no grant" || entries[0]["caller"] != "coding" || entries[0]["secret"] != nil {
+		t.Fatalf("audit %v", entries)
+	}
+}
+
+func TestTokenOfARemovedCallerGets401(t *testing.T) {
+	r := newRig(t, echoHandler)
+	resp, _ := r.get(t, r.issue(t, "ghost"))
+	if resp.StatusCode != 401 || len(r.upstream.all()) != 0 {
+		t.Fatalf("%d, upstream %q", resp.StatusCode, r.upstream.all())
+	}
+	entries := readAudit(t, r.auditLog)
+	if len(entries) != 1 || entries[0]["outcome"] != "refused" || entries[0]["reason"] != "caller not in policy" {
+		t.Fatalf("audit %v", entries)
 	}
 }
 

@@ -33,7 +33,7 @@ func main() {
 	}
 }
 
-const usage = "usage: vakhter serve [--home DIR] [--listen ADDR] | vakhter token issue --name NAME --kind human|agent [--ttl 12h] [--home DIR]"
+const usage = "usage: vakhter serve [--home DIR] [--listen ADDR] | vakhter token issue --as NAME [--ttl 12h] [--home DIR]"
 
 func run(ctx context.Context, args []string, stdout io.Writer, resolve secrets.Resolver) error {
 	switch {
@@ -71,11 +71,11 @@ func serve(ctx context.Context, args []string, stdout io.Writer, resolve secrets
 		return err
 	}
 
-	pol, err := policy.Load(filepath.Join(*home, "policy.yaml"))
+	pol, err := loadPolicy(*home)
 	if err != nil {
 		return err
 	}
-	vault, err := secrets.Load(ctx, pol.References(), resolve)
+	vault, err := secrets.Load(ctx, pol.GrantedReferences(), resolve)
 	if err != nil {
 		return err
 	}
@@ -108,6 +108,18 @@ func serve(ctx context.Context, args []string, stdout io.Writer, resolve secrets
 	return nil
 }
 
+// loadPolicy reads policy.d under the home. The single policy.yaml of the first
+// version is not read, so a home that still has one gets a message and not a
+// gateway that starts with a different policy than the one its owner wrote.
+func loadPolicy(home string) (policy.Policy, error) {
+	dir := filepath.Join(home, "policy.d")
+	_, noDir := os.Stat(dir)
+	if _, err := os.Stat(filepath.Join(home, "policy.yaml")); err == nil && noDir != nil {
+		return policy.Policy{}, fmt.Errorf("%s is not read any more: move it into %s/ and write its tools with secrets: and the callers with grants:", filepath.Join(home, "policy.yaml"), dir)
+	}
+	return policy.Load(dir)
+}
+
 // checkLoopback keeps the proxy off the network: it tunnels to any host.
 func checkLoopback(addr string) error {
 	host, _, err := net.SplitHostPort(addr)
@@ -123,26 +135,33 @@ func checkLoopback(addr string) error {
 func issueToken(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("token issue", flag.ContinueOnError)
 	home := homeFlag(fs)
-	name := fs.String("name", "", "name of the caller")
-	kindFlag := fs.String("kind", "", "kind of the caller: human or agent")
-	ttl := fs.Duration("ttl", 0, "lifetime of the token; 0 means no expiry")
+	as := fs.String("as", "", "name of the caller, as the policy lists it")
+	ttl := fs.Duration("ttl", 0, "lifetime of the token; default: no expiry for a human, the session_ttl for an agent")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *home == "" {
 		return errors.New("no home: pass --home")
 	}
-	if *name == "" {
-		return errors.New("--name is required")
-	}
-	kind, err := callers.ParseKind(*kindFlag)
-	if err != nil {
-		return fmt.Errorf("--kind: %w", err)
+	if *as == "" {
+		return errors.New("--as is required")
 	}
 	if *ttl < 0 {
 		return errors.New("--ttl must not be negative")
 	}
-	token, err := callers.Open(filepath.Join(*home, "tokens.json")).Issue(callers.Caller{Name: *name, Kind: kind}, *ttl, time.Now())
+	pol, err := loadPolicy(*home)
+	if err != nil {
+		return err
+	}
+	caller, ok := pol.Caller(*as)
+	if !ok {
+		return fmt.Errorf("--as: the policy has no caller %q", *as)
+	}
+	lifetime, err := caller.TokenTTL(*ttl)
+	if err != nil {
+		return err
+	}
+	token, err := callers.Open(filepath.Join(*home, "tokens.json")).Issue(caller.Name, lifetime, time.Now())
 	if err != nil {
 		return err
 	}
