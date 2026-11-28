@@ -1,0 +1,80 @@
+package gatewayca
+
+import (
+	"crypto/x509"
+	"os"
+	"strings"
+	"testing"
+)
+
+func pool(t *testing.T, ca *CA) *x509.CertPool {
+	pem, err := os.ReadFile(ca.CertPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := x509.NewCertPool()
+	if !p.AppendCertsFromPEM(pem) {
+		t.Fatal("bad pem")
+	}
+	return p
+}
+
+func verify(t *testing.T, ca *CA, host string) error {
+	leaf, err := ca.Leaf(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = leaf.Leaf.Verify(x509.VerifyOptions{Roots: pool(t, ca), DNSName: host})
+	return err
+}
+
+func TestLeafVerifiesOnlyForPolicyHosts(t *testing.T) {
+	ca, err := LoadOrCreate(t.TempDir(), []string{"api.github.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verify(t, ca, "api.github.com"); err != nil {
+		t.Fatalf("policy host: %v", err)
+	}
+	if err := verify(t, ca, "evil.example.com"); err == nil {
+		t.Fatal("leaf for a host outside the policy verified")
+	}
+}
+
+func TestLeafIsCached(t *testing.T) {
+	ca, _ := LoadOrCreate(t.TempDir(), []string{"a.com"})
+	x, _ := ca.Leaf("a.com")
+	y, _ := ca.Leaf("a.com")
+	if x != y {
+		t.Fatal("leaf made twice")
+	}
+}
+
+func TestReloadAndCoverage(t *testing.T) {
+	dir := t.TempDir()
+	first, err := LoadOrCreate(dir, []string{"a.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := LoadOrCreate(dir, []string{"a.com"})
+	if err != nil || !again.cert.Equal(first.cert) {
+		t.Fatalf("reload: %v", err)
+	}
+	_, err = LoadOrCreate(dir, []string{"a.com", "b.com"})
+	if err == nil || !strings.Contains(err.Error(), "ca.pem") || !strings.Contains(err.Error(), "b.com") {
+		t.Fatalf("err = %v", err)
+	}
+	fi, _ := os.Stat(dir + "/ca-key.pem")
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("key mode %v", fi.Mode())
+	}
+}
+
+func TestHalfCAIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	LoadOrCreate(dir, []string{"a.com"})
+	os.Remove(dir + "/ca.pem")
+	if _, err := LoadOrCreate(dir, []string{"a.com"}); err == nil {
+		t.Fatal("half CA accepted")
+	}
+}
