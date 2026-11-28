@@ -17,7 +17,7 @@ One API that the tool gateway serves, for example GitHub. A tool has its hosts, 
 _Avoid_: vendor, service, integration
 
 **Secret**:
-The real token of a tool. It exists only in the memory of the tool gateway.
+The real token of a tool. A tool can have several secrets, each with a name, for example a narrow one for agents and a broad one for you. A secret exists only in the memory of the tool gateway.
 _Avoid_: credentials, key, real token (in code)
 
 **Secret zero**:
@@ -35,6 +35,14 @@ The 1Password vault that holds the secrets of the tools. A service account canno
 A person or an agent that sends API calls through the tool gateway. Each caller has a name and a kind: human or agent.
 _Avoid_: client, user, identity
 
+**Agent session**:
+One run of an agent, for example one Claude Code session in a tmux pane. It holds one gateway token that expires when the session should end.
+_Avoid_: lease, run (for the session)
+
+**Proof**:
+What a caller shows one time to get a gateway token: a person's approval, its tailnet machine, or a platform token. It is never sent with an API call.
+_Avoid_: credentials, authentication (for the proof itself)
+
 **Gateway token**:
 The value that a caller holds in place of a secret. It names the caller to the tool gateway and has no value at the API.
 _Avoid_: lease token, API key, sentinel (for the value a caller holds)
@@ -45,8 +53,16 @@ The value that srt masking puts in a sandbox in place of a secret. A gateway tok
 ### Control
 
 **Policy**:
-The file that lists the tools, and later the rules for the operations that each caller may do.
+The folder of files that lists the tools, the callers and their grants, and later the rules for the operations that each caller may do.
 _Avoid_: config, ACL, allowlist
+
+**Grant**:
+A policy entry that lets one caller use one named secret of one tool.
+_Avoid_: permission, scope, role
+
+**Trust domain**:
+A set of secrets that must stay closed when another set is broken into, for example personal and work. Each trust domain has its own tool gateway.
+_Avoid_: tenant, zone
 
 **Approval**:
 A person's yes or no on one marked operation, given on the phone while the tool gateway holds the request.
