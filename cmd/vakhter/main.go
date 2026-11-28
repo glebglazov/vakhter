@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -33,7 +35,7 @@ func main() {
 	}
 }
 
-const usage = "usage: vakhter serve [--home DIR] [--listen ADDR] | vakhter token issue --as NAME [--ttl 12h] [--home DIR]"
+const usage = "usage: vakhter serve [--home DIR] [--listen ADDR] | vakhter token issue --as NAME [--ttl 12h] [--home DIR] | vakhter policy show [--home DIR]"
 
 func run(ctx context.Context, args []string, stdout io.Writer, resolve secrets.Resolver) error {
 	switch {
@@ -41,6 +43,8 @@ func run(ctx context.Context, args []string, stdout io.Writer, resolve secrets.R
 		return serve(ctx, args[1:], stdout, resolve)
 	case len(args) >= 2 && args[0] == "token" && args[1] == "issue":
 		return issueToken(args[2:], stdout)
+	case len(args) >= 2 && args[0] == "policy" && args[1] == "show":
+		return showPolicy(args[2:], stdout)
 	}
 	return errors.New(usage)
 }
@@ -167,4 +171,49 @@ func issueToken(args []string, stdout io.Writer) error {
 	}
 	fmt.Fprintln(stdout, token)
 	return nil
+}
+
+// showPolicy prints the joined policy with the file of each entry. References
+// are pointers, not secrets, so they may be printed.
+func showPolicy(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("policy show", flag.ContinueOnError)
+	home := homeFlag(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *home == "" {
+		return errors.New("no home: pass --home")
+	}
+	pol, err := loadPolicy(*home)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, "tools:")
+	for _, t := range pol.Tools {
+		fmt.Fprintf(stdout, "  %s (%s)\n    hosts: %s\n    header: %s\n    secrets:\n", t.Name, t.File, strings.Join(t.Hosts, ", "), t.Header)
+		for _, name := range sortedKeys(t.Secrets) {
+			fmt.Fprintf(stdout, "      %s: %s\n", name, t.Secrets[name])
+		}
+	}
+	fmt.Fprintln(stdout, "callers:")
+	for _, c := range pol.Callers {
+		fmt.Fprintf(stdout, "  %s (%s)\n    kind: %s\n", c.Name, c.File, c.Kind)
+		if c.Kind == policy.Agent {
+			fmt.Fprintf(stdout, "    session_ttl: %s\n", c.SessionTTL)
+		}
+		fmt.Fprintf(stdout, "    proof: %s\n    grants:\n", c.Proof)
+		for _, tool := range sortedKeys(c.Grants) {
+			fmt.Fprintf(stdout, "      %s: %s\n", tool, c.Grants[tool])
+		}
+	}
+	return nil
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }

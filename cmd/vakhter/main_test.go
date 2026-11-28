@@ -134,6 +134,23 @@ func TestTokenIssueRefusals(t *testing.T) {
 	}
 }
 
+func TestPolicyShowPrintsTheJoinedPolicyWithFiles(t *testing.T) {
+	home := homeWithPolicy(t, testPolicy)
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"policy", "show", "--home", home}, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(home, "policy.d", "all.yaml")
+	for _, want := range []string{
+		"github (" + file + ")", "hosts: api.github.com", "agent: op://Gateway/github-agent/token", "you: op://Gateway/github-you/token",
+		"coding (" + file + ")", "kind: agent", "session_ttl: 12h0m0s", "proof: approval", "github: you",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in\n%s", want, out.String())
+		}
+	}
+}
+
 func TestFlagsAreChecked(t *testing.T) {
 	home := t.TempDir()
 	for name, args := range map[string][]string{
