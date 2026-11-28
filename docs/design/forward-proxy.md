@@ -1,5 +1,9 @@
 # Sketch: the forward proxy (plan step 2)
 
+Callers, grants and the policy folder replaced the single `policy.yaml`, the
+one secret of a tool and the kind in the token file after this sketch. Where
+this page differs, `caller-grants.md` is right.
+
 Goal: `gh issue list` in your shell goes through vakhter, with no `op://`
 variable in its env, and the audit log shows the call. The real secret never
 reaches the caller.
@@ -18,7 +22,8 @@ reaches the caller.
 4. No gateway token, or one that the token store does not know or that has
    expired: 401, an audit entry with outcome `refused`, and nothing goes
    upstream.
-5. Else: the header gets the secret in place of the gateway token,
+5. Else (a caller with no grant for the tool gets 403 instead; see
+   `caller-grants.md`): the header gets the secret in place of the gateway token,
    `Accept-Encoding` is removed (so the answer is plain and can be scrubbed),
    and the request goes to the real host over real TLS. The upstream
    transport never uses a proxy from the environment.
@@ -39,25 +44,25 @@ of the gateway user.
 
 | File | Mode | Who writes it |
 |---|---|---|
-| `policy.yaml` | 0600 | you |
+| `policy.d/*.yaml` | 0600 | you, chezmoi, projects |
 | `tokens.json` | 0600 | `vakhter token issue`, atomic rename |
 | `ca.pem` | 0644 | `serve`, at first start |
 | `ca-key.pem` | 0600 | `serve`, at first start |
 | `audit.log` | 0600 | `serve`, JSON lines, append only |
 
 ```yaml
-# policy.yaml
+# policy.d/tools.yaml (the schema is in caller-grants.md)
 tools:
   github:
     hosts: [api.github.com, uploads.github.com]
-    secret: op://Gateway/github/token
-  todoist:
-    hosts: [api.todoist.com]
-    secret: op://Gateway/todoist/token
+    secrets:
+      agent: op://Gateway/github-agent/token
+      you: op://Gateway/github-you/token
   newrelic:
     hosts: [api.newrelic.com]
-    secret: op://Gateway/newrelic/key
     header: Api-Key
+    secrets:
+      default: op://Gateway/newrelic/key
 ```
 
 ## Packages and their one owner of state
@@ -65,40 +70,37 @@ tools:
 Module `github.com/glebglazov/vakhter`, Go 1.24. Only dependency outside the
 standard library: `gopkg.in/yaml.v3`.
 
-- `internal/policy` owns the tool list. Parses and checks the file at the
-  boundary: tool names unique, each host in one tool only, hosts lowercase
-  with no port, `secret` starts with `op://`, header a valid name.
+- `internal/policy` owns the tools, the callers and their grants. It reads
+  the folder `policy.d/` and checks it at the boundary (see
+  `caller-grants.md`).
   ```go
-  type Policy struct{ Tools []Tool }
-  type Tool struct{ Name string; Hosts []string; Secret secrets.Reference; Header string }
-  func Load(path string) (Policy, error)
+  func Load(dir string) (Policy, error)
   func (p Policy) ToolFor(host string) (Tool, bool)
   func (p Policy) Hosts() []string
   ```
 - `internal/secrets` owns the secrets in memory. A `Secret` prints as
   `[secret]` in `%v`, `%s` and `%#v`, so a log line cannot leak it.
-  `Load` resolves all references at start and fails with the tool names
-  (never the values) of those that did not resolve.
+  `Load` resolves the granted references at start and fails with the secret
+  ids (`github/agent`, never the values) of those that did not resolve.
   ```go
   type Reference string // op://vault/item/field
   type Secret struct{ value string }
   func (s Secret) Value() string
   type Resolver func(ctx context.Context, ref Reference) (string, error)
   func OpCLI(ctx context.Context, ref Reference) (string, error) // op read --no-newline; uses OP_SERVICE_ACCOUNT_TOKEN when set
-  type Vault map[string]Secret // by tool name
-  func Load(ctx context.Context, p policy.Policy, resolve Resolver) (Vault, error)
+  type ID struct{ Tool, Name string } // policy.SecretID is an alias
+  type Vault map[ID]Secret
+  func Load(ctx context.Context, refs map[ID]Reference, resolve Resolver) (Vault, error)
   ```
 - `internal/callers` owns the token store. A gateway token is `vkt_` and 32
   random bytes in base64url. The store keeps only its SHA-256 (as zavod
-  does), the caller, and an optional expiry. `Identify` reads the file again
+  does), the caller's name, and an optional expiry. The policy owns the kind. `Identify` reads the file again
   when its modification time changes, so a new token works with no restart.
   ```go
-  type Kind string // "human" | "agent"
-  type Caller struct{ Name string; Kind Kind }
   type Store struct{ /* path, cached entries, mtime, mutex */ }
   func Open(path string) *Store
-  func (s *Store) Issue(c Caller, ttl time.Duration, now time.Time) (token string, err error) // ttl 0: no expiry
-  func (s *Store) Identify(token string, now time.Time) (Caller, error) // ErrUnknownToken, ErrExpiredToken
+  func (s *Store) Issue(name string, ttl time.Duration, now time.Time) (token string, err error) // ttl 0: no expiry
+  func (s *Store) Identify(token string, now time.Time) (name string, err error) // ErrUnknownToken, ErrExpiredToken
   ```
 - `internal/gatewayca` owns the CA and the leaf cache. ECDSA P-256. The CA
   has `PermittedDNSDomains` = the policy hosts, marked critical. When the
@@ -113,7 +115,7 @@ standard library: `gopkg.in/yaml.v3`.
 - `internal/audit` owns the audit log. It never takes a header value.
   ```go
   type Outcome string // forwarded | refused | tunnel | error
-  type Entry struct{ Time time.Time; Caller string; CallerKind callers.Kind; Tool, Host, Method, Path string; Status int; Outcome Outcome; Reason string; Duration time.Duration }
+  type Entry struct{ Time time.Time; Caller string; CallerKind policy.Kind; Secret, Token, Tool, Host, Method, Path string; Status int; Outcome Outcome; Reason string; Duration time.Duration }
   func Open(path string) (*Log, error)
   func (l *Log) Write(e Entry)
   ```
@@ -135,9 +137,9 @@ standard library: `gopkg.in/yaml.v3`.
   A request that is not CONNECT gets 405: vakhter is not a plain HTTP proxy.
 - `cmd/vakhter`:
   - `vakhter serve [--home DIR] [--listen 127.0.0.1:7841]`: loads the policy,
-    loads the secrets, opens the CA (it prints `ca.pem`'s path), serves.
-  - `vakhter token issue --name NAME --kind human|agent [--ttl 12h] [--home DIR]`:
-    prints the new gateway token one time.
+    loads the granted secrets, opens the CA (it prints `ca.pem`'s path), serves.
+  - `vakhter token issue --as NAME [--ttl 12h] [--home DIR]`: prints the new
+    gateway token one time. `vakhter policy show` prints the joined policy.
 
 ## The test that proves the secret stays in the gateway
 
