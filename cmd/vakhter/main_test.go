@@ -87,12 +87,12 @@ func TestServeStartsAndPrintsTheCAPath(t *testing.T) {
 	}
 }
 
-func TestServeFailsWithToolNamesOnly(t *testing.T) {
+func TestServeFailsWithEachToolAndItsReason(t *testing.T) {
 	home := t.TempDir()
 	os.WriteFile(filepath.Join(home, "policy.yaml"), []byte("tools:\n  github:\n    hosts: [api.github.com]\n    secret: op://Gateway/github/token\n"), 0o600)
 	resolve := func(context.Context, secrets.Reference) (string, error) { return "", context.DeadlineExceeded }
 	err := run(context.Background(), []string{"serve", "--home", home, "--listen", "127.0.0.1:0"}, &bytes.Buffer{}, resolve)
-	if err == nil || !strings.Contains(err.Error(), "github") || strings.Contains(err.Error(), "op://") {
+	if err == nil || !strings.Contains(err.Error(), "github (op://Gateway/github/token): context deadline exceeded") {
 		t.Fatalf("err = %v", err)
 	}
 }

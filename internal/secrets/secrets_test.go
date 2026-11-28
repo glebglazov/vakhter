@@ -20,19 +20,22 @@ func TestSecretNeverPrints(t *testing.T) {
 	}
 }
 
-func TestLoadNamesFailedToolsOnly(t *testing.T) {
+func TestLoadNamesEachFailedToolWithItsReasonAndNoValue(t *testing.T) {
 	resolve := func(_ context.Context, ref Reference) (string, error) {
 		if strings.Contains(string(ref), "bad") {
-			return "", errors.New("boom hunter2")
+			return "", errors.New("authorization prompt dismissed")
 		}
-		return "val", nil
+		return "g00d-secret", nil
 	}
 	_, err := Load(context.Background(), map[string]Reference{"good": "op://v/good/f", "bad1": "op://v/bad/f", "bad2": "op://v/bad2/f"}, resolve)
-	if err == nil || !strings.Contains(err.Error(), "bad1, bad2") || strings.Contains(err.Error(), "good") || strings.Contains(err.Error(), "hunter2") {
+	if err == nil ||
+		!strings.Contains(err.Error(), "bad1 (op://v/bad/f): authorization prompt dismissed") ||
+		!strings.Contains(err.Error(), "bad2 (op://v/bad2/f): authorization prompt dismissed") ||
+		strings.Contains(err.Error(), "good") {
 		t.Fatalf("err = %v", err)
 	}
 	v, err := Load(context.Background(), map[string]Reference{"good": "op://v/good/f"}, resolve)
-	if err != nil || v["good"].Value() != "val" {
+	if err != nil || v["good"].Value() != "g00d-secret" {
 		t.Fatalf("%v %v", v, err)
 	}
 }

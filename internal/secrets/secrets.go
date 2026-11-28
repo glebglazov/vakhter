@@ -27,15 +27,19 @@ func (s Secret) Format(f fmt.State, verb rune) { fmt.Fprint(f, "[secret]") }
 type Resolver func(ctx context.Context, ref Reference) (string, error)
 
 // OpCLI resolves a reference with `op read`. op uses OP_SERVICE_ACCOUNT_TOKEN
-// from the environment when it is set. Its stderr is dropped from the error:
-// vakhter must not repeat what op prints about a value.
+// from the environment when it is set. A failed read has op's stderr in its
+// error: op prints the value only to stdout, and only when the read works.
 func OpCLI(ctx context.Context, ref Reference) (string, error) {
 	cmd := exec.CommandContext(ctx, "op", "read", "--no-newline", string(ref))
 	cmd.Env = os.Environ()
-	var out bytes.Buffer
+	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
+	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("op read failed: %w", err)
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return "", fmt.Errorf("op read: %s", msg)
+		}
+		return "", fmt.Errorf("op read: %w", err)
 	}
 	return out.String(), nil
 }
@@ -43,22 +47,26 @@ func OpCLI(ctx context.Context, ref Reference) (string, error) {
 // Vault holds the secret of each tool, by tool name.
 type Vault map[string]Secret
 
-// Load resolves every reference, keyed by tool name. It fails with the names
-// of the tools that did not resolve, never with a value.
+// Load resolves every reference, keyed by tool name. It fails with each tool
+// that did not resolve and the resolver's reason, never with a value.
 func Load(ctx context.Context, refs map[string]Reference, resolve Resolver) (Vault, error) {
 	v := Vault{}
 	var failed []string
 	for name, ref := range refs {
 		val, err := resolve(ctx, ref)
-		if err != nil || val == "" {
-			failed = append(failed, name)
+		switch {
+		case err != nil:
+			failed = append(failed, fmt.Sprintf("%s (%s): %v", name, ref, err))
+			continue
+		case val == "":
+			failed = append(failed, fmt.Sprintf("%s (%s): the value is empty", name, ref))
 			continue
 		}
 		v[name] = Secret{value: val}
 	}
 	if len(failed) > 0 {
 		sort.Strings(failed)
-		return nil, fmt.Errorf("secrets did not resolve for tools: %s", strings.Join(failed, ", "))
+		return nil, fmt.Errorf("secrets did not resolve:\n  %s", strings.Join(failed, "\n  "))
 	}
 	return v, nil
 }
