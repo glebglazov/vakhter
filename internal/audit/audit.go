@@ -18,6 +18,7 @@ const (
 	Forwarded Outcome = "forwarded"
 	Refused   Outcome = "refused"
 	Tunnel    Outcome = "tunnel"
+	Plain     Outcome = "plain" // a plain HTTP call to a host of no tool, sent as it is
 	Error     Outcome = "error"
 	Reloaded  Outcome = "reloaded" // Changes lists the grants that changed
 	Issued    Outcome = "issued"   // a gateway token; Token is its ID

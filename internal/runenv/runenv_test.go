@@ -16,6 +16,8 @@ func TestFillReplacesTokenReferencesOnly(t *testing.T) {
 		"VAKHTER_TOKEN=vkt_abc",
 		"GH_TOKEN=vakhter://github",
 		"NEW_RELIC_API_KEY=vakhter://newrelic#prod",
+		"BUNDLE_RUBYGEMS__PKG__GITHUB__COM=vakhter://me@github#work",
+		"GIT_PAIR=vakhter://me@github",
 		"OTHER=op://Vault/item/field",
 		"URL=see vakhter://github for more",
 		"PLAIN=hello",
@@ -27,9 +29,9 @@ func TestFillReplacesTokenReferencesOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"GH_TOKEN=vkt_abc", "NEW_RELIC_API_KEY=vkt_abc#prod", "OTHER=op://Vault/item/field",
+		"GH_TOKEN=vkt_abc", "NEW_RELIC_API_KEY=vkt_abc#prod", "BUNDLE_RUBYGEMS__PKG__GITHUB__COM=me:vkt_abc%23work", "GIT_PAIR=me:vkt_abc", "OTHER=op://Vault/item/field",
 		"URL=see vakhter://github for more", "PLAIN=hello", "EMPTY=", "VAKHTER_TOKEN=vkt_abc",
-		"HTTPS_PROXY=http://127.0.0.1:7841", "https_proxy=http://127.0.0.1:7841",
+		"HTTPS_PROXY=http://127.0.0.1:7841", "https_proxy=http://127.0.0.1:7841", "HTTP_PROXY=http://127.0.0.1:7841", "http_proxy=http://127.0.0.1:7841",
 		"NODE_EXTRA_CA_CERTS=/h/ca.pem", "SSL_CERT_FILE=/h/ca-bundle.pem",
 	} {
 		if !slices.Contains(out, want) {
@@ -59,6 +61,9 @@ func TestFillErrors(t *testing.T) {
 		"empty pick":    {[]string{"VAKHTER_TOKEN=vkt_x", "GH=vakhter://github#"}, "GH:"},
 		"path":          {[]string{"VAKHTER_TOKEN=vkt_x", "GH=vakhter://github/x"}, "GH:"},
 		"bad tool name": {[]string{"VAKHTER_TOKEN=vkt_x", "GH=vakhter://-x"}, "GH:"},
+		"empty user":    {[]string{"VAKHTER_TOKEN=vkt_x", "GH=vakhter://@github"}, "GH:"},
+		"two users":     {[]string{"VAKHTER_TOKEN=vkt_x", "GH=vakhter://a@b@github"}, "GH:"},
+		"user with ':'": {[]string{"VAKHTER_TOKEN=vkt_x", "GH=vakhter://a:b@github"}, "GH:"},
 	}
 	for name, tc := range cases {
 		_, err := Fill(tc.env, opts)

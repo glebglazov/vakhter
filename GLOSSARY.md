@@ -73,7 +73,7 @@ The name of the secret that a call asks for, after `#` at the end of its gateway
 _Avoid_: selector, choice
 
 **Token reference**:
-A value in an env file that names a tool and, with a pick, a secret: `vakhter://newrelic#prod`. `vakhter run` replaces it with the caller's gateway token and the pick. A pointer, like a reference, but it points at a grant and not at a place in a secret source.
+A value in an env file that names a tool and, with a pick, a secret: `vakhter://newrelic#prod`. `vakhter run` replaces it with the caller's gateway token and the pick. With a user, `vakhter://me@github#work`, it gives the `user:token` pair that git and Bundler send as Basic auth: `me:<gateway token>%23work`. A pointer, like a reference, but it points at a grant and not at a place in a secret source.
 _Avoid_: vakhter reference, gateway reference
 
 **Trust domain**:

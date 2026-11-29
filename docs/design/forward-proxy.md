@@ -113,13 +113,19 @@ standard library: `gopkg.in/yaml.v3`.
   has `PermittedDNSDomains` = the policy hosts, marked critical. Its subject
   is `O=vakhter, OU=<user>@<host>, CN=vakhter gateway CA <date> <key id>`, so
   a keychain with several CAs tells them apart. When the stored CA does not
-  cover a policy host, `serve` fails, names the old CA and its SHA-1, and says
-  to remove `ca.pem` and `ca-key.pem`, trust the new CA, and remove the old
-  one from the keychain. Leaves live 7 days and are
+  cover a policy host, `serve` (or a reload) fails, names the old CA and its
+  SHA-1, and says to run `vakhter ca renew`. That command moves the old CA to
+  `old-ca/<SHA-1>/`, makes a new one for the policy hosts, trusts it in the
+  login keychain (macOS asks for a password or Touch ID), and removes the old
+  one from the keychain. A running `serve` sees the new `ca.pem` and uses it
+  from its next reload. Leaves live 7 days and are
   made again when less than 1 day is left.
   ```go
   func LoadOrCreate(dir string, hosts []string) (*CA, error)
-  func (ca *CA) Covers(hosts []string) error // the same message; a reload uses it
+  func Open(dir string) (*CA, error)                                 // no host check; a reload uses it
+  func Renew(dir string, hosts []string) (old, renewed *CA, err error)
+  func (ca *CA) Covers(hosts []string) error                         // the same message; a reload uses it
+  func (ca *CA) SHA1() string
   func (ca *CA) CertPath() string
   func (ca *CA) Leaf(host string) (*tls.Certificate, error)
   ```
@@ -141,19 +147,23 @@ standard library: `gopkg.in/yaml.v3`.
   connection can outlive a reload, so each request inside it finds its tool
   again; a host that no longer belongs to a tool gets 403.
   ```go
-  type State struct { Policy policy.Policy; Vault secrets.Vault }
+  type State struct { Policy policy.Policy; Vault secrets.Vault; CA *gatewayca.CA }
   func (g *Gateway) Use(s State)
   func (g *Gateway) State() State
   type Gateway struct {
       Callers  *callers.Store
-      CA       *gatewayca.CA
       Audit    *audit.Log
       Upstream http.RoundTripper // nil: a clone of http.DefaultTransport with Proxy = nil
       Now      func() time.Time
   }
   func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request)
   ```
-  A request that is not CONNECT gets 405: vakhter is not a plain HTTP proxy.
+  A plain HTTP proxy request (absolute `http://` URL) to a host of no tool
+  goes upstream as it is, with outcome `plain`, because Ruby's
+  net-http-persistent (Bundler) takes `http_proxy` for HTTP and HTTPS, so
+  `vakhter run` sets `http_proxy` too. The same request to a tool host gets
+  403: a secret never goes over plain HTTP. Any other request that is not
+  CONNECT gets 405.
 - `cmd/vakhter`:
   - `vakhter serve [--home DIR] [--listen 127.0.0.1:7841]`: loads the policy,
     loads the granted secrets, opens the CA (it prints `ca.pem`'s path), serves.
@@ -164,7 +174,15 @@ standard library: `gopkg.in/yaml.v3`.
     and prints the reason (ADR 0019).
   - `vakhter token issue --as NAME [--ttl 12h] [--home DIR]`: prints the new
     gateway token one time. `vakhter policy show` prints the joined policy.
+  - `vakhter ca renew [--home DIR]`: a new gateway CA, trusted, with the old
+    one kept aside and removed from the keychain.
   - `vakhter token list [--home DIR]`: each token's ID, caller and expiry.
+  - The gateway token's place in a tool's header: the last word, or in a
+    `Basic` header the password of the decoded pair (the user when the
+    password is empty), with the pick as `#` or `%23`. The answer is scrubbed
+    of the secret and of the encoded pair. A 401 carries a Basic challenge
+    for git. `vakhter run` fills `vakhter://<user>@<tool>#<secret>` as
+    `<user>:<token>%23<secret>`.
   - `vakhter token revoke (--as NAME | ID...) [--home DIR]`: removes the
     tokens with these IDs, or each token of the caller. A whole `vkt_` token
     is taken as its ID.

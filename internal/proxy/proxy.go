@@ -6,6 +6,7 @@ package proxy
 import (
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net"
@@ -25,17 +26,17 @@ import (
 // Redacted replaces each copy of a secret in an answer.
 const Redacted = "[vakhter]"
 
-// State is the policy and the secrets of its grants. A reload makes a new
-// State and swaps it in whole, so a call never gets a grant of one policy with
-// the vault of another.
+// State is the policy, the secrets of its grants, and the CA that covers its
+// hosts. A reload makes a new State and swaps it in whole, so a call never
+// gets a grant of one policy with the vault or CA of another.
 type State struct {
 	Policy policy.Policy
 	Vault  secrets.Vault
+	CA     *gatewayca.CA
 }
 
 type Gateway struct {
 	Callers  *callers.Store
-	CA       *gatewayca.CA
 	Audit    *audit.Log
 	Upstream http.RoundTripper // nil: a clone of http.DefaultTransport with Proxy = nil
 	Now      func() time.Time
@@ -73,7 +74,7 @@ func (g *Gateway) transport() http.RoundTripper {
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodConnect {
-		http.Error(w, "vakhter is not a plain HTTP proxy", http.StatusMethodNotAllowed)
+		g.plain(w, r)
 		return
 	}
 	authority := r.Host
@@ -86,6 +87,46 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.intercept(w, authority, host)
+}
+
+// plain sends a plain HTTP call to a host of no tool as it is, because some
+// clients (Ruby's net-http-persistent, which Bundler uses) take one proxy
+// for HTTP and HTTPS. A secret never goes over plain HTTP, so a tool host gets
+// 403.
+func (g *Gateway) plain(w http.ResponseWriter, r *http.Request) {
+	start := g.now()
+	host := strings.ToLower(r.URL.Hostname())
+	entry := audit.Entry{Time: start, Host: host, Method: r.Method, Path: r.URL.Path, Outcome: audit.Plain}
+	defer func() { entry.Duration = g.now().Sub(start); g.Audit.Write(entry) }()
+
+	if r.URL.Scheme != "http" || host == "" {
+		entry.Outcome, entry.Reason, entry.Status = audit.Refused, "not a proxy request", http.StatusMethodNotAllowed
+		http.Error(w, "vakhter: send CONNECT, or a plain HTTP request with an absolute URL", http.StatusMethodNotAllowed)
+		return
+	}
+	if tool, ok := g.State().Policy.ToolFor(host); ok {
+		entry.Tool = tool.Name
+		entry.Outcome, entry.Reason, entry.Status = audit.Refused, "plain HTTP to a tool host", http.StatusForbidden
+		http.Error(w, "vakhter: use https for a tool host", http.StatusForbidden)
+		return
+	}
+	out := r.Clone(r.Context())
+	out.RequestURI = ""
+	removeHopByHop(out.Header)
+	resp, err := g.transport().RoundTrip(out)
+	if err != nil {
+		entry.Outcome, entry.Reason, entry.Status = audit.Error, "upstream failed", http.StatusBadGateway
+		http.Error(w, "vakhter: upstream failed", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	removeHopByHop(resp.Header)
+	for k, vs := range resp.Header {
+		w.Header()[k] = vs
+	}
+	w.WriteHeader(resp.StatusCode)
+	entry.Status = resp.StatusCode
+	io.Copy(w, resp.Body)
 }
 
 // tunnel connects the caller to a host of no tool, and does not read the bytes.
@@ -132,7 +173,7 @@ func hijack(w http.ResponseWriter) (net.Conn, io.Reader, error) {
 // intercept answers the TLS of a tool host with a leaf from the gateway CA and
 // serves the plain HTTP/1.1 requests inside it.
 func (g *Gateway) intercept(w http.ResponseWriter, authority, host string) {
-	leaf, err := g.CA.Leaf(host)
+	leaf, err := g.State().CA.Leaf(host)
 	if err != nil {
 		http.Error(w, "vakhter: no certificate", http.StatusInternalServerError)
 		return
@@ -189,17 +230,17 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 
 	refuse := func(reason string) {
 		entry.Outcome, entry.Reason, entry.Status = audit.Refused, reason, http.StatusUnauthorized
+		// git sends credentials only after a Basic challenge.
+		w.Header().Set("WWW-Authenticate", `Basic realm="vakhter"`)
 		http.Error(w, "vakhter: a valid gateway token is required", http.StatusUnauthorized)
 	}
 
-	// The last space-separated field is the gateway token; the words before it
-	// (token, Bearer) stay.
-	fields := strings.Fields(r.Header.Get(tool.Header))
-	if len(fields) == 0 {
+	cred, ok := readCredential(r.Header.Get(tool.Header))
+	if !ok {
 		refuse("no gateway token")
 		return
 	}
-	word := parseTokenWord(fields[len(fields)-1])
+	word := cred.word
 	callerName, err := g.Callers.Identify(word.Token, g.now())
 	switch {
 	case errors.Is(err, callers.ErrUnknownToken):
@@ -229,7 +270,13 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 	entry.Secret = id.Name
 
 	secret := state.Vault[id].Value()
-	fields[len(fields)-1] = secret
+	header, encoded := cred.with(secret)
+	// The answer must not carry the secret, nor the header that holds it in
+	// another encoding.
+	scrub := []string{secret}
+	if encoded != "" {
+		scrub = append(scrub, encoded)
+	}
 
 	body := r.Body
 	if r.ContentLength == 0 {
@@ -243,7 +290,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 	}
 	out.Header = r.Header.Clone()
 	removeHopByHop(out.Header)
-	out.Header.Set(tool.Header, strings.Join(fields, " "))
+	out.Header.Set(tool.Header, header)
 	out.Header.Del("Accept-Encoding") // the answer must be plain to be scrubbed
 	out.ContentLength = r.ContentLength
 	out.Host = authority
@@ -260,14 +307,20 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 	resp.Header.Del("Content-Length") // scrubbing can change the length
 	for k, vs := range resp.Header {
 		for _, v := range vs {
-			w.Header().Add(k, strings.ReplaceAll(v, secret, Redacted))
+			for _, old := range scrub {
+				v = strings.ReplaceAll(v, old, Redacted)
+			}
+			w.Header().Add(k, v)
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
 	entry.Outcome, entry.Status = audit.Forwarded, resp.StatusCode
 
 	rc := http.NewResponseController(w)
-	scrubbed := newScrubReader(resp.Body, secret, Redacted)
+	var scrubbed io.Reader = resp.Body
+	for _, old := range scrub {
+		scrubbed = newScrubReader(scrubbed, old, Redacted)
+	}
 	buf := make([]byte, 32*1024)
 	for {
 		n, rerr := scrubbed.Read(buf)
@@ -293,6 +346,68 @@ func refusalMessage(r policy.Refusal, caller policy.Caller, tool, pick string) s
 		return "vakhter: this caller may use several secrets of tool " + tool + "; add one to the gateway token: #" + strings.Join(caller.Grants[tool], " or #")
 	}
 	return "vakhter: this caller has no grant for this tool"
+}
+
+// credential is the gateway token that a caller sent in a tool's header, and
+// the shape of that header, so the secret can go in the token's place.
+//
+// Most tools take the token as the last word: "token vkt_…", "Bearer vkt_…",
+// or the bare value of Api-Key; the words before it stay. A "Basic" header is
+// base64 of user:password, as git and Bundler send it; the gateway token is the
+// password, or the user when the password is empty, and the other part stays.
+// A URL cannot hold '#', so in Basic the pick may come as "%23", its escape.
+type credential struct {
+	word   tokenWord
+	fields []string // the header's words
+	basic  *basicPair
+}
+
+type basicPair struct {
+	user, password string
+	tokenIsUser    bool
+}
+
+func readCredential(value string) (credential, bool) {
+	fields := strings.Fields(value)
+	if len(fields) == 0 {
+		return credential{}, false
+	}
+	if len(fields) == 2 && strings.EqualFold(fields[0], "Basic") {
+		raw, err := base64.StdEncoding.DecodeString(fields[1])
+		if err != nil {
+			return credential{}, false
+		}
+		user, password, ok := strings.Cut(string(raw), ":")
+		if !ok {
+			return credential{}, false
+		}
+		pair := &basicPair{user: user, password: password, tokenIsUser: password == ""}
+		token := password
+		if pair.tokenIsUser {
+			token = user
+		}
+		if token == "" {
+			return credential{}, false
+		}
+		return credential{word: parseTokenWord(strings.ReplaceAll(token, "%23", "#")), fields: fields, basic: pair}, true
+	}
+	return credential{word: parseTokenWord(fields[len(fields)-1]), fields: fields}, true
+}
+
+// with returns the header with secret in place of the gateway token, and for
+// Basic the base64 part, which an answer could echo.
+func (c credential) with(secret string) (header, encoded string) {
+	if c.basic == nil {
+		fields := append([]string(nil), c.fields...)
+		fields[len(fields)-1] = secret
+		return strings.Join(fields, " "), ""
+	}
+	pair := c.basic.user + ":" + secret
+	if c.basic.tokenIsUser {
+		pair = secret + ":"
+	}
+	encoded = base64.StdEncoding.EncodeToString([]byte(pair))
+	return c.fields[0] + " " + encoded, encoded
 }
 
 // tokenWord is the last word of a tool's header as a caller sends it: a

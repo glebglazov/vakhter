@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -21,21 +22,22 @@ import (
 // reloadEvery is how often serve looks for a change in policy.d.
 var reloadEvery = 2 * time.Second
 
-// reloader lets a change to policy.d take effect with no restart. It swaps the
-// gateway to the new policy only when the whole policy is valid and each new
-// reference loads; else the old policy stays.
+// reloader lets a change to policy.d, or a CA from vakhter ca renew, take
+// effect with no restart. It swaps the gateway to the new policy only when the
+// whole policy is valid, the CA covers it and each new reference loads; else
+// the old policy stays.
 type reloader struct {
 	home    string
 	gw      *proxy.Gateway
-	ca      *gatewayca.CA
 	resolve secrets.Resolver
 	audit   *audit.Log
 	out     io.Writer
-	stamp   string // of policy.d when it was last read
+	stamp   string // of policy.d and ca.pem when they were last read
+	every   time.Duration
 }
 
 func (r *reloader) run(ctx context.Context) {
-	t := time.NewTicker(reloadEvery)
+	t := time.NewTicker(r.every)
 	defer t.Stop()
 	for {
 		select {
@@ -48,7 +50,7 @@ func (r *reloader) run(ctx context.Context) {
 }
 
 func (r *reloader) check(ctx context.Context) {
-	stamp := policyStamp(filepath.Join(r.home, "policy.d"))
+	stamp := homeStamp(r.home)
 	if stamp == r.stamp {
 		return
 	}
@@ -74,10 +76,17 @@ func (r *reloader) reload(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := r.ca.Covers(pol.Hosts()); err != nil {
+	old := r.gw.State()
+	ca, err := gatewayca.Open(r.home)
+	if err != nil {
 		return nil, err
 	}
-	old := r.gw.State()
+	if ca.SHA1() == old.CA.SHA1() {
+		ca = old.CA // keeps its cache of leaves
+	}
+	if err := ca.Covers(pol.Hosts()); err != nil {
+		return nil, err
+	}
 	oldRefs := old.Policy.GrantedReferences()
 	vault := secrets.Vault{}
 	fresh := map[secrets.ID]secrets.Reference{}
@@ -93,15 +102,22 @@ func (r *reloader) reload(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	maps.Copy(vault, loaded)
-	r.gw.Use(proxy.State{Policy: pol, Vault: vault})
-	return grantChanges(old.Policy, pol), nil
+	r.gw.Use(proxy.State{Policy: pol, Vault: vault, CA: ca})
+	changes := grantChanges(old.Policy, pol)
+	if ca != old.CA {
+		changes = append(changes, "new gateway CA "+ca.SHA1())
+	}
+	return changes, nil
 }
 
-// policyStamp changes when a policy file is added, removed or written. An
-// error goes into the stamp, so a reload runs and reports it.
-func policyStamp(dir string) string {
+// homeStamp changes when a policy file is added, removed or written, or when
+// ca.pem changes. An error goes into the stamp, so a reload runs and reports it.
+func homeStamp(home string) string {
 	var b strings.Builder
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	if fi, err := os.Stat(filepath.Join(home, "ca.pem")); err == nil {
+		fmt.Fprintf(&b, "ca.pem %d %d\n", fi.Size(), fi.ModTime().UnixNano())
+	}
+	err := filepath.WalkDir(filepath.Join(home, "policy.d"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".yaml") {
 			return err
 		}

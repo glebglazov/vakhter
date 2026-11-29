@@ -235,10 +235,10 @@ func TestPolicyShowAsPrintsWhatEachHostGets(t *testing.T) {
 		err := run(context.Background(), []string{"policy", "show", "--as", who, "--home", home}, &out, nil)
 		return out.String(), err
 	}
-	if got, err := show("coding"); err != nil || got != "api.github.com: last word of Authorization \u2192 github/agent\nother hosts: blind tunnel\n" {
+	if got, err := show("coding"); err != nil || got != "api.github.com: gateway token in Authorization \u2192 github/agent\nother hosts: blind tunnel\n" {
 		t.Fatalf("%q %v", got, err)
 	}
-	if got, err := show("ops"); err != nil || got != "api.github.com: last word of Authorization \u2192 github/<pick>, pick #agent or #you\nother hosts: blind tunnel\n" {
+	if got, err := show("ops"); err != nil || got != "api.github.com: gateway token in Authorization \u2192 github/<pick>, pick #agent or #you\nother hosts: blind tunnel\n" {
 		t.Fatalf("%q %v", got, err)
 	}
 	if got, err := show("other"); err != nil || got != "api.github.com: 403, no grant\nother hosts: blind tunnel\n" {

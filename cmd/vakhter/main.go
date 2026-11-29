@@ -37,7 +37,7 @@ func main() {
 	}
 }
 
-const usage = "usage: vakhter serve [--home DIR] [--listen ADDR] | vakhter token issue --as NAME [--ttl 12h] [--home DIR] | vakhter token list [--home DIR] | vakhter token revoke (--as NAME | ID...) [--home DIR] | vakhter policy show [--as CALLER] [--home DIR] | vakhter run [--home DIR] [--proxy ADDR] -- CMD [ARGS...]"
+const usage = "usage: vakhter serve [--home DIR] [--listen ADDR] | vakhter token issue --as NAME [--ttl 12h] [--home DIR] | vakhter token list [--home DIR] | vakhter token revoke (--as NAME | ID...) [--home DIR] | vakhter ca renew [--home DIR] | vakhter policy show [--as CALLER] [--home DIR] | vakhter run [--home DIR] [--proxy ADDR] -- CMD [ARGS...]"
 
 func run(ctx context.Context, args []string, stdout io.Writer, resolve secrets.Resolver) error {
 	switch {
@@ -49,6 +49,8 @@ func run(ctx context.Context, args []string, stdout io.Writer, resolve secrets.R
 		return revokeTokens(args[2:], stdout)
 	case len(args) >= 2 && args[0] == "token" && args[1] == "list":
 		return listTokens(args[2:], stdout)
+	case len(args) >= 2 && args[0] == "ca" && args[1] == "renew":
+		return renewCA(args[2:], stdout)
 	case len(args) >= 1 && args[0] == "run":
 		return runCommand(args[1:])
 	case len(args) >= 2 && args[0] == "policy" && args[1] == "show":
@@ -83,7 +85,7 @@ func serve(ctx context.Context, args []string, stdout io.Writer, resolve secrets
 		return err
 	}
 
-	stamp := policyStamp(filepath.Join(*home, "policy.d"))
+	stamp := homeStamp(*home)
 	pol, err := loadPolicy(*home)
 	if err != nil {
 		return err
@@ -106,9 +108,9 @@ func serve(ctx context.Context, args []string, stdout io.Writer, resolve secrets
 	if err != nil {
 		return err
 	}
-	gw := &proxy.Gateway{Callers: callers.Open(filepath.Join(*home, "tokens.json")), CA: ca, Audit: log}
-	gw.Use(proxy.State{Policy: pol, Vault: vault})
-	reloads := &reloader{home: *home, gw: gw, ca: ca, resolve: resolve, audit: log, out: stdout, stamp: stamp}
+	gw := &proxy.Gateway{Callers: callers.Open(filepath.Join(*home, "tokens.json")), Audit: log}
+	gw.Use(proxy.State{Policy: pol, Vault: vault, CA: ca})
+	reloads := &reloader{home: *home, gw: gw, resolve: resolve, audit: log, out: stdout, stamp: stamp, every: reloadEvery}
 	go reloads.run(ctx)
 	srv := &http.Server{Handler: gw}
 	go func() {
@@ -199,9 +201,9 @@ func showPolicyAs(pol policy.Policy, name string, stdout io.Writer) error {
 		names, ok := caller.Grants[t.Name]
 		switch {
 		case ok && len(names) == 1:
-			fmt.Fprintf(stdout, "%s: last word of %s \u2192 %s/%s\n", hosts, t.Header, t.Name, names[0])
+			fmt.Fprintf(stdout, "%s: gateway token in %s \u2192 %s/%s\n", hosts, t.Header, t.Name, names[0])
 		case ok:
-			fmt.Fprintf(stdout, "%s: last word of %s \u2192 %s/<pick>, pick #%s\n", hosts, t.Header, t.Name, strings.Join(names, " or #"))
+			fmt.Fprintf(stdout, "%s: gateway token in %s \u2192 %s/<pick>, pick #%s\n", hosts, t.Header, t.Name, strings.Join(names, " or #"))
 		default:
 			fmt.Fprintf(stdout, "%s: 403, no grant\n", hosts)
 		}

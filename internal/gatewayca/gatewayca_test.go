@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -66,8 +67,8 @@ func TestReloadAndCoverage(t *testing.T) {
 	_, err = LoadOrCreate(dir, []string{"a.com", "b.com"})
 	sum := sha1.Sum(first.cert.Raw)
 	oldCert := strings.ToUpper(hex.EncodeToString(sum[:]))
-	if err == nil || !strings.Contains(err.Error(), "ca.pem") || !strings.Contains(err.Error(), "b.com") ||
-		!strings.Contains(err.Error(), first.cert.Subject.CommonName) || !strings.Contains(err.Error(), "security delete-certificate -Z "+oldCert) {
+	if err == nil || !strings.Contains(err.Error(), "vakhter ca renew") || !strings.Contains(err.Error(), "b.com") ||
+		!strings.Contains(err.Error(), first.cert.Subject.CommonName) || !strings.Contains(err.Error(), oldCert) {
 		t.Fatalf("err = %v", err)
 	}
 	fi, _ := os.Stat(dir + "/ca-key.pem")
@@ -98,5 +99,32 @@ func TestHalfCAIsAnError(t *testing.T) {
 	os.Remove(dir + "/ca.pem")
 	if _, err := LoadOrCreate(dir, []string{"a.com"}); err == nil {
 		t.Fatal("half CA accepted")
+	}
+}
+
+func TestRenewKeepsTheOldCAAsideAndMakesOneForTheNewHosts(t *testing.T) {
+	dir := t.TempDir()
+	first, err := LoadOrCreate(dir, []string{"a.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, renewed, err := Renew(dir, []string{"a.com", "b.com"})
+	if err != nil || old == nil || old.SHA1() != first.SHA1() || renewed.SHA1() == first.SHA1() {
+		t.Fatalf("renew: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "old-ca", first.SHA1(), "ca-key.pem")); err != nil {
+		t.Fatalf("the old key is not kept: %v", err)
+	}
+	loaded, err := LoadOrCreate(dir, []string{"a.com", "b.com"})
+	if err != nil || loaded.SHA1() != renewed.SHA1() {
+		t.Fatalf("the new CA does not load or cover: %v", err)
+	}
+	if err := verify(t, loaded, "b.com"); err != nil {
+		t.Fatalf("new host: %v", err)
+	}
+
+	empty := t.TempDir()
+	if old, renewed, err := Renew(empty, []string{"a.com"}); err != nil || old != nil || renewed == nil {
+		t.Fatalf("renew with no CA: %v %v", old, err)
 	}
 }

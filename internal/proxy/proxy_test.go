@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net"
@@ -138,8 +139,8 @@ func newRig(t *testing.T, upstreamHandler func(http.ResponseWriter, *http.Reques
 	}
 	t.Cleanup(func() { log.Close() })
 
-	g := &Gateway{Callers: store, CA: ca, Audit: log, Upstream: upTransport}
-	g.Use(State{Policy: pol, Vault: vault})
+	g := &Gateway{Callers: store, Audit: log, Upstream: upTransport}
+	g.Use(State{Policy: pol, Vault: vault, CA: ca})
 	gw := httptest.NewServer(g)
 	t.Cleanup(gw.Close)
 
@@ -403,15 +404,54 @@ func TestLeafForAHostOutsideThePolicyDoesNotVerify(t *testing.T) {
 	}
 }
 
-func TestPlainProxyRequestGets405(t *testing.T) {
+func TestPlainHTTPGoesAsItIsToAHostOfNoToolAndIs403ForAToolHost(t *testing.T) {
 	r := newRig(t, echoHandler)
-	resp, err := r.client.Get("http://example.com/")
+	plainUp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		io.WriteString(w, "plain "+req.URL.Path+" auth="+req.Header.Get("Authorization"))
+	}))
+	defer plainUp.Close()
+	// The rig's upstream dials its TLS server; a plain call needs the default one.
+	log, err := audit.Open(r.auditLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	g := &Gateway{Callers: r.tokens, Audit: log}
+	pol, _ := policy.Load(filepath.Join(filepath.Dir(r.auditLog), "policy.d"))
+	g.Use(State{Policy: pol, Vault: secrets.Vault{}, CA: r.ca})
+	gw := httptest.NewServer(g)
+	defer gw.Close()
+	gwURL, _ := url.Parse(gw.URL)
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(gwURL)}}
+
+	req, _ := http.NewRequest("GET", plainUp.URL+"/x", nil)
+	req.Header.Set("Authorization", "token "+r.token)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || string(body) != "plain /x auth=token "+r.token {
+		t.Fatalf("host of no tool: %d %q", resp.StatusCode, body)
+	}
+
+	resp, err = client.Get("http://api.github.com/user")
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != 405 {
-		t.Fatalf("status %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("tool host over plain HTTP: %d", resp.StatusCode)
+	}
+
+	raw, _ := http.NewRequest("GET", gw.URL+"/", nil) // not a proxy request
+	if resp, err = http.DefaultClient.Do(raw); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("origin-form request: %d", resp.StatusCode)
 	}
 }
 
@@ -477,4 +517,72 @@ func readAudit(t *testing.T, path string) []map[string]any {
 		out = append(out, m)
 	}
 	return out
+}
+
+// send makes one GitHub call with this Authorization value; "" sends none.
+func (r *rig) send(t *testing.T, auth string) (*http.Response, string) {
+	t.Helper()
+	req, _ := http.NewRequest("GET", "https://api.github.com/issues", nil)
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	resp, err := r.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp, string(b)
+}
+
+func basic(user, password string) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+password))
+}
+
+func TestBasicHeaderGetsTheSecretAsItsPasswordAndTheAnswerIsScrubbed(t *testing.T) {
+	r := newRig(t, echoHandler)
+	for name, tc := range map[string]struct{ sent, upstream string }{
+		"password":          {basic("me", r.token), basic("me", realSecret)},
+		"pick as %23":       {basic("me", r.token+"%23you"), basic("me", realSecret)},
+		"pick as #":         {basic("me", r.token+"#you"), basic("me", realSecret)},
+		"token as the user": {basic(r.token, ""), basic(realSecret, "")},
+	} {
+		before := len(r.upstream.all())
+		resp, body := r.send(t, tc.sent)
+		got := r.upstream.all()[before:]
+		if resp.StatusCode != 200 || len(got) != 1 || got[0] != tc.upstream {
+			t.Errorf("%s: status %d, upstream got %q", name, resp.StatusCode, got)
+			continue
+		}
+		encoded := strings.TrimPrefix(tc.upstream, "Basic ")
+		if body != "you sent: Basic "+Redacted || resp.Header.Get("X-Echo-Auth") != "Basic "+Redacted || strings.Contains(body, encoded) {
+			t.Errorf("%s: the answer holds the secret: %q %q", name, body, resp.Header.Get("X-Echo-Auth"))
+		}
+	}
+}
+
+func TestBasicHeaderRefusals(t *testing.T) {
+	r := newRig(t, echoHandler)
+	for name, tc := range map[string]struct {
+		sent   string
+		status int
+	}{
+		"no header":        {"", http.StatusUnauthorized},
+		"not base64":       {"Basic !!!", http.StatusUnauthorized},
+		"no colon":         {"Basic " + base64.StdEncoding.EncodeToString([]byte(r.token)), http.StatusUnauthorized},
+		"empty pair":       {basic("", ""), http.StatusUnauthorized},
+		"unknown token":    {basic("me", "vkt_nope"), http.StatusUnauthorized},
+		"pick not granted": {basic("me", r.token+"%23agent"), http.StatusForbidden},
+	} {
+		resp, _ := r.send(t, tc.sent)
+		if resp.StatusCode != tc.status {
+			t.Errorf("%s: status %d", name, resp.StatusCode)
+		}
+		if tc.status == http.StatusUnauthorized && resp.Header.Get("WWW-Authenticate") != `Basic realm="vakhter"` {
+			t.Errorf("%s: no Basic challenge, so git would not send its credentials", name)
+		}
+	}
+	if got := r.upstream.all(); len(got) != 0 {
+		t.Fatalf("a refused call went upstream: %q", got)
+	}
 }

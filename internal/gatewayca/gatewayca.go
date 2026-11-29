@@ -63,8 +63,46 @@ func LoadOrCreate(dir string, hosts []string) (*CA, error) {
 	case errors.Is(certErr, os.ErrNotExist) && errors.Is(keyErr, os.ErrNotExist):
 		return create(dir, certPath, keyPath, hosts)
 	default:
-		return nil, fmt.Errorf("the gateway CA in %s is half there: remove %s and %s, then run serve again", dir, certFile, keyFile)
+		return nil, fmt.Errorf("the gateway CA in %s is half there: remove %s and %s, then run vakhter ca renew", dir, certFile, keyFile)
 	}
+}
+
+// Open loads the CA in dir with no check of its hosts. A reload uses it to
+// find a CA that vakhter ca renew made while serve runs.
+func Open(dir string) (*CA, error) {
+	return load(dir, filepath.Join(dir, certFile), filepath.Join(dir, keyFile))
+}
+
+// Renew moves the CA in dir, when there is one, to old-ca/<SHA-1>/ in dir,
+// and makes a new CA for hosts. old is nil when dir had no CA. The old files
+// are kept, not deleted, so a renew that went wrong can be undone by hand.
+func Renew(dir string, hosts []string) (old, renewed *CA, err error) {
+	certPath, keyPath := filepath.Join(dir, certFile), filepath.Join(dir, keyFile)
+	_, certErr := os.Stat(certPath)
+	_, keyErr := os.Stat(keyPath)
+	switch {
+	case certErr == nil && keyErr == nil:
+		if old, err = load(dir, certPath, keyPath); err != nil {
+			return nil, nil, err
+		}
+		aside := filepath.Join(dir, "old-ca", old.SHA1())
+		if err := os.MkdirAll(aside, 0o700); err != nil {
+			return nil, nil, err
+		}
+		// The key goes first, as in create: a stop between the two moves
+		// leaves a half CA that LoadOrCreate reports.
+		if err := os.Rename(keyPath, filepath.Join(aside, keyFile)); err != nil {
+			return nil, nil, err
+		}
+		if err := os.Rename(certPath, filepath.Join(aside, certFile)); err != nil {
+			return nil, nil, err
+		}
+	case errors.Is(certErr, os.ErrNotExist) && errors.Is(keyErr, os.ErrNotExist):
+	default:
+		return nil, nil, fmt.Errorf("the gateway CA in %s is half there: remove %s and %s, then run vakhter ca renew again", dir, certFile, keyFile)
+	}
+	renewed, err = create(dir, certPath, keyPath, hosts)
+	return old, renewed, err
 }
 
 func create(dir, certPath, keyPath string, hosts []string) (*CA, error) {
@@ -165,9 +203,9 @@ func caSubject(pub *ecdsa.PublicKey, now time.Time) (pkix.Name, error) {
 	}, nil
 }
 
-// fingerprint is the SHA-1 of the CA certificate in uppercase hex, the form
-// that Keychain Access shows and security delete-certificate -Z takes.
-func (ca *CA) fingerprint() string {
+// SHA1 is the SHA-1 of the CA certificate in uppercase hex, the form that
+// Keychain Access shows and security delete-certificate -Z takes.
+func (ca *CA) SHA1() string {
 	sum := sha1.Sum(ca.cert.Raw)
 	return strings.ToUpper(hex.EncodeToString(sum[:]))
 }
@@ -179,8 +217,8 @@ func (ca *CA) Covers(hosts []string) error {
 	if len(missing) == 0 {
 		return nil
 	}
-	return fmt.Errorf("the gateway CA %q (SHA-1 %s) in %s does not cover hosts %v: remove %s and %s, run serve again, trust the new CA, and remove the old one from your keychain with: security delete-certificate -Z %s",
-		ca.cert.Subject.CommonName, ca.fingerprint(), ca.dir, missing, certFile, keyFile, ca.fingerprint())
+	return fmt.Errorf("the gateway CA %q (SHA-1 %s) in %s does not cover hosts %v: run vakhter ca renew, which makes a new CA, trusts it in your keychain and removes this one",
+		ca.cert.Subject.CommonName, ca.SHA1(), ca.dir, missing)
 }
 
 func (ca *CA) uncovered(hosts []string) []string {

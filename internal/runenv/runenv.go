@@ -49,6 +49,9 @@ func Fill(environ []string, o Options) ([]string, error) {
 	set := [][2]string{
 		{"HTTPS_PROXY", proxyURL},
 		{"https_proxy", proxyURL},
+		// Ruby's net-http-persistent (Bundler) reads only http_proxy, also for HTTPS.
+		{"HTTP_PROXY", proxyURL},
+		{"http_proxy", proxyURL},
 		{"NODE_EXTRA_CA_CERTS", o.CAPath},
 		{sslCertFile, o.BundlePath},
 	}
@@ -60,14 +63,14 @@ func Fill(environ []string, o Options) ([]string, error) {
 			continue
 		}
 		if strings.HasPrefix(value, refPrefix) {
-			pick, err := parseRef(value)
+			prefix, suffix, err := parseRef(value)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", name, err)
 			}
 			if token == "" {
 				return nil, fmt.Errorf("%s is not set", TokenVar)
 			}
-			kv = name + "=" + token + pick
+			kv = name + "=" + prefix + token + suffix
 		}
 		out = append(out, kv)
 	}
@@ -77,17 +80,27 @@ func Fill(environ []string, o Options) ([]string, error) {
 	return out, nil
 }
 
-// parseRef checks vakhter://<tool> or vakhter://<tool>#<secret> and returns
-// the suffix that goes after the token: "" or "#<secret>".
-func parseRef(value string) (string, error) {
-	tool, secret, hasPick := strings.Cut(strings.TrimPrefix(value, refPrefix), "#")
-	if !entryName.MatchString(tool) || (hasPick && !entryName.MatchString(secret)) {
-		return "", fmt.Errorf("%q is not a token reference: use vakhter://<tool> or vakhter://<tool>#<secret>", value)
+// parseRef checks vakhter://[<user>@]<tool>[#<secret>] and returns what goes
+// before and after the token. With a user the value is the user:password pair
+// that git and Bundler put in a URL, where '#' must be escaped:
+// vakhter://me@github#work gives "me:" and "%23work".
+func parseRef(value string) (prefix, suffix string, err error) {
+	rest, secret, hasPick := strings.Cut(strings.TrimPrefix(value, refPrefix), "#")
+	user, tool, hasUser := strings.Cut(rest, "@")
+	if !hasUser {
+		user, tool = "", rest
+	}
+	if !entryName.MatchString(tool) || (hasPick && !entryName.MatchString(secret)) || (hasUser && !entryName.MatchString(user)) {
+		return "", "", fmt.Errorf("%q is not a token reference: use vakhter://<tool>, vakhter://<tool>#<secret>, or vakhter://<user>@<tool>#<secret> for a user:token pair", value)
+	}
+	pickSign := "#"
+	if hasUser {
+		prefix, pickSign = user+":", "%23"
 	}
 	if hasPick {
-		return "#" + secret, nil
+		suffix = pickSign + secret
 	}
-	return "", nil
+	return prefix, suffix, nil
 }
 
 // BaseRoots finds the public roots that the bundle starts with: the incoming
