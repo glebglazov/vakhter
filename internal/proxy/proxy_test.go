@@ -261,6 +261,39 @@ func TestCallerWithNoGrantGets403AndNothingGoesUpstream(t *testing.T) {
 	}
 }
 
+func TestPickOfTheGrantedSecretWorksAndAnotherPickIs403(t *testing.T) {
+	r := newRig(t, echoHandler)
+	coding := r.issue(t, "coding")
+
+	for _, token := range []string{coding, coding + "#agent"} {
+		if resp, _ := r.get(t, token); resp.StatusCode != 200 {
+			t.Fatalf("status %d", resp.StatusCode)
+		}
+	}
+	if got := r.upstream.all(); len(got) != 2 || got[0] != "token "+agentSecret || got[1] != "token "+agentSecret {
+		t.Fatalf("upstream got %q", got)
+	}
+
+	resp, body := r.get(t, coding+"#you")
+	if resp.StatusCode != 403 || body != "vakhter: this caller has no grant for secret you of tool github\n" {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	if got := r.upstream.all(); len(got) != 2 {
+		t.Fatalf("upstream got %q", got)
+	}
+	entries := readAudit(t, r.auditLog)
+	last := entries[len(entries)-1]
+	if last["outcome"] != "refused" || last["reason"] != "pick not granted" || last["caller"] != "coding" || last["token"] != callers.TokenID(coding) {
+		t.Fatalf("audit %v", entries)
+	}
+	raw, _ := os.ReadFile(r.auditLog)
+	for _, leak := range []string{coding, coding + "#agent", coding + "#you", agentSecret, realSecret} {
+		if strings.Contains(string(raw), leak) {
+			t.Fatalf("audit log holds %q", leak)
+		}
+	}
+}
+
 func TestTokenOfARemovedCallerGets401(t *testing.T) {
 	r := newRig(t, echoHandler)
 	resp, _ := r.get(t, r.issue(t, "ghost"))

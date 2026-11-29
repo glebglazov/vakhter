@@ -174,8 +174,8 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 		refuse("no gateway token")
 		return
 	}
-	gatewayToken := fields[len(fields)-1]
-	callerName, err := g.Callers.Identify(gatewayToken, g.now())
+	word := parseTokenWord(fields[len(fields)-1])
+	callerName, err := g.Callers.Identify(word.Token, g.now())
 	switch {
 	case errors.Is(err, callers.ErrUnknownToken):
 		refuse("unknown gateway token")
@@ -188,7 +188,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 		http.Error(w, "vakhter: token store failed", http.StatusBadGateway)
 		return
 	}
-	entry.Caller, entry.Token = callerName, callers.TokenID(gatewayToken)
+	entry.Caller, entry.Token = callerName, callers.TokenID(word.Token)
 	caller, ok := g.Policy.Caller(callerName)
 	if !ok {
 		refuse("caller not in policy")
@@ -199,6 +199,11 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 	if !ok {
 		entry.Outcome, entry.Reason, entry.Status = audit.Refused, "no grant", http.StatusForbidden
 		http.Error(w, "vakhter: this caller has no grant for this tool", http.StatusForbidden)
+		return
+	}
+	if word.Pick != "" && word.Pick != id.Name {
+		entry.Outcome, entry.Reason, entry.Status = audit.Refused, "pick not granted", http.StatusForbidden
+		http.Error(w, "vakhter: this caller has no grant for secret "+word.Pick+" of tool "+tool.Name, http.StatusForbidden)
 		return
 	}
 	entry.Secret = id.Name
@@ -256,6 +261,22 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 			return
 		}
 	}
+}
+
+// tokenWord is the last word of a tool's header as a caller sends it: a
+// gateway token and, after the last '#', the name of the secret it picks. A
+// token is base64url, so it never contains '#'. Pick is empty when none is sent.
+type tokenWord struct {
+	Token string
+	Pick  string
+}
+
+func parseTokenWord(word string) tokenWord {
+	i := strings.LastIndex(word, "#")
+	if i < 0 {
+		return tokenWord{Token: word}
+	}
+	return tokenWord{Token: word[:i], Pick: word[i+1:]}
 }
 
 var hopByHop = []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade"}
