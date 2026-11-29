@@ -220,7 +220,7 @@ func TestTokenTTL(t *testing.T) {
 		"agent default":      {agent, 0, 12 * time.Hour, false},
 		"agent shorter":      {agent, time.Hour, time.Hour, false},
 		"agent longer":       {agent, 13 * time.Hour, 0, true},
-		"human no expiry":    {human, 0, 0, false},
+		"human default":      {human, 0, 30 * 24 * time.Hour, false},
 		"human with ttl":     {human, time.Hour, time.Hour, false},
 		"approval is closed": {Caller{Name: "x", Kind: Agent, SessionTTL: time.Hour, Proof: ProofApproval}, 0, 0, true},
 	} {

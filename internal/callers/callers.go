@@ -86,30 +86,86 @@ func (s *Store) Issue(name string, ttl time.Duration, now time.Time) (string, er
 		exp := now.Add(ttl)
 		e.Expires = &exp
 	}
-	es = append(es, e)
-	data, err := json.MarshalIndent(es, "", "  ")
-	if err != nil {
+	if err := s.write(append(es, e)); err != nil {
 		return "", err
 	}
+	return token, nil
+}
+
+// Token is what the store tells about one gateway token: never the token.
+type Token struct {
+	ID      string // as TokenID gives it
+	Name    string
+	Expires *time.Time
+}
+
+func (e entry) token() Token { return Token{ID: e.Hash[:8], Name: e.Name, Expires: e.Expires} }
+
+// List gives the stored tokens in the order they were issued.
+func (s *Store) List() ([]Token, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	es, err := readEntries(s.path)
+	if err != nil {
+		return nil, err
+	}
+	ts := make([]Token, len(es))
+	for i, e := range es {
+		ts[i] = e.token()
+	}
+	return ts, nil
+}
+
+// Revoke removes each token that match selects and returns them. A gateway
+// that runs reads the file again on its next call, so the token stops at once.
+func (s *Store) Revoke(match func(Token) bool) ([]Token, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	es, err := readEntries(s.path)
+	if err != nil {
+		return nil, err
+	}
+	var keep []entry
+	var removed []Token
+	for _, e := range es {
+		if match(e.token()) {
+			removed = append(removed, e.token())
+		} else {
+			keep = append(keep, e)
+		}
+	}
+	if len(removed) == 0 {
+		return nil, nil
+	}
+	if keep == nil {
+		keep = []entry{}
+	}
+	return removed, s.write(keep)
+}
+
+// write replaces the file in one rename, so a gateway that reads it never sees
+// half of it.
+func (s *Store) write(es []entry) error {
+	data, err := json.MarshalIndent(es, "", "  ")
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-		return "", err
+		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".tokens-*") // mode 0600
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer os.Remove(tmp.Name())
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
-		return "", err
+		return err
 	}
 	if err := tmp.Close(); err != nil {
-		return "", err
+		return err
 	}
-	if err := os.Rename(tmp.Name(), s.path); err != nil {
-		return "", err
-	}
-	return token, nil
+	return os.Rename(tmp.Name(), s.path)
 }
 
 // TokenID is the first 8 hex characters of the token's SHA-256. It tells the

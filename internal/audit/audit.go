@@ -1,5 +1,6 @@
-// Package audit owns the audit log: one JSON line for each API call. An Entry
-// has no field for a header value, so a secret or a gateway token cannot get in.
+// Package audit owns the audit log: one JSON line for each API call, and one
+// for each policy reload, token issue and token revoke. An Entry has no field
+// for a header value, so a secret or a gateway token cannot get in.
 package audit
 
 import (
@@ -18,6 +19,9 @@ const (
 	Refused   Outcome = "refused"
 	Tunnel    Outcome = "tunnel"
 	Error     Outcome = "error"
+	Reloaded  Outcome = "reloaded" // Changes lists the grants that changed
+	Issued    Outcome = "issued"   // a gateway token; Token is its ID
+	Revoked   Outcome = "revoked"
 )
 
 type Entry struct {
@@ -34,6 +38,8 @@ type Entry struct {
 	Outcome    Outcome
 	Reason     string
 	Duration   time.Duration
+	Expires    time.Time // of an issued token; zero: none
+	Changes    []string  // of a reload, for example "+gleb newrelic/nonprod"
 }
 
 // line is the stored shape of an Entry.
@@ -44,13 +50,15 @@ type line struct {
 	Secret     string      `json:"secret,omitempty"`
 	Token      string      `json:"token,omitempty"`
 	Tool       string      `json:"tool,omitempty"`
-	Host       string      `json:"host"`
+	Host       string      `json:"host,omitempty"`
 	Method     string      `json:"method,omitempty"`
 	Path       string      `json:"path,omitempty"`
 	Status     int         `json:"status,omitempty"`
 	Outcome    Outcome     `json:"outcome"`
 	Reason     string      `json:"reason,omitempty"`
 	DurationMS int64       `json:"duration_ms"`
+	Expires    *time.Time  `json:"expires,omitempty"`
+	Changes    []string    `json:"changes,omitempty"`
 }
 
 type Log struct {
@@ -70,11 +78,16 @@ func Open(path string) (*Log, error) {
 // Write appends one entry. A write error cannot stop an API call that already
 // happened, so it goes to stderr and not back to the caller of Write.
 func (l *Log) Write(e Entry) {
-	b, err := json.Marshal(line{
+	out := line{
 		Time: e.Time.UTC(), Caller: e.Caller, CallerKind: e.CallerKind, Secret: e.Secret, Token: e.Token, Tool: e.Tool,
 		Host: e.Host, Method: e.Method, Path: e.Path, Status: e.Status,
-		Outcome: e.Outcome, Reason: e.Reason, DurationMS: e.Duration.Milliseconds(),
-	})
+		Outcome: e.Outcome, Reason: e.Reason, DurationMS: e.Duration.Milliseconds(), Changes: e.Changes,
+	}
+	if !e.Expires.IsZero() {
+		exp := e.Expires.UTC()
+		out.Expires = &exp
+	}
+	b, err := json.Marshal(out)
 	if err != nil {
 		return
 	}

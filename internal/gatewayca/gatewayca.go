@@ -56,9 +56,8 @@ func LoadOrCreate(dir string, hosts []string) (*CA, error) {
 		if err != nil {
 			return nil, err
 		}
-		if missing := ca.uncovered(hosts); len(missing) > 0 {
-			return nil, fmt.Errorf("the gateway CA %q (SHA-1 %s) in %s does not cover hosts %v: remove %s and %s, run serve again, trust the new CA, and remove the old one from your keychain with: security delete-certificate -Z %s",
-				ca.cert.Subject.CommonName, ca.fingerprint(), dir, missing, certFile, keyFile, ca.fingerprint())
+		if err := ca.Covers(hosts); err != nil {
+			return nil, err
 		}
 		return ca, nil
 	case errors.Is(certErr, os.ErrNotExist) && errors.Is(keyErr, os.ErrNotExist):
@@ -173,7 +172,17 @@ func (ca *CA) fingerprint() string {
 	return strings.ToUpper(hex.EncodeToString(sum[:]))
 }
 
-// uncovered lists the hosts that the name constraints do not permit.
+// Covers fails when the name constraints do not permit each host. The error
+// tells the operator how to make a new CA, which only a restart of serve can do.
+func (ca *CA) Covers(hosts []string) error {
+	missing := ca.uncovered(hosts)
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("the gateway CA %q (SHA-1 %s) in %s does not cover hosts %v: remove %s and %s, run serve again, trust the new CA, and remove the old one from your keychain with: security delete-certificate -Z %s",
+		ca.cert.Subject.CommonName, ca.fingerprint(), ca.dir, missing, certFile, keyFile, ca.fingerprint())
+}
+
 func (ca *CA) uncovered(hosts []string) []string {
 	var missing []string
 	for _, h := range hosts {

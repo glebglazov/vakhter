@@ -85,7 +85,7 @@ A person's yes or no on one marked operation, given on the phone while the tool 
 _Avoid_: confirmation, consent
 
 **Audit log**:
-The record of each API call through the tool gateway: who called, which tool, which operation, and the result. It never holds a secret or a gateway token.
+The record of each API call through the tool gateway: who called, which tool, which operation, and the result. It also records each policy reload with the grants that changed, and each gateway token that was issued or revoked. It never holds a secret or a gateway token.
 _Avoid_: access log, journal
 
 **Gateway CA**:

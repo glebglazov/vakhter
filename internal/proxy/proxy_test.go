@@ -138,7 +138,9 @@ func newRig(t *testing.T, upstreamHandler func(http.ResponseWriter, *http.Reques
 	}
 	t.Cleanup(func() { log.Close() })
 
-	gw := httptest.NewServer(&Gateway{Policy: pol, Vault: vault, Callers: store, CA: ca, Audit: log, Upstream: upTransport})
+	g := &Gateway{Callers: store, CA: ca, Audit: log, Upstream: upTransport}
+	g.Use(State{Policy: pol, Vault: vault})
+	gw := httptest.NewServer(g)
 	t.Cleanup(gw.Close)
 
 	caPEM, _ := os.ReadFile(ca.CertPath())

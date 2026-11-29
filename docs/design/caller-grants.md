@@ -5,7 +5,8 @@ session gets a gateway token that expires after its caller's `session_ttl`.
 The policy is a folder that chezmoi, a project or zavod can each add a file
 to. Decisions: ADRs 0010, 0011 and 0014. Out of scope: approval (`proof:
 approval` is parsed, and the token is refused until approval exists),
-several secret sources, the remote tool gateway, hot reload.
+several secret sources, the remote tool gateway. Hot reload came later
+(ADR 0019, `forward-proxy.md`).
 
 ## Policy folder
 
@@ -81,7 +82,7 @@ be grouped). The caller's kind comes from the policy.
 ## CLI
 
 - `vakhter token issue --as NAME [--ttl D] [--home DIR]`: NAME must be a
-  caller in the policy. Human: no expiry unless `--ttl`. Agent: expiry is
+  caller in the policy. Human: 30 days unless `--ttl` (ADR 0019). Agent: expiry is
   `--ttl` or the caller's `session_ttl`, and `--ttl` may not be longer than
   `session_ttl`. A caller with `proof: approval`: refused, "this caller needs
   an approval, and vakhter cannot ask for one yet". Replaces `--name/--kind`.

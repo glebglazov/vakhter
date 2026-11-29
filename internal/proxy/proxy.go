@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/audit"
@@ -24,18 +25,32 @@ import (
 // Redacted replaces each copy of a secret in an answer.
 const Redacted = "[vakhter]"
 
+// State is the policy and the secrets of its grants. A reload makes a new
+// State and swaps it in whole, so a call never gets a grant of one policy with
+// the vault of another.
+type State struct {
+	Policy policy.Policy
+	Vault  secrets.Vault
+}
+
 type Gateway struct {
-	Policy   policy.Policy
-	Vault    secrets.Vault
 	Callers  *callers.Store
 	CA       *gatewayca.CA
 	Audit    *audit.Log
 	Upstream http.RoundTripper // nil: a clone of http.DefaultTransport with Proxy = nil
 	Now      func() time.Time
 
+	state    atomic.Pointer[State]
 	once     sync.Once
 	upstream http.RoundTripper
 }
+
+// Use makes s the state of each call that starts from now on. A call that
+// already started finishes with the state it read.
+func (g *Gateway) Use(s State) { g.state.Store(&s) }
+
+// State is the state that a call starting now gets.
+func (g *Gateway) State() State { return *g.state.Load() }
 
 func (g *Gateway) now() time.Time {
 	if g.Now != nil {
@@ -66,12 +81,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h, _, err := net.SplitHostPort(authority); err == nil {
 		host = strings.ToLower(h)
 	}
-	tool, ok := g.Policy.ToolFor(host)
-	if !ok {
+	if _, ok := g.State().Policy.ToolFor(host); !ok {
 		g.tunnel(w, authority, host)
 		return
 	}
-	g.intercept(w, authority, host, tool)
+	g.intercept(w, authority, host)
 }
 
 // tunnel connects the caller to a host of no tool, and does not read the bytes.
@@ -117,7 +131,7 @@ func hijack(w http.ResponseWriter) (net.Conn, io.Reader, error) {
 
 // intercept answers the TLS of a tool host with a leaf from the gateway CA and
 // serves the plain HTTP/1.1 requests inside it.
-func (g *Gateway) intercept(w http.ResponseWriter, authority, host string, tool policy.Tool) {
+func (g *Gateway) intercept(w http.ResponseWriter, authority, host string) {
 	leaf, err := g.CA.Leaf(host)
 	if err != nil {
 		http.Error(w, "vakhter: no certificate", http.StatusInternalServerError)
@@ -147,7 +161,7 @@ func (g *Gateway) intercept(w http.ResponseWriter, authority, host string, tool 
 	l := newOneConnListener(tlsConn)
 	srv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			g.forward(w, r, authority, host, tool)
+			g.forward(w, r, authority, host)
 		}),
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       2 * time.Minute,
@@ -157,10 +171,21 @@ func (g *Gateway) intercept(w http.ResponseWriter, authority, host string, tool 
 
 // forward does one request of a caller: identify, find its grant, swap the
 // token for the granted secret, send upstream, scrub the answer, and audit.
-func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, host string, tool policy.Tool) {
+// It reads the state once, so a reload during the request does not change it.
+// A connection can outlive a reload, so the tool is found again here.
+func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, host string) {
 	start := g.now()
-	entry := audit.Entry{Time: start, Tool: tool.Name, Host: host, Method: r.Method, Path: r.URL.Path}
+	state := g.State()
+	entry := audit.Entry{Time: start, Host: host, Method: r.Method, Path: r.URL.Path}
 	defer func() { entry.Duration = g.now().Sub(start); g.Audit.Write(entry) }()
+
+	tool, ok := state.Policy.ToolFor(host)
+	if !ok {
+		entry.Outcome, entry.Reason, entry.Status = audit.Refused, "host of no tool", http.StatusForbidden
+		http.Error(w, "vakhter: this host is no longer a host of a tool; connect again", http.StatusForbidden)
+		return
+	}
+	entry.Tool = tool.Name
 
 	refuse := func(reason string) {
 		entry.Outcome, entry.Reason, entry.Status = audit.Refused, reason, http.StatusUnauthorized
@@ -189,7 +214,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 		return
 	}
 	entry.Caller, entry.Token = callerName, callers.TokenID(word.Token)
-	caller, ok := g.Policy.Caller(callerName)
+	caller, ok := state.Policy.Caller(callerName)
 	if !ok {
 		refuse("caller not in policy")
 		return
@@ -203,7 +228,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 	}
 	entry.Secret = id.Name
 
-	secret := g.Vault[id].Value()
+	secret := state.Vault[id].Value()
 	fields[len(fields)-1] = secret
 
 	body := r.Body

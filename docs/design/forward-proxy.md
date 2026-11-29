@@ -97,12 +97,17 @@ standard library: `gopkg.in/yaml.v3`.
 - `internal/callers` owns the token store. A gateway token is `vkt_` and 32
   random bytes in base64url. The store keeps only its SHA-256 (as zavod
   does), the caller's name, and an optional expiry. The policy owns the kind. `Identify` reads the file again
-  when its modification time changes, so a new token works with no restart.
+  when its modification time or size changes, so a new token works, and a
+  revoked one stops, with no restart. Each write replaces the file with one
+  rename.
   ```go
   type Store struct{ /* path, cached entries, mtime, mutex */ }
+  type Token struct{ ID, Name string; Expires *time.Time } // ID: the first 8 hex of the SHA-256
   func Open(path string) *Store
   func (s *Store) Issue(name string, ttl time.Duration, now time.Time) (token string, err error) // ttl 0: no expiry
   func (s *Store) Identify(token string, now time.Time) (name string, err error) // ErrUnknownToken, ErrExpiredToken
+  func (s *Store) List() ([]Token, error)
+  func (s *Store) Revoke(match func(Token) bool) ([]Token, error)
   ```
 - `internal/gatewayca` owns the CA and the leaf cache. ECDSA P-256. The CA
   has `PermittedDNSDomains` = the policy hosts, marked critical. Its subject
@@ -114,23 +119,32 @@ standard library: `gopkg.in/yaml.v3`.
   made again when less than 1 day is left.
   ```go
   func LoadOrCreate(dir string, hosts []string) (*CA, error)
+  func (ca *CA) Covers(hosts []string) error // the same message; a reload uses it
   func (ca *CA) CertPath() string
   func (ca *CA) Leaf(host string) (*tls.Certificate, error)
   ```
-- `internal/audit` owns the audit log. It never takes a header value.
+- `internal/audit` owns the audit log. It never takes a header value. Besides
+  API calls, it records each policy reload (`reloaded` with `changes`, or
+  `error` with reason "policy reload failed"), and each `token issue`
+  (`issued`, with `expires`) and `token revoke` (`revoked`). A token line has
+  the token ID, never the token.
   ```go
-  type Outcome string // forwarded | refused | tunnel | error
-  type Entry struct{ Time time.Time; Caller string; CallerKind policy.Kind; Secret, Token, Tool, Host, Method, Path string; Status int; Outcome Outcome; Reason string; Duration time.Duration }
+  type Outcome string // forwarded | refused | tunnel | error | reloaded | issued | revoked
+  type Entry struct{ Time time.Time; Caller string; CallerKind policy.Kind; Secret, Token, Tool, Host, Method, Path string; Status int; Outcome Outcome; Reason string; Duration time.Duration; Expires time.Time; Changes []string }
   func Open(path string) (*Log, error)
   func (l *Log) Write(e Entry)
   ```
   `Path` is without the query string.
-- `internal/proxy` is the forward proxy. It has no state of its own beyond
-  the parts above.
+- `internal/proxy` is the forward proxy. Its policy and vault are one
+  `State`, which a reload swaps whole. Each request reads the state once, so
+  a request in progress finishes with the policy it started with. A
+  connection can outlive a reload, so each request inside it finds its tool
+  again; a host that no longer belongs to a tool gets 403.
   ```go
+  type State struct { Policy policy.Policy; Vault secrets.Vault }
+  func (g *Gateway) Use(s State)
+  func (g *Gateway) State() State
   type Gateway struct {
-      Policy   policy.Policy
-      Vault    secrets.Vault
       Callers  *callers.Store
       CA       *gatewayca.CA
       Audit    *audit.Log
@@ -143,8 +157,17 @@ standard library: `gopkg.in/yaml.v3`.
 - `cmd/vakhter`:
   - `vakhter serve [--home DIR] [--listen 127.0.0.1:7841]`: loads the policy,
     loads the granted secrets, opens the CA (it prints `ca.pem`'s path), serves.
+    Every 2 seconds it compares the size and modification time of each
+    `policy.d/*.yaml` file. On a change it loads the whole policy, checks
+    that the CA covers each host, resolves only the references that are new
+    or changed, and then swaps the state. Any failure keeps the old policy
+    and prints the reason (ADR 0019).
   - `vakhter token issue --as NAME [--ttl 12h] [--home DIR]`: prints the new
     gateway token one time. `vakhter policy show` prints the joined policy.
+  - `vakhter token list [--home DIR]`: each token's ID, caller and expiry.
+  - `vakhter token revoke (--as NAME | ID...) [--home DIR]`: removes the
+    tokens with these IDs, or each token of the caller. A whole `vkt_` token
+    is taken as its ID.
 
 ## The test that proves the secret stays in the gateway
 

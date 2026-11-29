@@ -104,9 +104,10 @@ func TestAgentTokenExpiresAtSessionTTL(t *testing.T) {
 	}
 }
 
-func TestHumanTokenHasNoExpiryUnlessAsked(t *testing.T) {
+func TestHumanTokenLasts30DaysUnlessAsked(t *testing.T) {
 	home := homeWithPolicy(t, testPolicy)
-	if _, exp, err := issue(t, home, "--as", "gleb"); err != nil || exp != nil {
+	before := time.Now()
+	if _, exp, err := issue(t, home, "--as", "gleb"); err != nil || exp == nil || exp.Sub(before) < 30*24*time.Hour || exp.Sub(before) > 30*24*time.Hour+time.Minute {
 		t.Fatalf("%v %v", exp, err)
 	}
 	if _, exp, err := issue(t, home, "--as", "gleb", "--ttl", "1h"); err != nil || exp == nil {

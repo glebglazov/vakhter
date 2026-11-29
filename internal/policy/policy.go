@@ -21,6 +21,10 @@ import (
 
 const DefaultSessionTTL = 8 * time.Hour
 
+// HumanTokenTTL is the lifetime of a human's gateway token when --ttl is not
+// given. A copy left in shell history or a backup stops working after it.
+const HumanTokenTTL = 30 * 24 * time.Hour
+
 // Kind is who a caller is: a person or an agent.
 type Kind string
 
@@ -374,12 +378,15 @@ func (p Policy) Hosts() []string {
 }
 
 // TokenTTL is the lifetime of a gateway token that a caller gets when it asks
-// for requested (0: not set). Zero in the answer means no expiry.
+// for requested (0: not set).
 func (c Caller) TokenTTL(requested time.Duration) (time.Duration, error) {
 	if c.Proof == ProofApproval {
 		return 0, fmt.Errorf("caller %s needs an approval, and vakhter cannot ask for one yet", c.Name)
 	}
 	if c.Kind == Human {
+		if requested == 0 {
+			return HumanTokenTTL, nil
+		}
 		return requested, nil
 	}
 	switch {

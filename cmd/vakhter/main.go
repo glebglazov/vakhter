@@ -1,6 +1,7 @@
-// Command vakhter is the tool gateway: serve runs the forward proxy, token
-// issue makes the gateway token of a caller, and run starts a command with its
-// token references filled and its HTTPS sent through the gateway.
+// Command vakhter is the tool gateway: serve runs the forward proxy and reloads
+// its policy when policy.d changes, token issue, list and revoke manage the
+// gateway tokens of callers, and run starts a command with its token
+// references filled and its HTTPS sent through the gateway.
 package main
 
 import (
@@ -36,7 +37,7 @@ func main() {
 	}
 }
 
-const usage = "usage: vakhter serve [--home DIR] [--listen ADDR] | vakhter token issue --as NAME [--ttl 12h] [--home DIR] | vakhter policy show [--as CALLER] [--home DIR] | vakhter run [--home DIR] [--proxy ADDR] -- CMD [ARGS...]"
+const usage = "usage: vakhter serve [--home DIR] [--listen ADDR] | vakhter token issue --as NAME [--ttl 12h] [--home DIR] | vakhter token list [--home DIR] | vakhter token revoke (--as NAME | ID...) [--home DIR] | vakhter policy show [--as CALLER] [--home DIR] | vakhter run [--home DIR] [--proxy ADDR] -- CMD [ARGS...]"
 
 func run(ctx context.Context, args []string, stdout io.Writer, resolve secrets.Resolver) error {
 	switch {
@@ -44,6 +45,10 @@ func run(ctx context.Context, args []string, stdout io.Writer, resolve secrets.R
 		return serve(ctx, args[1:], stdout, resolve)
 	case len(args) >= 2 && args[0] == "token" && args[1] == "issue":
 		return issueToken(args[2:], stdout)
+	case len(args) >= 2 && args[0] == "token" && args[1] == "revoke":
+		return revokeTokens(args[2:], stdout)
+	case len(args) >= 2 && args[0] == "token" && args[1] == "list":
+		return listTokens(args[2:], stdout)
 	case len(args) >= 1 && args[0] == "run":
 		return runCommand(args[1:])
 	case len(args) >= 2 && args[0] == "policy" && args[1] == "show":
@@ -78,6 +83,7 @@ func serve(ctx context.Context, args []string, stdout io.Writer, resolve secrets
 		return err
 	}
 
+	stamp := policyStamp(filepath.Join(*home, "policy.d"))
 	pol, err := loadPolicy(*home)
 	if err != nil {
 		return err
@@ -100,7 +106,10 @@ func serve(ctx context.Context, args []string, stdout io.Writer, resolve secrets
 	if err != nil {
 		return err
 	}
-	gw := &proxy.Gateway{Policy: pol, Vault: vault, Callers: callers.Open(filepath.Join(*home, "tokens.json")), CA: ca, Audit: log}
+	gw := &proxy.Gateway{Callers: callers.Open(filepath.Join(*home, "tokens.json")), CA: ca, Audit: log}
+	gw.Use(proxy.State{Policy: pol, Vault: vault})
+	reloads := &reloader{home: *home, gw: gw, ca: ca, resolve: resolve, audit: log, out: stdout, stamp: stamp}
+	go reloads.run(ctx)
 	srv := &http.Server{Handler: gw}
 	go func() {
 		<-ctx.Done()
@@ -136,43 +145,6 @@ func checkLoopback(addr string) error {
 	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
 		return fmt.Errorf("--listen %q: the host must be a loopback IP address", addr)
 	}
-	return nil
-}
-
-func issueToken(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("token issue", flag.ContinueOnError)
-	home := homeFlag(fs)
-	as := fs.String("as", "", "name of the caller, as the policy lists it")
-	ttl := fs.Duration("ttl", 0, "lifetime of the token; default: no expiry for a human, the session_ttl for an agent")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *home == "" {
-		return errors.New("no home: pass --home")
-	}
-	if *as == "" {
-		return errors.New("--as is required")
-	}
-	if *ttl < 0 {
-		return errors.New("--ttl must not be negative")
-	}
-	pol, err := loadPolicy(*home)
-	if err != nil {
-		return err
-	}
-	caller, ok := pol.Caller(*as)
-	if !ok {
-		return fmt.Errorf("--as: the policy has no caller %q", *as)
-	}
-	lifetime, err := caller.TokenTTL(*ttl)
-	if err != nil {
-		return err
-	}
-	token, err := callers.Open(filepath.Join(*home, "tokens.json")).Issue(caller.Name, lifetime, time.Now())
-	if err != nil {
-		return err
-	}
-	fmt.Fprintln(stdout, token)
 	return nil
 }
 
