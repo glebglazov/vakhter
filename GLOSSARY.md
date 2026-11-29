@@ -65,8 +65,16 @@ The folder of files that lists the tools, the callers and their grants, and late
 _Avoid_: config, ACL, allowlist
 
 **Grant**:
-A policy entry that lets one caller use one named secret of one tool.
+A policy entry that lets one caller use one or more named secrets of one tool.
 _Avoid_: permission, scope, role
+
+**Pick**:
+The name of the secret that a call asks for, after `#` at the end of its gateway token: `vkt_…#nonprod`. The tool gateway allows a pick only from the caller's grant.
+_Avoid_: selector, choice
+
+**Token reference**:
+A value in an env file that names a tool and, with a pick, a secret: `vakhter://newrelic#prod`. `vakhter run` replaces it with the caller's gateway token and the pick. A pointer, like a reference, but it points at a grant and not at a place in a secret source.
+_Avoid_: vakhter reference, gateway reference
 
 **Trust domain**:
 A set of secrets that must stay closed when another set is broken into. Each trust domain has its own tool gateway. Personal and work secrets may be in one trust domain.
