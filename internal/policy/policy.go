@@ -19,10 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const (
-	DefaultHeader     = "Authorization"
-	DefaultSessionTTL = 8 * time.Hour
-)
+const DefaultSessionTTL = 8 * time.Hour
 
 // Kind is who a caller is: a person or an agent.
 type Kind string
@@ -191,8 +188,9 @@ func checkTool(name string, ft fileTool, path string) (Tool, error) {
 	}
 	header := ft.Header
 	if header == "" {
-		header = DefaultHeader
-	} else if !headerName.MatchString(header) {
+		return Tool{}, fmt.Errorf("tool %s (%s): header: is required, for example header: Authorization", name, path)
+	}
+	if !headerName.MatchString(header) {
 		return Tool{}, fmt.Errorf("policy %s: tool %s: %q is not a valid header name", path, name, header)
 	}
 	if len(ft.Secrets) == 0 {

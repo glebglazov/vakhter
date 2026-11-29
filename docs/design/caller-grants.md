@@ -16,7 +16,7 @@ Each file has the same schema, and any part may be absent:
 tools:
   github:
     hosts: [api.github.com, uploads.github.com]
-    header: Authorization          # optional, as today
+    header: Authorization          # required, no default
     secrets:
       agent: op://Gateway/github-agent/token
       you:   op://Gateway/github-you/token

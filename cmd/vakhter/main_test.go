@@ -27,6 +27,7 @@ const testPolicy = `
 tools:
   github:
     hosts: [api.github.com]
+    header: Authorization
     secrets:
       agent: op://Gateway/github-agent/token
       you: op://Gateway/github-you/token
@@ -165,7 +166,7 @@ func TestFlagsAreChecked(t *testing.T) {
 
 func TestOldPolicyFileIsNotRead(t *testing.T) {
 	home := t.TempDir()
-	os.WriteFile(filepath.Join(home, "policy.yaml"), []byte("tools:\n  github:\n    hosts: [api.github.com]\n    secret: op://Gateway/github/token\n"), 0o600)
+	os.WriteFile(filepath.Join(home, "policy.yaml"), []byte("tools:\n  github:\n    hosts: [api.github.com]\n    header: Authorization\n    secret: op://Gateway/github/token\n"), 0o600)
 	for _, args := range [][]string{{"serve", "--listen", "127.0.0.1:0"}, {"token", "issue", "--as", "gleb"}} {
 		err := run(context.Background(), append(args, "--home", home), &bytes.Buffer{}, nil)
 		if err == nil || !strings.Contains(err.Error(), "policy.d") {

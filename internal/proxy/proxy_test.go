@@ -35,12 +35,14 @@ const policyFile = `
 tools:
   github:
     hosts: [api.github.com]
+    header: Authorization
     secrets:
       agent: op://Gateway/github-agent/token
       you: op://Gateway/github-you/token
       unused: op://Gateway/github-unused/token
   todoist:
     hosts: [api.todoist.com]
+    header: Authorization
     secrets:
       default: op://Gateway/todoist/token
 callers:

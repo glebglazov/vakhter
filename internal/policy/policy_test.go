@@ -30,6 +30,7 @@ const github = `
 tools:
   github:
     hosts: [api.github.com, uploads.github.com]
+    header: Authorization
     secrets:
       agent: op://Gateway/github-agent/token
       you: op://Gateway/github-you/token
@@ -110,16 +111,17 @@ func TestGrantedReferencesHoldOnlySecretsThatAGrantNames(t *testing.T) {
 
 func TestLoadRejects(t *testing.T) {
 	cases := map[string]map[string]string{
-		"duplicate host":       {"a.yaml": "tools:\n a: {hosts: [x.com], secrets: {s: op://a/b/c}}\n b: {hosts: [x.com], secrets: {s: op://a/b/c}}\n"},
-		"uppercase host":       {"a.yaml": "tools:\n a: {hosts: [X.com], secrets: {s: op://a/b/c}}\n"},
-		"host with port":       {"a.yaml": "tools:\n a: {hosts: ['x.com:443'], secrets: {s: op://a/b/c}}\n"},
-		"plain secret":         {"a.yaml": "tools:\n a: {hosts: [x.com], secrets: {s: hunter2}}\n"},
-		"no secrets":           {"a.yaml": "tools:\n a: {hosts: [x.com]}\n"},
-		"old single secret":    {"a.yaml": "tools:\n a: {hosts: [x.com], secret: op://a/b/c}\n"},
+		"duplicate host":       {"a.yaml": "tools:\n a: {hosts: [x.com], header: Authorization, secrets: {s: op://a/b/c}}\n b: {hosts: [x.com], header: Authorization, secrets: {s: op://a/b/c}}\n"},
+		"uppercase host":       {"a.yaml": "tools:\n a: {hosts: [X.com], header: Authorization, secrets: {s: op://a/b/c}}\n"},
+		"host with port":       {"a.yaml": "tools:\n a: {hosts: ['x.com:443'], header: Authorization, secrets: {s: op://a/b/c}}\n"},
+		"plain secret":         {"a.yaml": "tools:\n a: {hosts: [x.com], header: Authorization, secrets: {s: hunter2}}\n"},
+		"no secrets":           {"a.yaml": "tools:\n a: {hosts: [x.com], header: Authorization}\n"},
+		"old single secret":    {"a.yaml": "tools:\n a: {hosts: [x.com], header: Authorization, secret: op://a/b/c}\n"},
 		"bad header":           {"a.yaml": "tools:\n a: {hosts: [x.com], secrets: {s: op://a/b/c}, header: 'Bad Header'}\n"},
+		"no header":            {"a.yaml": "tools:\n a: {hosts: [x.com], secrets: {s: op://a/b/c}}\n"},
 		"no tools":             {"a.yaml": "callers:\n c: {kind: human}\n"},
 		"no files":             {"a.txt": "tools: {}"},
-		"unknown key":          {"a.yaml": "tools:\n a: {hosts: [x.com], secrets: {s: op://a/b/c}, extra: 1}\n"},
+		"unknown key":          {"a.yaml": "tools:\n a: {hosts: [x.com], header: Authorization, secrets: {s: op://a/b/c}, extra: 1}\n"},
 		"bad kind":             {"a.yaml": github + "callers:\n c: {kind: robot}\n"},
 		"no kind":              {"a.yaml": github + "callers:\n c: {}\n"},
 		"ttl on a human":       {"a.yaml": github + "callers:\n c: {kind: human, session_ttl: 1h}\n"},
@@ -127,7 +129,7 @@ func TestLoadRejects(t *testing.T) {
 		"bad proof":            {"a.yaml": github + "callers:\n c: {kind: agent, proof: password}\n"},
 		"grant unknown tool":   {"a.yaml": github + "callers:\n c: {kind: agent, grants: {todoist: default}}\n"},
 		"grant unknown secret": {"a.yaml": github + "callers:\n c: {kind: agent, grants: {github: root}}\n"},
-		"slash in name":        {"a.yaml": "tools:\n 'a/b': {hosts: [x.com], secrets: {s: op://a/b/c}}\n"},
+		"slash in name":        {"a.yaml": "tools:\n 'a/b': {hosts: [x.com], header: Authorization, secrets: {s: op://a/b/c}}\n"},
 	}
 	for name, files := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -146,11 +148,11 @@ func TestDuplicatesNameBothFiles(t *testing.T) {
 		},
 		"tool": {
 			"one.yaml": github,
-			"two.yaml": "tools:\n  github: {hosts: [other.com], secrets: {s: op://a/b/c}}\n",
+			"two.yaml": "tools:\n  github: {hosts: [other.com], header: Authorization, secrets: {s: op://a/b/c}}\n",
 		},
 		"host": {
 			"one.yaml": github,
-			"two.yaml": "tools:\n  other: {hosts: [api.github.com], secrets: {s: op://a/b/c}}\n",
+			"two.yaml": "tools:\n  other: {hosts: [api.github.com], header: Authorization, secrets: {s: op://a/b/c}}\n",
 		},
 	}
 	for name, files := range cases {
@@ -172,7 +174,7 @@ func TestErrorNamesTheFile(t *testing.T) {
 }
 
 func TestLoadErrorNamesNoSecret(t *testing.T) {
-	_, err := Load(folder(t, map[string]string{"a.yaml": "tools:\n a: {hosts: [x.com], secrets: {s: hunter2}}\n"}))
+	_, err := Load(folder(t, map[string]string{"a.yaml": "tools:\n a: {hosts: [x.com], header: Authorization, secrets: {s: hunter2}}\n"}))
 	if err == nil || strings.Contains(err.Error(), "hunter2") {
 		t.Fatalf("error leaks the value: %v", err)
 	}
@@ -198,5 +200,15 @@ func TestTokenTTL(t *testing.T) {
 		if (err != nil) != tc.fail || got != tc.want {
 			t.Errorf("%s: %v %v", name, got, err)
 		}
+	}
+}
+
+func TestToolWithNoHeaderNamesToolAndFile(t *testing.T) {
+	dir := folder(t, map[string]string{"x/tools.yaml": "tools:\n github: {hosts: [x.com], secrets: {s: op://a/b/c}}\n"})
+	file := filepath.Join(dir, "x", "tools.yaml")
+	_, err := Load(dir)
+	want := "tool github (" + file + "): header: is required, for example header: Authorization"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %s", err, want)
 	}
 }

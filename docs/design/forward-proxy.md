@@ -16,8 +16,8 @@ reaches the caller.
    A host of no tool: vakhter opens a blind TCP tunnel and writes one audit
    entry with outcome `tunnel`. CLIs also call hosts that are not tools, for
    example release downloads, and must not break.
-3. For each request: vakhter reads the tool's header (`Authorization` unless
-   the policy names another). The last space-separated field is the gateway
+3. For each request: vakhter reads the tool's header (each tool names its
+   header in the policy; there is no default). The last space-separated field is the gateway
    token; the words before it (`token`, `Bearer`) stay.
 4. No gateway token, or one that the token store does not know or that has
    expired: 401, an audit entry with outcome `refused`, and nothing goes
