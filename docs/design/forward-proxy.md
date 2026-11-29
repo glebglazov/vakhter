@@ -105,9 +105,12 @@ standard library: `gopkg.in/yaml.v3`.
   func (s *Store) Identify(token string, now time.Time) (name string, err error) // ErrUnknownToken, ErrExpiredToken
   ```
 - `internal/gatewayca` owns the CA and the leaf cache. ECDSA P-256. The CA
-  has `PermittedDNSDomains` = the policy hosts, marked critical. When the
-  stored CA does not cover a policy host, `serve` fails and says to remove
-  `ca.pem` and `ca-key.pem` and trust the new CA. Leaves live 7 days and are
+  has `PermittedDNSDomains` = the policy hosts, marked critical. Its subject
+  is `O=vakhter, OU=<user>@<host>, CN=vakhter gateway CA <date> <key id>`, so
+  a keychain with several CAs tells them apart. When the stored CA does not
+  cover a policy host, `serve` fails, names the old CA and its SHA-1, and says
+  to remove `ca.pem` and `ca-key.pem`, trust the new CA, and remove the old
+  one from the keychain. Leaves live 7 days and are
   made again when less than 1 day is left.
   ```go
   func LoadOrCreate(dir string, hosts []string) (*CA, error)

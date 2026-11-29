@@ -7,15 +7,20 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha1"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"math/big"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -52,7 +57,8 @@ func LoadOrCreate(dir string, hosts []string) (*CA, error) {
 			return nil, err
 		}
 		if missing := ca.uncovered(hosts); len(missing) > 0 {
-			return nil, fmt.Errorf("the gateway CA in %s does not cover hosts %v: remove %s and %s, run serve again, and trust the new CA", dir, missing, certFile, keyFile)
+			return nil, fmt.Errorf("the gateway CA %q (SHA-1 %s) in %s does not cover hosts %v: remove %s and %s, run serve again, trust the new CA, and remove the old one from your keychain with: security delete-certificate -Z %s",
+				ca.cert.Subject.CommonName, ca.fingerprint(), dir, missing, certFile, keyFile, ca.fingerprint())
 		}
 		return ca, nil
 	case errors.Is(certErr, os.ErrNotExist) && errors.Is(keyErr, os.ErrNotExist):
@@ -68,9 +74,13 @@ func create(dir, certPath, keyPath string, hosts []string) (*CA, error) {
 		return nil, err
 	}
 	now := time.Now()
+	subject, err := caSubject(&key.PublicKey, now)
+	if err != nil {
+		return nil, err
+	}
 	tmpl := &x509.Certificate{
 		SerialNumber:                serial(),
-		Subject:                     pkix.Name{CommonName: "vakhter gateway CA"},
+		Subject:                     subject,
 		NotBefore:                   now.Add(-time.Hour),
 		NotAfter:                    now.Add(caLifetime),
 		IsCA:                        true,
@@ -128,6 +138,39 @@ func load(dir, certPath, keyPath string) (*CA, error) {
 		return nil, fmt.Errorf("parse %s: %w", keyPath, err)
 	}
 	return &CA{dir: dir, cert: cert, key: key, leaves: map[string]*tls.Certificate{}}, nil
+}
+
+// caSubject names a new CA so that a keychain with several CAs tells them
+// apart: O is vakhter for every one, OU is the user and machine that made it,
+// and the CN has the date and the first 8 hex characters of the SHA-256 of the
+// public key, so each rotation has its own name.
+func caSubject(pub *ecdsa.PublicKey, now time.Time) (pkix.Name, error) {
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		return pkix.Name{}, err
+	}
+	sum := sha256.Sum256(der)
+	name := "unknown"
+	if u, err := user.Current(); err == nil {
+		name = u.Username
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		host = "unknown"
+	}
+	host, _, _ = strings.Cut(host, ".")
+	return pkix.Name{
+		Organization:       []string{"vakhter"},
+		OrganizationalUnit: []string{name + "@" + host},
+		CommonName:         fmt.Sprintf("vakhter gateway CA %s %s", now.UTC().Format("2006-01-02"), hex.EncodeToString(sum[:4])),
+	}, nil
+}
+
+// fingerprint is the SHA-1 of the CA certificate in uppercase hex, the form
+// that Keychain Access shows and security delete-certificate -Z takes.
+func (ca *CA) fingerprint() string {
+	sum := sha1.Sum(ca.cert.Raw)
+	return strings.ToUpper(hex.EncodeToString(sum[:]))
 }
 
 // uncovered lists the hosts that the name constraints do not permit.

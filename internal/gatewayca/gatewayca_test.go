@@ -1,10 +1,13 @@
 package gatewayca
 
 import (
+	"crypto/sha1"
 	"crypto/x509"
+	"encoding/hex"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func pool(t *testing.T, ca *CA) *x509.CertPool {
@@ -61,12 +64,31 @@ func TestReloadAndCoverage(t *testing.T) {
 		t.Fatalf("reload: %v", err)
 	}
 	_, err = LoadOrCreate(dir, []string{"a.com", "b.com"})
-	if err == nil || !strings.Contains(err.Error(), "ca.pem") || !strings.Contains(err.Error(), "b.com") {
+	sum := sha1.Sum(first.cert.Raw)
+	oldCert := strings.ToUpper(hex.EncodeToString(sum[:]))
+	if err == nil || !strings.Contains(err.Error(), "ca.pem") || !strings.Contains(err.Error(), "b.com") ||
+		!strings.Contains(err.Error(), first.cert.Subject.CommonName) || !strings.Contains(err.Error(), "security delete-certificate -Z "+oldCert) {
 		t.Fatalf("err = %v", err)
 	}
 	fi, _ := os.Stat(dir + "/ca-key.pem")
 	if fi.Mode().Perm() != 0o600 {
 		t.Fatalf("key mode %v", fi.Mode())
+	}
+}
+
+func TestEachNewCAHasItsOwnVakhterName(t *testing.T) {
+	a, _ := LoadOrCreate(t.TempDir(), []string{"a.com"})
+	b, _ := LoadOrCreate(t.TempDir(), []string{"a.com"})
+	for _, ca := range []*CA{a, b} {
+		s := ca.cert.Subject
+		if len(s.Organization) != 1 || s.Organization[0] != "vakhter" ||
+			len(s.OrganizationalUnit) != 1 || !strings.Contains(s.OrganizationalUnit[0], "@") ||
+			!strings.HasPrefix(s.CommonName, "vakhter gateway CA "+time.Now().UTC().Format("2006-01-02")+" ") {
+			t.Fatalf("subject %v", s)
+		}
+	}
+	if a.cert.Subject.CommonName == b.cert.Subject.CommonName {
+		t.Fatalf("two CAs share the name %q", a.cert.Subject.CommonName)
 	}
 }
 
