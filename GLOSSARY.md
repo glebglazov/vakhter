@@ -20,14 +20,22 @@ _Avoid_: vendor, service, integration
 The real token of a tool. A tool can have several secrets, each with a name, for example a narrow one for agents and a broad one for you. A secret exists only in the memory of the tool gateway.
 _Avoid_: credentials, key, real token (in code)
 
+**Secret source**:
+A store that the tool gateway reads secrets from: one 1Password account, or one account and region of AWS Secrets Manager. The policy names each secret source, and each secret names its source.
+_Avoid_: backend, provider, store
+
+**Reference**:
+Where a secret is in its secret source, in the format of that source, for example `op://Gateway/item/field`. A reference is a pointer, not a secret.
+_Avoid_: path, secret ID
+
 **Secret zero**:
-The one secret that the tool gateway keeps at rest to get all other secrets: the token of its service account.
+The secret that the tool gateway keeps at rest to read one secret source, for example the token of a service account. A tool gateway has one secret zero for each secret source.
 
 **Service account**:
-The 1Password identity of a tool gateway. It reads only the Gateway vault, with no person present.
+The 1Password identity of a tool gateway in one 1Password account. It reads only the Gateway vault of that account, with no person present.
 
 **Gateway vault**:
-The 1Password vault that holds the secrets of the tools. A service account cannot read your Private vault, so each secret that the tool gateway uses is in this vault.
+The 1Password vault that holds the secrets of the tools in one 1Password account. A service account cannot read your Private vault, so each 1Password secret that the tool gateway uses is in a Gateway vault.
 
 ### Callers
 
@@ -61,7 +69,7 @@ A policy entry that lets one caller use one named secret of one tool.
 _Avoid_: permission, scope, role
 
 **Trust domain**:
-A set of secrets that must stay closed when another set is broken into, for example personal and work. Each trust domain has its own tool gateway.
+A set of secrets that must stay closed when another set is broken into. Each trust domain has its own tool gateway. Personal and work secrets may be in one trust domain.
 _Avoid_: tenant, zone
 
 **Approval**:

@@ -5,7 +5,7 @@ session gets a gateway token that expires after its caller's `session_ttl`.
 The policy is a folder that chezmoi, a project or zavod can each add a file
 to. Decisions: ADRs 0010, 0011 and 0014. Out of scope: approval (`proof:
 approval` is parsed, and the token is refused until approval exists),
-several service accounts, the remote tool gateway, hot reload.
+several secret sources, the remote tool gateway, hot reload.
 
 ## Policy folder
 
