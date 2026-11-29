@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -217,5 +219,83 @@ func TestServeFailsWithEachToolAndItsReason(t *testing.T) {
 	err := run(context.Background(), []string{"serve", "--home", home, "--listen", "127.0.0.1:0"}, &bytes.Buffer{}, resolve)
 	if err == nil || !strings.Contains(err.Error(), "github/agent (op://Gateway/github-agent/token): context deadline exceeded") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPolicyShowAsPrintsWhatEachHostGets(t *testing.T) {
+	home := homeWithPolicy(t, testPolicy+`  other:
+    kind: human
+`)
+	show := func(who string) (string, error) {
+		var out bytes.Buffer
+		err := run(context.Background(), []string{"policy", "show", "--as", who, "--home", home}, &out, nil)
+		return out.String(), err
+	}
+	if got, err := show("coding"); err != nil || got != "api.github.com: last word of Authorization \u2192 github/agent\nother hosts: blind tunnel\n" {
+		t.Fatalf("%q %v", got, err)
+	}
+	if got, err := show("other"); err != nil || got != "api.github.com: 403, no grant\nother hosts: blind tunnel\n" {
+		t.Fatalf("%q %v", got, err)
+	}
+	if _, err := show("nobody"); err == nil || !strings.Contains(err.Error(), "no caller") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRunFillsTheEnvAndExecsTheCommand(t *testing.T) {
+	home := t.TempDir()
+	os.WriteFile(filepath.Join(home, "ca.pem"), []byte("CA\n"), 0o600)
+	roots := filepath.Join(t.TempDir(), "roots.pem")
+	os.WriteFile(roots, []byte("ROOTS\n"), 0o600)
+	t.Setenv("SSL_CERT_FILE", roots)
+	t.Setenv("VAKHTER_TOKEN", "vkt_abc")
+	t.Setenv("NR_KEY", "vakhter://newrelic#prod")
+
+	var gotPath string
+	var gotArgv, gotEnv []string
+	execCommand = func(path string, argv, env []string) error {
+		gotPath, gotArgv, gotEnv = path, argv, env
+		return nil
+	}
+	t.Cleanup(func() { execCommand = syscall.Exec })
+
+	err := run(context.Background(), []string{"run", "--home", home, "--", "env", "-0"}, &bytes.Buffer{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(gotPath) != "env" || !slices.Equal(gotArgv, []string{"env", "-0"}) {
+		t.Fatalf("exec %q %q", gotPath, gotArgv)
+	}
+	for _, want := range []string{"NR_KEY=vkt_abc#prod", "HTTPS_PROXY=http://127.0.0.1:7841", "NODE_EXTRA_CA_CERTS=" + filepath.Join(home, "ca.pem"), "SSL_CERT_FILE=" + filepath.Join(home, "ca-bundle.pem")} {
+		if !slices.Contains(gotEnv, want) {
+			t.Errorf("env lacks %q", want)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(home, "ca-bundle.pem")); string(b) != "ROOTS\nCA\n" {
+		t.Fatalf("bundle %q", b)
+	}
+}
+
+func TestRunRefusals(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("VAKHTER_TOKEN", "")
+	t.Setenv("NR_KEY", "vakhter://newrelic")
+	execCommand = func(string, []string, []string) error { t.Fatal("exec called"); return nil }
+	t.Cleanup(func() { execCommand = syscall.Exec })
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"no token":   {[]string{"run", "--home", home, "--", "env"}, "VAKHTER_TOKEN is not set"},
+		"no command": {[]string{"run", "--home", home}, "usage"},
+	} {
+		if err := run(context.Background(), tc.args, &bytes.Buffer{}, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	t.Setenv("VAKHTER_TOKEN", "vkt_abc")
+	t.Setenv("SSL_CERT_FILE", os.DevNull)
+	if err := run(context.Background(), []string{"run", "--home", home, "--", "env"}, &bytes.Buffer{}, nil); err == nil || !strings.Contains(err.Error(), "vakhter serve") {
+		t.Errorf("no ca.pem: err = %v", err)
 	}
 }

@@ -1,0 +1,65 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+
+	"github.com/glebglazov/vakhter/internal/runenv"
+)
+
+// execCommand replaces the process; tests swap it to see what would run.
+var execCommand = syscall.Exec
+
+// rootsFallbacks are where the public CA roots are on macOS and on Linux.
+var rootsFallbacks = []string{"/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"}
+
+// runCommand starts a command with its token references filled and its HTTPS
+// sent through the tool gateway. It replaces the process, so signals and the
+// exit code are the command's own.
+func runCommand(args []string) error {
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	home := homeFlag(fs)
+	proxyAddr := fs.String("proxy", "127.0.0.1:7841", "address of the tool gateway")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *home == "" {
+		return errors.New("no home: pass --home")
+	}
+	cmd := fs.Args()
+	if len(cmd) == 0 {
+		return errors.New(usage)
+	}
+
+	opts := runenv.Options{
+		Proxy:      *proxyAddr,
+		CAPath:     filepath.Join(*home, runenv.CAFile),
+		BundlePath: filepath.Join(*home, runenv.BundleFile),
+	}
+	environ := os.Environ()
+	env, err := runenv.Fill(environ, opts)
+	if err != nil {
+		return err
+	}
+	roots, err := runenv.BaseRoots(environ, opts.BundlePath, rootsFallbacks)
+	if err != nil {
+		return err
+	}
+	if err := runenv.WriteBundle(opts.BundlePath, roots, opts.CAPath); err != nil {
+		return err
+	}
+	path, err := exec.LookPath(cmd[0])
+	if err != nil {
+		return err
+	}
+	// Exec returns only when it fails.
+	if err := execCommand(path, cmd, env); err != nil {
+		return fmt.Errorf("exec %s: %w", cmd[0], err)
+	}
+	return nil
+}

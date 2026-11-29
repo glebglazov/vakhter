@@ -1,5 +1,6 @@
-// Command vakhter is the tool gateway: serve runs the forward proxy, and token
-// issue makes the gateway token of a caller.
+// Command vakhter is the tool gateway: serve runs the forward proxy, token
+// issue makes the gateway token of a caller, and run starts a command with its
+// token references filled and its HTTPS sent through the gateway.
 package main
 
 import (
@@ -35,7 +36,7 @@ func main() {
 	}
 }
 
-const usage = "usage: vakhter serve [--home DIR] [--listen ADDR] | vakhter token issue --as NAME [--ttl 12h] [--home DIR] | vakhter policy show [--home DIR]"
+const usage = "usage: vakhter serve [--home DIR] [--listen ADDR] | vakhter token issue --as NAME [--ttl 12h] [--home DIR] | vakhter policy show [--as CALLER] [--home DIR] | vakhter run [--home DIR] [--proxy ADDR] -- CMD [ARGS...]"
 
 func run(ctx context.Context, args []string, stdout io.Writer, resolve secrets.Resolver) error {
 	switch {
@@ -43,6 +44,8 @@ func run(ctx context.Context, args []string, stdout io.Writer, resolve secrets.R
 		return serve(ctx, args[1:], stdout, resolve)
 	case len(args) >= 2 && args[0] == "token" && args[1] == "issue":
 		return issueToken(args[2:], stdout)
+	case len(args) >= 1 && args[0] == "run":
+		return runCommand(args[1:])
 	case len(args) >= 2 && args[0] == "policy" && args[1] == "show":
 		return showPolicy(args[2:], stdout)
 	}
@@ -178,6 +181,7 @@ func issueToken(args []string, stdout io.Writer) error {
 func showPolicy(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("policy show", flag.ContinueOnError)
 	home := homeFlag(fs)
+	as := fs.String("as", "", "show what the calls of this caller get, host by host")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -187,6 +191,9 @@ func showPolicy(args []string, stdout io.Writer) error {
 	pol, err := loadPolicy(*home)
 	if err != nil {
 		return err
+	}
+	if *as != "" {
+		return showPolicyAs(pol, *as, stdout)
 	}
 	fmt.Fprintln(stdout, "tools:")
 	for _, t := range pol.Tools {
@@ -206,6 +213,24 @@ func showPolicy(args []string, stdout io.Writer) error {
 			fmt.Fprintf(stdout, "      %s: %s\n", tool, c.Grants[tool])
 		}
 	}
+	return nil
+}
+
+// showPolicyAs prints what a call of one caller gets at each host.
+func showPolicyAs(pol policy.Policy, name string, stdout io.Writer) error {
+	caller, ok := pol.Caller(name)
+	if !ok {
+		return fmt.Errorf("--as: the policy has no caller %q", name)
+	}
+	for _, t := range pol.Tools {
+		hosts := strings.Join(t.Hosts, ", ")
+		if secret, ok := caller.Grants[t.Name]; ok {
+			fmt.Fprintf(stdout, "%s: last word of %s \u2192 %s/%s\n", hosts, t.Header, t.Name, secret)
+		} else {
+			fmt.Fprintf(stdout, "%s: 403, no grant\n", hosts)
+		}
+	}
+	fmt.Fprintln(stdout, "other hosts: blind tunnel")
 	return nil
 }
 
