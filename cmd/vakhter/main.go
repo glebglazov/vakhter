@@ -210,7 +210,7 @@ func showPolicy(args []string, stdout io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "    proof: %s\n    grants:\n", c.Proof)
 		for _, tool := range sortedKeys(c.Grants) {
-			fmt.Fprintf(stdout, "      %s: %s\n", tool, c.Grants[tool])
+			fmt.Fprintf(stdout, "      %s: %s\n", tool, strings.Join(c.Grants[tool], ", "))
 		}
 	}
 	return nil
@@ -224,9 +224,13 @@ func showPolicyAs(pol policy.Policy, name string, stdout io.Writer) error {
 	}
 	for _, t := range pol.Tools {
 		hosts := strings.Join(t.Hosts, ", ")
-		if secret, ok := caller.Grants[t.Name]; ok {
-			fmt.Fprintf(stdout, "%s: last word of %s \u2192 %s/%s\n", hosts, t.Header, t.Name, secret)
-		} else {
+		names, ok := caller.Grants[t.Name]
+		switch {
+		case ok && len(names) == 1:
+			fmt.Fprintf(stdout, "%s: last word of %s \u2192 %s/%s\n", hosts, t.Header, t.Name, names[0])
+		case ok:
+			fmt.Fprintf(stdout, "%s: last word of %s \u2192 %s/<pick>, pick #%s\n", hosts, t.Header, t.Name, strings.Join(names, " or #"))
+		default:
 			fmt.Fprintf(stdout, "%s: 403, no grant\n", hosts)
 		}
 	}

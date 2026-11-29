@@ -58,8 +58,33 @@ type Caller struct {
 	Kind       Kind
 	SessionTTL time.Duration // agents only
 	Proof      Proof
-	Grants     map[string]string // tool name -> secret name
+	Grants     map[string][]string // tool name -> secret names, sorted
 	File       string
+}
+
+// Refusal says why a call gets no secret. Empty means it gets one.
+type Refusal string
+
+const (
+	NoGrant        Refusal = "no grant"
+	PickNotGranted Refusal = "pick not granted"
+	PickRequired   Refusal = "pick required"
+)
+
+// grantNames is a grant in a policy file: one secret name or a list of them.
+type grantNames []string
+
+func (g *grantNames) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		*g = grantNames{n.Value}
+		return nil
+	}
+	var names []string
+	if err := n.Decode(&names); err != nil {
+		return err
+	}
+	*g = names
+	return nil
 }
 
 type fileTool struct {
@@ -69,10 +94,10 @@ type fileTool struct {
 }
 
 type fileCaller struct {
-	Kind       string            `yaml:"kind"`
-	SessionTTL string            `yaml:"session_ttl"`
-	Proof      string            `yaml:"proof"`
-	Grants     map[string]string `yaml:"grants"`
+	Kind       string                `yaml:"kind"`
+	SessionTTL string                `yaml:"session_ttl"`
+	Proof      string                `yaml:"proof"`
+	Grants     map[string]grantNames `yaml:"grants"`
 }
 
 type file struct {
@@ -213,7 +238,23 @@ func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
 	if !entryName.MatchString(name) {
 		return Caller{}, fmt.Errorf("policy %s: %q is not a valid caller name", path, name)
 	}
-	c := Caller{Name: name, Kind: Kind(fc.Kind), Proof: Proof(fc.Proof), Grants: fc.Grants, File: path}
+	c := Caller{Name: name, Kind: Kind(fc.Kind), Proof: Proof(fc.Proof), File: path}
+	if len(fc.Grants) > 0 {
+		c.Grants = make(map[string][]string, len(fc.Grants))
+	}
+	for tool, names := range fc.Grants {
+		if len(names) == 0 {
+			return Caller{}, fmt.Errorf("policy %s: caller %s: grant to tool %s names no secret", path, name, tool)
+		}
+		sorted := append([]string(nil), names...)
+		sort.Strings(sorted)
+		for i := 1; i < len(sorted); i++ {
+			if sorted[i] == sorted[i-1] {
+				return Caller{}, fmt.Errorf("policy %s: caller %s: grant to tool %s names secret %s twice", path, name, tool, sorted[i])
+			}
+		}
+		c.Grants[tool] = sorted
+	}
 	switch c.Kind {
 	case Human, Agent:
 	default:
@@ -242,7 +283,7 @@ func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
 }
 
 func (p Policy) checkGrants(c Caller) error {
-	for tool, secret := range c.Grants {
+	for tool, names := range c.Grants {
 		var t *Tool
 		for i := range p.Tools {
 			if p.Tools[i].Name == tool {
@@ -252,8 +293,10 @@ func (p Policy) checkGrants(c Caller) error {
 		if t == nil {
 			return fmt.Errorf("policy %s: caller %s: grant to unknown tool %s", c.File, c.Name, tool)
 		}
-		if _, ok := t.Secrets[secret]; !ok {
-			return fmt.Errorf("policy %s: caller %s: tool %s has no secret %s", c.File, c.Name, tool, secret)
+		for _, secret := range names {
+			if _, ok := t.Secrets[secret]; !ok {
+				return fmt.Errorf("policy %s: caller %s: tool %s has no secret %s", c.File, c.Name, tool, secret)
+			}
 		}
 	}
 	return nil
@@ -280,17 +323,26 @@ func (p Policy) Caller(name string) (Caller, bool) {
 	return Caller{}, false
 }
 
-// Grant finds the secret that a caller may use for a tool.
-func (p Policy) Grant(caller, tool string) (SecretID, bool) {
-	c, ok := p.Caller(caller)
-	if !ok {
-		return SecretID{}, false
+// Secret finds the secret that one call of this caller to a tool gets. pick is
+// the secret name the call sent after '#' on its gateway token, or empty. With
+// no pick, a grant of one secret gives that secret, and a grant of several
+// gives PickRequired.
+func (c Caller) Secret(tool, pick string) (SecretID, Refusal) {
+	names, ok := c.Grants[tool]
+	switch {
+	case !ok:
+		return SecretID{}, NoGrant
+	case pick == "" && len(names) > 1:
+		return SecretID{}, PickRequired
+	case pick == "":
+		return SecretID{Tool: tool, Name: names[0]}, ""
 	}
-	name, ok := c.Grants[tool]
-	if !ok {
-		return SecretID{}, false
+	for _, name := range names {
+		if name == pick {
+			return SecretID{Tool: tool, Name: name}, ""
+		}
 	}
-	return SecretID{Tool: tool, Name: name}, true
+	return SecretID{}, PickNotGranted
 }
 
 // GrantedReferences maps each secret that some grant names to its reference,
@@ -298,9 +350,12 @@ func (p Policy) Grant(caller, tool string) (SecretID, bool) {
 func (p Policy) GrantedReferences() map[SecretID]secrets.Reference {
 	refs := map[SecretID]secrets.Reference{}
 	for _, c := range p.Callers {
-		for tool, secret := range c.Grants {
+		for tool, names := range c.Grants {
 			for _, t := range p.Tools {
-				if t.Name == tool {
+				if t.Name != tool {
+					continue
+				}
+				for _, secret := range names {
 					refs[SecretID{Tool: tool, Name: secret}] = t.Secrets[secret]
 				}
 			}

@@ -225,6 +225,9 @@ func TestServeFailsWithEachToolAndItsReason(t *testing.T) {
 func TestPolicyShowAsPrintsWhatEachHostGets(t *testing.T) {
 	home := homeWithPolicy(t, testPolicy+`  other:
     kind: human
+  ops:
+    kind: human
+    grants: {github: [you, agent]}
 `)
 	show := func(who string) (string, error) {
 		var out bytes.Buffer
@@ -232,6 +235,9 @@ func TestPolicyShowAsPrintsWhatEachHostGets(t *testing.T) {
 		return out.String(), err
 	}
 	if got, err := show("coding"); err != nil || got != "api.github.com: last word of Authorization \u2192 github/agent\nother hosts: blind tunnel\n" {
+		t.Fatalf("%q %v", got, err)
+	}
+	if got, err := show("ops"); err != nil || got != "api.github.com: last word of Authorization \u2192 github/<pick>, pick #agent or #you\nother hosts: blind tunnel\n" {
 		t.Fatalf("%q %v", got, err)
 	}
 	if got, err := show("other"); err != nil || got != "api.github.com: 403, no grant\nother hosts: blind tunnel\n" {

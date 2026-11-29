@@ -52,6 +52,9 @@ callers:
   coding:
     kind: agent
     grants: {github: agent}
+  ops:
+    kind: human
+    grants: {github: [you, agent]}
 `
 
 // resolve is the 1Password double. It fails the test when the gateway loads
@@ -291,6 +294,31 @@ func TestPickOfTheGrantedSecretWorksAndAnotherPickIs403(t *testing.T) {
 		if strings.Contains(string(raw), leak) {
 			t.Fatalf("audit log holds %q", leak)
 		}
+	}
+}
+
+func TestAGrantOfSeveralSecretsUsesThePickAndRefusesNoPick(t *testing.T) {
+	r := newRig(t, echoHandler)
+	ops := r.issue(t, "ops")
+
+	resp, body := r.get(t, ops)
+	if resp.StatusCode != 403 || body != "vakhter: this caller may use several secrets of tool github; add one to the gateway token: #agent or #you\n" {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	if got := r.upstream.all(); len(got) != 0 {
+		t.Fatalf("upstream got %q", got)
+	}
+	for _, pick := range []string{"#you", "#agent"} {
+		if resp, _ := r.get(t, ops+pick); resp.StatusCode != 200 {
+			t.Fatalf("%s: status %d", pick, resp.StatusCode)
+		}
+	}
+	if got := r.upstream.all(); len(got) != 2 || got[0] != "token "+realSecret || got[1] != "token "+agentSecret {
+		t.Fatalf("upstream got %q", got)
+	}
+	entries := readAudit(t, r.auditLog)
+	if len(entries) != 3 || entries[0]["reason"] != "pick required" || entries[1]["secret"] != "you" || entries[2]["secret"] != "agent" {
+		t.Fatalf("audit %v", entries)
 	}
 }
 

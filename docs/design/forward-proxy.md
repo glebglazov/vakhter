@@ -18,7 +18,8 @@ reaches the caller.
    example release downloads, and must not break.
 3. For each request: vakhter reads the tool's header (each tool names its
    header in the policy; there is no default). The last space-separated field is the gateway
-   token; the words before it (`token`, `Bearer`) stay.
+   token, with an optional pick after its last `#` (`vkt_…#prod`); the words
+   before it (`token`, `Bearer`) stay.
 4. No gateway token, or one that the token store does not know or that has
    expired: 401, an audit entry with outcome `refused`, and nothing goes
    upstream.
@@ -48,6 +49,7 @@ of the gateway user.
 | `tokens.json` | 0600 | `vakhter token issue`, atomic rename |
 | `ca.pem` | 0644 | `serve`, at first start |
 | `ca-key.pem` | 0600 | `serve`, at first start |
+| `ca-bundle.pem` | 0644 | `vakhter run`: the public roots plus the gateway CA, for `SSL_CERT_FILE` |
 | `audit.log` | 0600 | `serve`, JSON lines, append only |
 
 ```yaml

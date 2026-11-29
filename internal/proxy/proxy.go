@@ -195,15 +195,10 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 		return
 	}
 	entry.CallerKind = caller.Kind
-	id, ok := g.Policy.Grant(caller.Name, tool.Name)
-	if !ok {
-		entry.Outcome, entry.Reason, entry.Status = audit.Refused, "no grant", http.StatusForbidden
-		http.Error(w, "vakhter: this caller has no grant for this tool", http.StatusForbidden)
-		return
-	}
-	if word.Pick != "" && word.Pick != id.Name {
-		entry.Outcome, entry.Reason, entry.Status = audit.Refused, "pick not granted", http.StatusForbidden
-		http.Error(w, "vakhter: this caller has no grant for secret "+word.Pick+" of tool "+tool.Name, http.StatusForbidden)
+	id, refusal := caller.Secret(tool.Name, word.Pick)
+	if refusal != "" {
+		entry.Outcome, entry.Reason, entry.Status = audit.Refused, string(refusal), http.StatusForbidden
+		http.Error(w, refusalMessage(refusal, caller, tool.Name, word.Pick), http.StatusForbidden)
 		return
 	}
 	entry.Secret = id.Name
@@ -261,6 +256,18 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 			return
 		}
 	}
+}
+
+// refusalMessage tells the caller why it got 403. It names secrets, never
+// their values.
+func refusalMessage(r policy.Refusal, caller policy.Caller, tool, pick string) string {
+	switch r {
+	case policy.PickNotGranted:
+		return "vakhter: this caller has no grant for secret " + pick + " of tool " + tool
+	case policy.PickRequired:
+		return "vakhter: this caller may use several secrets of tool " + tool + "; add one to the gateway token: #" + strings.Join(caller.Grants[tool], " or #")
+	}
+	return "vakhter: this caller has no grant for this tool"
 }
 
 // tokenWord is the last word of a tool's header as a caller sends it: a

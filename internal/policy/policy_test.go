@@ -47,6 +47,7 @@ func TestLoadJoinsFilesAtAnyDepth(t *testing.T) {
 `,
 		"callers/gleb.yaml":        "callers:\n  gleb: {kind: human, grants: {github: you}}\n",
 		"callers/deep/coding.yaml": "callers:\n  coding: {kind: agent, session_ttl: 12h, grants: {github: agent}}\n",
+		"callers/ops.yaml":         "callers:\n  ops: {kind: human, grants: {github: [you, agent]}}\n",
 		"callers/triage.yaml":      "callers:\n  triage: {kind: agent, proof: approval}\n",
 		"notes.txt":                "not yaml, not read",
 	})
@@ -73,17 +74,41 @@ func TestLoadJoinsFilesAtAnyDepth(t *testing.T) {
 		coding.File != filepath.Join(dir, "callers", "deep", "coding.yaml") {
 		t.Fatalf("callers %+v %+v %+v", gleb, coding, triage)
 	}
-	if id, ok := p.Grant("coding", "github"); !ok || id.String() != "github/agent" {
-		t.Fatalf("grant %v %v", id, ok)
+	if id, refusal := coding.Secret("github", ""); refusal != "" || id.String() != "github/agent" {
+		t.Fatalf("secret %v %q", id, refusal)
 	}
-	if _, ok := p.Grant("coding", "newrelic"); ok {
-		t.Fatal("grant to a tool that was not granted")
-	}
-	if _, ok := p.Grant("nobody", "github"); ok {
-		t.Fatal("grant for an unknown caller")
+	if _, refusal := coding.Secret("newrelic", ""); refusal != NoGrant {
+		t.Fatalf("refusal %q for a tool that was not granted", refusal)
 	}
 	if _, ok := p.Caller("nobody"); ok {
 		t.Fatal("unknown caller found")
+	}
+}
+
+func TestAGrantOfSeveralSecretsNeedsAPick(t *testing.T) {
+	p, err := Load(folder(t, map[string]string{
+		"a.yaml": github + "callers:\n  ops: {kind: human, grants: {github: [you, agent]}}\n",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, _ := p.Caller("ops")
+	for pick, want := range map[string]struct {
+		id      string
+		refusal Refusal
+	}{
+		"":      {"", PickRequired},
+		"you":   {"github/you", ""},
+		"agent": {"github/agent", ""},
+		"spare": {"", PickNotGranted},
+	} {
+		id, refusal := ops.Secret("github", pick)
+		if refusal != want.refusal || (want.id != "" && id.String() != want.id) {
+			t.Errorf("pick %q: %v %q", pick, id, refusal)
+		}
+	}
+	if got := p.GrantedReferences(); len(got) != 2 {
+		t.Fatalf("granted %v", got)
 	}
 }
 
@@ -129,6 +154,9 @@ func TestLoadRejects(t *testing.T) {
 		"bad proof":            {"a.yaml": github + "callers:\n c: {kind: agent, proof: password}\n"},
 		"grant unknown tool":   {"a.yaml": github + "callers:\n c: {kind: agent, grants: {todoist: default}}\n"},
 		"grant unknown secret": {"a.yaml": github + "callers:\n c: {kind: agent, grants: {github: root}}\n"},
+		"unknown in a list":    {"a.yaml": github + "callers:\n c: {kind: agent, grants: {github: [you, root]}}\n"},
+		"empty grant list":     {"a.yaml": github + "callers:\n c: {kind: agent, grants: {github: []}}\n"},
+		"secret twice":         {"a.yaml": github + "callers:\n c: {kind: agent, grants: {github: [you, you]}}\n"},
 		"slash in name":        {"a.yaml": "tools:\n 'a/b': {hosts: [x.com], header: Authorization, secrets: {s: op://a/b/c}}\n"},
 	}
 	for name, files := range cases {
