@@ -180,7 +180,7 @@ func TestOldPolicyFileIsNotRead(t *testing.T) {
 
 func TestServeStartsAndPrintsTheCAPath(t *testing.T) {
 	home := homeWithPolicy(t, testPolicy)
-	resolve := func(context.Context, secrets.Reference) (string, error) { return "s3cr3t", nil }
+	resolve := func(context.Context, secrets.Location) (string, error) { return "s3cr3t", nil }
 
 	ctx, cancel := context.WithCancel(context.Background())
 	out := &syncBuf{}
@@ -216,7 +216,7 @@ func TestServeStartsAndPrintsTheCAPath(t *testing.T) {
 
 func TestServeFailsWithEachToolAndItsReason(t *testing.T) {
 	home := homeWithPolicy(t, testPolicy)
-	resolve := func(context.Context, secrets.Reference) (string, error) { return "", context.DeadlineExceeded }
+	resolve := func(context.Context, secrets.Location) (string, error) { return "", context.DeadlineExceeded }
 	err := run(context.Background(), []string{"serve", "--home", home, "--listen", "127.0.0.1:0"}, &bytes.Buffer{}, resolve)
 	if err == nil || !strings.Contains(err.Error(), "github/agent (op://Gateway/github-agent/token): context deadline exceeded") {
 		t.Fatalf("err = %v", err)

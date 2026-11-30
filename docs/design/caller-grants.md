@@ -5,8 +5,8 @@ session gets a gateway token that expires after its caller's `session_ttl`.
 The policy is a folder that chezmoi, a project or zavod can each add a file
 to. Decisions: ADRs 0010, 0011 and 0014. Out of scope: approval (`proof:
 approval` is parsed, and the token is refused until approval exists),
-several secret sources, the remote tool gateway. Hot reload came later
-(ADR 0019, `forward-proxy.md`).
+the remote tool gateway. Hot reload (ADR 0019, `forward-proxy.md`) and
+secret sources (ADR 0015, below) came later.
 
 ## Policy folder
 
@@ -14,7 +14,15 @@ several secret sources, the remote tool gateway. Hot reload came later
 Each file has the same schema, and any part may be absent:
 
 ```yaml
+sources:                           # optional; 1Password accounts only for now
+  personal: { kind: 1password, account: my.1password.com }
+  work:     { kind: 1password, account: tripledotstudios.1password.eu }
 tools:
+  pagerduty:
+    hosts: [api.pagerduty.com]
+    header: Authorization
+    secrets:
+      account: { source: work, reference: op://Backend/pagerduty/password }
   github:
     hosts: [api.github.com, uploads.github.com]
     header: Authorization          # required, no default
@@ -37,7 +45,14 @@ duplicate): a tool or caller name in two files; a host in two tools; a
 grant to a tool or secret name that does not exist; a kind that is not
 human/agent; `session_ttl` on a human; a proof that is not none/approval;
 a grant list that is empty or names a secret twice; the checks of today for
-hosts, header and `op://`. The old single
+hosts, header and `op://`; a source in two files, a source whose kind is
+not `1password` or that has no account, and a secret that names an unknown
+source. A secret that names no source reads from op's default account when
+the policy declares no source, and from the one source when it declares one.
+When it declares more, each secret must name its source: an `op://`
+reference has no account, and two accounts can have a vault of the same
+name. `vakhter serve` runs `op read --account <account>` for a secret with a
+source. The old single
 `policy.yaml` is not read any more; `serve` fails with a message that says to
 move it into `policy.d/` when `policy.yaml` exists and `policy.d/` does not.
 
@@ -45,8 +60,9 @@ move it into `policy.d/` when `policy.yaml` exists and `policy.d/` does not.
 
 - `policy`:
   ```go
-  type Policy struct { Tools []Tool; Callers []Caller }
-  type Tool struct { Name string; Hosts []string; Header string; Secrets map[string]secrets.Reference; File string }
+  type Policy struct { Sources []Source; Tools []Tool; Callers []Caller }
+  type Source struct { secrets.Source; File string }
+  type Tool struct { Name string; Hosts []string; Header string; Secrets map[string]secrets.Location; File string }
   type Caller struct { Name string; Kind Kind; SessionTTL time.Duration; Proof Proof; Grants map[string][]string /* tool → secret names, sorted */; File string }
   type Kind string  // human | agent  — the policy owns it now
   type Proof string // none | approval
@@ -56,7 +72,7 @@ move it into `policy.d/` when `policy.yaml` exists and `policy.d/` does not.
   func (p Policy) Caller(name string) (Caller, bool)
   type Refusal string // "" | no grant | pick not granted | pick required
   func (c Caller) Secret(tool, pick string) (SecretID, Refusal)
-  func (p Policy) GrantedReferences() map[SecretID]secrets.Reference // only secrets that a grant names
+  func (p Policy) GrantedLocations() map[SecretID]secrets.Location // only secrets that a grant names
   func (p Policy) Hosts() []string
   ```
 - `secrets.Vault` is keyed by `policy.SecretID` (or a string form of it, if a
@@ -86,7 +102,8 @@ be grouped). The caller's kind comes from the policy.
   `--ttl` or the caller's `session_ttl`, and `--ttl` may not be longer than
   `session_ttl`. A caller with `proof: approval`: refused, "this caller needs
   an approval, and vakhter cannot ask for one yet". Replaces `--name/--kind`.
-- `vakhter policy show [--home DIR]`: the joined policy: each tool with its
+- `vakhter policy show [--home DIR]`: the joined policy: each source with its
+  account, each tool with its
   hosts, secret names and references, and each caller with kind, ttl, proof,
   grants and its file. References are pointers, not secrets, so they may be
   printed.
@@ -101,6 +118,6 @@ be grouped). The caller's kind comes from the policy.
   value. The test of today, that no secret reaches the client, keeps passing.
 - Policy: two files that define the same caller → error naming both files;
   each check above; a secret that no grant names is not in
-  `GrantedReferences`.
+  `GrantedLocations`.
 - CLI: an agent token expires at `session_ttl`; `--ttl` longer than it is
   refused; a `proof: approval` caller is refused; an unknown `--as` is refused.

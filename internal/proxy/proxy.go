@@ -352,13 +352,16 @@ func refusalMessage(r policy.Refusal, caller policy.Caller, tool, pick string) s
 // the shape of that header, so the secret can go in the token's place.
 //
 // Most tools take the token as the last word: "token vkt_…", "Bearer vkt_…",
-// or the bare value of Api-Key; the words before it stay. A "Basic" header is
+// or the bare value of Api-Key; the words before it stay. When the last word
+// has '=', as in PagerDuty's "Token token=vkt_…", the token is what follows
+// the last '='; a gateway token is unpadded base64url and has none. A "Basic" header is
 // base64 of user:password, as git and Bundler send it; the gateway token is the
 // password, or the user when the password is empty, and the other part stays.
 // A URL cannot hold '#', so in Basic the pick may come as "%23", its escape.
 type credential struct {
 	word   tokenWord
 	fields []string // the header's words
+	key    string   // "token=" when the last word is key=token
 	basic  *basicPair
 }
 
@@ -391,7 +394,15 @@ func readCredential(value string) (credential, bool) {
 		}
 		return credential{word: parseTokenWord(strings.ReplaceAll(token, "%23", "#")), fields: fields, basic: pair}, true
 	}
-	return credential{word: parseTokenWord(fields[len(fields)-1]), fields: fields}, true
+	last := fields[len(fields)-1]
+	key := ""
+	if i := strings.LastIndex(last, "="); i >= 0 {
+		key, last = last[:i+1], last[i+1:]
+	}
+	if last == "" {
+		return credential{}, false
+	}
+	return credential{word: parseTokenWord(last), fields: fields, key: key}, true
 }
 
 // with returns the header with secret in place of the gateway token, and for
@@ -399,7 +410,7 @@ func readCredential(value string) (credential, bool) {
 func (c credential) with(secret string) (header, encoded string) {
 	if c.basic == nil {
 		fields := append([]string(nil), c.fields...)
-		fields[len(fields)-1] = secret
+		fields[len(fields)-1] = c.key + secret
 		return strings.Join(fields, " "), ""
 	}
 	pair := c.basic.user + ":" + secret

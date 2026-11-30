@@ -107,7 +107,7 @@ func TestAGrantOfSeveralSecretsNeedsAPick(t *testing.T) {
 			t.Errorf("pick %q: %v %q", pick, id, refusal)
 		}
 	}
-	if got := p.GrantedReferences(); len(got) != 2 {
+	if got := p.GrantedLocations(); len(got) != 2 {
 		t.Fatalf("granted %v", got)
 	}
 }
@@ -119,11 +119,11 @@ func TestGrantedReferencesHoldOnlySecretsThatAGrantNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[SecretID]secrets.Reference{
-		{Tool: "github", Name: "you"}:   "op://Gateway/github-you/token",
-		{Tool: "github", Name: "agent"}: "op://Gateway/github-agent/token",
+	want := map[SecretID]secrets.Location{
+		{Tool: "github", Name: "you"}:   {Reference: "op://Gateway/github-you/token"},
+		{Tool: "github", Name: "agent"}: {Reference: "op://Gateway/github-agent/token"},
 	}
-	got := p.GrantedReferences()
+	got := p.GrantedLocations()
 	if len(got) != len(want) {
 		t.Fatalf("got %v", got)
 	}
@@ -238,5 +238,79 @@ func TestToolWithNoHeaderNamesToolAndFile(t *testing.T) {
 	want := "tool github (" + file + "): header: is required, for example header: Authorization"
 	if err == nil || err.Error() != want {
 		t.Fatalf("err = %v, want %s", err, want)
+	}
+}
+
+func TestEachSecretReadsFromItsDeclaredSource(t *testing.T) {
+	const two = "sources:\n  personal: {kind: 1password, account: my.1password.com}\n  work: {kind: 1password, account: work.1password.eu}\n"
+	const pagerduty = `
+tools:
+  pagerduty:
+    hosts: [api.pagerduty.com]
+    header: Authorization
+    secrets:
+      account: {source: work, reference: op://Backend/pd/password}
+      user: %s
+`
+	personal := secrets.Source{Name: "personal", Account: "my.1password.com"}
+	work := secrets.Source{Name: "work", Account: "work.1password.eu"}
+	for name, c := range map[string]struct {
+		files   map[string]string
+		want    map[string]secrets.Source // secret of pagerduty -> its source
+		wantErr string
+	}{
+		"no source: op's default account": {
+			files: map[string]string{"t.yaml": strings.Replace(strings.Replace(pagerduty, "{source: work, reference: op://Backend/pd/password}", "op://Backend/pd/password", 1), "%s", "op://TDS/pd/user", 1)},
+			want:  map[string]secrets.Source{"account": {}, "user": {}},
+		},
+		"one source: a secret that names none reads from it": {
+			files: map[string]string{
+				"sources.yaml": "sources:\n  work: {kind: 1password, account: work.1password.eu}\n",
+				"t.yaml":       strings.Replace(pagerduty, "%s", "op://Backend/pd/user", 1),
+			},
+			want: map[string]secrets.Source{"account": work, "user": work},
+		},
+		"two sources: each secret names its own": {
+			files: map[string]string{"sources.yaml": two, "t.yaml": strings.Replace(pagerduty, "%s", "{source: personal, reference: op://TDS/pd/user}", 1)},
+			want:  map[string]secrets.Source{"account": work, "user": personal},
+		},
+		"two sources: a secret that names none": {
+			files:   map[string]string{"sources.yaml": two, "t.yaml": strings.Replace(pagerduty, "%s", "op://TDS/pd/user", 1)},
+			wantErr: "secret user names no source, and the policy declares 2 (personal, work); write {source: <name>, reference: op://TDS/pd/user}",
+		},
+		"an unknown source": {
+			files:   map[string]string{"t.yaml": strings.Replace(pagerduty, "%s", "op://TDS/pd/user", 1)},
+			wantErr: "secret account names unknown source work",
+		},
+		"a source in two files": {
+			files:   map[string]string{"a.yaml": two, "b.yaml": two + strings.Replace(pagerduty, "%s", "{source: work, reference: op://x/y/z}", 1)},
+			wantErr: "is in",
+		},
+		"a kind that is not 1password": {
+			files:   map[string]string{"t.yaml": "sources:\n  aws: {kind: aws, account: x}\n" + strings.Replace(pagerduty, "%s", "op://x/y/z", 1)},
+			wantErr: "source aws: kind must be 1password",
+		},
+		"no account": {
+			files:   map[string]string{"t.yaml": "sources:\n  work: {kind: 1password}\n" + strings.Replace(pagerduty, "%s", "op://x/y/z", 1)},
+			wantErr: "source work: account: is required",
+		},
+	} {
+		p, err := Load(folder(t, c.files))
+		if c.wantErr != "" {
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Errorf("%s: err = %v", name, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		tool, _ := p.ToolFor("api.pagerduty.com")
+		for secret, src := range c.want {
+			if got := tool.Secrets[secret].Source; got != src {
+				t.Errorf("%s: secret %s reads from %+v, want %+v", name, secret, got, src)
+			}
+		}
 	}
 }

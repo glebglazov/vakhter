@@ -86,13 +86,15 @@ standard library: `gopkg.in/yaml.v3`.
   ids (`github/agent`, never the values) of those that did not resolve.
   ```go
   type Reference string // op://vault/item/field
+  type Source struct{ Name, Account string } // one 1Password account; the zero Source is op's default account
+  type Location struct{ Source Source; Reference Reference }
   type Secret struct{ value string }
   func (s Secret) Value() string
-  type Resolver func(ctx context.Context, ref Reference) (string, error)
-  func OpCLI(ctx context.Context, ref Reference) (string, error) // op read --no-newline; uses OP_SERVICE_ACCOUNT_TOKEN when set
+  type Resolver func(ctx context.Context, at Location) (string, error)
+  func OpCLI(ctx context.Context, at Location) (string, error) // op read --no-newline [--account A]; uses OP_SERVICE_ACCOUNT_TOKEN when set
   type ID struct{ Tool, Name string } // policy.SecretID is an alias
   type Vault map[ID]Secret
-  func Load(ctx context.Context, refs map[ID]Reference, resolve Resolver) (Vault, error)
+  func Load(ctx context.Context, locs map[ID]Location, resolve Resolver) (Vault, error)
   ```
 - `internal/callers` owns the token store. A gateway token is `vkt_` and 32
   random bytes in base64url. The store keeps only its SHA-256 (as zavod
@@ -170,14 +172,16 @@ standard library: `gopkg.in/yaml.v3`.
     Every 2 seconds it compares the size and modification time of each
     `policy.d/*.yaml` file. On a change it loads the whole policy, checks
     that the CA covers each host, resolves only the references that are new
-    or changed, and then swaps the state. Any failure keeps the old policy
+    or changed (a new account of a source counts as a change), and then swaps
+    the state. Any failure keeps the old policy
     and prints the reason (ADR 0019).
   - `vakhter token issue --as NAME [--ttl 12h] [--home DIR]`: prints the new
     gateway token one time. `vakhter policy show` prints the joined policy.
   - `vakhter ca renew [--home DIR]`: a new gateway CA, trusted, with the old
     one kept aside and removed from the keychain.
   - `vakhter token list [--home DIR]`: each token's ID, caller and expiry.
-  - The gateway token's place in a tool's header: the last word, or in a
+  - The gateway token's place in a tool's header: the last word (after its
+    last `=` when it has one, as in PagerDuty's `Token token=<key>`), or in a
     `Basic` header the password of the decoded pair (the user when the
     password is empty), with the pick as `#` or `%23`. The answer is scrubbed
     of the secret and of the encoded pair. A 401 carries a Basic challenge

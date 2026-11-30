@@ -61,8 +61,8 @@ callers:
 // resolve is the 1Password double. It fails the test when the gateway loads
 // a secret that no grant names.
 func resolve(t *testing.T) secrets.Resolver {
-	return func(_ context.Context, ref secrets.Reference) (string, error) {
-		switch ref {
+	return func(_ context.Context, at secrets.Location) (string, error) {
+		switch at.Reference {
 		case "op://Gateway/github-you/token":
 			return realSecret, nil
 		case "op://Gateway/github-agent/token":
@@ -70,7 +70,7 @@ func resolve(t *testing.T) secrets.Resolver {
 		case "op://Gateway/todoist/token":
 			return todoistSecret, nil
 		}
-		t.Errorf("resolver asked for %s, which no grant names", ref)
+		t.Errorf("resolver asked for %s, which no grant names", at)
 		return "", io.EOF
 	}
 }
@@ -119,7 +119,7 @@ func newRig(t *testing.T, upstreamHandler func(http.ResponseWriter, *http.Reques
 	if err != nil {
 		t.Fatal(err)
 	}
-	vault, err := secrets.Load(context.Background(), pol.GrantedReferences(), resolve(t))
+	vault, err := secrets.Load(context.Background(), pol.GrantedLocations(), resolve(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -584,5 +584,19 @@ func TestBasicHeaderRefusals(t *testing.T) {
 	}
 	if got := r.upstream.all(); len(got) != 0 {
 		t.Fatalf("a refused call went upstream: %q", got)
+	}
+}
+
+func TestKeyEqualsTokenFormKeepsTheKey(t *testing.T) {
+	r := newRig(t, echoHandler)
+	resp, body := r.send(t, "Token token="+r.token)
+	if got := r.upstream.all(); resp.StatusCode != 200 || len(got) != 1 || got[0] != "Token token="+realSecret {
+		t.Fatalf("status %d, upstream got %q", resp.StatusCode, got)
+	}
+	if body != "you sent: Token token="+Redacted {
+		t.Fatalf("body %q", body)
+	}
+	if resp, _ := r.send(t, "Token token="); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("empty token: %d", resp.StatusCode)
 	}
 }

@@ -90,7 +90,7 @@ func serve(ctx context.Context, args []string, stdout io.Writer, resolve secrets
 	if err != nil {
 		return err
 	}
-	vault, err := secrets.Load(ctx, pol.GrantedReferences(), resolve)
+	vault, err := secrets.Load(ctx, pol.GrantedLocations(), resolve)
 	if err != nil {
 		return err
 	}
@@ -168,6 +168,12 @@ func showPolicy(args []string, stdout io.Writer) error {
 	}
 	if *as != "" {
 		return showPolicyAs(pol, *as, stdout)
+	}
+	if len(pol.Sources) > 0 {
+		fmt.Fprintln(stdout, "sources:")
+		for _, src := range pol.Sources {
+			fmt.Fprintf(stdout, "  %s (%s)\n    1password account: %s\n", src.Name, src.File, src.Account)
+		}
 	}
 	fmt.Fprintln(stdout, "tools:")
 	for _, t := range pol.Tools {

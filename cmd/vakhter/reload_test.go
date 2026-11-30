@@ -34,15 +34,17 @@ func serveHome(t *testing.T, body string) *servedGateway {
 	t.Cleanup(func() { reloadEvery = old })
 
 	g := &servedGateway{home: homeWithPolicy(t, body), out: &syncBuf{}, resolved: map[secrets.Reference]int{}}
-	resolve := func(_ context.Context, ref secrets.Reference) (string, error) {
+	resolve := func(_ context.Context, at secrets.Location) (string, error) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		g.resolved[ref]++
-		return "s3cr3t-" + string(ref), nil
+		g.resolved[at.Reference]++
+		return "s3cr3t-" + string(at.Reference), nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, []string{"serve", "--home", g.home, "--listen", "127.0.0.1:0"}, g.out, resolve) }()
+	go func() {
+		done <- run(ctx, []string{"serve", "--home", g.home, "--listen", "127.0.0.1:0"}, g.out, resolve)
+	}()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -165,4 +167,20 @@ func hasChange(line map[string]any, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestAReloadReadsTheSecretsOfASourceAgainWhenItsAccountChanges(t *testing.T) {
+	withSource := func(account string) string {
+		return "sources:\n  personal: {kind: 1password, account: " + account + "}\n" + testPolicy
+	}
+	g := serveHome(t, withSource("my.1password.com"))
+	line := g.rewrite(t, withSource("other.1password.com"))
+	if line["outcome"] != "reloaded" || !hasChange(line, "source personal now reads 1password account other.1password.com") {
+		t.Fatalf("reload line %v", line)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.resolved["op://Gateway/github-you/token"] != 2 {
+		t.Fatalf("resolved %v", g.resolved)
+	}
 }

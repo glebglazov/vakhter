@@ -87,10 +87,10 @@ func (r *reloader) reload(ctx context.Context) ([]string, error) {
 	if err := ca.Covers(pol.Hosts()); err != nil {
 		return nil, err
 	}
-	oldRefs := old.Policy.GrantedReferences()
+	oldRefs := old.Policy.GrantedLocations()
 	vault := secrets.Vault{}
-	fresh := map[secrets.ID]secrets.Reference{}
-	for id, ref := range pol.GrantedReferences() {
+	fresh := map[secrets.ID]secrets.Location{}
+	for id, ref := range pol.GrantedLocations() {
 		if was, ok := oldRefs[id]; ok && was == ref {
 			vault[id] = old.Vault[id]
 		} else {
@@ -135,8 +135,9 @@ func homeStamp(home string) string {
 }
 
 // grantChanges lists what a reload changed: "+gleb newrelic/nonprod" for a new
-// grant, "-gleb newrelic/nonprod" for a removed one, and a line for a granted
-// secret whose reference changed. References are pointers, not secrets.
+// grant, "-gleb newrelic/nonprod" for a removed one, a line for a granted
+// secret whose reference or source changed, and one for a source whose
+// account changed. References are pointers, not secrets.
 func grantChanges(old, new policy.Policy) []string {
 	before, after := grantSet(old), grantSet(new)
 	var out []string
@@ -150,10 +151,18 @@ func grantChanges(old, new policy.Policy) []string {
 			out = append(out, "-"+g)
 		}
 	}
-	oldRefs := old.GrantedReferences()
-	for id, ref := range new.GrantedReferences() {
-		if was, ok := oldRefs[id]; ok && was != ref {
+	oldRefs := old.GrantedLocations()
+	for id, ref := range new.GrantedLocations() {
+		// A changed account is one line for its source, below.
+		if was, ok := oldRefs[id]; ok && (was.Reference != ref.Reference || was.Source.Name != ref.Source.Name) {
 			out = append(out, fmt.Sprintf("%s now reads %s", id, ref))
+		}
+	}
+	for _, src := range new.Sources {
+		for _, was := range old.Sources {
+			if was.Name == src.Name && was.Account != src.Account {
+				out = append(out, fmt.Sprintf("source %s now reads 1password account %s", src.Name, src.Account))
+			}
 		}
 	}
 	sort.Strings(out)

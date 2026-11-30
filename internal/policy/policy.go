@@ -45,15 +45,22 @@ const (
 type SecretID = secrets.ID
 
 type Policy struct {
+	Sources []Source
 	Tools   []Tool
 	Callers []Caller
+}
+
+// Source is a secret source that the policy declares: one 1Password account.
+type Source struct {
+	secrets.Source
+	File string
 }
 
 type Tool struct {
 	Name    string
 	Hosts   []string
 	Header  string
-	Secrets map[string]secrets.Reference // by secret name
+	Secrets map[string]secrets.Location // by secret name
 	File    string
 }
 
@@ -91,10 +98,31 @@ func (g *grantNames) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
+// fileSecret is a secret in a policy file: a reference alone, or
+// {source: work, reference: op://…}.
+type fileSecret struct {
+	Source    string `yaml:"source"`
+	Reference string `yaml:"reference"`
+}
+
+func (s *fileSecret) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		s.Reference = n.Value
+		return nil
+	}
+	type plain fileSecret
+	return n.Decode((*plain)(s))
+}
+
 type fileTool struct {
-	Hosts   []string          `yaml:"hosts"`
-	Header  string            `yaml:"header"`
-	Secrets map[string]string `yaml:"secrets"`
+	Hosts   []string              `yaml:"hosts"`
+	Header  string                `yaml:"header"`
+	Secrets map[string]fileSecret `yaml:"secrets"`
+}
+
+type fileSource struct {
+	Kind    string `yaml:"kind"`
+	Account string `yaml:"account"`
 }
 
 type fileCaller struct {
@@ -105,6 +133,7 @@ type fileCaller struct {
 }
 
 type file struct {
+	Sources map[string]fileSource `yaml:"sources"`
 	Tools   map[string]fileTool   `yaml:"tools"`
 	Callers map[string]fileCaller `yaml:"callers"`
 }
@@ -135,6 +164,7 @@ func Load(dir string) (Policy, error) {
 	}
 
 	var p Policy
+	sourceFile := map[string]string{}
 	toolFile := map[string]string{}
 	callerFile := map[string]string{}
 	hostOwner := map[string]*Tool{}
@@ -142,6 +172,17 @@ func Load(dir string) (Policy, error) {
 		f, err := parseFile(path)
 		if err != nil {
 			return Policy{}, err
+		}
+		for name, fs := range f.Sources {
+			if other, dup := sourceFile[name]; dup {
+				return Policy{}, fmt.Errorf("policy: source %s is in %s and %s", name, other, path)
+			}
+			sourceFile[name] = path
+			src, err := checkSource(name, fs, path)
+			if err != nil {
+				return Policy{}, err
+			}
+			p.Sources = append(p.Sources, src)
 		}
 		for name, ft := range f.Tools {
 			if other, dup := toolFile[name]; dup {
@@ -166,6 +207,7 @@ func Load(dir string) (Policy, error) {
 			p.Callers = append(p.Callers, c)
 		}
 	}
+	sort.Slice(p.Sources, func(i, j int) bool { return p.Sources[i].Name < p.Sources[j].Name })
 	sort.Slice(p.Tools, func(i, j int) bool { return p.Tools[i].Name < p.Tools[j].Name })
 	sort.Slice(p.Callers, func(i, j int) bool { return p.Callers[i].Name < p.Callers[j].Name })
 
@@ -174,6 +216,9 @@ func Load(dir string) (Policy, error) {
 	}
 	for i := range p.Tools {
 		t := &p.Tools[i]
+		if err := p.placeSecrets(t); err != nil {
+			return Policy{}, err
+		}
 		for _, h := range t.Hosts {
 			if other, dup := hostOwner[h]; dup {
 				return Policy{}, fmt.Errorf("policy: host %s is in tool %s (%s) and tool %s (%s)", h, other.Name, other.File, t.Name, t.File)
@@ -225,17 +270,83 @@ func checkTool(name string, ft fileTool, path string) (Tool, error) {
 	if len(ft.Secrets) == 0 {
 		return Tool{}, fmt.Errorf("policy %s: tool %s has no secrets", path, name)
 	}
-	refs := make(map[string]secrets.Reference, len(ft.Secrets))
-	for sname, ref := range ft.Secrets {
+	refs := make(map[string]secrets.Location, len(ft.Secrets))
+	for sname, fs := range ft.Secrets {
 		if !entryName.MatchString(sname) {
 			return Tool{}, fmt.Errorf("policy %s: tool %s: %q is not a valid secret name", path, name, sname)
 		}
-		if !strings.HasPrefix(ref, "op://") {
-			return Tool{}, fmt.Errorf("policy %s: tool %s: secret %s must start with op://", path, name, sname)
+		if !strings.HasPrefix(fs.Reference, "op://") {
+			return Tool{}, fmt.Errorf("policy %s: tool %s: secret %s must have a reference that starts with op://", path, name, sname)
 		}
-		refs[sname] = secrets.Reference(ref)
+		// The source has only its name here: placeSecrets finds it when all files are read.
+		refs[sname] = secrets.Location{Source: secrets.Source{Name: fs.Source}, Reference: secrets.Reference(fs.Reference)}
 	}
 	return Tool{Name: name, Hosts: ft.Hosts, Header: header, Secrets: refs, File: path}, nil
+}
+
+func checkSource(name string, fs fileSource, path string) (Source, error) {
+	if !entryName.MatchString(name) {
+		return Source{}, fmt.Errorf("policy %s: %q is not a valid source name", path, name)
+	}
+	if fs.Kind != "1password" {
+		return Source{}, fmt.Errorf("policy %s: source %s: kind must be 1password, got %q", path, name, fs.Kind)
+	}
+	if fs.Account == "" {
+		return Source{}, fmt.Errorf("policy %s: source %s: account: is required, for example account: my.1password.com", path, name)
+	}
+	return Source{Source: secrets.Source{Name: name, Account: fs.Account}, File: path}, nil
+}
+
+// placeSecrets gives each secret of a tool its declared source. With no
+// source declared, a secret reads from op's default account. With one, a
+// secret that names none reads from it. With more, each secret names one,
+// because an op:// reference has no account and two accounts can have a vault
+// of the same name.
+func (p Policy) placeSecrets(t *Tool) error {
+	for _, sname := range sortedNames(t.Secrets) {
+		loc := t.Secrets[sname]
+		switch {
+		case loc.Source.Name != "":
+			src, ok := p.source(loc.Source.Name)
+			if !ok {
+				return fmt.Errorf("policy %s: tool %s: secret %s names unknown source %s", t.File, t.Name, sname, loc.Source.Name)
+			}
+			loc.Source = src
+		case len(p.Sources) == 1:
+			loc.Source = p.Sources[0].Source
+		case len(p.Sources) > 1:
+			return fmt.Errorf("policy %s: tool %s: secret %s names no source, and the policy declares %d (%s); write {source: <name>, reference: %s}",
+				t.File, t.Name, sname, len(p.Sources), strings.Join(p.sourceNames(), ", "), loc.Reference)
+		}
+		t.Secrets[sname] = loc
+	}
+	return nil
+}
+
+func (p Policy) source(name string) (secrets.Source, bool) {
+	for _, s := range p.Sources {
+		if s.Name == name {
+			return s.Source, true
+		}
+	}
+	return secrets.Source{}, false
+}
+
+func (p Policy) sourceNames() []string {
+	names := make([]string, len(p.Sources))
+	for i, s := range p.Sources {
+		names[i] = s.Name
+	}
+	return names
+}
+
+func sortedNames[V any](m map[string]V) []string {
+	names := make([]string, 0, len(m))
+	for k := range m {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
@@ -349,10 +460,10 @@ func (c Caller) Secret(tool, pick string) (SecretID, Refusal) {
 	return SecretID{}, PickNotGranted
 }
 
-// GrantedReferences maps each secret that some grant names to its reference,
+// GrantedLocations maps each secret that some grant names to its location,
 // for secrets.Load. A secret that no grant names is not loaded.
-func (p Policy) GrantedReferences() map[SecretID]secrets.Reference {
-	refs := map[SecretID]secrets.Reference{}
+func (p Policy) GrantedLocations() map[SecretID]secrets.Location {
+	refs := map[SecretID]secrets.Location{}
 	for _, c := range p.Callers {
 		for tool, names := range c.Grants {
 			for _, t := range p.Tools {
