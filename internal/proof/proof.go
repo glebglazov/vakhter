@@ -175,8 +175,8 @@ func (p Party) CheckRegistration(challenge []byte, r Registration, name string, 
 // signed, with its new sign count. The caller keeps that count.
 //
 // A sign count that is 0 both before and after is normal: iCloud passkeys send
-// 0. When both counts are nonzero, the new one must be greater, or the
-// passkey may have been copied.
+// 0. Once a passkey has sent a nonzero count, each new count must be greater,
+// or the passkey may have been copied.
 func (p Party) CheckAssertion(challenge []byte, a Assertion, keys []Key) (Key, error) {
 	var key *Key
 	for i := range keys {
@@ -201,12 +201,10 @@ func (p Party) CheckAssertion(challenge []byte, a Assertion, keys []Key) (Key, e
 	if !ecdsa.VerifyASN1(pub, signed[:], a.Signature) {
 		return Key{}, errors.New("signature check failed")
 	}
-	if key.SignCount != 0 && ad.signCount != 0 && ad.signCount <= key.SignCount {
+	if key.SignCount != 0 && ad.signCount <= key.SignCount {
 		return Key{}, errors.New("sign count check failed")
 	}
 	out := *key
-	if ad.signCount != 0 {
-		out.SignCount = ad.signCount
-	}
+	out.SignCount = ad.signCount
 	return out, nil
 }

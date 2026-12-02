@@ -260,7 +260,7 @@ func TestAssertionSignCount(t *testing.T) {
 		{"greater count passes", 5, 6, false, 6},
 		{"lower nonzero count fails", 5, 3, true, 0},
 		{"equal nonzero count fails", 5, 5, true, 0},
-		{"zero after nonzero keeps the stored count", 5, 0, false, 5},
+		{"zero after nonzero fails", 5, 0, true, 0},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
