@@ -8,8 +8,8 @@ Next, and not in this step: agent sessions of `coding` (ADR 0026) and
 scope: Linux and the remote tool gateway.
 
 Status: proposal. Nothing on this page is built. O1–O4 were decided on
-2 Dec 2026: O1 = a, O2 = b, O3 = a, O4 = b. The item marked **Spike**
-needs a test before the build starts.
+2 Dec 2026: O1 = a, O2 = b, O3 = a, O4 = b. The Secure Enclave spike is
+done: the prompt program is Swift.
 
 ## Today
 
@@ -111,15 +111,28 @@ before the change approve it.
 - To prove, the CLI signs SHA-256 of the nonce and the text of the
   operation. The Touch ID prompt shows the text of the operation, for
   example "vakhter: give caller coding the grant github/work".
-- **Spike:** can a program with only an ad-hoc signature and the hardened
-  runtime make and use a Secure Enclave key? CryptoKit (`SecureEnclave.P256.Signing.PrivateKey`) can be used only
-  from Swift. `age-plugin-se` is a CLI that uses it; the spike checks whether
-  that works with no entitlement. The
-  options are a small Swift helper (`vakhter-proof`) that the CLI runs, or
-  cgo with the Security framework (`SecKeyCreateRandomKey` with
-  `kSecAttrTokenIDSecureEnclave`). The spike finds which one works with no
-  keychain entitlement. With O2 = b, the prompt program can be the Swift
-  helper.
+- **Spike (done, 2 Dec 2026, macOS 27.2.1, Mac14,10):** the prompt
+  program is Swift with CryptoKit. Results:
+  - A Swift program with only an ad-hoc signature and the hardened runtime
+    (`codesign -s - -o runtime`) makes a
+    `SecureEnclave.P256.Signing.PrivateKey` with
+    `[.privateKeyUsage, .biometryCurrentSet]`, and saves its
+    `dataRepresentation` (569 bytes) to a file. No entitlement is needed.
+  - Signing with that key shows the Touch ID prompt with the
+    `localizedReason` of an `LAContext`. CryptoKit signs SHA-256 of the
+    data. Go checks the DER signature with `ecdsa.VerifyASN1` over SHA-256
+    of the same data and the key's `x963Representation`. A change of one
+    word in the data makes the check fail.
+  - cgo is out. The Security framework (`SecKeyCreateRandomKey` with
+    `kSecAttrTokenIDSecureEnclave`) makes a key that is not permanent, but
+    it cannot be saved: export is refused. A permanent key fails with
+    -34018 (no keychain entitlement).
+  - Go with no cgo reads the peer's audit token (`getsockopt` with
+    `SOL_LOCAL`, `LOCAL_PEERTOKEN`), and gets the peer's cdhash and code
+    flags with `csops_audittoken` (`CS_OPS_CDHASH`, `CS_OPS_STATUS`). The
+    cdhash is the same as the one `codesign -dvvv` prints.
+  - With the hardened runtime, `DYLD_INSERT_LIBRARIES` does not load into
+    the program. Without it, the injected code runs.
 - **Decided (O1 = a, `biometryCurrentSet`):** `biometryCurrentSet` or `userPresence`? With
   `biometryCurrentSet`, a new fingerprint makes the key invalid, and a
   password cannot take the place of a fingerprint. With `userPresence`, the
@@ -277,4 +290,4 @@ and the binary. It keeps `state/` unless you add `--purge`.
 | O2 | The prompt text comes from a program that runs as you. Accept that, or add a root-owned prompt program that the gateway checks by its cdhash? | The root-owned prompt program. |
 | O3 | Secret zeros of a system user: a file owned by `_vakhter`, or the System keychain? | The file, and a change to ADR 0020. |
 | O4 | Until the work account has a service account: wait, ship with personal only, or copy the work secrets? | Ship with personal only, and ask the work 1Password admin. |
-| Spike | Secure Enclave from a Go CLI: a Swift helper or cgo? | Test both, keep the one that needs no entitlement. |
+| Spike | Secure Enclave from a Go CLI: a Swift helper or cgo? | Done: Swift with CryptoKit. cgo cannot save a key with no entitlement. |
