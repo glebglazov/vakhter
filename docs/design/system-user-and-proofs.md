@@ -37,7 +37,7 @@ sandbox for now (N6 = b).
 | The binary that the daemon runs | owned by root, mode 0755 | `/usr/local/libexec/vakhter/vakhter` |
 | Gateway state | `_vakhter`, mode 0700 | `/Library/Application Support/vakhter/state/` |
 | Public files | `_vakhter`, mode 0755 and files 0644 | `/Library/Application Support/vakhter/public/` |
-| Socket | directory owned by `_vakhter`, socket mode 0666 | `/var/run/vakhter/vakhter.sock` |
+| Socket | directory owned by `_vakhter`, socket mode 0666 | `/Library/Application Support/vakhter/run/vakhter.sock` (not `/var/run`: macOS clears it at boot) |
 | The CLI | you | `~/.local/bin/vakhter`, or any build |
 | The proof key | you, but only the Secure Enclave can use it | `~/Library/Application Support/vakhter/proof-key` |
 
@@ -46,18 +46,26 @@ its own build at that path, and the next restart would give it the
 gateway's memory. So `sudo vakhter install` copies the binary to a path
 that root owns. Each new build needs `sudo vakhter install` again.
 
-`state/` holds `policy.d/`, `tokens.json`, `ca-key.pem`, `old-ca/`,
-`audit.log`, `proof-keys.json` and the secret zeros. `public/` holds
-`ca.pem` and `ca-bundle.pem`, because `vakhter run` puts them in
-`NODE_EXTRA_CA_CERTS` and `SSL_CERT_FILE`, and the caller's tools must
-read them.
+`state/` holds `policy.d/`, `staged/`, `tokens.json`, `ca-key.pem`,
+`old-ca/`, `audit.log`, `proof-keys.json`, `owner` and the secret zeros.
+`public/` holds `ca.pem` only. `vakhter run` reads it from there (flag
+`--public`) and puts it in `NODE_EXTRA_CA_CERTS`; it makes `ca-bundle.pem`
+for `SSL_CERT_FILE` in your own `~/Library/Application Support/vakhter`.
+
+The daemon runs `vakhter serve --state DIR --public DIR --socket PATH`,
+and the plist can add `--approve-name`, `--approve-addr` and
+`--approve-from`. `--approve-from` is a comma list of the tailnet IPs that
+may post to the approval page, for example the phone's. The plist is
+root's, so a process of the owner cannot add itself to it.
 
 The proxy stays on `127.0.0.1:7841`, so `vakhter run` and the tools do
 not change.
 
 ## The socket
 
-One request for each connection: one JSON line in, one JSON line out. The
+One operation for each connection, in JSON lines: one line in, and then
+either one line out, or a challenge line, a wait, and the result on the
+same connection. The
 gateway reads the peer's uid and pid with `LOCAL_PEERCRED` and
 `LOCAL_PEERPID` (`unix.GetsockoptXucred`). It answers only the owner's uid,
 which `install` writes into `state/`, and root. Any other uid gets a
@@ -77,17 +85,38 @@ operation of each request.
 | `proof.enroll`, `proof.remove` | yes, or root when no key is enrolled | — |
 | `audit.read` | none | reading `audit.log` |
 
-An operation that needs a proof has two steps:
+An operation that needs a proof has two steps on the one connection:
 
 1. **Prepare.** The CLI sends the operation. The gateway checks it and
-   answers with a challenge: a random nonce, the text of the operation,
-   and the proofs that the policy accepts. For `policy.approve` the text
-   lists each grant that changes, each tool or host that is added or
-   removed, and each change of the accepted proofs. The gateway keeps the
-   prepared operation for 60 seconds.
-2. **Commit.** The CLI sends the nonce and a proof. The gateway checks the
-   proof, uses the nonce one time only, and then does exactly the prepared
-   operation. A change of the files after the prepare step has no effect.
+   writes a challenge line: a random nonce (also the WebAuthn challenge),
+   the text of the operation, the proofs that apply, and a link to the
+   approval page. For `policy.approve` the text lists each grant that
+   changes, each tool or host that is added or removed, and each change of
+   the accepted proofs. The gateway keeps the prepared operation for 60
+   seconds (5 minutes for the registration of `proof.enroll`).
+2. **Commit.** The proof comes from another place: the phone posts the
+   signed assertion to the approval page, or root runs
+   `sudo -k vakhter prove NONCE` where the approved policy accepts
+   `sudo_password`. The CLI only waits on its connection. The gateway
+   uses the nonce one time only, does exactly the prepared operation, and
+   writes the result on the same connection. A change of the files after
+   the prepare step has no effect. If the client closes the connection or
+   the time ends, nothing runs.
+
+The proofs that apply are those of the approved policy, never those of a
+staged one. The passkey is not offered when the approval page does not run.
+With `--sudo`, the CLI runs `sudo -k vakhter prove NONCE` itself.
+
+`proof.enroll` with a root peer and no enrolled key needs no proof. The
+gateway then writes a second line that looks like a challenge but has no
+nonce: its link is the enrolment page. The CLI prints the link and waits.
+
+`source.set` and `prove` are for root only. The secret zero of
+`source.set` goes over the socket, so it is not in a process list.
+
+A secret that does not load does not stop the gateway. A call that needs it
+gets 503 `secret not loaded`, `status` lists it, and `source.set` and every
+policy change try it again.
 
 `policy.stage DIR` sends the files of `DIR` and needs no proof. By default
 `DIR` is the policy folder that chezmoi writes,
@@ -255,7 +284,9 @@ reads it from stdin. `op read` is never run as `_vakhter`.
 ## The gateway CA
 
 `ca.renew` is a socket operation with a proof. The gateway makes the new
-CA, keeps its key in `state/`, and writes `public/ca.pem`. The CLI then
+CA, keeps its key in `state/`, and writes `public/ca.pem`. The new
+certificate covers the hosts of the approved and the staged policy, so a
+later approval of a new host needs no second renew. The CLI then
 trusts the new CA in your login keychain, and removes the old one, as
 ADR 0023 says. macOS asks for your password or Touch ID for that step, as
 today.
@@ -287,8 +318,11 @@ and the binary. It keeps `state/` unless you add `--purge`.
 
 - `cmd/vakhter`: `install`, `uninstall`, `proof enroll`, `proof remove`,
   `source set`, `policy stage` and `policy approve` are new. `token`, `ca renew` and
-  `policy show` become socket clients. `serve` gets `--state` and
-  `--public` in place of `--home`, and the socket listener.
+  `policy show` become socket clients. `serve` gets `--state`,
+  `--public`, `--socket` and the `--approve-*` flags in place of `--home`,
+  and the socket listener. `audit` and `prove` are new commands. The
+  polling reloader is gone: the control server rebuilds the state when a
+  stage, an approval, a `ca.renew` or a `source.set` changes it.
 - `internal/control` (new): the socket server, the peer check, the
   prepare and commit steps, and the operations.
 - `internal/proof` (new): the challenge, the check of a passkey
