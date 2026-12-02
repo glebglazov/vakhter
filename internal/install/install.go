@@ -103,12 +103,18 @@ func Install(sys System, l Layout, o Options) ([]string, error) {
 	if err := startService(sys, l); err != nil {
 		return nil, err
 	}
-	return []string{
-		"Enroll the phone that approves changes: vakhter proof enroll",
-		"Give each source its token: vakhter source set <source>",
-		"Issue your own token: vakhter token issue --as gleb",
-		"Stop the old vakhter serve that runs as you.",
-	}, nil
+	steps := []string{"Stop the old vakhter serve that runs as you: the gateway needs its port."}
+	if o.ApproveName != "" {
+		state := l.on(l.State)
+		steps = append(steps, fmt.Sprintf("Give the approval page its certificate: sudo tailscale cert --cert-file %q --key-file %q %s && sudo chown %s %q %q",
+			filepath.Join(state, "approve.crt"), filepath.Join(state, "approve.key"), o.ApproveName, User,
+			filepath.Join(state, "approve.crt"), filepath.Join(state, "approve.key")))
+	}
+	return append(steps,
+		"Enroll the phone that approves changes: sudo vakhter proof enroll --name iphone",
+		"Give each source its token: sudo vakhter source set <source>",
+		"Issue your own token: vakhter token issue --as <your caller>",
+	), nil
 }
 
 // Uninstall stops the daemon and removes the plist, the binary and the user.
