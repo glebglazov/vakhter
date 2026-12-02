@@ -32,9 +32,9 @@ func Call[R any](ctx context.Context, socket, op string, args any, onChallenge f
 	stop := context.AfterFunc(ctx, func() { conn.SetDeadline(time.Now()) })
 	defer stop()
 
-	if err := json.NewEncoder(conn).Encode(Request{Op: op, Args: body}); err != nil {
-		return zero, err
-	}
+	// A refused peer gets its answer before the gateway reads the request, so
+	// a failed write still leaves a reply to read.
+	werr := json.NewEncoder(conn).Encode(Request{Op: op, Args: body})
 	dec := json.NewDecoder(bufio.NewReader(conn))
 	for {
 		var r Reply
@@ -42,7 +42,7 @@ func Call[R any](ctx context.Context, socket, op string, args any, onChallenge f
 			if ctx.Err() != nil {
 				return zero, ctx.Err()
 			}
-			return zero, fmt.Errorf("the gateway closed the connection: %w", err)
+			return zero, fmt.Errorf("the gateway closed the connection: %w", errors.Join(werr, err))
 		}
 		switch {
 		case r.Error != "":

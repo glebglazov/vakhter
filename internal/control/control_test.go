@@ -159,9 +159,9 @@ func (r *rig) open(uid int, op string, args any) *session {
 	if args == nil {
 		body = nil
 	}
-	if err := json.NewEncoder(conn).Encode(Request{Op: op, Args: body}); err != nil {
-		r.t.Fatal(err)
-	}
+	// The server answers a refused peer before it reads the request and
+	// closes, so this write can fail while the reply is already there to read.
+	json.NewEncoder(conn).Encode(Request{Op: op, Args: body})
 	return &session{t: r.t, conn: conn, br: bufio.NewReader(conn)}
 }
 
