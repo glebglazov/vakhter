@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/proof"
@@ -219,7 +220,7 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 		return
 	}
 	if prep.text != "" {
-		if err := s.awaitProof(ctx, prep.text, gone, send); err != nil {
+		if err := s.awaitProof(ctx, prep.text+"\n\n"+askedBy(peer), gone, send); err != nil {
 			outcome := audit.Error
 			switch {
 			case errors.Is(err, errExpired):
@@ -263,6 +264,19 @@ func readLine(br *bufio.Reader) ([]byte, error) {
 			return nil, err
 		}
 	}
+}
+
+// askedBy names the process that asked, so that the person can tell their own
+// request from an agent's request that has the same text.
+func askedBy(p Peer) string {
+	who := "uid " + strconv.Itoa(p.UID)
+	if p.UID == 0 {
+		who = "root"
+	}
+	if name := processName(p.PID); name != "" {
+		return fmt.Sprintf("Asked by %s (pid %d, %s).", name, p.PID, who)
+	}
+	return fmt.Sprintf("Asked by pid %d (%s).", p.PID, who)
 }
 
 // pendingOp is a prepared operation that waits for a proof.
@@ -370,14 +384,14 @@ func (s *Server) markProven(nonce string, kind policy.ProofKind, check func(p *p
 }
 
 // Pending lists the operations that wait for a passkey.
-func (s *Server) Pending() []Pending {
+func (s *Server) Pending() []approve.Pending {
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
 	now := s.cfg.Now()
-	var out []Pending
+	var out []approve.Pending
 	for _, p := range s.pending {
 		if !p.isProven && now.Before(p.expires) && slices.Contains(p.accepts, policy.Passkey) {
-			out = append(out, Pending{Nonce: p.nonce, Text: p.text, Expires: p.expires})
+			out = append(out, approve.Pending{Nonce: p.nonce, Text: p.text, Expires: p.expires})
 		}
 	}
 	return out
@@ -425,26 +439,8 @@ func (s *Server) Credentials() [][]byte {
 	return out
 }
 
-// Pending is one operation that waits for a passkey, as the page lists it.
-// Its fields are those of the approval page's seam.
-type Pending struct {
-	Nonce   string
-	Text    string
-	Expires time.Time
-}
-
-// Enrollment is a registration that the page may finish: the values for
-// navigator.credentials.create.
-type Enrollment struct {
-	ID        string
-	Challenge []byte
-	UserID    []byte
-	Exclude   [][]byte
-	Expires   time.Time
-}
-
 type enrollment struct {
-	Enrollment
+	approve.Enrollment
 	name string
 	done chan struct{}
 }
@@ -460,7 +456,7 @@ func (s *Server) newEnrollment(name string) (*enrollment, error) {
 		return nil, err
 	}
 	e := &enrollment{
-		Enrollment: Enrollment{
+		Enrollment: approve.Enrollment{
 			ID:        base64.RawURLEncoding.EncodeToString(random[:16]),
 			Challenge: random[16:48],
 			UserID:    random[48:],
@@ -485,12 +481,12 @@ func (s *Server) dropEnrollment(id string) {
 }
 
 // Enrollment gives the registration that the page /enroll/<id> shows.
-func (s *Server) Enrollment(id string) (Enrollment, bool) {
+func (s *Server) Enrollment(id string) (approve.Enrollment, bool) {
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
 	e, ok := s.enrolls[id]
 	if !ok || !s.cfg.Now().Before(e.Expires) {
-		return Enrollment{}, false
+		return approve.Enrollment{}, false
 	}
 	return e.Enrollment, true
 }

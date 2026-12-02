@@ -31,3 +31,13 @@ func readPeer(c *net.UnixConn) (Peer, error) {
 	})
 	return p, errors.Join(err, inner)
 }
+
+// processName is the short command name of pid, or "" when the process is
+// gone. The process picks its own name, so the text shows the pid too.
+func processName(pid int) string {
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return ""
+	}
+	return unix.ByteSliceToString(kp.Proc.P_comm[:])
+}

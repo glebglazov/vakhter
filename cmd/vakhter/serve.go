@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/callers"
 	"github.com/glebglazov/vakhter/internal/control"
@@ -51,7 +52,7 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 	if err := checkLoopback(*listen); err != nil {
 		return err
 	}
-	approve, err := parseApprove(*state, *approveName, *approveAddr, *approveFrom)
+	approveCfg, err := parseApprove(*state, *approveName, *approveAddr, *approveFrom)
 	if err != nil {
 		return err
 	}
@@ -73,7 +74,7 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 	gw := &proxy.Gateway{Callers: callers.Open(filepath.Join(*state, "tokens.json")), Audit: log}
 	srv, err := control.New(control.Config{
 		State: *state, Public: *public, Socket: *socket, Gateway: gw, Audit: log,
-		Resolve: resolve, Party: approve.party, Log: c.out,
+		Resolve: resolve, Party: approveCfg.party, Log: c.out,
 	})
 	if err != nil {
 		return err
@@ -99,7 +100,9 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 		cancel() // a socket that stops makes the gateway stop: it could not be told what to do
 		controlDone <- err
 	}()
-	startApprove(ctx, srv, approve)
+	if approveCfg.addr != "" {
+		go c.keepApprove(ctx, srv, approveCfg)
+	}
 
 	httpSrv := &http.Server{Handler: gw}
 	go func() {
@@ -117,10 +120,27 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 	return errors.Join(err, <-controlDone)
 }
 
-// startApprove starts the approval page when serve has an address for it.
-func startApprove(ctx context.Context, srv *control.Server, a approveSettings) {
-	// The page runs here once internal/approve is wired:
-	//   go approve.Serve(ctx, a.addr, a.certFile, a.keyFile, approve.Handler(srv, a.from))
+// keepApprove runs the approval page until ctx is done. At boot the tailnet
+// address can be missing, and before the first `tailscale cert` the pair is
+// missing, so a failed start is tried again; each new error is logged once.
+func (c *cli) keepApprove(ctx context.Context, srv *control.Server, a approveSettings) {
+	h := approve.Handler(srv, a.from)
+	last := ""
+	for {
+		err := approve.Serve(ctx, a.addr, a.certFile, a.keyFile, h)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil && err.Error() != last {
+			last = err.Error()
+			fmt.Fprintf(c.out, "approval page: %v; trying again every 30s\n", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(30 * time.Second):
+		}
+	}
 }
 
 // parseApprove checks the flags of the approval page: a name and an address
