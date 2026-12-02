@@ -1,0 +1,518 @@
+package control
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/glebglazov/vakhter/internal/audit"
+	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/proof"
+	"github.com/glebglazov/vakhter/internal/proxy"
+	"github.com/glebglazov/vakhter/internal/secrets"
+)
+
+const (
+	proofWait  = 60 * time.Second // how long a prepared operation waits for its proof
+	enrollWait = 5 * time.Minute  // how long a registration waits for the phone
+	maxRequest = 4 << 20          // a policy folder, base64 in JSON, fits
+	ioTimeout  = 10 * time.Second
+)
+
+// Config is what the server needs from serve.
+type Config struct {
+	State   string // the private folder: policy.d, staged, tokens.json, keys, zeros, owner
+	Public  string // the folder of ca.pem
+	Socket  string
+	Gateway *proxy.Gateway // with Callers and Audit set; the server swaps its state
+	Audit   *audit.Log
+	Resolve secrets.Resolver
+	Party   proof.Party // zero Origin: the approval page does not run, and no passkey can prove
+	Log     io.Writer
+
+	// Peer reads who is at the other end of a connection. Default: the kernel's
+	// answer (LOCAL_PEERCRED and LOCAL_PEERPID). Tests put their own.
+	Peer       func(*net.UnixConn) (Peer, error)
+	ProofWait  time.Duration // default 60 s
+	EnrollWait time.Duration // default 5 min
+	Now        func() time.Time
+}
+
+// Server owns the policy on disk, the state of the gateway, the pending
+// proofs and the socket. It is also what the approval page talks to.
+type Server struct {
+	cfg   Config
+	owner int
+	keys  *proof.Keys
+
+	mu      sync.Mutex // one change of the policy or the state at a time
+	cur     proxy.State
+	haveCur bool
+	view    atomic.Pointer[view]
+
+	pmu     sync.Mutex // the pending proofs and registrations
+	pending map[string]*pendingOp
+	enrolls map[string]*enrollment
+}
+
+// New reads the owner's uid that install wrote into the state folder.
+func New(cfg Config) (*Server, error) {
+	data, err := os.ReadFile(filepath.Join(cfg.State, "owner"))
+	if err != nil {
+		return nil, fmt.Errorf("no owner: %w (sudo vakhter install writes it)", err)
+	}
+	owner, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || owner <= 0 {
+		return nil, fmt.Errorf("%s does not hold a uid", filepath.Join(cfg.State, "owner"))
+	}
+	if cfg.Peer == nil {
+		cfg.Peer = readPeer
+	}
+	if cfg.ProofWait == 0 {
+		cfg.ProofWait = proofWait
+	}
+	if cfg.EnrollWait == 0 {
+		cfg.EnrollWait = enrollWait
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Log == nil {
+		cfg.Log = io.Discard
+	}
+	return &Server{
+		cfg: cfg, owner: owner, keys: proof.OpenKeys(filepath.Join(cfg.State, "proof-keys.json")),
+		pending: map[string]*pendingOp{}, enrolls: map[string]*enrollment{},
+	}, nil
+}
+
+func (s *Server) logf(format string, args ...any) { fmt.Fprintf(s.cfg.Log, format+"\n", args...) }
+
+// Listen makes the socket. A socket file that an earlier run left is removed
+// first; any other file at that path is an error. Mode 0666 lets every user
+// connect, and Serve answers only the owner and root.
+func (s *Server) Listen() (*net.UnixListener, error) {
+	if fi, err := os.Lstat(s.cfg.Socket); err == nil {
+		if fi.Mode().Type() != os.ModeSocket {
+			return nil, fmt.Errorf("%s exists and is not a socket", s.cfg.Socket)
+		}
+		if err := os.Remove(s.cfg.Socket); err != nil {
+			return nil, err
+		}
+	}
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: s.cfg.Socket, Net: "unix"})
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(s.cfg.Socket, 0o666); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	return ln, nil
+}
+
+// Serve answers connections until ctx ends, then removes the socket file.
+func (s *Server) Serve(ctx context.Context, ln *net.UnixListener) error {
+	go func() {
+		<-ctx.Done()
+		ln.Close()
+	}()
+	defer os.Remove(s.cfg.Socket)
+	for {
+		conn, err := ln.AcceptUnix()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		go s.handle(ctx, conn)
+	}
+}
+
+// call is what a running operation may use.
+type call struct {
+	ctx   context.Context
+	peer  Peer
+	gone  <-chan struct{} // closed when the client leaves
+	entry *audit.Entry    // the audit entry of the request; an operation may fill it
+	emit  func(Challenge) // sends one more line to the client
+}
+
+func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
+	defer conn.Close()
+	start := s.cfg.Now()
+	enc := json.NewEncoder(conn)
+	send := func(r Reply) {
+		conn.SetWriteDeadline(time.Now().Add(ioTimeout))
+		enc.Encode(r)
+	}
+	entry := audit.Entry{Time: start}
+	defer func() {
+		entry.Duration = s.cfg.Now().Sub(start)
+		s.cfg.Audit.Write(entry)
+	}()
+
+	peer, err := s.cfg.Peer(conn)
+	if err == nil {
+		entry.Peer = &peer
+	}
+	if err != nil || (peer.UID != 0 && peer.UID != s.owner) {
+		entry.Outcome = audit.Refused
+		send(Reply{Error: "refused"})
+		return
+	}
+
+	conn.SetReadDeadline(time.Now().Add(ioTimeout))
+	br := bufio.NewReaderSize(conn, 64<<10)
+	var req Request
+	line, err := readLine(br)
+	if err == nil {
+		err = json.Unmarshal(line, &req)
+	}
+	conn.SetReadDeadline(time.Time{})
+	if err != nil {
+		entry.Outcome, entry.Reason = audit.Error, "bad request"
+		send(Reply{Error: "bad request"})
+		return
+	}
+	entry.Op = req.Op
+	spec, ok := ops[req.Op]
+	switch {
+	case !ok:
+		entry.Outcome, entry.Reason = audit.Error, "unknown operation"
+		send(Reply{Error: "unknown operation " + strconv.Quote(req.Op)})
+		return
+	case spec.rootOnly && peer.UID != 0:
+		entry.Outcome = audit.Refused
+		send(Reply{Error: "this operation is for root: run it with sudo"})
+		return
+	}
+
+	gone := make(chan struct{})
+	go func() { // after the request the client sends nothing; a read that ends means it left
+		io.Copy(io.Discard, br)
+		close(gone)
+	}()
+	fail := func(outcome audit.Outcome, err error) {
+		entry.Outcome, entry.Reason = outcome, err.Error()
+		send(Reply{Error: err.Error()})
+	}
+
+	prep, err := spec.prepare(s, peer, req.Args)
+	if err != nil {
+		fail(audit.Error, err)
+		return
+	}
+	if prep.text != "" {
+		if err := s.awaitProof(ctx, prep.text, gone, send); err != nil {
+			outcome := audit.Error
+			switch {
+			case errors.Is(err, errExpired):
+				outcome = audit.Expired
+			case errors.Is(err, errGone):
+				outcome = audit.Cancelled
+			}
+			fail(outcome, err)
+			return
+		}
+	}
+
+	entry.Outcome = audit.Done
+	c := &call{ctx: ctx, peer: peer, gone: gone, entry: &entry, emit: func(ch Challenge) { send(Reply{Challenge: &ch}) }}
+	result, err := prep.run(c)
+	if err != nil {
+		fail(audit.Error, err)
+		return
+	}
+	body, err := json.Marshal(result)
+	if err != nil {
+		fail(audit.Error, err)
+		return
+	}
+	send(Reply{Result: body})
+}
+
+// readLine reads one line of at most maxRequest bytes.
+func readLine(br *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		chunk, err := br.ReadSlice('\n')
+		line = append(line, chunk...)
+		if len(line) > maxRequest {
+			return nil, errors.New("request too long")
+		}
+		if err == nil {
+			return line, nil
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return nil, err
+		}
+	}
+}
+
+// pendingOp is a prepared operation that waits for a proof.
+type pendingOp struct {
+	nonce     string
+	challenge []byte
+	text      string
+	expires   time.Time
+	accepts   []policy.ProofKind
+	proven    chan struct{}
+	isProven  bool
+}
+
+var (
+	errExpired = errors.New("no proof came in time; nothing was done")
+	errGone    = errors.New("the client left before the proof; nothing was done")
+)
+
+// accepts are the proofs that the approved policy accepts and that can happen
+// now: a passkey needs the approval page. The approved policy decides, never
+// the staged one, so a change of the proofs is approved with the old proofs.
+func (s *Server) accepts() []policy.ProofKind {
+	var out []policy.ProofKind
+	for _, k := range s.view.Load().approved.Gateway.Proofs {
+		if k == policy.Passkey && s.cfg.Party.Origin == "" {
+			continue
+		}
+		out = append(out, k)
+	}
+	return out
+}
+
+// awaitProof sends the challenge of an operation and waits until a proof
+// comes, the time is up, or the client leaves.
+func (s *Server) awaitProof(ctx context.Context, text string, gone <-chan struct{}, send func(Reply)) error {
+	accepts := s.accepts()
+	if len(accepts) == 0 {
+		return errors.New("no proof can be given: the policy accepts only a passkey and the approval page does not run")
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return err
+	}
+	p := &pendingOp{
+		nonce: base64.RawURLEncoding.EncodeToString(raw), challenge: raw, text: text, accepts: accepts,
+		expires: s.cfg.Now().Add(s.cfg.ProofWait), proven: make(chan struct{}),
+	}
+	s.pmu.Lock()
+	s.pending[p.nonce] = p
+	s.pmu.Unlock()
+	defer func() {
+		s.pmu.Lock()
+		delete(s.pending, p.nonce)
+		s.pmu.Unlock()
+	}()
+
+	ch := Challenge{Nonce: p.nonce, Text: text, Accepts: accepts, Expires: p.expires}
+	if slices.Contains(accepts, policy.Passkey) {
+		ch.Link = s.cfg.Party.Origin + "/op/" + p.nonce
+	}
+	send(Reply{Challenge: &ch})
+
+	timer := time.NewTimer(s.cfg.ProofWait)
+	defer timer.Stop()
+	select {
+	case <-p.proven:
+	case <-timer.C:
+		return errExpired
+	case <-gone:
+		return errGone
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case <-gone: // both are ready: the client's leaving wins
+		return errGone
+	default:
+		return nil
+	}
+}
+
+// markProven ends the wait of the pending operation, once, when its proof
+// kind is accepted. The caller has checked the proof.
+func (s *Server) markProven(nonce string, kind policy.ProofKind, check func(p *pendingOp) error) error {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	p, ok := s.pending[nonce]
+	if !ok || !s.cfg.Now().Before(p.expires) {
+		return errors.New("no operation waits for this proof: it is unknown or expired")
+	}
+	if p.isProven {
+		return errors.New("this operation is proven already")
+	}
+	if !slices.Contains(p.accepts, kind) {
+		return fmt.Errorf("the policy does not accept %s for this operation", kind)
+	}
+	if check != nil {
+		if err := check(p); err != nil {
+			return err
+		}
+	}
+	p.isProven = true
+	close(p.proven)
+	return nil
+}
+
+// Pending lists the operations that wait for a passkey.
+func (s *Server) Pending() []Pending {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	now := s.cfg.Now()
+	var out []Pending
+	for _, p := range s.pending {
+		if !p.isProven && now.Before(p.expires) && slices.Contains(p.accepts, policy.Passkey) {
+			out = append(out, Pending{Nonce: p.nonce, Text: p.text, Expires: p.expires})
+		}
+	}
+	return out
+}
+
+// Prove is the passkey's proof: the approval page posts the assertion for the
+// nonce of a pending operation. The assertion must be over that nonce, for the
+// gateway's own name, from an enrolled key. A nonce is proven once.
+func (s *Server) Prove(nonce string, a proof.Assertion) error {
+	return s.markProven(nonce, policy.Passkey, func(p *pendingOp) error {
+		keys, err := s.keys.Load()
+		if err != nil {
+			return err
+		}
+		key, err := s.cfg.Party.CheckAssertion(p.challenge, a, keys)
+		if err != nil {
+			return err
+		}
+		// The new sign count is kept before the operation runs, so a replay of
+		// this assertion fails even if the gateway stops now.
+		return s.keys.Update(key)
+	})
+}
+
+// proveAsRoot is the sudo proof: the peer is root, which only the operation
+// "prove" accepts.
+func (s *Server) proveAsRoot(nonce string) error {
+	return s.markProven(nonce, policy.SudoPassword, nil)
+}
+
+// Party is the relying party that the passkeys are for.
+func (s *Server) Party() proof.Party { return s.cfg.Party }
+
+// Credentials lists the IDs of the enrolled passkeys, for the page's
+// allowCredentials.
+func (s *Server) Credentials() [][]byte {
+	keys, err := s.keys.Load()
+	if err != nil {
+		return nil
+	}
+	out := make([][]byte, len(keys))
+	for i, k := range keys {
+		out[i] = k.ID
+	}
+	return out
+}
+
+// Pending is one operation that waits for a passkey, as the page lists it.
+// Its fields are those of the approval page's seam.
+type Pending struct {
+	Nonce   string
+	Text    string
+	Expires time.Time
+}
+
+// Enrollment is a registration that the page may finish: the values for
+// navigator.credentials.create.
+type Enrollment struct {
+	ID        string
+	Challenge []byte
+	UserID    []byte
+	Exclude   [][]byte
+	Expires   time.Time
+}
+
+type enrollment struct {
+	Enrollment
+	name string
+	done chan struct{}
+}
+
+// newEnrollment starts a registration for a passkey with this name.
+func (s *Server) newEnrollment(name string) (*enrollment, error) {
+	keys, err := s.keys.Load()
+	if err != nil {
+		return nil, err
+	}
+	random := make([]byte, 16+32+32)
+	if _, err := rand.Read(random); err != nil {
+		return nil, err
+	}
+	e := &enrollment{
+		Enrollment: Enrollment{
+			ID:        base64.RawURLEncoding.EncodeToString(random[:16]),
+			Challenge: random[16:48],
+			UserID:    random[48:],
+			Expires:   s.cfg.Now().Add(s.cfg.EnrollWait),
+		},
+		name: name,
+		done: make(chan struct{}),
+	}
+	for _, k := range keys {
+		e.Exclude = append(e.Exclude, k.ID)
+	}
+	s.pmu.Lock()
+	s.enrolls[e.ID] = e
+	s.pmu.Unlock()
+	return e, nil
+}
+
+func (s *Server) dropEnrollment(id string) {
+	s.pmu.Lock()
+	delete(s.enrolls, id)
+	s.pmu.Unlock()
+}
+
+// Enrollment gives the registration that the page /enroll/<id> shows.
+func (s *Server) Enrollment(id string) (Enrollment, bool) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	e, ok := s.enrolls[id]
+	if !ok || !s.cfg.Now().Before(e.Expires) {
+		return Enrollment{}, false
+	}
+	return e.Enrollment, true
+}
+
+// Enroll checks what the page posted for a registration and keeps the key. A
+// registration finishes once; a check that fails leaves it open until it
+// expires.
+func (s *Server) Enroll(id string, r proof.Registration) error {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	e, ok := s.enrolls[id]
+	if !ok || !s.cfg.Now().Before(e.Expires) {
+		return errors.New("no registration waits for this link: it is unknown or expired")
+	}
+	key, err := s.cfg.Party.CheckRegistration(e.Challenge, r, e.name, s.cfg.Now())
+	if err != nil {
+		return err
+	}
+	if err := s.keys.Add(key); err != nil {
+		return err
+	}
+	delete(s.enrolls, id)
+	close(e.done)
+	return nil
+}

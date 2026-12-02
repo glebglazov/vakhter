@@ -1,0 +1,128 @@
+// Package control is the gateway's control socket. A client sends one JSON
+// line and gets one to three back: the gateway's reply to a request is the
+// only way to read the token store, to write the policy or to issue a human
+// token, so a process that runs as the owner can do none of these by itself.
+// An operation that adds rights runs only after a proof (a passkey on the
+// phone, or the sudo password where the policy accepts it).
+package control
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/glebglazov/vakhter/internal/audit"
+	"github.com/glebglazov/vakhter/internal/policy"
+)
+
+// Request is the one line that a client sends.
+type Request struct {
+	Op   string          `json:"op"`
+	Args json.RawMessage `json:"args,omitempty"`
+}
+
+// Challenge is what the gateway says before it waits for a proof, in its own
+// words. The enroll operation sends a second one with the link of the page
+// that registers the passkey; that one has no nonce and accepts nothing.
+type Challenge struct {
+	Nonce   string             `json:"nonce,omitempty"` // base64url, 32 random bytes
+	Text    string             `json:"text"`
+	Accepts []policy.ProofKind `json:"accepts,omitempty"`
+	Link    string             `json:"link,omitempty"` // the approval page, when it runs
+	Expires time.Time          `json:"expires"`
+}
+
+// Reply is one line from the gateway: a challenge, then a result or an error.
+type Reply struct {
+	Challenge *Challenge      `json:"challenge,omitempty"`
+	Result    json.RawMessage `json:"result,omitempty"`
+	Error     string          `json:"error,omitempty"`
+}
+
+// Peer is the process that opened the connection.
+type Peer = audit.Peer
+
+// The arguments and results of the operations.
+
+type IssueArgs struct {
+	As  string        `json:"as"`
+	TTL time.Duration `json:"ttl,omitempty"`
+}
+
+type IssueResult struct {
+	Token   string    `json:"token"`
+	Expires time.Time `json:"expires,omitzero"`
+}
+
+type TokenInfo struct {
+	ID      string     `json:"id"`
+	Name    string     `json:"name"`
+	Expires *time.Time `json:"expires,omitempty"`
+}
+
+type RevokeArgs struct {
+	As  string   `json:"as,omitempty"`
+	IDs []string `json:"ids,omitempty"`
+}
+
+// PolicyShow is the policy that runs, and what waits for a proof.
+type PolicyShow struct {
+	Running policy.Policy `json:"running"`
+	Waiting []string      `json:"waiting,omitempty"` // the additions of the staged policy
+}
+
+type StageArgs struct {
+	Files map[string][]byte `json:"files"` // relative path -> bytes of each *.yaml
+}
+
+// StageResult says what a staged policy did. Applied is true when nothing
+// waits: every change was a removal, or the policy equals the approved one.
+type StageResult struct {
+	Applied   bool     `json:"applied"`
+	Removals  []string `json:"removals,omitempty"`
+	Additions []string `json:"additions,omitempty"` // the ones that wait
+}
+
+type CARenewResult struct {
+	CertPath string `json:"cert_path"`
+	NewSHA1  string `json:"new_sha1"`
+	OldSHA1  string `json:"old_sha1,omitempty"`
+	OldKept  string `json:"old_kept,omitempty"`
+}
+
+type EnrollArgs struct {
+	Name string `json:"name,omitempty"`
+}
+
+type PasskeyInfo struct {
+	Name      string    `json:"name"`
+	ID        string    `json:"id"` // base64url
+	Added     time.Time `json:"added"`
+	SignCount uint32    `json:"sign_count"`
+}
+
+type RemoveArgs struct {
+	Ref string `json:"ref"` // a passkey's name or ID
+}
+
+type AuditArgs struct {
+	Last int `json:"last,omitempty"`
+}
+
+type SourceSetArgs struct {
+	Name string `json:"name"`
+	Zero []byte `json:"zero"`
+}
+
+type ProveArgs struct {
+	Nonce string `json:"nonce"`
+}
+
+// Status is what the gateway says about itself.
+type Status struct {
+	Proofs      []policy.ProofKind `json:"proofs"`
+	ApprovePage bool               `json:"approve_page"` // false: a passkey cannot be used
+	Passkeys    int                `json:"passkeys"`
+	Waiting     []string           `json:"waiting,omitempty"`
+	NotLoaded   []string           `json:"not_loaded,omitempty"` // secrets that did not load
+	CASHA1      string             `json:"ca_sha1"`
+}

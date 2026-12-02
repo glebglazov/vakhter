@@ -1,0 +1,424 @@
+package control
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/glebglazov/vakhter/internal/audit"
+	"github.com/glebglazov/vakhter/internal/callers"
+	"github.com/glebglazov/vakhter/internal/gatewayca"
+	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/secrets"
+)
+
+// op is one operation of the socket. prepare checks the arguments against the
+// state now and returns what to do; the work is a closure over what prepare
+// read, so a later change of a file or the policy does not change it.
+type op struct {
+	prepare  func(s *Server, p Peer, args json.RawMessage) (prepared, error)
+	rootOnly bool
+}
+
+// prepared is an operation that is ready to run. With a text, the client must
+// prove first, and the text is what the person sees at the prompt.
+type prepared struct {
+	text string // empty: no proof needed
+	run  func(c *call) (any, error)
+}
+
+// ops is every operation, with its proof rule in its prepare:
+//
+//	status, token.list, token.revoke, policy.show, policy.stage, proof.list,
+//	audit.read   no proof (a revoke and a removal only take rights away; a
+//	             stage only ever adds to the waiting policy)
+//	token.issue  a proof for a human caller, none for an agent
+//	policy.approve, ca.renew, proof.remove   a proof
+//	proof.enroll a proof, or root when no passkey is enrolled
+//	source.set   root (sudo is its proof)
+//	prove        root, with the nonce of an operation that waits for sudo_password
+var ops = map[string]op{
+	"status":         {prepare: prepareStatus},
+	"token.list":     {prepare: prepareTokenList},
+	"token.revoke":   {prepare: prepareTokenRevoke},
+	"token.issue":    {prepare: prepareTokenIssue},
+	"policy.show":    {prepare: preparePolicyShow},
+	"policy.stage":   {prepare: preparePolicyStage},
+	"policy.approve": {prepare: preparePolicyApprove},
+	"ca.renew":       {prepare: prepareCARenew},
+	"proof.enroll":   {prepare: prepareProofEnroll},
+	"proof.remove":   {prepare: prepareProofRemove},
+	"proof.list":     {prepare: prepareProofList},
+	"audit.read":     {prepare: prepareAuditRead},
+	"source.set":     {prepare: prepareSourceSet, rootOnly: true},
+	"prove":          {prepare: prepareProve, rootOnly: true},
+}
+
+// immediate is an operation with no proof.
+func immediate(run func(c *call) (any, error)) (prepared, error) { return prepared{run: run}, nil }
+
+func decode[T any](args json.RawMessage) (T, error) {
+	var v T
+	if len(args) == 0 {
+		return v, nil
+	}
+	if err := json.Unmarshal(args, &v); err != nil {
+		return v, errors.New("bad arguments")
+	}
+	return v, nil
+}
+
+func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
+	return immediate(func(*call) (any, error) {
+		v := s.view.Load()
+		keys, err := s.keys.Load()
+		if err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		sha := s.cur.CA.SHA1()
+		s.mu.Unlock()
+		return Status{
+			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: len(keys),
+			Waiting: v.waiting(), NotLoaded: v.notLoaded, CASHA1: sha,
+		}, nil
+	})
+}
+
+func prepareTokenList(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
+	return immediate(func(*call) (any, error) {
+		tokens, err := s.cfg.Gateway.Callers.List()
+		out := make([]TokenInfo, len(tokens))
+		for i, t := range tokens {
+			out[i] = TokenInfo{ID: t.ID, Name: t.Name, Expires: t.Expires}
+		}
+		return out, err
+	})
+}
+
+// token.revoke needs no proof: it only takes rights away.
+func prepareTokenRevoke(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[RevokeArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	if (a.As == "") == (len(a.IDs) == 0) {
+		return prepared{}, errors.New("give either a caller or token IDs")
+	}
+	match := func(t callers.Token) bool { return slices.Contains(a.IDs, t.ID) }
+	if a.As != "" {
+		match = func(t callers.Token) bool { return t.Name == a.As }
+	}
+	return immediate(func(c *call) (any, error) {
+		revoked, err := s.cfg.Gateway.Callers.Revoke(match)
+		if err != nil {
+			return nil, err
+		}
+		if len(revoked) == 0 {
+			return nil, errors.New("no token matches")
+		}
+		out := make([]TokenInfo, len(revoked))
+		c.entry.Outcome = audit.Revoked
+		for i, t := range revoked {
+			out[i] = TokenInfo{ID: t.ID, Name: t.Name, Expires: t.Expires}
+			c.entry.Changes = append(c.entry.Changes, t.ID+" "+t.Name)
+		}
+		return out, nil
+	})
+}
+
+// token.issue needs a proof for a human caller. An agent caller gets its token
+// with none: the token has base grants only and lives as long as the
+// caller's session_ttl.
+func prepareTokenIssue(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[IssueArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	if a.As == "" {
+		return prepared{}, errors.New("--as is required")
+	}
+	if a.TTL < 0 {
+		return prepared{}, errors.New("--ttl must not be negative")
+	}
+	caller, ok := s.view.Load().running().Caller(a.As)
+	if !ok {
+		return prepared{}, fmt.Errorf("--as: the policy has no caller %q", a.As)
+	}
+	life, err := caller.TokenTTL(a.TTL)
+	if err != nil {
+		return prepared{}, err
+	}
+	p := prepared{run: func(c *call) (any, error) {
+		// The caller may have gone from the policy while the proof was awaited.
+		if _, ok := s.view.Load().running().Caller(caller.Name); !ok {
+			return nil, fmt.Errorf("--as: the policy has no caller %q", caller.Name)
+		}
+		now := s.cfg.Now()
+		token, err := s.cfg.Gateway.Callers.Issue(caller.Name, life, now)
+		if err != nil {
+			return nil, err
+		}
+		c.entry.Outcome, c.entry.Caller, c.entry.CallerKind, c.entry.Token = audit.Issued, caller.Name, caller.Kind, callers.TokenID(token)
+		res := IssueResult{Token: token}
+		if life > 0 {
+			res.Expires = now.Add(life)
+			c.entry.Expires = res.Expires
+		}
+		return res, nil
+	}}
+	if caller.Kind == policy.Human {
+		p.text = fmt.Sprintf("Issue a gateway token for the human caller %s, valid for %s.", caller.Name, life)
+	}
+	return p, nil
+}
+
+func preparePolicyShow(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
+	return immediate(func(*call) (any, error) {
+		v := s.view.Load()
+		return PolicyShow{Running: v.running(), Waiting: v.waiting()}, nil
+	})
+}
+
+// policy.stage needs no proof. The part of the staged policy that takes rights
+// away applies at once (the policy that runs is Meet of the approved and the
+// staged one); each addition waits for policy.approve.
+func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[StageArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	files, err := cleanFiles(a.Files)
+	if err != nil {
+		return prepared{}, err
+	}
+	staged, err := policy.LoadFiles(files)
+	if err != nil {
+		return prepared{}, err
+	}
+	return immediate(func(c *call) (any, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		before := s.view.Load()
+		v, changes, err := s.settle(c.ctx, before.approvedFiles, files)
+		if err != nil {
+			return nil, err
+		}
+		c.entry.Changes = changes
+		if len(changes) > 0 {
+			c.entry.Outcome = audit.Reloaded
+		}
+		res := StageResult{Applied: !v.hasStaged(), Removals: policy.Compare(before.approved, staged).Removals, Additions: v.waiting()}
+		return res, nil
+	})
+}
+
+// policy.approve needs a proof, and the text is the additions that wait. It
+// applies the bytes that it reads here, not what the staged folder holds when
+// the proof comes.
+func preparePolicyApprove(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
+	v := s.view.Load()
+	if !v.hasStaged() {
+		return prepared{}, errors.New("no policy change waits")
+	}
+	captured := v.stagedFiles
+	text := "Approve the policy change:\n" + strings.Join(v.waiting(), "\n")
+	return prepared{text: text, run: func(c *call) (any, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		// What was staged after the prepare step waits as it did before.
+		now := s.view.Load()
+		_, changes, err := s.settle(c.ctx, captured, now.stagedFiles)
+		if err != nil {
+			return nil, err
+		}
+		c.entry.Outcome, c.entry.Changes = audit.Reloaded, changes
+		return StageResult{Applied: !s.view.Load().hasStaged(), Additions: s.view.Load().waiting()}, nil
+	}}, nil
+}
+
+// ca.renew needs a proof. The new CA covers the hosts of the staged policy
+// too, so that approving it later does not need a second renew.
+func prepareCARenew(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
+	v := s.view.Load()
+	hosts := v.approved.Hosts()
+	if v.hasStaged() {
+		hosts = append(hosts, v.staged.Hosts()...)
+	}
+	slices.Sort(hosts)
+	hosts = slices.Compact(hosts)
+	text := "Make a new gateway CA that covers " + strings.Join(hosts, ", ") + ". The old CA stops being used. You must trust the new CA again."
+	return prepared{text: text, run: func(c *call) (any, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		old, renewed, err := gatewayca.Renew(s.cfg.State, s.cfg.Public, hosts)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.reload(c.ctx); err != nil {
+			return nil, err
+		}
+		res := CARenewResult{CertPath: renewed.CertPath(), NewSHA1: renewed.SHA1()}
+		c.entry.Outcome, c.entry.Changes = audit.Reloaded, []string{"new gateway CA " + renewed.SHA1()}
+		if old != nil {
+			res.OldSHA1 = old.SHA1()
+			res.OldKept = filepath.Join(s.cfg.State, "old-ca", old.SHA1())
+		}
+		return res, nil
+	}}, nil
+}
+
+// proof.enroll needs a proof, or a root peer while no passkey is enrolled. Its
+// run starts the registration on the approval page, sends the link, and waits
+// for the phone.
+func prepareProofEnroll(s *Server, p Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[EnrollArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	if a.Name == "" {
+		a.Name = "phone"
+	}
+	if s.cfg.Party.Origin == "" {
+		return prepared{}, errors.New("the approval page does not run: start serve with --approve-name and --approve-addr")
+	}
+	keys, err := s.keys.Load()
+	if err != nil {
+		return prepared{}, err
+	}
+	out := prepared{run: func(c *call) (any, error) {
+		e, err := s.newEnrollment(a.Name)
+		if err != nil {
+			return nil, err
+		}
+		defer s.dropEnrollment(e.ID)
+		c.emit(Challenge{Text: "Open this link on the phone and register a passkey named " + a.Name + ".", Link: s.cfg.Party.Origin + "/enroll/" + e.ID, Expires: e.Expires})
+		timer := time.NewTimer(time.Until(e.Expires))
+		defer timer.Stop()
+		select {
+		case <-e.done:
+			c.entry.Reason = "passkey " + a.Name
+			return PasskeyInfo{Name: a.Name}, nil
+		case <-timer.C:
+			return nil, errors.New("the phone did not register in time")
+		case <-c.gone:
+			return nil, errors.New("the client left before the registration")
+		case <-c.ctx.Done():
+			return nil, c.ctx.Err()
+		}
+	}}
+	if len(keys) > 0 || p.UID != 0 {
+		out.text = "Enroll a new passkey named " + a.Name + "."
+	}
+	return out, nil
+}
+
+func prepareProofRemove(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[RemoveArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	if a.Ref == "" {
+		return prepared{}, errors.New("give the name or the ID of the passkey")
+	}
+	return prepared{text: "Remove the passkey " + a.Ref + ".", run: func(c *call) (any, error) {
+		n, err := s.keys.Remove(a.Ref)
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			return nil, errors.New("no passkey matches")
+		}
+		return map[string]int{"removed": n}, nil
+	}}, nil
+}
+
+func prepareProofList(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
+	return immediate(func(*call) (any, error) {
+		keys, err := s.keys.Load()
+		out := make([]PasskeyInfo, len(keys))
+		for i, k := range keys {
+			out[i] = PasskeyInfo{Name: k.Name, ID: base64.RawURLEncoding.EncodeToString(k.ID), Added: k.Added, SignCount: k.SignCount}
+		}
+		return out, err
+	})
+}
+
+// audit.read gives the last lines of the audit log, which the owner cannot
+// read as a file. The lines hold no secret and no gateway token.
+func prepareAuditRead(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[AuditArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	if a.Last <= 0 {
+		a.Last = 20
+	}
+	return immediate(func(*call) (any, error) {
+		data, err := os.ReadFile(filepath.Join(s.cfg.State, "audit.log"))
+		if err != nil {
+			return nil, err
+		}
+		lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
+		if len(lines) > a.Last {
+			lines = lines[len(lines)-a.Last:]
+		}
+		out := []json.RawMessage{}
+		for _, l := range lines {
+			if json.Valid(l) {
+				out = append(out, json.RawMessage(l))
+			}
+		}
+		return out, nil
+	})
+}
+
+// source.set is for root: sudo is its proof. It keeps the secret zero of a
+// source and loads the secrets that failed for the want of it. The value is
+// never in the audit log or in an error.
+func prepareSourceSet(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[SourceSetArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	return immediate(func(c *call) (any, error) {
+		dir := filepath.Join(s.cfg.State, "secret-zeros")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+		if err := secrets.WriteZero(dir, a.Name, a.Zero); err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		v, err := s.reload(c.ctx)
+		if err != nil {
+			return nil, err
+		}
+		c.entry.Reason = "source " + a.Name
+		return map[string][]string{"not_loaded": v.notLoaded}, nil
+	})
+}
+
+// prove is the sudo proof: the CLI runs it as root with the nonce of an
+// operation that another connection waits on. It does nothing else, so what
+// this connection gets back is no result of that operation.
+func prepareProve(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[ProveArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	return immediate(func(*call) (any, error) {
+		if err := s.proveAsRoot(a.Nonce); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"proven": true}, nil
+	})
+}

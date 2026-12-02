@@ -1,0 +1,195 @@
+package control
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/glebglazov/vakhter/internal/gatewayca"
+	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/proxy"
+	"github.com/glebglazov/vakhter/internal/secrets"
+)
+
+// view is the policy on disk: the approved folder (state/policy.d) and the
+// staged one (state/staged) that waits for a proof, with the files each was
+// read from. The policy that runs is Meet(approved, staged).
+type view struct {
+	approvedFiles, stagedFiles map[string][]byte // stagedFiles nil: nothing waits
+	approved, staged           policy.Policy
+	notLoaded                  []string // secrets of the running policy that did not load
+}
+
+func (v *view) hasStaged() bool { return v.stagedFiles != nil }
+
+func (v *view) running() policy.Policy {
+	if !v.hasStaged() {
+		return v.approved
+	}
+	return policy.Meet(v.approved, v.staged)
+}
+
+// waiting lists what the staged policy adds, in words.
+func (v *view) waiting() []string {
+	if !v.hasStaged() {
+		return nil
+	}
+	return policy.Compare(v.approved, v.staged).Additions
+}
+
+func (s *Server) policyDir() string { return filepath.Join(s.cfg.State, "policy.d") }
+func (s *Server) stagedDir() string { return filepath.Join(s.cfg.State, "staged") }
+
+// Load reads the policy from disk and makes the first state of the gateway:
+// the CA, and the secrets of the grants that load. A secret that does not
+// load, for example because its source has no secret zero yet, leaves the
+// gateway up so that source.set can fix it; a call that needs it gets a 503.
+func (s *Server) Load(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	approvedFiles, err := readFolder(s.policyDir())
+	if err != nil {
+		return err
+	}
+	approved, err := policy.LoadFiles(approvedFiles)
+	if err != nil {
+		return fmt.Errorf("the approved policy in %s is not valid: %w", s.policyDir(), err)
+	}
+	v := &view{approvedFiles: approvedFiles, approved: approved}
+	if stagedFiles, err := readFolder(s.stagedDir()); err != nil {
+		return err
+	} else if len(stagedFiles) > 0 {
+		if staged, err := policy.LoadFiles(stagedFiles); err != nil {
+			// A staged policy cannot hurt: it only waits. The next stage replaces it.
+			s.logf("the staged policy is not valid and is ignored: %v", err)
+		} else {
+			v.stagedFiles, v.staged = stagedFiles, staged
+		}
+	}
+	state, err := s.build(ctx, v)
+	if err != nil {
+		return err
+	}
+	s.commit(v, state)
+	return nil
+}
+
+// build makes the gateway state for the policy of v. It reads only the
+// references that are new, and keeps each secret that the running state holds,
+// so a change asks 1Password for nothing that is already loaded. The CA is the
+// one on disk: ca.renew puts a new one there.
+func (s *Server) build(ctx context.Context, v *view) (proxy.State, error) {
+	running := v.running()
+	var ca *gatewayca.CA
+	var err error
+	if !s.haveCur {
+		ca, err = gatewayca.LoadOrCreate(s.cfg.State, s.cfg.Public, running.Hosts())
+	} else if ca, err = gatewayca.Open(s.cfg.State, s.cfg.Public); err == nil {
+		if ca.SHA1() == s.cur.CA.SHA1() {
+			ca = s.cur.CA // keeps its cache of leaves
+		}
+		err = ca.Covers(running.Hosts())
+	}
+	if err != nil {
+		return proxy.State{}, err
+	}
+
+	vault := secrets.Vault{}
+	var failed []string
+	oldRefs := map[secrets.ID]secrets.Location{}
+	if s.haveCur {
+		oldRefs = s.cur.Policy.GrantedLocations()
+	}
+	for id, loc := range running.GrantedLocations() {
+		if held, ok := s.cur.Vault[id]; ok && oldRefs[id] == loc {
+			vault[id] = held
+			continue
+		}
+		loaded, err := secrets.Load(ctx, map[secrets.ID]secrets.Location{id: loc}, s.cfg.Resolve)
+		if err != nil {
+			failed = append(failed, strings.TrimPrefix(err.Error(), "secrets did not resolve:\n  "))
+			continue
+		}
+		maps.Copy(vault, loaded)
+	}
+	sort.Strings(failed)
+	v.notLoaded = failed
+	return proxy.State{Policy: running, Vault: vault, CA: ca}, nil
+}
+
+// commit makes state and v what the gateway runs. The caller holds s.mu.
+func (s *Server) commit(v *view, state proxy.State) {
+	for _, line := range v.notLoaded {
+		s.logf("secret not loaded: %s", line)
+	}
+	s.cur, s.haveCur = state, true
+	s.cfg.Gateway.Use(state)
+	s.view.Store(v)
+}
+
+// reload makes the state again from the policy on disk. Each secret that
+// failed before is tried again, and the CA on disk is used.
+func (s *Server) reload(ctx context.Context) (*view, error) {
+	next := *s.view.Load()
+	state, err := s.build(ctx, &next)
+	if err != nil {
+		return nil, err
+	}
+	s.commit(&next, state)
+	return &next, nil
+}
+
+// settle makes approvedFiles the approved policy and stagedFiles the staged
+// one, except that a staged policy that adds nothing to the approved one
+// becomes the approved one. It builds the new state first and writes the files
+// only when that works; then it swaps the state in. It returns the new view
+// and the changes of the running policy.
+func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[string][]byte) (*view, []string, error) {
+	approved, err := policy.LoadFiles(approvedFiles)
+	if err != nil {
+		return nil, nil, err
+	}
+	v := &view{approvedFiles: approvedFiles, approved: approved}
+	if stagedFiles != nil {
+		staged, err := policy.LoadFiles(stagedFiles)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(policy.Compare(approved, staged).Additions) == 0 {
+			v.approvedFiles, v.approved = stagedFiles, staged
+		} else {
+			v.stagedFiles, v.staged = stagedFiles, staged
+		}
+	}
+	before := s.view.Load()
+	state, err := s.build(ctx, v)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !sameFiles(v.approvedFiles, before.approvedFiles) {
+		if err := replaceFolder(s.policyDir(), v.approvedFiles); err != nil {
+			return nil, nil, fmt.Errorf("write the approved policy: %w", err)
+		}
+	}
+	if !sameFiles(v.stagedFiles, before.stagedFiles) || v.hasStaged() != before.hasStaged() {
+		if err := s.writeStaged(v); err != nil {
+			return nil, nil, fmt.Errorf("write the staged policy: %w", err)
+		}
+	}
+	changes := policy.Compare(before.running(), v.running())
+	s.commit(v, state)
+	return v, slices.Concat(changes.Removals, changes.Additions), nil
+}
+
+// writeStaged makes state/staged hold the staged policy of v, or removes it.
+func (s *Server) writeStaged(v *view) error {
+	if !v.hasStaged() {
+		return os.RemoveAll(s.stagedDir())
+	}
+	return replaceFolder(s.stagedDir(), v.stagedFiles)
+}
