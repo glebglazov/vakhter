@@ -32,7 +32,7 @@ func TestFillReplacesTokenReferencesOnly(t *testing.T) {
 		"GH_TOKEN=vkt_abc", "NEW_RELIC_API_KEY=vkt_abc#prod", "BUNDLE_RUBYGEMS__PKG__GITHUB__COM=me:vkt_abc%23work", "GIT_PAIR=me:vkt_abc", "OTHER=op://Vault/item/field",
 		"URL=see vakhter://github for more", "PLAIN=hello", "EMPTY=", "VAKHTER_TOKEN=vkt_abc",
 		"HTTPS_PROXY=http://127.0.0.1:7841", "https_proxy=http://127.0.0.1:7841", "HTTP_PROXY=http://127.0.0.1:7841", "http_proxy=http://127.0.0.1:7841",
-		"NODE_EXTRA_CA_CERTS=/h/ca.pem", "SSL_CERT_FILE=/h/ca-bundle.pem",
+		"NODE_USE_ENV_PROXY=1", "NODE_EXTRA_CA_CERTS=/h/ca.pem", "SSL_CERT_FILE=/h/ca-bundle.pem",
 	} {
 		if !slices.Contains(out, want) {
 			t.Errorf("missing %q in %q", want, out)

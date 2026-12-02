@@ -52,6 +52,9 @@ func Fill(environ []string, o Options) ([]string, error) {
 		// Ruby's net-http-persistent (Bundler) reads only http_proxy, also for HTTPS.
 		{"HTTP_PROXY", proxyURL},
 		{"http_proxy", proxyURL},
+		// Node 24 ignores the proxy variables without this, and would send the
+		// filled gateway token straight to the tool's host.
+		{"NODE_USE_ENV_PROXY", "1"},
 		{"NODE_EXTRA_CA_CERTS", o.CAPath},
 		{sslCertFile, o.BundlePath},
 	}
