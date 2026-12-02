@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/xml"
 	"path/filepath"
+	"strings"
 	"text/template"
 )
 
@@ -55,6 +56,9 @@ func renderPlist(l Layout, o Options) ([]byte, error) {
 	}
 	if o.ApproveAddr != "" {
 		args = append(args, "--approve-addr", o.ApproveAddr)
+	}
+	if len(o.ApproveFrom) > 0 {
+		args = append(args, "--approve-from", strings.Join(o.ApproveFrom, ","))
 	}
 	var b bytes.Buffer
 	err := plistTemplate.Execute(&b, map[string]any{

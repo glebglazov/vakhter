@@ -21,7 +21,7 @@ type Layout struct {
 	Binary    string // root:wheel 0755
 	State     string // _vakhter 0700
 	Public    string // _vakhter 0755
-	SocketDir string // _vakhter 0755
+	SocketDir string // _vakhter 0755; not /var/run, which macOS clears at boot
 	Plist     string // root:wheel 0644
 }
 
@@ -31,7 +31,7 @@ func DefaultLayout() Layout {
 		Binary:    "/usr/local/libexec/vakhter/vakhter",
 		State:     "/Library/Application Support/vakhter/state",
 		Public:    "/Library/Application Support/vakhter/public",
-		SocketDir: "/var/run/vakhter",
+		SocketDir: "/Library/Application Support/vakhter/run",
 		Plist:     "/Library/LaunchDaemons/" + Label + ".plist",
 	}
 }
@@ -45,6 +45,10 @@ type Options struct {
 	SelfBinary  string // os.Executable()
 	ApproveName string // tailnet name for the approval page, may be empty
 	ApproveAddr string // tailnet ip:port, may be empty
+	// ApproveFrom lists the tailnet IPs that may post to the approval page,
+	// for example the phone's. The plist is root's, so a process of the owner
+	// cannot add itself.
+	ApproveFrom []string
 }
 
 // ownerData is the folder in the owner's home that the gateway used before.
