@@ -96,6 +96,7 @@ type rig struct {
 	tokens   *callers.Store
 	auditLog string
 	ca       *gatewayca.CA
+	gw       *Gateway
 }
 
 func newRig(t *testing.T, upstreamHandler func(http.ResponseWriter, *http.Request, *upstreamSeen)) *rig {
@@ -128,7 +129,7 @@ func newRig(t *testing.T, upstreamHandler func(http.ResponseWriter, *http.Reques
 	if err != nil {
 		t.Fatal(err)
 	}
-	ca, err := gatewayca.LoadOrCreate(home, pol.Hosts())
+	ca, err := gatewayca.LoadOrCreate(home, home, pol.Hosts())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func newRig(t *testing.T, upstreamHandler func(http.ResponseWriter, *http.Reques
 		TLSClientConfig: &tls.Config{RootCAs: roots, NextProtos: []string{"h2", "http/1.1"}},
 	}}
 	t.Cleanup(client.CloseIdleConnections)
-	return &rig{gateway: gw, client: client, upstream: seen, token: token, tokens: store, auditLog: auditPath, ca: ca}
+	return &rig{gateway: gw, client: client, upstream: seen, token: token, tokens: store, auditLog: auditPath, ca: ca, gw: g}
 }
 
 func (r *rig) get(t *testing.T, token string) (*http.Response, string) {
@@ -598,5 +599,16 @@ func TestKeyEqualsTokenFormKeepsTheKey(t *testing.T) {
 	}
 	if resp, _ := r.send(t, "Token token="); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("empty token: %d", resp.StatusCode)
+	}
+}
+
+func TestASecretThatDidNotLoadGetsNoCallOut(t *testing.T) {
+	r := newRig(t, echoHandler)
+	state := r.gw.State()
+	state.Vault = secrets.Vault{}
+	r.gw.Use(state)
+	resp, _ := r.get(t, r.token)
+	if resp.StatusCode != http.StatusServiceUnavailable || len(r.upstream.all()) != 0 {
+		t.Fatalf("status %d, upstream saw %v", resp.StatusCode, r.upstream.all())
 	}
 }

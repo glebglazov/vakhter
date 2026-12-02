@@ -33,7 +33,7 @@ func verify(t *testing.T, ca *CA, host string) error {
 }
 
 func TestLeafVerifiesOnlyForPolicyHosts(t *testing.T) {
-	ca, err := LoadOrCreate(t.TempDir(), []string{"api.github.com"})
+	ca, err := LoadOrCreate(t.TempDir(), t.TempDir(), []string{"api.github.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestLeafVerifiesOnlyForPolicyHosts(t *testing.T) {
 }
 
 func TestLeafIsCached(t *testing.T) {
-	ca, _ := LoadOrCreate(t.TempDir(), []string{"a.com"})
+	ca, _ := LoadOrCreate(t.TempDir(), t.TempDir(), []string{"a.com"})
 	x, _ := ca.Leaf("a.com")
 	y, _ := ca.Leaf("a.com")
 	if x != y {
@@ -56,15 +56,15 @@ func TestLeafIsCached(t *testing.T) {
 
 func TestReloadAndCoverage(t *testing.T) {
 	dir := t.TempDir()
-	first, err := LoadOrCreate(dir, []string{"a.com"})
+	first, err := LoadOrCreate(dir, dir, []string{"a.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := LoadOrCreate(dir, []string{"a.com"})
+	again, err := LoadOrCreate(dir, dir, []string{"a.com"})
 	if err != nil || !again.cert.Equal(first.cert) {
 		t.Fatalf("reload: %v", err)
 	}
-	_, err = LoadOrCreate(dir, []string{"a.com", "b.com"})
+	_, err = LoadOrCreate(dir, dir, []string{"a.com", "b.com"})
 	sum := sha1.Sum(first.cert.Raw)
 	oldCert := strings.ToUpper(hex.EncodeToString(sum[:]))
 	if err == nil || !strings.Contains(err.Error(), "vakhter ca renew") || !strings.Contains(err.Error(), "b.com") ||
@@ -78,8 +78,8 @@ func TestReloadAndCoverage(t *testing.T) {
 }
 
 func TestEachNewCAHasItsOwnVakhterName(t *testing.T) {
-	a, _ := LoadOrCreate(t.TempDir(), []string{"a.com"})
-	b, _ := LoadOrCreate(t.TempDir(), []string{"a.com"})
+	a, _ := LoadOrCreate(t.TempDir(), t.TempDir(), []string{"a.com"})
+	b, _ := LoadOrCreate(t.TempDir(), t.TempDir(), []string{"a.com"})
 	for _, ca := range []*CA{a, b} {
 		s := ca.cert.Subject
 		if len(s.Organization) != 1 || s.Organization[0] != "vakhter" ||
@@ -95,27 +95,27 @@ func TestEachNewCAHasItsOwnVakhterName(t *testing.T) {
 
 func TestHalfCAIsAnError(t *testing.T) {
 	dir := t.TempDir()
-	LoadOrCreate(dir, []string{"a.com"})
+	LoadOrCreate(dir, dir, []string{"a.com"})
 	os.Remove(dir + "/ca.pem")
-	if _, err := LoadOrCreate(dir, []string{"a.com"}); err == nil {
+	if _, err := LoadOrCreate(dir, dir, []string{"a.com"}); err == nil {
 		t.Fatal("half CA accepted")
 	}
 }
 
 func TestRenewKeepsTheOldCAAsideAndMakesOneForTheNewHosts(t *testing.T) {
 	dir := t.TempDir()
-	first, err := LoadOrCreate(dir, []string{"a.com"})
+	first, err := LoadOrCreate(dir, dir, []string{"a.com"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, renewed, err := Renew(dir, []string{"a.com", "b.com"})
+	old, renewed, err := Renew(dir, dir, []string{"a.com", "b.com"})
 	if err != nil || old == nil || old.SHA1() != first.SHA1() || renewed.SHA1() == first.SHA1() {
 		t.Fatalf("renew: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "old-ca", first.SHA1(), "ca-key.pem")); err != nil {
 		t.Fatalf("the old key is not kept: %v", err)
 	}
-	loaded, err := LoadOrCreate(dir, []string{"a.com", "b.com"})
+	loaded, err := LoadOrCreate(dir, dir, []string{"a.com", "b.com"})
 	if err != nil || loaded.SHA1() != renewed.SHA1() {
 		t.Fatalf("the new CA does not load or cover: %v", err)
 	}
@@ -124,7 +124,32 @@ func TestRenewKeepsTheOldCAAsideAndMakesOneForTheNewHosts(t *testing.T) {
 	}
 
 	empty := t.TempDir()
-	if old, renewed, err := Renew(empty, []string{"a.com"}); err != nil || old != nil || renewed == nil {
+	if old, renewed, err := Renew(empty, empty, []string{"a.com"}); err != nil || old != nil || renewed == nil {
 		t.Fatalf("renew with no CA: %v %v", old, err)
+	}
+}
+
+func TestKeyAndOldCAsStayPrivateWhileTheCertificateIsPublic(t *testing.T) {
+	state, public := t.TempDir(), t.TempDir()
+	first, err := LoadOrCreate(state, public, []string{"a.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(public, "ca-key.pem")); err == nil {
+		t.Fatal("the key is in the public folder")
+	}
+	if first.CertPath() != filepath.Join(public, "ca.pem") {
+		t.Fatalf("cert path %s", first.CertPath())
+	}
+	old, renewed, err := Renew(state, public, []string{"a.com"})
+	if err != nil || old.SHA1() != first.SHA1() {
+		t.Fatalf("renew: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(state, "old-ca", first.SHA1(), "ca-key.pem")); err != nil {
+		t.Fatalf("old key not kept in state: %v", err)
+	}
+	opened, err := Open(state, public)
+	if err != nil || opened.SHA1() != renewed.SHA1() {
+		t.Fatalf("open: %v", err)
 	}
 }

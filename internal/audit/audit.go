@@ -1,5 +1,6 @@
 // Package audit owns the audit log: one JSON line for each API call, and one
-// for each policy reload, token issue and token revoke. An Entry has no field
+// for each policy reload, token issue and token revoke, and for each
+// request on the control socket, with the peer's uid and pid. An Entry has no field
 // for a header value, so a secret or a gateway token cannot get in.
 package audit
 
@@ -23,7 +24,16 @@ const (
 	Reloaded  Outcome = "reloaded" // Changes lists the grants that changed
 	Issued    Outcome = "issued"   // a gateway token; Token is its ID
 	Revoked   Outcome = "revoked"
+	Done      Outcome = "done"      // a socket operation that ran
+	Expired   Outcome = "expired"   // a socket operation whose proof did not come in time
+	Cancelled Outcome = "cancelled" // a socket operation whose client left before the proof
 )
+
+// Peer is the process at the other end of the control socket.
+type Peer struct {
+	UID int `json:"uid"`
+	PID int `json:"pid"`
+}
 
 type Entry struct {
 	Time       time.Time
@@ -40,7 +50,9 @@ type Entry struct {
 	Reason     string
 	Duration   time.Duration
 	Expires    time.Time // of an issued token; zero: none
-	Changes    []string  // of a reload, for example "+gleb newrelic/nonprod"
+	Changes    []string  // of a reload, for example "+caller gleb: grant newrelic/nonprod"
+	Peer       *Peer     // of a socket request; an API call has none
+	Op         string    // the socket operation; its arguments are never logged
 }
 
 // line is the stored shape of an Entry.
@@ -60,6 +72,8 @@ type line struct {
 	DurationMS int64       `json:"duration_ms"`
 	Expires    *time.Time  `json:"expires,omitempty"`
 	Changes    []string    `json:"changes,omitempty"`
+	Peer       *Peer       `json:"peer,omitempty"`
+	Op         string      `json:"op,omitempty"`
 }
 
 type Log struct {
@@ -83,6 +97,7 @@ func (l *Log) Write(e Entry) {
 		Time: e.Time.UTC(), Caller: e.Caller, CallerKind: e.CallerKind, Secret: e.Secret, Token: e.Token, Tool: e.Tool,
 		Host: e.Host, Method: e.Method, Path: e.Path, Status: e.Status,
 		Outcome: e.Outcome, Reason: e.Reason, DurationMS: e.Duration.Milliseconds(), Changes: e.Changes,
+		Peer: e.Peer, Op: e.Op,
 	}
 	if !e.Expires.IsZero() {
 		exp := e.Expires.UTC()

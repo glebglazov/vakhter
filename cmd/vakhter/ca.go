@@ -63,7 +63,7 @@ func renewCA(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	old, renewed, err := gatewayca.Renew(*home, pol.Hosts())
+	old, renewed, err := gatewayca.Renew(*home, *home, pol.Hosts())
 	if err != nil {
 		return err
 	}

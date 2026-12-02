@@ -34,25 +34,28 @@ const (
 	leafRenewAt  = 24 * time.Hour // make the leaf again when less than this is left
 )
 
+// The key and the old CAs are private and live in keyDir. The certificate is
+// public, because the caller's tools read it, and lives in certDir. The two
+// may be one folder.
 type CA struct {
-	dir  string
-	cert *x509.Certificate
-	key  *ecdsa.PrivateKey
+	keyDir  string
+	certDir string
+	cert    *x509.Certificate
+	key     *ecdsa.PrivateKey
 
 	mu     sync.Mutex
 	leaves map[string]*tls.Certificate
 }
 
-// LoadOrCreate opens the CA in dir, or makes it at first start. A stored CA
-// that does not cover every host is an error: the operator removes ca.pem and
-// ca-key.pem, and trusts the new CA.
-func LoadOrCreate(dir string, hosts []string) (*CA, error) {
-	certPath, keyPath := filepath.Join(dir, certFile), filepath.Join(dir, keyFile)
+// LoadOrCreate opens the CA, or makes it at first start. A stored CA that does
+// not cover every host is an error: run vakhter ca renew.
+func LoadOrCreate(keyDir, certDir string, hosts []string) (*CA, error) {
+	certPath, keyPath := filepath.Join(certDir, certFile), filepath.Join(keyDir, keyFile)
 	_, certErr := os.Stat(certPath)
 	_, keyErr := os.Stat(keyPath)
 	switch {
 	case certErr == nil && keyErr == nil:
-		ca, err := load(dir, certPath, keyPath)
+		ca, err := load(keyDir, certDir)
 		if err != nil {
 			return nil, err
 		}
@@ -61,31 +64,29 @@ func LoadOrCreate(dir string, hosts []string) (*CA, error) {
 		}
 		return ca, nil
 	case errors.Is(certErr, os.ErrNotExist) && errors.Is(keyErr, os.ErrNotExist):
-		return create(dir, certPath, keyPath, hosts)
+		return create(keyDir, certDir, hosts)
 	default:
-		return nil, fmt.Errorf("the gateway CA in %s is half there: remove %s and %s, then run vakhter ca renew", dir, certFile, keyFile)
+		return nil, fmt.Errorf("the gateway CA is half there: %s or %s is missing; remove the other, then run vakhter ca renew", certPath, keyPath)
 	}
 }
 
-// Open loads the CA in dir with no check of its hosts. A reload uses it to
-// find a CA that vakhter ca renew made while serve runs.
-func Open(dir string) (*CA, error) {
-	return load(dir, filepath.Join(dir, certFile), filepath.Join(dir, keyFile))
-}
+// Open loads the CA with no check of its hosts. A rebuild of the gateway state
+// uses it to find a CA that ca.renew made while serve runs.
+func Open(keyDir, certDir string) (*CA, error) { return load(keyDir, certDir) }
 
-// Renew moves the CA in dir, when there is one, to old-ca/<SHA-1>/ in dir,
-// and makes a new CA for hosts. old is nil when dir had no CA. The old files
+// Renew moves the CA, when there is one, to old-ca/<SHA-1>/ in keyDir, and
+// makes a new CA for hosts. old is nil when there was no CA. The old files
 // are kept, not deleted, so a renew that went wrong can be undone by hand.
-func Renew(dir string, hosts []string) (old, renewed *CA, err error) {
-	certPath, keyPath := filepath.Join(dir, certFile), filepath.Join(dir, keyFile)
+func Renew(keyDir, certDir string, hosts []string) (old, renewed *CA, err error) {
+	certPath, keyPath := filepath.Join(certDir, certFile), filepath.Join(keyDir, keyFile)
 	_, certErr := os.Stat(certPath)
 	_, keyErr := os.Stat(keyPath)
 	switch {
 	case certErr == nil && keyErr == nil:
-		if old, err = load(dir, certPath, keyPath); err != nil {
+		if old, err = load(keyDir, certDir); err != nil {
 			return nil, nil, err
 		}
-		aside := filepath.Join(dir, "old-ca", old.SHA1())
+		aside := filepath.Join(keyDir, "old-ca", old.SHA1())
 		if err := os.MkdirAll(aside, 0o700); err != nil {
 			return nil, nil, err
 		}
@@ -99,13 +100,14 @@ func Renew(dir string, hosts []string) (old, renewed *CA, err error) {
 		}
 	case errors.Is(certErr, os.ErrNotExist) && errors.Is(keyErr, os.ErrNotExist):
 	default:
-		return nil, nil, fmt.Errorf("the gateway CA in %s is half there: remove %s and %s, then run vakhter ca renew again", dir, certFile, keyFile)
+		return nil, nil, fmt.Errorf("the gateway CA is half there: %s or %s is missing; remove the other, then run vakhter ca renew again", certPath, keyPath)
 	}
-	renewed, err = create(dir, certPath, keyPath, hosts)
+	renewed, err = create(keyDir, certDir, hosts)
 	return old, renewed, err
 }
 
-func create(dir, certPath, keyPath string, hosts []string) (*CA, error) {
+func create(keyDir, certDir string, hosts []string) (*CA, error) {
+	certPath, keyPath := filepath.Join(certDir, certFile), filepath.Join(keyDir, keyFile)
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
@@ -138,7 +140,10 @@ func create(dir, certPath, keyPath string, hosts []string) (*CA, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(keyDir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(certDir, 0o755); err != nil {
 		return nil, err
 	}
 	// The key goes first: a crash between the two writes leaves a half CA that
@@ -149,10 +154,11 @@ func create(dir, certPath, keyPath string, hosts []string) (*CA, error) {
 	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {
 		return nil, err
 	}
-	return &CA{dir: dir, cert: cert, key: key, leaves: map[string]*tls.Certificate{}}, nil
+	return &CA{keyDir: keyDir, certDir: certDir, cert: cert, key: key, leaves: map[string]*tls.Certificate{}}, nil
 }
 
-func load(dir, certPath, keyPath string) (*CA, error) {
+func load(keyDir, certDir string) (*CA, error) {
+	certPath, keyPath := filepath.Join(certDir, certFile), filepath.Join(keyDir, keyFile)
 	certPEM, err := os.ReadFile(certPath)
 	if err != nil {
 		return nil, err
@@ -164,7 +170,7 @@ func load(dir, certPath, keyPath string) (*CA, error) {
 	cb, _ := pem.Decode(certPEM)
 	kb, _ := pem.Decode(keyPEM)
 	if cb == nil || kb == nil {
-		return nil, fmt.Errorf("the gateway CA in %s is not PEM", dir)
+		return nil, fmt.Errorf("the gateway CA in %s and %s is not PEM", certDir, keyDir)
 	}
 	cert, err := x509.ParseCertificate(cb.Bytes)
 	if err != nil {
@@ -174,7 +180,7 @@ func load(dir, certPath, keyPath string) (*CA, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", keyPath, err)
 	}
-	return &CA{dir: dir, cert: cert, key: key, leaves: map[string]*tls.Certificate{}}, nil
+	return &CA{keyDir: keyDir, certDir: certDir, cert: cert, key: key, leaves: map[string]*tls.Certificate{}}, nil
 }
 
 // caSubject names a new CA so that a keychain with several CAs tells them
@@ -218,7 +224,7 @@ func (ca *CA) Covers(hosts []string) error {
 		return nil
 	}
 	return fmt.Errorf("the gateway CA %q (SHA-1 %s) in %s does not cover hosts %v: run vakhter ca renew, which makes a new CA, trusts it in your keychain and removes this one",
-		ca.cert.Subject.CommonName, ca.SHA1(), ca.dir, missing)
+		ca.cert.Subject.CommonName, ca.SHA1(), ca.certDir, missing)
 }
 
 func (ca *CA) uncovered(hosts []string) []string {
@@ -238,7 +244,7 @@ func (ca *CA) uncovered(hosts []string) []string {
 	return missing
 }
 
-func (ca *CA) CertPath() string { return filepath.Join(ca.dir, certFile) }
+func (ca *CA) CertPath() string { return filepath.Join(ca.certDir, certFile) }
 
 // Leaf returns a certificate for host, signed by the CA. For a host outside the
 // name constraints it still signs, and a client's verification then fails.

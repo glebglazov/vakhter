@@ -94,7 +94,7 @@ func serve(ctx context.Context, args []string, stdout io.Writer, resolve secrets
 	if err != nil {
 		return err
 	}
-	ca, err := gatewayca.LoadOrCreate(*home, pol.Hosts())
+	ca, err := gatewayca.LoadOrCreate(*home, *home, pol.Hosts())
 	if err != nil {
 		return err
 	}

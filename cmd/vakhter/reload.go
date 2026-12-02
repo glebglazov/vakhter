@@ -77,7 +77,7 @@ func (r *reloader) reload(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	old := r.gw.State()
-	ca, err := gatewayca.Open(r.home)
+	ca, err := gatewayca.Open(r.home, r.home)
 	if err != nil {
 		return nil, err
 	}

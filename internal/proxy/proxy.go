@@ -269,7 +269,15 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 	}
 	entry.Secret = id.Name
 
-	secret := state.Vault[id].Value()
+	held, ok := state.Vault[id]
+	if !ok {
+		// The gateway starts with a secret that did not load, for example while
+		// its source has no secret zero yet; a call must not go out with no secret.
+		entry.Outcome, entry.Reason, entry.Status = audit.Error, "secret not loaded", http.StatusServiceUnavailable
+		http.Error(w, "vakhter: the secret of this grant is not loaded", http.StatusServiceUnavailable)
+		return
+	}
+	secret := held.Value()
 	header, encoded := cred.with(secret)
 	// The answer must not carry the secret, nor the header that holds it in
 	// another encoding.

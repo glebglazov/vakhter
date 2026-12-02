@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -36,5 +37,22 @@ func TestWriteAppendsJSONLines(t *testing.T) {
 	fi, _ := os.Stat(path)
 	if fi.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", fi.Mode())
+	}
+}
+
+func TestSocketEntryHasPeerAndOpButAPeerlessEntryHasNone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.log")
+	l, _ := Open(path)
+	l.Write(Entry{Time: time.Unix(0, 0), Op: "token.issue", Peer: &Peer{UID: 0, PID: 42}, Outcome: Done})
+	l.Write(Entry{Time: time.Unix(1, 0), Outcome: Tunnel})
+	l.Close()
+
+	data, _ := os.ReadFile(path)
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if !strings.Contains(lines[0], `"peer":{"uid":0,"pid":42}`) || !strings.Contains(lines[0], `"op":"token.issue"`) {
+		t.Errorf("socket entry: %s", lines[0])
+	}
+	if strings.Contains(lines[1], "peer") || strings.Contains(lines[1], `"op"`) {
+		t.Errorf("API entry: %s", lines[1])
 	}
 }
