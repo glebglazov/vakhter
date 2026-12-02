@@ -3,6 +3,7 @@ package policy
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -312,5 +313,73 @@ tools:
 				t.Errorf("%s: secret %s reads from %+v, want %+v", name, secret, got, src)
 			}
 		}
+	}
+}
+
+func TestGatewayProofs(t *testing.T) {
+	cases := []struct {
+		name    string
+		gateway string
+		want    []ProofKind
+		file    bool
+	}{
+		{"absent", "", []ProofKind{Passkey}, false},
+		{"passkey", "gateway: {proofs: [passkey]}\n", []ProofKind{Passkey}, true},
+		{"both, sorted", "gateway: {proofs: [sudo_password, passkey]}\n", []ProofKind{Passkey, SudoPassword}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p, err := LoadFiles(map[string][]byte{"g.yaml": []byte(c.gateway + github)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(p.Gateway.Proofs, c.want) || (p.Gateway.File != "") != c.file {
+				t.Fatalf("%+v", p.Gateway)
+			}
+		})
+	}
+}
+
+func TestGatewayRejects(t *testing.T) {
+	for name, gateway := range map[string]string{
+		"empty list":    "gateway: {proofs: []}\n",
+		"no proofs key": "gateway: {}\n",
+		"unknown kind":  "gateway: {proofs: [touch_id]}\n",
+		"duplicate":     "gateway: {proofs: [passkey, passkey]}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := LoadFiles(map[string][]byte{"g.yaml": []byte(gateway + github)}); err == nil {
+				t.Fatal("expected an error")
+			}
+		})
+	}
+}
+
+func TestGatewayInTwoFilesNamesBoth(t *testing.T) {
+	_, err := LoadFiles(map[string][]byte{
+		"a.yaml": []byte("gateway: {proofs: [passkey]}\n" + github),
+		"b.yaml": []byte("gateway: {proofs: [sudo_password]}\n"),
+	})
+	if err == nil || !strings.Contains(err.Error(), "a.yaml") || !strings.Contains(err.Error(), "b.yaml") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLoadFilesReadsOnlyYamlAndMatchesLoad(t *testing.T) {
+	files := map[string]string{"tools.yaml": github, "callers/gleb.yaml": "callers:\n  gleb: {kind: human, grants: {github: you}}\n", "notes.txt": "not yaml"}
+	fromDir, err := Load(folder(t, files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mem := map[string][]byte{}
+	for name, body := range files {
+		mem[name] = []byte(body)
+	}
+	fromMem, err := LoadFiles(mem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !Equal(fromDir, fromMem) {
+		t.Fatalf("Load and LoadFiles differ:\n%+v\n%+v", fromDir, fromMem)
 	}
 }

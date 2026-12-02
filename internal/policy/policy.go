@@ -4,6 +4,7 @@
 package policy
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -44,7 +46,23 @@ const (
 // SecretID names one secret of one tool. It prints as "github/agent".
 type SecretID = secrets.ID
 
+// ProofKind is a way a person shows a proof to the tool gateway.
+type ProofKind string
+
+const (
+	Passkey      ProofKind = "passkey"
+	SudoPassword ProofKind = "sudo_password"
+)
+
+// Gateway is the `gateway:` key of the policy: which proofs this installation
+// accepts. One file may have it. Absent, Proofs is [passkey] and File is empty.
+type Gateway struct {
+	Proofs []ProofKind // sorted, no duplicates, not empty
+	File   string
+}
+
 type Policy struct {
+	Gateway Gateway
 	Sources []Source
 	Tools   []Tool
 	Callers []Caller
@@ -132,7 +150,12 @@ type fileCaller struct {
 	Grants     map[string]grantNames `yaml:"grants"`
 }
 
+type fileGateway struct {
+	Proofs []string `yaml:"proofs"`
+}
+
 type file struct {
+	Gateway *fileGateway          `yaml:"gateway"`
 	Sources map[string]fileSource `yaml:"sources"`
 	Tools   map[string]fileTool   `yaml:"tools"`
 	Callers map[string]fileCaller `yaml:"callers"`
@@ -144,24 +167,39 @@ var (
 	entryName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 )
 
-// Load reads every *.yaml file under dir, at any depth in sorted order, joins
-// them and checks the result. No file overrides another: a tool, a caller or a
-// host in two files is an error that names both. Tools and callers come out
-// sorted by name.
+// Load reads every *.yaml file under dir, at any depth, and joins them with
+// LoadFiles. The errors name each file by its path under dir.
 func Load(dir string) (Policy, error) {
-	var paths []string
+	files := map[string][]byte{}
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if !d.IsDir() && filepath.Ext(path) == ".yaml" {
-			paths = append(paths, path)
+		if d.IsDir() || filepath.Ext(path) != ".yaml" {
+			return nil
 		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("read policy: %w", err)
+		}
+		files[path] = data
 		return nil
 	})
 	if err != nil {
 		return Policy{}, fmt.Errorf("read policy folder: %w", err)
 	}
+	return LoadFiles(files)
+}
+
+// LoadFiles joins the *.yaml files of a policy folder that is in memory (file
+// name -> bytes) and checks the result, so a caller that has no path to the
+// folder can check a policy. Other files are ignored. Files are read in sorted
+// order, and no file overrides another: a tool, a caller, a host or the
+// gateway key in two files is an error that names both. Tools and callers come
+// out sorted by name.
+func LoadFiles(files map[string][]byte) (Policy, error) {
+	paths := sortedNames(files)
+	paths = slices.DeleteFunc(paths, func(path string) bool { return filepath.Ext(path) != ".yaml" })
 
 	var p Policy
 	sourceFile := map[string]string{}
@@ -169,9 +207,17 @@ func Load(dir string) (Policy, error) {
 	callerFile := map[string]string{}
 	hostOwner := map[string]*Tool{}
 	for _, path := range paths {
-		f, err := parseFile(path)
+		f, err := parseFile(path, files[path])
 		if err != nil {
 			return Policy{}, err
+		}
+		if f.Gateway != nil {
+			if p.Gateway.File != "" {
+				return Policy{}, fmt.Errorf("policy: gateway is in %s and %s", p.Gateway.File, path)
+			}
+			if p.Gateway, err = checkGateway(*f.Gateway, path); err != nil {
+				return Policy{}, err
+			}
 		}
 		for name, fs := range f.Sources {
 			if other, dup := sourceFile[name]; dup {
@@ -211,8 +257,11 @@ func Load(dir string) (Policy, error) {
 	sort.Slice(p.Tools, func(i, j int) bool { return p.Tools[i].Name < p.Tools[j].Name })
 	sort.Slice(p.Callers, func(i, j int) bool { return p.Callers[i].Name < p.Callers[j].Name })
 
+	if p.Gateway.File == "" {
+		p.Gateway.Proofs = []ProofKind{Passkey}
+	}
 	if len(p.Tools) == 0 {
-		return Policy{}, fmt.Errorf("policy folder %s lists no tools", dir)
+		return Policy{}, errors.New("policy lists no tools")
 	}
 	for i := range p.Tools {
 		t := &p.Tools[i]
@@ -234,18 +283,35 @@ func Load(dir string) (Policy, error) {
 	return p, nil
 }
 
-func parseFile(path string) (file, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return file{}, fmt.Errorf("read policy: %w", err)
-	}
+func parseFile(path string, data []byte) (file, error) {
 	var f file
-	dec := yaml.NewDecoder(strings.NewReader(string(data)))
+	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
 		return file{}, fmt.Errorf("parse policy %s: %w", path, err)
 	}
 	return f, nil
+}
+
+func checkGateway(fg fileGateway, path string) (Gateway, error) {
+	if len(fg.Proofs) == 0 {
+		return Gateway{}, fmt.Errorf("policy %s: gateway: proofs: must list at least one proof, for example proofs: [passkey]", path)
+	}
+	g := Gateway{File: path}
+	for _, name := range fg.Proofs {
+		kind := ProofKind(name)
+		switch kind {
+		case Passkey, SudoPassword:
+		default:
+			return Gateway{}, fmt.Errorf("policy %s: gateway: proof must be passkey or sudo_password, got %q", path, name)
+		}
+		if slices.Contains(g.Proofs, kind) {
+			return Gateway{}, fmt.Errorf("policy %s: gateway: proof %s is listed twice", path, name)
+		}
+		g.Proofs = append(g.Proofs, kind)
+	}
+	slices.Sort(g.Proofs)
+	return g, nil
 }
 
 func checkTool(name string, ft fileTool, path string) (Tool, error) {
@@ -399,13 +465,8 @@ func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
 
 func (p Policy) checkGrants(c Caller) error {
 	for tool, names := range c.Grants {
-		var t *Tool
-		for i := range p.Tools {
-			if p.Tools[i].Name == tool {
-				t = &p.Tools[i]
-			}
-		}
-		if t == nil {
+		t, ok := p.tool(tool)
+		if !ok {
 			return fmt.Errorf("policy %s: caller %s: grant to unknown tool %s", c.File, c.Name, tool)
 		}
 		for _, secret := range names {
@@ -415,6 +476,15 @@ func (p Policy) checkGrants(c Caller) error {
 		}
 	}
 	return nil
+}
+
+func (p Policy) tool(name string) (Tool, bool) {
+	for _, t := range p.Tools {
+		if t.Name == name {
+			return t, true
+		}
+	}
+	return Tool{}, false
 }
 
 // ToolFor finds the tool that owns a host.

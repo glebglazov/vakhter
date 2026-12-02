@@ -1,0 +1,298 @@
+package policy
+
+import (
+	"fmt"
+	"reflect"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/glebglazov/vakhter/internal/secrets"
+)
+
+// Meet is the part of next that applies with no proof: every right that both
+// old and next give, and nothing that only next gives. It lets a staged policy
+// that only takes rights away apply at once while the rest waits.
+//
+// Per entity:
+//   - A tool in both keeps the hosts of both, and the secrets of both. Its
+//     header and the location of each secret are next's when equal, else old's.
+//     A tool only in old or only in next is absent, and so is a tool that ends
+//     with no hosts or no secrets, with the grants to it.
+//   - A caller in both keeps the grants of both that the meet can still serve,
+//     the shorter session_ttl, and approval when either asks for it. A kind
+//     that differs stays old's, with old's session_ttl. A caller only in old or
+//     only in next is absent.
+//   - A source keeps old's account when the accounts differ. A source only in
+//     old stays while a location of the meet uses it.
+//   - The gateway is old's.
+//
+// The result passes the checks that Load makes.
+func Meet(old, next Policy) Policy {
+	m := Policy{Gateway: old.Gateway}
+	for _, ot := range old.Tools {
+		if nt, ok := next.tool(ot.Name); ok {
+			if t := meetTool(ot, nt); len(t.Hosts) > 0 && len(t.Secrets) > 0 {
+				m.Tools = append(m.Tools, t)
+			}
+		}
+	}
+	for _, oc := range old.Callers {
+		if nc, ok := next.Caller(oc.Name); ok {
+			m.Callers = append(m.Callers, meetCaller(m, oc, nc))
+		}
+	}
+	m.Sources = meetSources(m, old, next)
+	return m
+}
+
+func meetTool(old, next Tool) Tool {
+	t := Tool{Name: old.Name, Header: old.Header, File: old.File, Secrets: map[string]secrets.Location{}}
+	if next.Header == old.Header {
+		t.Header = next.Header
+	}
+	for _, h := range old.Hosts {
+		if slices.Contains(next.Hosts, h) {
+			t.Hosts = append(t.Hosts, h)
+		}
+	}
+	for name, loc := range old.Secrets {
+		nloc, ok := next.Secrets[name]
+		if !ok {
+			continue
+		}
+		if nloc == loc {
+			t.Secrets[name] = nloc
+		} else {
+			t.Secrets[name] = loc
+		}
+	}
+	return t
+}
+
+func meetCaller(m Policy, old, next Caller) Caller {
+	c := Caller{Name: old.Name, Kind: old.Kind, SessionTTL: old.SessionTTL, Proof: old.Proof, File: old.File}
+	if old.Kind == next.Kind {
+		c.SessionTTL = min(old.SessionTTL, next.SessionTTL)
+	}
+	if next.Proof == ProofApproval {
+		c.Proof = ProofApproval
+	}
+	for tool, names := range old.Grants {
+		mt, ok := m.tool(tool)
+		if !ok {
+			continue
+		}
+		for _, name := range names {
+			if _, has := mt.Secrets[name]; has && slices.Contains(next.Grants[tool], name) {
+				if c.Grants == nil {
+					c.Grants = map[string][]string{}
+				}
+				c.Grants[tool] = append(c.Grants[tool], name)
+			}
+		}
+	}
+	return c
+}
+
+func meetSources(m, old, next Policy) []Source {
+	used := map[string]bool{}
+	for _, t := range m.Tools {
+		for _, loc := range t.Secrets {
+			used[loc.Source.Name] = true
+		}
+	}
+	var out []Source
+	for _, s := range old.Sources {
+		if _, kept := next.source(s.Name); kept || used[s.Name] {
+			out = append(out, s)
+		}
+	}
+	for _, s := range next.Sources {
+		if _, inOld := old.source(s.Name); !inOld {
+			out = append(out, s)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// Diff says what next changes against old, in words for the prompt and the
+// audit log. Additions are exactly what Meet holds back, so Additions is empty
+// if and only if Equal(Meet(old, next), next). Each line is sorted.
+type Diff struct {
+	Removals  []string
+	Additions []string
+}
+
+// Compare lists the changes of next against old. A line holds names and
+// references, which are pointers, never a secret.
+func Compare(old, next Policy) Diff {
+	var d Diff
+	if !slices.Equal(old.Gateway.Proofs, next.Gateway.Proofs) {
+		d.add("~gateway: proofs %v -> %v", old.Gateway.Proofs, next.Gateway.Proofs)
+	}
+	for _, ns := range next.Sources {
+		if os, ok := old.source(ns.Name); ok && os.Account != ns.Account {
+			d.add("~source %s: account %s -> %s", ns.Name, os.Account, ns.Account)
+		}
+	}
+	d.compareTools(old, next)
+	d.compareCallers(old, next)
+	sort.Strings(d.Removals)
+	sort.Strings(d.Additions)
+	return d
+}
+
+func (d *Diff) add(format string, args ...any) {
+	d.Additions = append(d.Additions, fmt.Sprintf(format, args...))
+}
+
+func (d *Diff) remove(format string, args ...any) {
+	d.Removals = append(d.Removals, fmt.Sprintf(format, args...))
+}
+
+func (d *Diff) compareTools(old, next Policy) {
+	for _, ot := range old.Tools {
+		nt, ok := next.tool(ot.Name)
+		if !ok {
+			d.remove("-tool %s", ot.Name)
+			continue
+		}
+		if ot.Header != nt.Header {
+			d.add("~tool %s: header %s -> %s", ot.Name, ot.Header, nt.Header)
+		}
+		for _, h := range ot.Hosts {
+			if !slices.Contains(nt.Hosts, h) {
+				d.remove("-tool %s: host %s", ot.Name, h)
+			}
+		}
+		for _, h := range nt.Hosts {
+			if !slices.Contains(ot.Hosts, h) {
+				d.add("+tool %s: host %s", ot.Name, h)
+			}
+		}
+		for name, oloc := range ot.Secrets {
+			if nloc, ok := nt.Secrets[name]; !ok {
+				d.remove("-tool %s: secret %s", ot.Name, name)
+			} else if nloc != oloc {
+				d.add("~tool %s: secret %s now reads %s", ot.Name, name, nloc)
+			}
+		}
+		for name := range nt.Secrets {
+			if _, ok := ot.Secrets[name]; !ok {
+				d.add("+tool %s: secret %s", ot.Name, name)
+			}
+		}
+	}
+	for _, nt := range next.Tools {
+		if _, ok := old.tool(nt.Name); !ok {
+			for _, h := range nt.Hosts {
+				d.add("+tool %s: host %s", nt.Name, h)
+			}
+		}
+	}
+}
+
+func (d *Diff) compareCallers(old, next Policy) {
+	for _, oc := range old.Callers {
+		nc, ok := next.Caller(oc.Name)
+		if !ok {
+			d.remove("-caller %s", oc.Name)
+			continue
+		}
+		if oc.Kind != nc.Kind {
+			d.add("~caller %s: kind %s -> %s", oc.Name, oc.Kind, nc.Kind)
+		} else if oc.SessionTTL != nc.SessionTTL {
+			line := fmt.Sprintf("~caller %s: session_ttl %s -> %s", oc.Name, shortDuration(oc.SessionTTL), shortDuration(nc.SessionTTL))
+			if nc.SessionTTL > oc.SessionTTL {
+				d.Additions = append(d.Additions, line)
+			} else {
+				d.Removals = append(d.Removals, line)
+			}
+		}
+		if oc.Proof != nc.Proof {
+			line := fmt.Sprintf("~caller %s: proof %s -> %s", oc.Name, oc.Proof, nc.Proof)
+			if nc.Proof == ProofNone {
+				d.Additions = append(d.Additions, line)
+			} else {
+				d.Removals = append(d.Removals, line)
+			}
+		}
+		d.compareGrants(oc, nc)
+	}
+	for _, nc := range next.Callers {
+		if _, ok := old.Caller(nc.Name); !ok {
+			d.add("+caller %s (%s)", nc.Name, nc.Kind)
+			d.compareGrants(Caller{Name: nc.Name}, nc)
+		}
+	}
+}
+
+func (d *Diff) compareGrants(old, next Caller) {
+	for tool, names := range old.Grants {
+		for _, name := range names {
+			if !slices.Contains(next.Grants[tool], name) {
+				d.remove("-caller %s: grant %s/%s", old.Name, tool, name)
+			}
+		}
+	}
+	for tool, names := range next.Grants {
+		for _, name := range names {
+			if !slices.Contains(old.Grants[tool], name) {
+				d.add("+caller %s: grant %s/%s", next.Name, tool, name)
+			}
+		}
+	}
+}
+
+// shortDuration prints 8h, not 8h0m0s.
+func shortDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
+// Equal compares two policies by meaning: the files they came from and the
+// order of the hosts of a tool do not count.
+func Equal(a, b Policy) bool {
+	return reflect.DeepEqual(meaning(a), meaning(b))
+}
+
+// meaning is p with no file names, the hosts sorted, and an empty list or map
+// as nil, so that DeepEqual sees only what a policy says.
+func meaning(p Policy) Policy {
+	p.Gateway.File = ""
+	p.Sources = slices.Clone(p.Sources)
+	for i := range p.Sources {
+		p.Sources[i].File = ""
+	}
+	p.Tools = slices.Clone(p.Tools)
+	for i := range p.Tools {
+		p.Tools[i].File = ""
+		p.Tools[i].Hosts = slices.Sorted(slices.Values(p.Tools[i].Hosts))
+	}
+	p.Callers = slices.Clone(p.Callers)
+	for i := range p.Callers {
+		p.Callers[i].File = ""
+		if len(p.Callers[i].Grants) == 0 {
+			p.Callers[i].Grants = nil
+		}
+	}
+	if len(p.Sources) == 0 {
+		p.Sources = nil
+	}
+	if len(p.Tools) == 0 {
+		p.Tools = nil
+	}
+	if len(p.Callers) == 0 {
+		p.Callers = nil
+	}
+	return p
+}

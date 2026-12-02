@@ -1,0 +1,225 @@
+package policy
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+const base = `tools:
+  github:
+    hosts: [api.github.com]
+    header: Authorization
+    secrets:
+      agent: op://Gateway/github-agent/token
+      work: op://Gateway/github-work/token
+callers:
+  gleb: {kind: human, grants: {github: [agent, work]}}
+  coding: {kind: agent, session_ttl: 8h, grants: {github: agent}}
+`
+
+const newrelic = `  newrelic:
+    hosts: [api.newrelic.com]
+    header: Api-Key
+    secrets: {default: op://Gateway/newrelic/key}
+`
+
+const withSource = `sources:
+  work: {kind: 1password, account: work.1password.com}
+` + base
+
+// edit returns doc with each (old, new) pair of replacements made.
+func edit(t *testing.T, doc string, pairs ...string) string {
+	t.Helper()
+	for i := 0; i < len(pairs); i += 2 {
+		if !strings.Contains(doc, pairs[i]) {
+			t.Fatalf("%q is not in the document", pairs[i])
+		}
+		doc = strings.Replace(doc, pairs[i], pairs[i+1], 1)
+	}
+	return doc
+}
+
+func parse(t *testing.T, doc string) Policy {
+	t.Helper()
+	p, err := LoadFiles(map[string][]byte{"p.yaml": []byte(doc)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+type pair struct {
+	name      string
+	old, next string
+	removals  []string
+	additions []string
+}
+
+func pairs(t *testing.T) []pair {
+	narrow := edit(t, base, "grants: {github: [agent, work]}", "grants: {github: agent}")
+	withOps := base + "  ops: {kind: human, grants: {github: work}}\n"
+	twoHosts := edit(t, base, "[api.github.com]", "[api.github.com, uploads.github.com]")
+	withTool := edit(t, base, "callers:", newrelic+"callers:")
+	approval := edit(t, base, "session_ttl: 8h,", "session_ttl: 8h, proof: approval,")
+	return []pair{
+		{name: "same", old: base, next: base},
+		{name: "grant removed", old: base, next: narrow, removals: []string{"-caller gleb: grant github/work"}},
+		{name: "grant added", old: narrow, next: base, additions: []string{"+caller gleb: grant github/work"}},
+		{name: "caller added", old: base, next: withOps, additions: []string{"+caller ops (human)", "+caller ops: grant github/work"}},
+		{name: "caller removed", old: withOps, next: base, removals: []string{"-caller ops"}},
+		{name: "host added", old: base, next: twoHosts, additions: []string{"+tool github: host uploads.github.com"}},
+		{name: "host removed", old: twoHosts, next: base, removals: []string{"-tool github: host uploads.github.com"}},
+		{name: "hosts reordered", old: twoHosts, next: edit(t, twoHosts, "[api.github.com, uploads.github.com]", "[uploads.github.com, api.github.com]")},
+		{name: "hosts swapped", old: base, next: edit(t, base, "[api.github.com]", "[other.github.com]"),
+			removals: []string{"-tool github: host api.github.com"}, additions: []string{"+tool github: host other.github.com"}},
+		{name: "tool added", old: base, next: withTool, additions: []string{"+tool newrelic: host api.newrelic.com"}},
+		{name: "tool removed", old: withTool, next: base, removals: []string{"-tool newrelic"}},
+		{name: "reference changed", old: base, next: edit(t, base, "github-agent", "github-broad"),
+			additions: []string{"~tool github: secret agent now reads op://Gateway/github-broad/token"}},
+		{name: "header changed", old: base, next: edit(t, base, "Authorization", "X-Api-Key"),
+			additions: []string{"~tool github: header Authorization -> X-Api-Key"}},
+		{name: "secret added", old: base, next: edit(t, base, "      work:", "      spare: op://Gateway/github-spare/token\n      work:"),
+			additions: []string{"+tool github: secret spare"}},
+		{name: "secret removed", old: base,
+			next:     edit(t, base, "      work: op://Gateway/github-work/token\n", "", "[agent, work]", "agent"),
+			removals: []string{"-caller gleb: grant github/work", "-tool github: secret work"}},
+		{name: "ttl longer", old: base, next: edit(t, base, "8h", "12h"),
+			additions: []string{"~caller coding: session_ttl 8h -> 12h"}},
+		{name: "ttl shorter", old: base, next: edit(t, base, "8h", "90m"),
+			removals: []string{"~caller coding: session_ttl 8h -> 1h30m"}},
+		{name: "agent becomes human", old: base,
+			next:      edit(t, base, "kind: agent, session_ttl: 8h,", "kind: human,"),
+			additions: []string{"~caller coding: kind agent -> human"}},
+		{name: "human becomes agent", old: base,
+			next:      edit(t, base, "gleb: {kind: human,", "gleb: {kind: agent,"),
+			additions: []string{"~caller gleb: kind human -> agent"}},
+		{name: "approval dropped", old: approval, next: base,
+			additions: []string{"~caller coding: proof approval -> none"}},
+		{name: "approval added", old: base, next: approval,
+			removals: []string{"~caller coding: proof none -> approval"}},
+		{name: "proofs widened", old: base, next: "gateway: {proofs: [passkey, sudo_password]}\n" + base,
+			additions: []string{"~gateway: proofs [passkey] -> [passkey sudo_password]"}},
+		{name: "proofs narrowed", old: "gateway: {proofs: [passkey, sudo_password]}\n" + base, next: base,
+			additions: []string{"~gateway: proofs [passkey sudo_password] -> [passkey]"}},
+		{name: "source account changed", old: withSource,
+			next: edit(t, withSource, "work.1password.com", "other.1password.com"),
+			additions: []string{
+				"~source work: account work.1password.com -> other.1password.com",
+				"~tool github: secret agent now reads op://Gateway/github-agent/token in work",
+				"~tool github: secret work now reads op://Gateway/github-work/token in work",
+			}},
+	}
+}
+
+func TestCompareAndMeetOverPolicyPairs(t *testing.T) {
+	for _, c := range pairs(t) {
+		t.Run(c.name, func(t *testing.T) {
+			old, next := parse(t, c.old), parse(t, c.next)
+			d := Compare(old, next)
+			if !slices.Equal(d.Removals, c.removals) || !slices.Equal(d.Additions, c.additions) {
+				t.Fatalf("removals %q additions %q", d.Removals, d.Additions)
+			}
+			m := Meet(old, next)
+			if (len(d.Additions) == 0) != Equal(m, next) {
+				t.Fatalf("%d additions, but Equal(Meet, next) is %v", len(d.Additions), Equal(m, next))
+			}
+			for _, p := range []Policy{old, next} {
+				if !Equal(Meet(p, p), p) {
+					t.Fatalf("Meet(p, p) is not p: %+v", Meet(p, p))
+				}
+			}
+			if d := Compare(m, m); len(d.Additions)+len(d.Removals) != 0 {
+				t.Fatalf("meet differs from itself: %+v", d)
+			}
+			assertNothingNew(t, old, m)
+			assertGrantsServable(t, m)
+		})
+	}
+}
+
+// assertNothingNew checks that m gives no host and no grant that old lacks.
+func assertNothingNew(t *testing.T, old, m Policy) {
+	t.Helper()
+	for _, h := range m.Hosts() {
+		if _, ok := old.ToolFor(h); !ok {
+			t.Errorf("meet has host %s that old lacks", h)
+		}
+	}
+	for _, c := range m.Callers {
+		oc, ok := old.Caller(c.Name)
+		if !ok {
+			t.Errorf("meet has caller %s that old lacks", c.Name)
+		}
+		for tool, names := range c.Grants {
+			for _, name := range names {
+				if !slices.Contains(oc.Grants[tool], name) {
+					t.Errorf("meet grants %s/%s to %s, old does not", tool, name, c.Name)
+				}
+			}
+		}
+	}
+}
+
+// assertGrantsServable checks that every grant of m names a tool and a secret of m.
+func assertGrantsServable(t *testing.T, m Policy) {
+	t.Helper()
+	for _, c := range m.Callers {
+		for tool, names := range c.Grants {
+			mt, ok := m.tool(tool)
+			if !ok {
+				t.Errorf("caller %s has a grant to missing tool %s", c.Name, tool)
+			}
+			for _, name := range names {
+				if _, ok := mt.Secrets[name]; !ok {
+					t.Errorf("caller %s has a grant to missing secret %s/%s", c.Name, tool, name)
+				}
+			}
+		}
+	}
+	for _, tool := range m.Tools {
+		if len(tool.Hosts) == 0 || len(tool.Secrets) == 0 {
+			t.Errorf("tool %s has no hosts or no secrets", tool.Name)
+		}
+	}
+}
+
+func TestMeetKeepsOldReferenceAndHeaderUntilProven(t *testing.T) {
+	old := parse(t, base)
+	next := parse(t, edit(t, base, "github-agent", "github-broad", "Authorization", "X-Api-Key"))
+	tool, _ := Meet(old, next).ToolFor("api.github.com")
+	if tool.Header != "Authorization" || tool.Secrets["agent"].Reference != "op://Gateway/github-agent/token" {
+		t.Fatalf("meet took the change: %+v", tool)
+	}
+}
+
+func TestMeetTakesAwayRightsAtOnce(t *testing.T) {
+	old := parse(t, base)
+	next := parse(t, edit(t, base, "grants: {github: [agent, work]}", "grants: {github: agent}", "8h", "1h"))
+	if m := Meet(old, next); !Equal(m, next) {
+		t.Fatalf("a change that only removes rights is held back: %+v", m)
+	}
+}
+
+func TestMeetKeepsOldKindAndGrantsOfAChangedCaller(t *testing.T) {
+	old := parse(t, base)
+	next := parse(t, edit(t, base, "kind: agent, session_ttl: 8h,", "kind: human,"))
+	c, _ := Meet(old, next).Caller("coding")
+	if c.Kind != Agent || c.SessionTTL == 0 {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestEqualIgnoresFiles(t *testing.T) {
+	a, err := LoadFiles(map[string][]byte{"a.yaml": []byte(base)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := LoadFiles(map[string][]byte{"x/b.yaml": []byte(base)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !Equal(a, b) {
+		t.Fatal("same policy in two files is not equal")
+	}
+}
