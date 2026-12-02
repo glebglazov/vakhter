@@ -8,7 +8,8 @@ Next, and not in this step: `vakhter elevate` (ADR 0027) and operation
 rules (ADR 0033). The socket reserves their operations. Out of scope: Linux
 and the remote tool gateway.
 
-Status: proposal. Nothing on this page is built. O1–O4 were decided on
+Status: built on 2 Dec 2026, except the Touch ID prompt program and the
+notice channel. Not yet installed on this Mac. O1–O4 were decided on
 2 Dec 2026: O1 = a, O2 = b, O3 = a, O4 = b. The Secure Enclave spike is
 done: the prompt program is Swift. The risk review of the same day
 (N1–N6) changed this sketch: agent sessions with base grants need no proof
@@ -17,14 +18,14 @@ done: the prompt program is Swift. The risk review of the same day
 (ADR 0032). The Touch ID prompt program (ADR 0028) waits. There is no agent
 sandbox for now (N6 = b).
 
-## Today
+## Before step 1
 
-- `vakhter serve` runs by hand as `glebglazov`, from the repository's own
+- `vakhter serve` ran by hand as `glebglazov`, from the repository's own
   build (`~/private/Dev/personal/vakhter/vakhter`).
-- The home is `~/Library/Application Support/vakhter/`. It holds
+- The home was `~/Library/Application Support/vakhter/`. It held
   `policy.d/`, `tokens.json`, `gleb.token`, `ca.pem`, `ca-key.pem`,
-  `ca-bundle.pem`, `old-ca/` and `audit.log`. You own all of them.
-- Secrets come from your own `op` session, so the gateway can read every
+  `ca-bundle.pem`, `old-ca/` and `audit.log`. You owned all of them.
+- Secrets came from your own `op` session, so the gateway could read every
   vault that you can read, in both accounts.
 - `sudo` asks for a password on this Mac, and `/etc/pam.d/sudo_local` does
   not turn on Touch ID for sudo.
@@ -39,7 +40,7 @@ sandbox for now (N6 = b).
 | Public files | `_vakhter`, mode 0755 and files 0644 | `/Library/Application Support/vakhter/public/` |
 | Socket | directory owned by `_vakhter`, socket mode 0666 | `/Library/Application Support/vakhter/run/vakhter.sock` (not `/var/run`: macOS clears it at boot) |
 | The CLI | you | `~/.local/bin/vakhter`, or any build |
-| The proof key | you, but only the Secure Enclave can use it | `~/Library/Application Support/vakhter/proof-key` |
+| The Touch ID proof key (waits, ADR 0028) | you, but only the Secure Enclave can use it | `~/Library/Application Support/vakhter/proof-key` |
 
 The daemon must not run a binary that you can write. An agent could put
 its own build at that path, and the next restart would give it the
@@ -123,10 +124,15 @@ policy change try it again.
 `~/Library/Application Support/vakhter/policy.d/` today, and a
 `run_onchange_` script of chezmoi runs it, so `chezmoi apply` never waits.
 A policy that is not valid is refused at once. The gateway compares the
-staged policy with the current one. The changes that take rights away go
-into `state/policy.d/` at once, and the gateway reloads, as ADR 0019 says.
+staged policy with the policy that runs. The changes that take rights away
+apply at once: the gateway writes `Meet(running, staged)` to
+`state/policy.d/` and reloads. So `state/policy.d/` always holds the policy
+that runs, and a later stage cannot bring a removal back with no proof.
 The additions wait in `state/staged/`. A later stage replaces the waiting
-additions. `policy.approve` shows every waiting addition in one challenge.
+additions. When the policy that runs changes while an approve waits for
+its proof, the approve fails, because its text no longer lists what it
+would add. Each challenge text ends with the name and pid of the process
+that asked. `policy.approve` shows every waiting addition in one challenge.
 An addition is a new grant or caller, a new host for a tool with a secret,
 a changed reference or header, a wider operation rule, or a change to the
 accepted proofs (ADR 0031).

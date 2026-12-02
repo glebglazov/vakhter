@@ -177,12 +177,12 @@ func (d *Diff) compareTools(old, next Policy) {
 			if nloc, ok := nt.Secrets[name]; !ok {
 				d.remove("-tool %s: secret %s", ot.Name, name)
 			} else if nloc != oloc {
-				d.add("~tool %s: secret %s now reads %s", ot.Name, name, nloc)
+				d.add("~tool %s: secret %s now reads %s", ot.Name, name, where(nloc))
 			}
 		}
 		for name := range nt.Secrets {
 			if _, ok := ot.Secrets[name]; !ok {
-				d.add("+tool %s: secret %s", ot.Name, name)
+				d.add("+tool %s: secret %s reads %s", ot.Name, name, where(nt.Secrets[name]))
 			}
 		}
 	}
@@ -191,8 +191,20 @@ func (d *Diff) compareTools(old, next Policy) {
 			for _, h := range nt.Hosts {
 				d.add("+tool %s: host %s", nt.Name, h)
 			}
+			for name, loc := range nt.Secrets {
+				d.add("+tool %s: secret %s reads %s", nt.Name, name, where(loc))
+			}
 		}
 	}
+}
+
+// where names a secret's location with its account, so that the person who
+// approves sees which 1Password account a new reference reads from.
+func where(loc secrets.Location) string {
+	if loc.Source.Account == "" {
+		return loc.String()
+	}
+	return loc.String() + " (" + loc.Source.Account + ")"
 }
 
 func (d *Diff) compareCallers(old, next Policy) {

@@ -566,7 +566,7 @@ func TestStageRefusesAnInvalidPolicyAndPathsOutsideTheFolder(t *testing.T) {
 	r := newRig(t, defaultFiles())
 	for name, files := range map[string]map[string][]byte{
 		"bad yaml":            {"all.yaml": []byte("tools: [")},
-		"no tools":            {"all.yaml": []byte("callers: {}\n")},
+		"no files":            {"all.txt": []byte(basePolicy)},
 		"a grant for nothing": {"all.yaml": []byte(strings.Replace(basePolicy, "github: you", "github: nobody", 1))},
 		"outside":             {"../all.yaml": []byte(basePolicy)},
 		"absolute":            {"/etc/all.yaml": []byte(basePolicy)},

@@ -1,0 +1,80 @@
+package policy
+
+import (
+	"fmt"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Files writes p as policy files, each entity in the file it came from, so
+// that LoadFiles(Files(p)) is Equal to p. The gateway uses it to keep the
+// policy that runs on disk when a staged change takes rights away.
+func Files(p Policy) (map[string][]byte, error) {
+	byPath := map[string]*file{}
+	at := func(path string) *file {
+		if path == "" {
+			path = "policy.yaml"
+		}
+		if byPath[path] == nil {
+			byPath[path] = &file{}
+		}
+		return byPath[path]
+	}
+	if p.Gateway.File != "" {
+		fg := &fileGateway{}
+		for _, k := range p.Gateway.Proofs {
+			fg.Proofs = append(fg.Proofs, string(k))
+		}
+		at(p.Gateway.File).Gateway = fg
+	}
+	for _, s := range p.Sources {
+		f := at(s.File)
+		if f.Sources == nil {
+			f.Sources = map[string]fileSource{}
+		}
+		f.Sources[s.Name] = fileSource{Kind: "1password", Account: s.Account}
+	}
+	for _, t := range p.Tools {
+		ft := fileTool{Hosts: t.Hosts, Header: t.Header, Secrets: map[string]fileSecret{}}
+		for name, loc := range t.Secrets {
+			ft.Secrets[name] = fileSecret{Source: loc.Source.Name, Reference: string(loc.Reference)}
+		}
+		f := at(t.File)
+		if f.Tools == nil {
+			f.Tools = map[string]fileTool{}
+		}
+		f.Tools[t.Name] = ft
+	}
+	for _, c := range p.Callers {
+		fc := fileCaller{Kind: string(c.Kind)}
+		if c.Kind == Agent {
+			fc.SessionTTL = c.SessionTTL.String()
+		}
+		if c.Proof != ProofNone {
+			fc.Proof = string(c.Proof)
+		}
+		if len(c.Grants) > 0 {
+			fc.Grants = map[string]grantNames{}
+			for tool, names := range c.Grants {
+				fc.Grants[tool] = names
+			}
+		}
+		f := at(c.File)
+		if f.Callers == nil {
+			f.Callers = map[string]fileCaller{}
+		}
+		f.Callers[c.Name] = fc
+	}
+	if len(byPath) == 0 {
+		at("")
+	}
+	out := make(map[string][]byte, len(byPath))
+	for path, f := range byPath {
+		data, err := yaml.Marshal(f)
+		if err != nil {
+			return nil, fmt.Errorf("write policy %s: %w", path, err)
+		}
+		out[path] = data
+	}
+	return out, nil
+}

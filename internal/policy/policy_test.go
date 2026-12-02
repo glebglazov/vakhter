@@ -145,7 +145,6 @@ func TestLoadRejects(t *testing.T) {
 		"old single secret":    {"a.yaml": "tools:\n a: {hosts: [x.com], header: Authorization, secret: op://a/b/c}\n"},
 		"bad header":           {"a.yaml": "tools:\n a: {hosts: [x.com], secrets: {s: op://a/b/c}, header: 'Bad Header'}\n"},
 		"no header":            {"a.yaml": "tools:\n a: {hosts: [x.com], secrets: {s: op://a/b/c}}\n"},
-		"no tools":             {"a.yaml": "callers:\n c: {kind: human}\n"},
 		"no files":             {"a.txt": "tools: {}"},
 		"unknown key":          {"a.yaml": "tools:\n a: {hosts: [x.com], header: Authorization, secrets: {s: op://a/b/c}, extra: 1}\n"},
 		"bad kind":             {"a.yaml": github + "callers:\n c: {kind: robot}\n"},

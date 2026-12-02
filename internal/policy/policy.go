@@ -200,6 +200,9 @@ func Load(dir string) (Policy, error) {
 func LoadFiles(files map[string][]byte) (Policy, error) {
 	paths := sortedNames(files)
 	paths = slices.DeleteFunc(paths, func(path string) bool { return filepath.Ext(path) != ".yaml" })
+	if len(paths) == 0 {
+		return Policy{}, errors.New("policy has no .yaml file")
+	}
 
 	var p Policy
 	sourceFile := map[string]string{}
@@ -259,9 +262,6 @@ func LoadFiles(files map[string][]byte) (Policy, error) {
 
 	if p.Gateway.File == "" {
 		p.Gateway.Proofs = []ProofKind{Passkey}
-	}
-	if len(p.Tools) == 0 {
-		return Policy{}, errors.New("policy lists no tools")
 	}
 	for i := range p.Tools {
 		t := &p.Tools[i]

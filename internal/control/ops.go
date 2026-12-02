@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -148,7 +149,7 @@ func prepareTokenIssue(s *Server, _ Peer, args json.RawMessage) (prepared, error
 	if a.TTL < 0 {
 		return prepared{}, errors.New("--ttl must not be negative")
 	}
-	caller, ok := s.view.Load().running().Caller(a.As)
+	caller, ok := s.view.Load().approved.Caller(a.As)
 	if !ok {
 		return prepared{}, fmt.Errorf("--as: the policy has no caller %q", a.As)
 	}
@@ -158,7 +159,7 @@ func prepareTokenIssue(s *Server, _ Peer, args json.RawMessage) (prepared, error
 	}
 	p := prepared{run: func(c *call) (any, error) {
 		// The caller may have gone from the policy while the proof was awaited.
-		if _, ok := s.view.Load().running().Caller(caller.Name); !ok {
+		if _, ok := s.view.Load().approved.Caller(caller.Name); !ok {
 			return nil, fmt.Errorf("--as: the policy has no caller %q", caller.Name)
 		}
 		now := s.cfg.Now()
@@ -183,13 +184,12 @@ func prepareTokenIssue(s *Server, _ Peer, args json.RawMessage) (prepared, error
 func preparePolicyShow(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 	return immediate(func(*call) (any, error) {
 		v := s.view.Load()
-		return PolicyShow{Running: v.running(), Waiting: v.waiting()}, nil
+		return PolicyShow{Running: v.approved, Waiting: v.waiting()}, nil
 	})
 }
 
 // policy.stage needs no proof. The part of the staged policy that takes rights
-// away applies at once (the policy that runs is Meet of the approved and the
-// staged one); each addition waits for policy.approve.
+// away applies at once; each addition waits for policy.approve.
 func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
 	a, err := decode[StageArgs](args)
 	if err != nil {
@@ -228,13 +228,18 @@ func preparePolicyApprove(s *Server, _ Peer, _ json.RawMessage) (prepared, error
 	if !v.hasStaged() {
 		return prepared{}, errors.New("no policy change waits")
 	}
-	captured := v.stagedFiles
+	base, captured := v.approvedFiles, v.stagedFiles
 	text := "Approve the policy change:\n" + strings.Join(v.waiting(), "\n")
 	return prepared{text: text, run: func(c *call) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		// What was staged after the prepare step waits as it did before.
 		now := s.view.Load()
+		// The text lists the additions to the policy that ran at prepare. If
+		// that policy changed, the commit would give more than the text says.
+		if !sameFiles(now.approvedFiles, base) {
+			return nil, errors.New("the running policy changed while the proof was pending; run policy approve again")
+		}
+		// What was staged after the prepare step waits as it did before.
 		_, changes, err := s.settle(c.ctx, captured, now.stagedFiles)
 		if err != nil {
 			return nil, err
@@ -286,6 +291,9 @@ func prepareProofEnroll(s *Server, p Peer, args json.RawMessage) (prepared, erro
 	if a.Name == "" {
 		a.Name = "phone"
 	}
+	if !passkeyRef.MatchString(a.Name) {
+		return prepared{}, errors.New("a passkey name is 1 to 40 letters, digits, spaces, dots, dashes or underscores")
+	}
 	if s.cfg.Party.Origin == "" {
 		return prepared{}, errors.New("the approval page does not run: start serve with --approve-name and --approve-addr")
 	}
@@ -320,12 +328,24 @@ func prepareProofEnroll(s *Server, p Peer, args json.RawMessage) (prepared, erro
 	return out, nil
 }
 
+// passkeyRef and passkeyID are what the client may send as a passkey name or
+// ID. Each goes into the text the phone shows, so it holds no newline or other
+// character that could pass for more of the request.
+var (
+	passkeyRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$`)
+	passkeyID  = regexp.MustCompile(`^[A-Za-z0-9_-]+$`) // base64url
+)
+
+// maxPasskeyID is the base64url length of the longest credential ID that
+// WebAuthn allows, 1023 bytes.
+var maxPasskeyID = base64.RawURLEncoding.EncodedLen(1023)
+
 func prepareProofRemove(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
 	a, err := decode[RemoveArgs](args)
 	if err != nil {
 		return prepared{}, err
 	}
-	if a.Ref == "" {
+	if !passkeyRef.MatchString(a.Ref) && !(passkeyID.MatchString(a.Ref) && len(a.Ref) <= maxPasskeyID) {
 		return prepared{}, errors.New("give the name or the ID of the passkey")
 	}
 	return prepared{text: "Remove the passkey " + a.Ref + ".", run: func(c *call) (any, error) {

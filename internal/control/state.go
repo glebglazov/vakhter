@@ -16,9 +16,9 @@ import (
 	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
-// view is the policy on disk: the approved folder (state/policy.d) and the
-// staged one (state/staged) that waits for a proof, with the files each was
-// read from. The policy that runs is Meet(approved, staged).
+// view is the policy on disk: the approved folder (state/policy.d), which is
+// the policy that runs, and the staged one (state/staged), whose additions wait
+// for a proof, with the files each was read from.
 type view struct {
 	approvedFiles, stagedFiles map[string][]byte // stagedFiles nil: nothing waits
 	approved, staged           policy.Policy
@@ -26,13 +26,6 @@ type view struct {
 }
 
 func (v *view) hasStaged() bool { return v.stagedFiles != nil }
-
-func (v *view) running() policy.Policy {
-	if !v.hasStaged() {
-		return v.approved
-	}
-	return policy.Meet(v.approved, v.staged)
-}
 
 // waiting lists what the staged policy adds, in words.
 func (v *view) waiting() []string {
@@ -84,7 +77,7 @@ func (s *Server) Load(ctx context.Context) error {
 // so a change asks 1Password for nothing that is already loaded. The CA is the
 // one on disk: ca.renew puts a new one there.
 func (s *Server) build(ctx context.Context, v *view) (proxy.State, error) {
-	running := v.running()
+	running := v.approved
 	var ca *gatewayca.CA
 	var err error
 	if !s.haveCur {
@@ -145,10 +138,12 @@ func (s *Server) reload(ctx context.Context) (*view, error) {
 }
 
 // settle makes approvedFiles the approved policy and stagedFiles the staged
-// one, except that a staged policy that adds nothing to the approved one
-// becomes the approved one. It builds the new state first and writes the files
-// only when that works; then it swaps the state in. It returns the new view
-// and the changes of the running policy.
+// one. What the staged policy takes away applies at once: the approved policy
+// becomes Meet(approved, staged) and is written to disk, so a later stage is
+// compared with the policy that runs and cannot bring a removal back. A staged
+// policy that adds nothing becomes the approved one. It builds the new state
+// first and writes the files only when that works; then it swaps the state
+// in. It returns the new view and the changes of the running policy.
 func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[string][]byte) (*view, []string, error) {
 	approved, err := policy.LoadFiles(approvedFiles)
 	if err != nil {
@@ -160,9 +155,21 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[stri
 		if err != nil {
 			return nil, nil, err
 		}
-		if len(policy.Compare(approved, staged).Additions) == 0 {
+		met := policy.Meet(approved, staged)
+		switch {
+		case policy.Equal(met, staged):
 			v.approvedFiles, v.approved = stagedFiles, staged
-		} else {
+		case policy.Equal(met, approved):
+			v.stagedFiles, v.staged = stagedFiles, staged
+		default:
+			metFiles, err := policy.Files(met)
+			if err != nil {
+				return nil, nil, err
+			}
+			if v.approved, err = policy.LoadFiles(metFiles); err != nil {
+				return nil, nil, fmt.Errorf("the policy after the removals is not valid: %w", err)
+			}
+			v.approvedFiles = metFiles
 			v.stagedFiles, v.staged = stagedFiles, staged
 		}
 	}
@@ -181,7 +188,7 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[stri
 			return nil, nil, fmt.Errorf("write the staged policy: %w", err)
 		}
 	}
-	changes := policy.Compare(before.running(), v.running())
+	changes := policy.Compare(before.approved, v.approved)
 	s.commit(v, state)
 	return v, slices.Concat(changes.Removals, changes.Additions), nil
 }

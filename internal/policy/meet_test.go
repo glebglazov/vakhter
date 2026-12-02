@@ -73,14 +73,14 @@ func pairs(t *testing.T) []pair {
 		{name: "hosts reordered", old: twoHosts, next: edit(t, twoHosts, "[api.github.com, uploads.github.com]", "[uploads.github.com, api.github.com]")},
 		{name: "hosts swapped", old: base, next: edit(t, base, "[api.github.com]", "[other.github.com]"),
 			removals: []string{"-tool github: host api.github.com"}, additions: []string{"+tool github: host other.github.com"}},
-		{name: "tool added", old: base, next: withTool, additions: []string{"+tool newrelic: host api.newrelic.com"}},
+		{name: "tool added", old: base, next: withTool, additions: []string{"+tool newrelic: host api.newrelic.com", "+tool newrelic: secret default reads op://Gateway/newrelic/key"}},
 		{name: "tool removed", old: withTool, next: base, removals: []string{"-tool newrelic"}},
 		{name: "reference changed", old: base, next: edit(t, base, "github-agent", "github-broad"),
 			additions: []string{"~tool github: secret agent now reads op://Gateway/github-broad/token"}},
 		{name: "header changed", old: base, next: edit(t, base, "Authorization", "X-Api-Key"),
 			additions: []string{"~tool github: header Authorization -> X-Api-Key"}},
 		{name: "secret added", old: base, next: edit(t, base, "      work:", "      spare: op://Gateway/github-spare/token\n      work:"),
-			additions: []string{"+tool github: secret spare"}},
+			additions: []string{"+tool github: secret spare reads op://Gateway/github-spare/token"}},
 		{name: "secret removed", old: base,
 			next:     edit(t, base, "      work: op://Gateway/github-work/token\n", "", "[agent, work]", "agent"),
 			removals: []string{"-caller gleb: grant github/work", "-tool github: secret work"}},
@@ -106,8 +106,8 @@ func pairs(t *testing.T) []pair {
 			next: edit(t, withSource, "work.1password.com", "other.1password.com"),
 			additions: []string{
 				"~source work: account work.1password.com -> other.1password.com",
-				"~tool github: secret agent now reads op://Gateway/github-agent/token in work",
-				"~tool github: secret work now reads op://Gateway/github-work/token in work",
+				"~tool github: secret agent now reads op://Gateway/github-agent/token in work (other.1password.com)",
+				"~tool github: secret work now reads op://Gateway/github-work/token in work (other.1password.com)",
 			}},
 	}
 }
