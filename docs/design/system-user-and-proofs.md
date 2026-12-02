@@ -2,14 +2,20 @@
 
 Goal: a process that runs as you cannot write the policy, issue a token,
 read the token store, or replace the binary of the tool gateway. Only a
-proof from a person does these things. Decisions: ADRs 0021, 0024 and 0025.
-Next, and not in this step: agent sessions of `coding` (ADR 0026) and
-`vakhter elevate` (ADR 0027). The socket reserves their operations. Out of
-scope: Linux and the remote tool gateway.
+proof from a person does these things, and only a change that adds rights
+needs that proof. Decisions: ADRs 0021, 0025, 0030, 0031 and 0032.
+Next, and not in this step: `vakhter elevate` (ADR 0027) and operation
+rules (ADR 0033). The socket reserves their operations. Out of scope: Linux
+and the remote tool gateway.
 
 Status: proposal. Nothing on this page is built. O1–O4 were decided on
 2 Dec 2026: O1 = a, O2 = b, O3 = a, O4 = b. The Secure Enclave spike is
-done: the prompt program is Swift.
+done: the prompt program is Swift. The risk review of the same day
+(N1–N6) changed this sketch: agent sessions with base grants need no proof
+(ADR 0030), chezmoi stages the policy and only additions wait for a proof
+(ADR 0031), and a passkey on the phone is the proof on every machine
+(ADR 0032). The Touch ID prompt program (ADR 0028) waits. There is no agent
+sandbox for now (N6 = b).
 
 ## Today
 
@@ -64,8 +70,9 @@ operation of each request.
 | `token.list` | none | reading `tokens.json` |
 | `token.revoke` | none: a revoke only takes rights away | writing `tokens.json` |
 | `token.issue` for a human, or for a caller with a broad grant | yes | writing `tokens.json` |
-| `token.issue` for an agent caller with base grants | none in this step. ADR 0026 adds the approval of the `coding` sessions. | writing `tokens.json` |
-| `policy.apply` | yes | writing `policy.d/` |
+| `token.issue` for an agent caller with base grants | none (ADR 0030); the token lasts the caller's `session_ttl`, 12 h at most | writing `tokens.json` |
+| `policy.stage` | none: a removal applies at once, an addition waits | writing `policy.d/` |
+| `policy.approve` | yes: applies every waiting addition | — |
 | `ca.renew` | yes | writing `ca-key.pem` |
 | `proof.enroll`, `proof.remove` | yes, or root when no key is enrolled | — |
 | `audit.read` | none | reading `audit.log` |
@@ -74,7 +81,7 @@ An operation that needs a proof has two steps:
 
 1. **Prepare.** The CLI sends the operation. The gateway checks it and
    answers with a challenge: a random nonce, the text of the operation,
-   and the proofs that the policy accepts. For `policy.apply` the text
+   and the proofs that the policy accepts. For `policy.approve` the text
    lists each grant that changes, each tool or host that is added or
    removed, and each change of the accepted proofs. The gateway keeps the
    prepared operation for 60 seconds.
@@ -82,11 +89,18 @@ An operation that needs a proof has two steps:
    proof, uses the nonce one time only, and then does exactly the prepared
    operation. A change of the files after the prepare step has no effect.
 
-`policy.apply DIR` sends the files of `DIR`. By default `DIR` is the
-policy folder that chezmoi writes, `~/Library/Application Support/vakhter/policy.d/`
-today. After the commit, the gateway writes the files into
-`state/policy.d/` and reloads, as ADR 0019 says. A policy that is not valid
-fails at the prepare step, so no proof is asked for it.
+`policy.stage DIR` sends the files of `DIR` and needs no proof. By default
+`DIR` is the policy folder that chezmoi writes,
+`~/Library/Application Support/vakhter/policy.d/` today, and a
+`run_onchange_` script of chezmoi runs it, so `chezmoi apply` never waits.
+A policy that is not valid is refused at once. The gateway compares the
+staged policy with the current one. The changes that take rights away go
+into `state/policy.d/` at once, and the gateway reloads, as ADR 0019 says.
+The additions wait in `state/staged/`. A later stage replaces the waiting
+additions. `policy.approve` shows every waiting addition in one challenge.
+An addition is a new grant or caller, a new host for a tool with a secret,
+a changed reference or header, a wider operation rule, or a change to the
+accepted proofs (ADR 0031).
 
 ## Proofs
 
@@ -95,13 +109,32 @@ The policy names the proofs that the installation accepts. One file of
 
 ```yaml
 gateway:
-  proofs: [touch_id, sudo_password]   # default: [touch_id]
+  proofs: [passkey, sudo_password]   # default: [passkey]
 ```
+
+`sudo_password` belongs only on a machine where no agent runs as your
+user (ADR 0032). `touch_id` comes back when the prompt program of ADR 0028
+is built.
 
 A change to `proofs` is a policy change. So the proofs that are accepted
 before the change approve it.
 
-### touch_id
+### passkey
+
+- The gateway serves an approval page on the tailnet, at its HTTPS
+  `*.ts.net` name with a `tailscale cert`. A passkey needs a domain name and
+  a secure context, not an IP address.
+- `vakhter proof enroll --passkey` prints a link. The page registers a
+  passkey on the phone, and the gateway keeps its public key in
+  `state/proof-keys.json`.
+- To prove, the CLI prints a link to the prepared operation, and the phone
+  gets a notice. The page shows the gateway's own text of the operation.
+  Face ID unlocks the passkey, and it signs the nonce. The gateway checks
+  the `rpIdHash`, the `origin` and the nonce, and then commits.
+- Not set up yet: the phone on the tailnet, and a notice channel on the
+  tailnet (for example ntfy).
+
+### touch_id (waits, ADR 0032)
 
 - `vakhter proof enroll` makes a P-256 key in the Secure Enclave. The
   private key never leaves the Secure Enclave. The CLI keeps only its
@@ -147,6 +180,8 @@ before the change approve it.
   as proven because the peer's uid is 0.
 - The CLI shows the text of the operation in the terminal before sudo
   asks, because the sudo prompt shows only "Password:".
+- Only where no agent runs as your user (ADR 0032). An agent that runs as
+  you can put a fake `sudo` in your shell files and get the password.
 - This proof is only as strong as sudoers. A `NOPASSWD` rule for your user
   makes it no proof at all. `vakhter status` warns when `sudo -n true`
   works.
@@ -243,7 +278,7 @@ it is already done, so a second run after a failure finishes the work:
    `vakhter serve`.
 
 After the move, `policy.d/` in your home is only the source for
-`policy apply`. chezmoi can manage it.
+`policy stage`. chezmoi manages it.
 
 `sudo vakhter uninstall` stops the daemon and removes the user, the plist
 and the binary. It keeps `state/` unless you add `--purge`.
@@ -251,16 +286,18 @@ and the binary. It keeps `state/` unless you add `--purge`.
 ## What changes in the code
 
 - `cmd/vakhter`: `install`, `uninstall`, `proof enroll`, `proof remove`,
-  `source set` and `policy apply` are new. `token`, `ca renew` and
+  `source set`, `policy stage` and `policy approve` are new. `token`, `ca renew` and
   `policy show` become socket clients. `serve` gets `--state` and
   `--public` in place of `--home`, and the socket listener.
 - `internal/control` (new): the socket server, the peer check, the
   prepare and commit steps, and the operations.
-- `internal/proof` (new): the challenge, the check of a Secure Enclave
-  signature (`crypto/ecdsa`), and the check of a root peer. The Secure
+- `internal/proof` (new): the challenge, the check of a passkey
+  assertion (WebAuthn: `rpIdHash`, `origin`, nonce, `crypto/ecdsa`), and
+  the check of a root peer. The approval page and its HTTPS listener on the
+  tailnet. The Secure
   Enclave code that runs as you stays apart from the gateway.
 - `internal/policy`: the `gateway.proofs` key, and a diff of two policies
-  in words for the challenge text.
+  that splits removals from additions, in words for the challenge text.
 - `internal/callers`: no change. Only the gateway writes `tokens.json` now.
 - `internal/secrets`: a service account token in place of your `op`
   session (`OP_SERVICE_ACCOUNT_TOKEN` for each `op read`, one source at a
@@ -273,8 +310,11 @@ and the binary. It keeps `state/` unless you add `--purge`.
   no proof, with a nonce used two times, with an old nonce, and with a
   signature of a different operation; a commit after the files change
   does the prepared policy.
-- `policy.apply`: the challenge text lists each grant that changes; a
-  policy that is not valid fails at the prepare step.
+- `policy.stage`: a removed grant applies at once with no proof; an added
+  grant, host, reference or proof waits; a policy that is not valid is
+  refused; a second stage replaces the waiting additions.
+- `policy.approve`: the challenge text lists each waiting addition; a
+  passkey assertion with a wrong `origin`, `rpIdHash` or nonce is refused.
 - Proofs: a policy with `proofs: [touch_id]` refuses a root peer; a change
   to `proofs` needs the old proofs.
 - `install`: a second run does nothing; a run that stops after each step
@@ -291,3 +331,4 @@ and the binary. It keeps `state/` unless you add `--purge`.
 | O3 | Secret zeros of a system user: a file owned by `_vakhter`, or the System keychain? | The file, and a change to ADR 0020. |
 | O4 | Until the work account has a service account: wait, ship with personal only, or copy the work secrets? | Ship with personal only, and ask the work 1Password admin. |
 | Spike | Secure Enclave from a Go CLI: a Swift helper or cgo? | Done: Swift with CryptoKit. cgo cannot save a key with no entitlement. |
+| N1–N6 | Risk review, 2 Dec 2026 | Decided: N1–N5 = a (ADRs 0030–0033), N6 = b (no agent sandbox for now). |
