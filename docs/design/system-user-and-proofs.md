@@ -1,0 +1,280 @@
+# Sketch: vakhter as a system user, with a socket and proofs (plan step 1)
+
+Goal: a process that runs as you cannot write the policy, issue a token,
+read the token store, or replace the binary of the tool gateway. Only a
+proof from a person does these things. Decisions: ADRs 0021, 0024 and 0025.
+Next, and not in this step: agent sessions of `coding` (ADR 0026) and
+`vakhter elevate` (ADR 0027). The socket reserves their operations. Out of
+scope: Linux and the remote tool gateway.
+
+Status: proposal. Nothing on this page is built. O1–O4 were decided on
+2 Dec 2026: O1 = a, O2 = b, O3 = a, O4 = b. The item marked **Spike**
+needs a test before the build starts.
+
+## Today
+
+- `vakhter serve` runs by hand as `glebglazov`, from the repository's own
+  build (`~/private/Dev/personal/vakhter/vakhter`).
+- The home is `~/Library/Application Support/vakhter/`. It holds
+  `policy.d/`, `tokens.json`, `gleb.token`, `ca.pem`, `ca-key.pem`,
+  `ca-bundle.pem`, `old-ca/` and `audit.log`. You own all of them.
+- Secrets come from your own `op` session, so the gateway can read every
+  vault that you can read, in both accounts.
+- `sudo` asks for a password on this Mac, and `/etc/pam.d/sudo_local` does
+  not turn on Touch ID for sudo.
+
+## What runs where
+
+| Part | User | Place |
+|---|---|---|
+| `vakhter serve` | `_vakhter`, a system user with no login and no shell | LaunchDaemon `/Library/LaunchDaemons/dev.glebglazov.vakhter.plist` |
+| The binary that the daemon runs | owned by root, mode 0755 | `/usr/local/libexec/vakhter/vakhter` |
+| Gateway state | `_vakhter`, mode 0700 | `/Library/Application Support/vakhter/state/` |
+| Public files | `_vakhter`, mode 0755 and files 0644 | `/Library/Application Support/vakhter/public/` |
+| Socket | directory owned by `_vakhter`, socket mode 0666 | `/var/run/vakhter/vakhter.sock` |
+| The CLI | you | `~/.local/bin/vakhter`, or any build |
+| The proof key | you, but only the Secure Enclave can use it | `~/Library/Application Support/vakhter/proof-key` |
+
+The daemon must not run a binary that you can write. An agent could put
+its own build at that path, and the next restart would give it the
+gateway's memory. So `sudo vakhter install` copies the binary to a path
+that root owns. Each new build needs `sudo vakhter install` again.
+
+`state/` holds `policy.d/`, `tokens.json`, `ca-key.pem`, `old-ca/`,
+`audit.log`, `proof-keys.json` and the secret zeros. `public/` holds
+`ca.pem` and `ca-bundle.pem`, because `vakhter run` puts them in
+`NODE_EXTRA_CA_CERTS` and `SSL_CERT_FILE`, and the caller's tools must
+read them.
+
+The proxy stays on `127.0.0.1:7841`, so `vakhter run` and the tools do
+not change.
+
+## The socket
+
+One request for each connection: one JSON line in, one JSON line out. The
+gateway reads the peer's uid and pid with `LOCAL_PEERCRED` and
+`LOCAL_PEERPID` (`unix.GetsockoptXucred`). It answers only the owner's uid,
+which `install` writes into `state/`, and root. Any other uid gets a
+refusal with no details. The audit log records the uid, the pid and the
+operation of each request.
+
+| Operation | Proof | Replaces |
+|---|---|---|
+| `status` | none | — |
+| `token.list` | none | reading `tokens.json` |
+| `token.revoke` | none: a revoke only takes rights away | writing `tokens.json` |
+| `token.issue` for a human, or for a caller with a broad grant | yes | writing `tokens.json` |
+| `token.issue` for an agent caller with base grants | none in this step. ADR 0026 adds the approval of the `coding` sessions. | writing `tokens.json` |
+| `policy.apply` | yes | writing `policy.d/` |
+| `ca.renew` | yes | writing `ca-key.pem` |
+| `proof.enroll`, `proof.remove` | yes, or root when no key is enrolled | — |
+| `audit.read` | none | reading `audit.log` |
+
+An operation that needs a proof has two steps:
+
+1. **Prepare.** The CLI sends the operation. The gateway checks it and
+   answers with a challenge: a random nonce, the text of the operation,
+   and the proofs that the policy accepts. For `policy.apply` the text
+   lists each grant that changes, each tool or host that is added or
+   removed, and each change of the accepted proofs. The gateway keeps the
+   prepared operation for 60 seconds.
+2. **Commit.** The CLI sends the nonce and a proof. The gateway checks the
+   proof, uses the nonce one time only, and then does exactly the prepared
+   operation. A change of the files after the prepare step has no effect.
+
+`policy.apply DIR` sends the files of `DIR`. By default `DIR` is the
+policy folder that chezmoi writes, `~/Library/Application Support/vakhter/policy.d/`
+today. After the commit, the gateway writes the files into
+`state/policy.d/` and reloads, as ADR 0019 says. A policy that is not valid
+fails at the prepare step, so no proof is asked for it.
+
+## Proofs
+
+The policy names the proofs that the installation accepts. One file of
+`policy.d/` has the key, and two files with it is an error:
+
+```yaml
+gateway:
+  proofs: [touch_id, sudo_password]   # default: [touch_id]
+```
+
+A change to `proofs` is a policy change. So the proofs that are accepted
+before the change approve it.
+
+### touch_id
+
+- `vakhter proof enroll` makes a P-256 key in the Secure Enclave. The
+  private key never leaves the Secure Enclave. The CLI keeps only its
+  encrypted handle in `proof-key`, and the handle works only on this Mac.
+  The gateway keeps the public key in `state/proof-keys.json`.
+- The key's access control asks for a fingerprint each time the key signs.
+- To prove, the CLI signs SHA-256 of the nonce and the text of the
+  operation. The Touch ID prompt shows the text of the operation, for
+  example "vakhter: give caller coding the grant github/work".
+- **Spike:** can a program with only an ad-hoc signature and the hardened
+  runtime make and use a Secure Enclave key? CryptoKit (`SecureEnclave.P256.Signing.PrivateKey`) can be used only
+  from Swift. `age-plugin-se` is a CLI that uses it; the spike checks whether
+  that works with no entitlement. The
+  options are a small Swift helper (`vakhter-proof`) that the CLI runs, or
+  cgo with the Security framework (`SecKeyCreateRandomKey` with
+  `kSecAttrTokenIDSecureEnclave`). The spike finds which one works with no
+  keychain entitlement. With O2 = b, the prompt program can be the Swift
+  helper.
+- **Decided (O1 = a, `biometryCurrentSet`):** `biometryCurrentSet` or `userPresence`? With
+  `biometryCurrentSet`, a new fingerprint makes the key invalid, and a
+  password cannot take the place of a fingerprint. With `userPresence`, the
+  macOS login password also works. That is useful when the lid is closed,
+  but then the proof is only as strong as a password.
+
+### sudo_password
+
+- The CLI runs itself again as `sudo -k vakhter …`. `-k` makes sudo ask
+  for the password and ignore a password given a few minutes before. The
+  copy that runs as root sends the commit. The gateway accepts the commit
+  as proven because the peer's uid is 0.
+- The CLI shows the text of the operation in the terminal before sudo
+  asks, because the sudo prompt shows only "Password:".
+- This proof is only as strong as sudoers. A `NOPASSWD` rule for your user
+  makes it no proof at all. `vakhter status` warns when `sudo -n true`
+  works.
+
+### The limit of a local prompt
+
+The CLI that shows the prompt runs as you, and so does an agent. An agent
+can show a Touch ID prompt with the text "approve agent session" and send
+the signature for a different challenge, for example a new broad grant. The
+fingerprint proves that a person was present, not what the person read.
+The sudo prompt has the same limit, and in addition an agent can read a
+password that you type into its terminal.
+
+- **Decided (O2 = b, the prompt program):** the options were:
+  - a) Accept the limit until phone approval (ADR 0003). The phone shows
+    the gateway's own text, so it does not have this limit.
+  - b) A prompt program that root owns, started by a LaunchAgent in
+    `/Library/LaunchAgents/`. The gateway sends it the text, and it shows
+    the Touch ID prompt, and it holds the Secure Enclave key. The program
+    runs as you, so the gateway checks its code, not its path: the binary
+    is signed (ad-hoc is enough) with the hardened runtime, which refuses
+    injected libraries and a debugger; `install` records its cdhash; and the
+    gateway checks the peer's code against that cdhash through the peer's
+    audit token (`LOCAL_PEERTOKEN`). Then it does not matter who started
+    the program. More code and more parts, but the text comes from the
+    gateway.
+  - The sudo proof keeps this limit with either option: over SSH there is
+    no prompt program, and a root peer is all the gateway can check.
+  - Recommendation: b. Without it, a proof only stops an agent that does
+    not try.
+
+## Secrets as a system user
+
+`_vakhter` cannot use your `op` session or the 1Password app. So step 1
+needs what ADR 0001 and ADR 0015 already decided: a service account for
+each secret source, which reads only the Gateway vault of its account.
+
+- Each secret of `tools.yaml` that is not in a Gateway vault moves to the
+  Gateway vault of its account. Today, 6 of 11 secrets:
+  - personal account: `atlassian/jira` (Private), `pagerduty/user`,
+    `openai/work` and `harmony/you` (TDS);
+  - work account: `atlassian/confluence` and `pagerduty/account` (Backend).
+  
+  github, newrelic, todoist and anthropic are already in the personal
+  Gateway vault. No secret of the work account is in a Gateway vault yet.
+- `sources:` in the policy gets a secret zero for each source.
+- **Decided (O3 = a, a file):** where the secret zeros are kept. ADR 0020 says the login
+  keychain, but a system user has no login keychain.
+  - a) A file for each source in `state/secret-zeros/`, mode 0600, owned
+    by `_vakhter`. You cannot read it, but root and a backup can. ADR 0020
+    rejected a file for two reasons: each process of yours could read it,
+    and a backup copies it. This fixes the first reason only.
+  - b) The System keychain. Only root can read it, so `serve` starts as
+    root, reads the secret zeros, and then becomes `_vakhter` with
+    `setuid`. More code at start, and a process that runs as root for a
+    short time. A full-disk backup can also copy the System keychain and
+    its key (`/var/db/SystemKey`), so it does not fix the second reason
+    either.
+  - Recommendation: a, and change ADR 0020 for the Mac.
+- **Decided (O4 = b, personal only first):** can the work 1Password account (`tripledotstudios.1password.eu`)
+  have a service account for a Gateway vault? This needs an admin of that
+  account (an owner, an administrator, or a group with the permission).
+  Until then: a) step 1 waits; b) step 1 ships with the personal account
+  only, and `atlassian/confluence` and `pagerduty/account` go back to
+  `op://` in the env files; or c) copy them into the personal Gateway
+  vault. Recommendation: b.
+
+`install` takes a secret zero from `sudo vakhter source set NAME`, which
+reads it from stdin. `op read` is never run as `_vakhter`.
+
+## The gateway CA
+
+`ca.renew` is a socket operation with a proof. The gateway makes the new
+CA, keeps its key in `state/`, and writes `public/ca.pem`. The CLI then
+trusts the new CA in your login keychain, and removes the old one, as
+ADR 0023 says. macOS asks for your password or Touch ID for that step, as
+today.
+
+## Install and move
+
+`sudo vakhter install` does these steps, and each step does nothing when
+it is already done, so a second run after a failure finishes the work:
+
+1. Make `_vakhter` with `dscl`, with a free uid below 500.
+2. Copy the binary to `/usr/local/libexec/vakhter/vakhter`.
+3. Make `state/` and `public/`, and write the owner's uid into `state/`.
+4. On the first install: copy `policy.d/`, `ca.pem`, `ca-key.pem` and
+   `old-ca/` from your home. The CA stays the same, so no new trust is
+   needed. `tokens.json` is not copied: the old tokens stop, and you issue
+   a new one.
+5. Write the LaunchDaemon plist and load it with `launchctl bootstrap system`.
+6. Print the next steps: `vakhter proof enroll`, `vakhter source set` for
+   each source, `vakhter token issue --as gleb`, and stop the old
+   `vakhter serve`.
+
+After the move, `policy.d/` in your home is only the source for
+`policy apply`. chezmoi can manage it.
+
+`sudo vakhter uninstall` stops the daemon and removes the user, the plist
+and the binary. It keeps `state/` unless you add `--purge`.
+
+## What changes in the code
+
+- `cmd/vakhter`: `install`, `uninstall`, `proof enroll`, `proof remove`,
+  `source set` and `policy apply` are new. `token`, `ca renew` and
+  `policy show` become socket clients. `serve` gets `--state` and
+  `--public` in place of `--home`, and the socket listener.
+- `internal/control` (new): the socket server, the peer check, the
+  prepare and commit steps, and the operations.
+- `internal/proof` (new): the challenge, the check of a Secure Enclave
+  signature (`crypto/ecdsa`), and the check of a root peer. The Secure
+  Enclave code that runs as you stays apart from the gateway.
+- `internal/policy`: the `gateway.proofs` key, and a diff of two policies
+  in words for the challenge text.
+- `internal/callers`: no change. Only the gateway writes `tokens.json` now.
+- `internal/secrets`: a service account token in place of your `op`
+  session (`OP_SERVICE_ACCOUNT_TOKEN` for each `op read`, one source at a
+  time).
+
+## Tests
+
+- The socket, in a temp folder: a request from a uid that is not the
+  owner's is refused; each operation that needs a proof is refused with
+  no proof, with a nonce used two times, with an old nonce, and with a
+  signature of a different operation; a commit after the files change
+  does the prepared policy.
+- `policy.apply`: the challenge text lists each grant that changes; a
+  policy that is not valid fails at the prepare step.
+- Proofs: a policy with `proofs: [touch_id]` refuses a root peer; a change
+  to `proofs` needs the old proofs.
+- `install`: a second run does nothing; a run that stops after each step
+  and runs again ends in the same state.
+- The Secure Enclave and LaunchDaemon steps are checked by hand on this
+  Mac, with a list in the PR.
+
+## Decisions, in short
+
+| ID | Question | Recommendation |
+|---|---|---|
+| O1 | Touch ID key: `biometryCurrentSet` or `userPresence`? | `biometryCurrentSet`. The sudo proof is already the fallback. |
+| O2 | The prompt text comes from a program that runs as you. Accept that, or add a root-owned prompt program that the gateway checks by its cdhash? | The root-owned prompt program. |
+| O3 | Secret zeros of a system user: a file owned by `_vakhter`, or the System keychain? | The file, and a change to ADR 0020. |
+| O4 | Until the work account has a service account: wait, ship with personal only, or copy the work secrets? | Ship with personal only, and ask the work 1Password admin. |
+| Spike | Secure Enclave from a Go CLI: a Swift helper or cgo? | Test both, keep the one that needs no entitlement. |
