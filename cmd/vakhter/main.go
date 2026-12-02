@@ -1,64 +1,98 @@
-// Command vakhter is the tool gateway: serve runs the forward proxy and reloads
-// its policy when policy.d changes, token issue, list and revoke manage the
-// gateway tokens of callers, and run starts a command with its token
-// references filled and its HTTPS sent through the gateway.
+// Command vakhter is the tool gateway. serve runs the forward proxy and the
+// control socket as the system user; every other command but run, install and
+// uninstall asks the gateway over that socket. run starts a command with its
+// token references filled and its HTTPS sent through the gateway.
 package main
 
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sort"
-	"strings"
 	"syscall"
-	"time"
 
-	"github.com/glebglazov/vakhter/internal/audit"
-	"github.com/glebglazov/vakhter/internal/callers"
-	"github.com/glebglazov/vakhter/internal/gatewayca"
-	"github.com/glebglazov/vakhter/internal/policy"
-	"github.com/glebglazov/vakhter/internal/proxy"
+	"github.com/glebglazov/vakhter/internal/install"
 	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Args[1:], os.Stdout, secrets.OpCLI); err != nil {
+	c := &cli{out: os.Stdout, errOut: os.Stderr, in: os.Stdin}
+	if err := run(ctx, os.Args[1:], c); err != nil {
 		fmt.Fprintln(os.Stderr, "vakhter:", err)
 		os.Exit(1)
 	}
 }
 
-const usage = "usage: vakhter serve [--home DIR] [--listen ADDR] | vakhter token issue --as NAME [--ttl 12h] [--home DIR] | vakhter token list [--home DIR] | vakhter token revoke (--as NAME | ID...) [--home DIR] | vakhter ca renew [--home DIR] | vakhter policy show [--as CALLER] [--home DIR] | vakhter run [--home DIR] [--proxy ADDR] -- CMD [ARGS...]"
+const usage = `usage:
+  vakhter serve --state DIR --public DIR [--socket PATH] [--listen ADDR] [--approve-name NAME --approve-addr ADDR] [--approve-from IP,...]
+  vakhter status
+  vakhter token issue --as NAME [--ttl 12h] [--sudo] | token list | token revoke (--as NAME | ID...)
+  vakhter policy show [--as CALLER] | policy stage [DIR] | policy approve [--sudo]
+  vakhter ca renew [--sudo]
+  vakhter proof enroll [--name NAME] [--sudo] | proof remove REF [--sudo] | proof list
+  vakhter audit [-n N]
+  vakhter source set NAME            (root; reads the secret zero from stdin)
+  vakhter install [--approve-name NAME --approve-addr ADDR --approve-from IP,...] | uninstall [--purge]   (root)
+  vakhter run [--public DIR] [--proxy ADDR] -- CMD [ARGS...]
+Commands that talk to the gateway take --socket PATH (default $VAKHTER_SOCKET, else the installed socket).`
 
-func run(ctx context.Context, args []string, stdout io.Writer, resolve secrets.Resolver) error {
+// cli is what a command writes to and reads from. serve uses resolve for its
+// secrets when it is set; with none it reads them through each source's
+// service account.
+type cli struct {
+	out, errOut io.Writer
+	in          io.Reader
+	resolve     secrets.Resolver
+}
+
+func run(ctx context.Context, args []string, c *cli) error {
 	switch {
 	case len(args) >= 1 && args[0] == "serve":
-		return serve(ctx, args[1:], stdout, resolve)
+		return c.serve(ctx, args[1:])
+	case len(args) >= 1 && args[0] == "status":
+		return c.status(ctx, args[1:])
 	case len(args) >= 2 && args[0] == "token" && args[1] == "issue":
-		return issueToken(args[2:], stdout)
+		return c.issueToken(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "token" && args[1] == "revoke":
-		return revokeTokens(args[2:], stdout)
+		return c.revokeTokens(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "token" && args[1] == "list":
-		return listTokens(args[2:], stdout)
+		return c.listTokens(ctx, args[2:])
+	case len(args) >= 2 && args[0] == "policy" && args[1] == "show":
+		return c.showPolicy(ctx, args[2:])
+	case len(args) >= 2 && args[0] == "policy" && args[1] == "stage":
+		return c.stagePolicy(ctx, args[2:])
+	case len(args) >= 2 && args[0] == "policy" && args[1] == "approve":
+		return c.approvePolicy(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "ca" && args[1] == "renew":
-		return renewCA(args[2:], stdout)
+		return c.renewCA(ctx, args[2:])
+	case len(args) >= 2 && args[0] == "proof" && args[1] == "enroll":
+		return c.enrollProof(ctx, args[2:])
+	case len(args) >= 2 && args[0] == "proof" && args[1] == "remove":
+		return c.removeProof(ctx, args[2:])
+	case len(args) >= 2 && args[0] == "proof" && args[1] == "list":
+		return c.listProofs(ctx, args[2:])
+	case len(args) >= 1 && args[0] == "audit":
+		return c.readAudit(ctx, args[1:])
+	case len(args) >= 2 && args[0] == "source" && args[1] == "set":
+		return c.setSource(ctx, args[2:])
+	case len(args) >= 1 && args[0] == "prove":
+		return c.prove(ctx, args[1:])
+	case len(args) >= 1 && args[0] == "install":
+		return c.install(args[1:])
+	case len(args) >= 1 && args[0] == "uninstall":
+		return c.uninstall(args[1:])
 	case len(args) >= 1 && args[0] == "run":
 		return runCommand(args[1:])
-	case len(args) >= 2 && args[0] == "policy" && args[1] == "show":
-		return showPolicy(args[2:], stdout)
 	}
 	return errors.New(usage)
 }
 
+// defaultHome is the user's own folder for the CA bundle that run makes.
 func defaultHome() string {
 	dir, err := os.UserConfigDir()
 	if err != nil {
@@ -67,162 +101,9 @@ func defaultHome() string {
 	return filepath.Join(dir, "vakhter")
 }
 
-func homeFlag(fs *flag.FlagSet) *string {
-	return fs.String("home", defaultHome(), "the vakhter home: policy, tokens, CA and audit log")
-}
-
-func serve(ctx context.Context, args []string, stdout io.Writer, resolve secrets.Resolver) error {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	home := homeFlag(fs)
-	listen := fs.String("listen", "127.0.0.1:7841", "address to listen on; must be a loopback address")
-	if err := fs.Parse(args); err != nil {
-		return err
+func defaultSocket() string {
+	if s := os.Getenv("VAKHTER_SOCKET"); s != "" {
+		return s
 	}
-	if *home == "" {
-		return errors.New("no home: pass --home")
-	}
-	if err := checkLoopback(*listen); err != nil {
-		return err
-	}
-
-	stamp := homeStamp(*home)
-	pol, err := loadPolicy(*home)
-	if err != nil {
-		return err
-	}
-	vault, err := secrets.Load(ctx, pol.GrantedLocations(), resolve)
-	if err != nil {
-		return err
-	}
-	ca, err := gatewayca.LoadOrCreate(*home, *home, pol.Hosts())
-	if err != nil {
-		return err
-	}
-	log, err := audit.Open(filepath.Join(*home, "audit.log"))
-	if err != nil {
-		return err
-	}
-	defer log.Close()
-
-	ln, err := net.Listen("tcp", *listen)
-	if err != nil {
-		return err
-	}
-	gw := &proxy.Gateway{Callers: callers.Open(filepath.Join(*home, "tokens.json")), Audit: log}
-	gw.Use(proxy.State{Policy: pol, Vault: vault, CA: ca})
-	reloads := &reloader{home: *home, gw: gw, resolve: resolve, audit: log, out: stdout, stamp: stamp, every: reloadEvery}
-	go reloads.run(ctx)
-	srv := &http.Server{Handler: gw}
-	go func() {
-		<-ctx.Done()
-		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		srv.Shutdown(shutdown)
-	}()
-	fmt.Fprintf(stdout, "gateway CA: %s\nlistening on %s\n", ca.CertPath(), ln.Addr())
-	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
-}
-
-// loadPolicy reads policy.d under the home. The single policy.yaml of the first
-// version is not read, so a home that still has one gets a message and not a
-// gateway that starts with a different policy than the one its owner wrote.
-func loadPolicy(home string) (policy.Policy, error) {
-	dir := filepath.Join(home, "policy.d")
-	_, noDir := os.Stat(dir)
-	if _, err := os.Stat(filepath.Join(home, "policy.yaml")); err == nil && noDir != nil {
-		return policy.Policy{}, fmt.Errorf("%s is not read any more: move it into %s/ and write its tools with secrets: and the callers with grants:", filepath.Join(home, "policy.yaml"), dir)
-	}
-	return policy.Load(dir)
-}
-
-// checkLoopback keeps the proxy off the network: it tunnels to any host.
-func checkLoopback(addr string) error {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return fmt.Errorf("--listen %q: %w", addr, err)
-	}
-	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
-		return fmt.Errorf("--listen %q: the host must be a loopback IP address", addr)
-	}
-	return nil
-}
-
-// showPolicy prints the joined policy with the file of each entry. References
-// are pointers, not secrets, so they may be printed.
-func showPolicy(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("policy show", flag.ContinueOnError)
-	home := homeFlag(fs)
-	as := fs.String("as", "", "show what the calls of this caller get, host by host")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *home == "" {
-		return errors.New("no home: pass --home")
-	}
-	pol, err := loadPolicy(*home)
-	if err != nil {
-		return err
-	}
-	if *as != "" {
-		return showPolicyAs(pol, *as, stdout)
-	}
-	if len(pol.Sources) > 0 {
-		fmt.Fprintln(stdout, "sources:")
-		for _, src := range pol.Sources {
-			fmt.Fprintf(stdout, "  %s (%s)\n    1password account: %s\n", src.Name, src.File, src.Account)
-		}
-	}
-	fmt.Fprintln(stdout, "tools:")
-	for _, t := range pol.Tools {
-		fmt.Fprintf(stdout, "  %s (%s)\n    hosts: %s\n    header: %s\n    secrets:\n", t.Name, t.File, strings.Join(t.Hosts, ", "), t.Header)
-		for _, name := range sortedKeys(t.Secrets) {
-			fmt.Fprintf(stdout, "      %s: %s\n", name, t.Secrets[name])
-		}
-	}
-	fmt.Fprintln(stdout, "callers:")
-	for _, c := range pol.Callers {
-		fmt.Fprintf(stdout, "  %s (%s)\n    kind: %s\n", c.Name, c.File, c.Kind)
-		if c.Kind == policy.Agent {
-			fmt.Fprintf(stdout, "    session_ttl: %s\n", c.SessionTTL)
-		}
-		fmt.Fprintf(stdout, "    proof: %s\n    grants:\n", c.Proof)
-		for _, tool := range sortedKeys(c.Grants) {
-			fmt.Fprintf(stdout, "      %s: %s\n", tool, strings.Join(c.Grants[tool], ", "))
-		}
-	}
-	return nil
-}
-
-// showPolicyAs prints what a call of one caller gets at each host.
-func showPolicyAs(pol policy.Policy, name string, stdout io.Writer) error {
-	caller, ok := pol.Caller(name)
-	if !ok {
-		return fmt.Errorf("--as: the policy has no caller %q", name)
-	}
-	for _, t := range pol.Tools {
-		hosts := strings.Join(t.Hosts, ", ")
-		names, ok := caller.Grants[t.Name]
-		switch {
-		case ok && len(names) == 1:
-			fmt.Fprintf(stdout, "%s: gateway token in %s \u2192 %s/%s\n", hosts, t.Header, t.Name, names[0])
-		case ok:
-			fmt.Fprintf(stdout, "%s: gateway token in %s \u2192 %s/<pick>, pick #%s\n", hosts, t.Header, t.Name, strings.Join(names, " or #"))
-		default:
-			fmt.Fprintf(stdout, "%s: 403, no grant\n", hosts)
-		}
-	}
-	fmt.Fprintln(stdout, "other hosts: blind tunnel")
-	return nil
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
+	return filepath.Join(install.DefaultLayout().SocketDir, install.SocketName)
 }

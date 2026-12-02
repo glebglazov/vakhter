@@ -1,0 +1,405 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	iofs "io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/glebglazov/vakhter/internal/control"
+	"github.com/glebglazov/vakhter/internal/policy"
+)
+
+// A command that talks to the gateway has --socket, and one that may need a
+// proof also has --sudo.
+type socketFlags struct {
+	socket *string
+	sudo   *bool
+}
+
+func newFlags(name string, withSudo bool) (*flag.FlagSet, socketFlags) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	f := socketFlags{socket: fs.String("socket", defaultSocket(), "the gateway's control socket")}
+	if withSudo {
+		f.sudo = fs.Bool("sudo", false, "prove with the sudo password where the policy accepts it")
+	}
+	return fs, f
+}
+
+// selfPath and sudoProve are variables so that a test sees what would run.
+var (
+	selfPath  = os.Executable
+	sudoProve = func(self, socket, nonce string, c *cli) error {
+		cmd := exec.Command("sudo", "-k", self, "prove", "--socket", socket, nonce)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.errOut, c.errOut
+		return cmd.Run()
+	}
+	// sudoWithoutPassword says whether sudo would run with no password, which
+	// makes the sudo proof no proof at all.
+	sudoWithoutPassword = func() bool { return exec.Command("sudo", "-n", "true").Run() == nil }
+)
+
+// onChallenge prints what the gateway says before it waits, and, with --sudo,
+// proves with the sudo password where the challenge accepts it. The text and
+// the link go to stderr, so that stdout holds only the result.
+func (c *cli) onChallenge(f socketFlags) func(control.Challenge) error {
+	return func(ch control.Challenge) error {
+		fmt.Fprintln(c.errOut, ch.Text)
+		if ch.Link != "" {
+			fmt.Fprintf(c.errOut, "Open this link on the phone: %s\n", ch.Link)
+		}
+		if ch.Nonce == "" { // a second line of enroll: nothing to prove here
+			return nil
+		}
+		if f.sudo != nil && *f.sudo {
+			if !slices.Contains(ch.Accepts, policy.SudoPassword) {
+				return errors.New("the policy does not accept the sudo password for this: use the passkey")
+			}
+			self, err := selfPath()
+			if err != nil {
+				return err
+			}
+			if err := sudoProve(self, *f.socket, ch.Nonce, c); err != nil {
+				return fmt.Errorf("sudo proof: %w", err)
+			}
+			return nil
+		}
+		fmt.Fprintf(c.errOut, "Waiting for the proof until %s ...\n", ch.Expires.Local().Format("15:04:05"))
+		return nil
+	}
+}
+
+// ask sends one operation and returns its result.
+func ask[R any](ctx context.Context, c *cli, f socketFlags, op string, args any) (R, error) {
+	return control.Call[R](ctx, *f.socket, op, args, c.onChallenge(f))
+}
+
+func (c *cli) status(ctx context.Context, args []string) error {
+	fs, f := newFlags("status", false)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	st, err := ask[control.Status](ctx, c, f, "status", nil)
+	if err != nil {
+		return err
+	}
+	proofs := make([]string, len(st.Proofs))
+	for i, p := range st.Proofs {
+		proofs[i] = string(p)
+	}
+	fmt.Fprintf(c.out, "gateway CA: SHA-1 %s\naccepted proofs: %s\npasskeys enrolled: %d\n", st.CASHA1, strings.Join(proofs, ", "), st.Passkeys)
+	if !st.ApprovePage {
+		fmt.Fprintln(c.out, "approval page: not running (serve has no --approve-name and --approve-addr), so a passkey cannot prove")
+	}
+	for _, w := range st.Waiting {
+		fmt.Fprintf(c.out, "waiting for approval: %s\n", w)
+	}
+	for _, n := range st.NotLoaded {
+		fmt.Fprintf(c.out, "secret not loaded: %s\n", n)
+	}
+	if slices.Contains(st.Proofs, policy.SudoPassword) && sudoWithoutPassword() {
+		fmt.Fprintln(c.out, "warning: sudo runs with no password for you, so the sudo proof proves nothing")
+	}
+	return nil
+}
+
+func (c *cli) issueToken(ctx context.Context, args []string) error {
+	fs, f := newFlags("token issue", true)
+	as := fs.String("as", "", "name of the caller, as the policy lists it")
+	ttl := fs.Duration("ttl", 0, "lifetime of the token; default: 30 days for a human, the session_ttl for an agent")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *as == "" {
+		return errors.New("--as is required")
+	}
+	if *ttl < 0 {
+		return errors.New("--ttl must not be negative")
+	}
+	res, err := ask[control.IssueResult](ctx, c, f, "token.issue", control.IssueArgs{As: *as, TTL: *ttl})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(c.out, res.Token)
+	return nil
+}
+
+func (c *cli) listTokens(ctx context.Context, args []string) error {
+	fs, f := newFlags("token list", false)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	tokens, err := ask[[]control.TokenInfo](ctx, c, f, "token.list", nil)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	for _, t := range tokens {
+		expires := "never"
+		if t.Expires != nil {
+			expires = t.Expires.Local().Format(time.RFC3339)
+			if !now.Before(*t.Expires) {
+				expires += " (expired)"
+			}
+		}
+		fmt.Fprintf(c.out, "%s  %s  expires %s\n", t.ID, t.Name, expires)
+	}
+	return nil
+}
+
+var tokenID = regexp.MustCompile(`^[0-9a-f]{8}$`)
+
+// revokeTokens removes tokens by ID, as token list and the audit log show it,
+// or each token of one caller. No proof: a revoke only takes rights away.
+func (c *cli) revokeTokens(ctx context.Context, args []string) error {
+	fs, f := newFlags("token revoke", false)
+	as := fs.String("as", "", "revoke each token of this caller")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	for _, a := range fs.Args() {
+		if !tokenID.MatchString(a) {
+			return errors.New("an argument is not a token ID: give the 8 hex characters that token list shows")
+		}
+	}
+	if (*as == "") == (len(fs.Args()) == 0) {
+		return errors.New("give either --as NAME or token IDs")
+	}
+	revoked, err := ask[[]control.TokenInfo](ctx, c, f, "token.revoke", control.RevokeArgs{As: *as, IDs: fs.Args()})
+	if err != nil {
+		return err
+	}
+	for _, t := range revoked {
+		fmt.Fprintf(c.out, "revoked %s  %s\n", t.ID, t.Name)
+	}
+	return nil
+}
+
+// stagePolicy sends the files of a policy folder. It needs no proof: a removal
+// applies at once and an addition waits for policy approve.
+func (c *cli) stagePolicy(ctx context.Context, args []string) error {
+	fs, f := newFlags("policy stage", false)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	dir := filepath.Join(defaultHome(), "policy.d")
+	switch fs.NArg() {
+	case 0:
+	case 1:
+		dir = fs.Arg(0)
+	default:
+		return errors.New("policy stage takes one folder")
+	}
+	files := map[string][]byte{}
+	err := filepath.WalkDir(dir, func(path string, d iofs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || filepath.Ext(path) != ".yaml" {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		rel, _ := filepath.Rel(dir, path)
+		files[filepath.ToSlash(rel)] = data
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("read the policy folder: %w", err)
+	}
+	res, err := ask[control.StageResult](ctx, c, f, "policy.stage", control.StageArgs{Files: files})
+	if err != nil {
+		return err
+	}
+	for _, r := range res.Removals {
+		fmt.Fprintf(c.out, "applied: %s\n", r)
+	}
+	if res.Applied {
+		fmt.Fprintln(c.out, "the policy is applied")
+		return nil
+	}
+	for _, a := range res.Additions {
+		fmt.Fprintf(c.out, "waiting: %s\n", a)
+	}
+	fmt.Fprintln(c.out, "run vakhter policy approve to apply what waits")
+	return nil
+}
+
+func (c *cli) approvePolicy(ctx context.Context, args []string) error {
+	fs, f := newFlags("policy approve", true)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	res, err := ask[control.StageResult](ctx, c, f, "policy.approve", nil)
+	if err != nil {
+		return err
+	}
+	if res.Applied {
+		fmt.Fprintln(c.out, "the policy is applied")
+		return nil
+	}
+	for _, a := range res.Additions {
+		fmt.Fprintf(c.out, "still waiting: %s\n", a)
+	}
+	return nil
+}
+
+// showPolicy prints the policy that runs, with the file of each entry, and
+// what waits. References are pointers, not secrets, so they may be printed.
+func (c *cli) showPolicy(ctx context.Context, args []string) error {
+	fs, f := newFlags("policy show", false)
+	as := fs.String("as", "", "show what the calls of this caller get, host by host")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	shown, err := ask[control.PolicyShow](ctx, c, f, "policy.show", nil)
+	if err != nil {
+		return err
+	}
+	if *as != "" {
+		return showPolicyAs(shown.Running, *as, c.out)
+	}
+	printPolicy(shown.Running, c.out)
+	for _, w := range shown.Waiting {
+		fmt.Fprintf(c.out, "waiting for approval: %s\n", w)
+	}
+	return nil
+}
+
+func (c *cli) renewCA(ctx context.Context, args []string) error {
+	fs, f := newFlags("ca renew", true)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	res, err := ask[control.CARenewResult](ctx, c, f, "ca.renew", nil)
+	if err != nil {
+		return err
+	}
+	return c.trustRenewed(res)
+}
+
+// trustRenewed puts the new CA in the login keychain and takes the old one out.
+func (c *cli) trustRenewed(res control.CARenewResult) error {
+	fmt.Fprintf(c.out, "new gateway CA (SHA-1 %s): %s\n", res.NewSHA1, res.CertPath)
+	if err := userKeychain.Trust(res.CertPath); err != nil {
+		return fmt.Errorf("%w; trust %s by hand", err, res.CertPath)
+	}
+	fmt.Fprintln(c.out, "trusted in the login keychain")
+	if res.OldSHA1 == "" {
+		return nil
+	}
+	fmt.Fprintf(c.out, "old CA kept in %s\n", res.OldKept)
+	if err := userKeychain.Remove(res.OldSHA1); err != nil {
+		fmt.Fprintf(c.out, "the old CA is not removed from the keychain (%v); remove it with: security delete-certificate -Z %s\n", err, res.OldSHA1)
+		return nil
+	}
+	fmt.Fprintln(c.out, "old CA removed from the keychain")
+	return nil
+}
+
+func (c *cli) enrollProof(ctx context.Context, args []string) error {
+	fs, f := newFlags("proof enroll", true)
+	name := fs.String("name", "phone", "a name for the passkey")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	res, err := ask[control.PasskeyInfo](ctx, c, f, "proof.enroll", control.EnrollArgs{Name: *name})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "enrolled the passkey %s\n", res.Name)
+	return nil
+}
+
+func (c *cli) removeProof(ctx context.Context, args []string) error {
+	fs, f := newFlags("proof remove", true)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New("give the name or the ID of one passkey")
+	}
+	if _, err := ask[map[string]int](ctx, c, f, "proof.remove", control.RemoveArgs{Ref: fs.Arg(0)}); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "removed the passkey %s\n", fs.Arg(0))
+	return nil
+}
+
+func (c *cli) listProofs(ctx context.Context, args []string) error {
+	fs, f := newFlags("proof list", false)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	keys, err := ask[[]control.PasskeyInfo](ctx, c, f, "proof.list", nil)
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		fmt.Fprintf(c.out, "%s  %s  added %s\n", k.Name, k.ID, k.Added.Local().Format(time.RFC3339))
+	}
+	return nil
+}
+
+func (c *cli) readAudit(ctx context.Context, args []string) error {
+	fs, f := newFlags("audit", false)
+	last := fs.Int("n", 20, "how many of the last lines to print")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	lines, err := ask[[]json.RawMessage](ctx, c, f, "audit.read", control.AuditArgs{Last: *last})
+	if err != nil {
+		return err
+	}
+	for _, l := range lines {
+		fmt.Fprintf(c.out, "%s\n", l)
+	}
+	return nil
+}
+
+// setSource sends the secret zero of a source, read from stdin, so that it
+// does not show in a process list or shell history. Root only: the gateway
+// refuses any other peer.
+func (c *cli) setSource(ctx context.Context, args []string) error {
+	fs, f := newFlags("source set", false)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New("give the name of one source")
+	}
+	zero, err := io.ReadAll(bufio.NewReader(c.in))
+	if err != nil {
+		return err
+	}
+	res, err := ask[map[string][]string](ctx, c, f, "source.set", control.SourceSetArgs{Name: fs.Arg(0), Zero: []byte(strings.TrimSpace(string(zero)))})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "stored the secret zero of source %s\n", fs.Arg(0))
+	for _, n := range res["not_loaded"] {
+		fmt.Fprintf(c.out, "secret not loaded: %s\n", n)
+	}
+	return nil
+}
+
+// prove is the root side of the sudo proof: `vakhter --sudo` runs it as
+// `sudo -k vakhter prove NONCE`.
+func (c *cli) prove(ctx context.Context, args []string) error {
+	fs, f := newFlags("prove", false)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New("prove takes the nonce of a challenge")
+	}
+	_, err := ask[map[string]bool](ctx, c, f, "prove", control.ProveArgs{Nonce: fs.Arg(0)})
+	return err
+}

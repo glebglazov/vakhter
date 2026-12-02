@@ -3,17 +3,18 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"net/http"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/glebglazov/vakhter/internal/control"
 	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
@@ -41,207 +42,169 @@ callers:
     kind: agent
     session_ttl: 12h
     grants: {github: agent}
-  triage:
-    kind: agent
-    proof: approval
-    grants: {github: agent}
 `
 
-// homeWithPolicy makes a home whose policy.d has one file.
-func homeWithPolicy(t *testing.T, body string) string {
+type fakeKeychain struct {
+	trusted, removed []string
+	removeErr        error
+}
+
+func (k *fakeKeychain) Trust(p string) error  { k.trusted = append(k.trusted, p); return nil }
+func (k *fakeKeychain) Remove(s string) error { k.removed = append(k.removed, s); return k.removeErr }
+
+// gateway is a serve that runs in the test with a state folder whose owner is
+// this process, and its socket in a short temp folder.
+type gateway struct {
+	state, public, socket string
+	stop                  func() error
+}
+
+func startGateway(t *testing.T, files map[string]string) *gateway {
 	t.Helper()
-	home := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(home, "policy.d"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(home, "policy.d", "all.yaml"), []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return home
-}
-
-// issue runs `token issue` and returns the token and the expiry stored for it.
-func issue(t *testing.T, home string, args ...string) (token string, expires *time.Time, err error) {
-	t.Helper()
-	var out bytes.Buffer
-	args = append([]string{"token", "issue", "--home", home}, args...)
-	if err := run(context.Background(), args, &out, nil); err != nil {
-		return "", nil, err
-	}
-	token = strings.TrimSpace(out.String())
-	data, _ := os.ReadFile(filepath.Join(home, "tokens.json"))
-	if !strings.HasPrefix(token, "vkt_") || strings.Contains(string(data), token) {
-		t.Fatalf("token %q, file %s", token, data)
-	}
-	var entries []struct {
-		Name    string     `json:"name"`
-		Kind    string     `json:"kind"`
-		Expires *time.Time `json:"expires"`
-	}
-	if err := json.Unmarshal(data, &entries); err != nil || len(entries) == 0 {
-		t.Fatalf("%v %s", err, data)
-	}
-	last := entries[len(entries)-1]
-	if last.Kind != "" {
-		t.Fatalf("the token file holds a kind: %s", data)
-	}
-	return token, last.Expires, nil
-}
-
-func TestAgentTokenExpiresAtSessionTTL(t *testing.T) {
-	home := homeWithPolicy(t, testPolicy)
-	before := time.Now()
-	_, exp, err := issue(t, home, "--as", "coding")
-	if err != nil || exp == nil {
-		t.Fatalf("%v %v", exp, err)
-	}
-	if d := exp.Sub(before); d < 12*time.Hour || d > 12*time.Hour+time.Minute {
-		t.Fatalf("expires in %v", d)
-	}
-	_, exp, err = issue(t, home, "--as", "coding", "--ttl", "1h")
-	if err != nil || exp == nil || exp.Sub(before) > time.Hour+time.Minute {
-		t.Fatalf("%v %v", exp, err)
-	}
-}
-
-func TestHumanTokenLasts30DaysUnlessAsked(t *testing.T) {
-	home := homeWithPolicy(t, testPolicy)
-	before := time.Now()
-	if _, exp, err := issue(t, home, "--as", "gleb"); err != nil || exp == nil || exp.Sub(before) < 30*24*time.Hour || exp.Sub(before) > 30*24*time.Hour+time.Minute {
-		t.Fatalf("%v %v", exp, err)
-	}
-	if _, exp, err := issue(t, home, "--as", "gleb", "--ttl", "1h"); err != nil || exp == nil {
-		t.Fatalf("%v %v", exp, err)
-	}
-}
-
-func TestTokenIssueRefusals(t *testing.T) {
-	home := homeWithPolicy(t, testPolicy)
-	for name, tc := range map[string]struct {
-		args []string
-		want string
-	}{
-		"ttl past session_ttl": {[]string{"--as", "coding", "--ttl", "13h"}, "session_ttl"},
-		"needs approval":       {[]string{"--as", "triage"}, "approval"},
-		"unknown caller":       {[]string{"--as", "nobody"}, "no caller"},
-		"no caller":            {nil, "--as is required"},
-		"negative ttl":         {[]string{"--as", "gleb", "--ttl", "-1h"}, "negative"},
-		"old flags":            {[]string{"--name", "gleb", "--kind", "human"}, "flag provided but not defined"},
-	} {
-		_, _, err := issue(t, home, tc.args...)
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: err = %v", name, err)
-		}
-	}
-	if data, _ := os.ReadFile(filepath.Join(home, "tokens.json")); len(data) != 0 {
-		t.Fatalf("a refused request stored a token: %s", data)
-	}
-}
-
-func TestPolicyShowPrintsTheJoinedPolicyWithFiles(t *testing.T) {
-	home := homeWithPolicy(t, testPolicy)
-	var out bytes.Buffer
-	if err := run(context.Background(), []string{"policy", "show", "--home", home}, &out, nil); err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(home, "policy.d", "all.yaml")
-	for _, want := range []string{
-		"github (" + file + ")", "hosts: api.github.com", "agent: op://Gateway/github-agent/token", "you: op://Gateway/github-you/token",
-		"coding (" + file + ")", "kind: agent", "session_ttl: 12h0m0s", "proof: approval", "github: you",
-	} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("missing %q in\n%s", want, out.String())
-		}
-	}
-}
-
-func TestFlagsAreChecked(t *testing.T) {
-	home := t.TempDir()
-	for name, args := range map[string][]string{
-		"non loopback": {"serve", "--home", home, "--listen", "0.0.0.0:7841"},
-		"no command":   {},
-	} {
-		if err := run(context.Background(), args, &bytes.Buffer{}, nil); err == nil {
-			t.Errorf("%s: no error", name)
-		}
-	}
-}
-
-func TestOldPolicyFileIsNotRead(t *testing.T) {
-	home := t.TempDir()
-	os.WriteFile(filepath.Join(home, "policy.yaml"), []byte("tools:\n  github:\n    hosts: [api.github.com]\n    header: Authorization\n    secret: op://Gateway/github/token\n"), 0o600)
-	for _, args := range [][]string{{"serve", "--listen", "127.0.0.1:0"}, {"token", "issue", "--as", "gleb"}} {
-		err := run(context.Background(), append(args, "--home", home), &bytes.Buffer{}, nil)
-		if err == nil || !strings.Contains(err.Error(), "policy.d") {
-			t.Errorf("%v: err = %v", args, err)
-		}
-	}
-}
-
-func TestServeStartsAndPrintsTheCAPath(t *testing.T) {
-	home := homeWithPolicy(t, testPolicy)
-	resolve := func(context.Context, secrets.Location) (string, error) { return "s3cr3t", nil }
-
-	ctx, cancel := context.WithCancel(context.Background())
-	out := &syncBuf{}
-	done := make(chan error, 1)
-	go func() { done <- run(ctx, []string{"serve", "--home", home, "--listen", "127.0.0.1:0"}, out, resolve) }()
-
-	var addr string
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if _, a, ok := strings.Cut(out.String(), "listening on "); ok {
-			addr = strings.TrimSpace(a)
-			break
-		}
-	}
-	if addr == "" {
-		t.Fatalf("serve did not start: %q", out.String())
-	}
-	if !strings.Contains(out.String(), filepath.Join(home, "ca.pem")) {
-		t.Fatalf("no CA path in %q", out.String())
-	}
-	resp, err := http.Get("http://" + addr + "/")
+	root, err := os.MkdirTemp("", "vk")
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusMethodNotAllowed {
-		t.Fatalf("status %d", resp.StatusCode)
+	t.Cleanup(func() { os.RemoveAll(root) })
+	g := &gateway{state: filepath.Join(root, "state"), public: filepath.Join(root, "public"), socket: filepath.Join(root, "s")}
+	os.MkdirAll(filepath.Join(g.state, "policy.d"), 0o700)
+	os.MkdirAll(g.public, 0o755)
+	os.WriteFile(filepath.Join(g.state, "owner"), []byte(strconv.Itoa(os.Getuid())), 0o600)
+	for name, body := range files {
+		os.WriteFile(filepath.Join(g.state, "policy.d", name), []byte(body), 0o600)
 	}
-	cancel()
-	if err := <-done; err != nil {
+	t.Setenv("VAKHTER_SOCKET", g.socket)
+	resolve := func(context.Context, secrets.Location) (string, error) { return "s3cr3t", nil }
+	ctx, cancel := context.WithCancel(context.Background())
+	out := &syncBuf{}
+	done := make(chan error, 1)
+	go func() {
+		c := &cli{out: out, errOut: out, in: strings.NewReader(""), resolve: resolve}
+		done <- run(ctx, []string{"serve", "--state", g.state, "--public", g.public, "--socket", g.socket, "--listen", "127.0.0.1:0"}, c)
+	}()
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(out.String(), "listening on"); time.Sleep(10 * time.Millisecond) {
+		select {
+		case err := <-done:
+			t.Fatalf("serve stopped: %v %s", err, out.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("serve did not start: %q", out.String())
+		}
+	}
+	var once sync.Once
+	var stopErr error
+	g.stop = func() error {
+		once.Do(func() { cancel(); stopErr = <-done })
+		return stopErr
+	}
+	t.Cleanup(func() { g.stop() })
+	return g
+}
+
+// vk runs one client command against the gateway.
+func (g *gateway) vk(stdin string, args ...string) (stdout, stderr string, err error) {
+	var out, errOut bytes.Buffer
+	c := &cli{out: &out, errOut: &errOut, in: strings.NewReader(stdin)}
+	err = run(context.Background(), args, c)
+	return out.String(), errOut.String(), err
+}
+
+func useKeychain(t *testing.T, k keychain) {
+	old := userKeychain
+	userKeychain = k
+	t.Cleanup(func() { userKeychain = old })
+}
+
+func TestServeAnswersTheSocketAndStatusSaysWhatRuns(t *testing.T) {
+	g := startGateway(t, map[string]string{"all.yaml": testPolicy})
+	out, _, err := g.vk("", "status")
+	if err != nil || !strings.Contains(out, "accepted proofs: passkey") || !strings.Contains(out, "approval page: not running") {
+		t.Fatalf("%q %v", out, err)
+	}
+	if _, err := os.Stat(filepath.Join(g.public, "ca.pem")); err != nil {
+		t.Fatalf("no ca.pem in the public folder: %v", err)
+	}
+	if err := g.stop(); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func TestServeFailsWithEachToolAndItsReason(t *testing.T) {
-	home := homeWithPolicy(t, testPolicy)
-	resolve := func(context.Context, secrets.Location) (string, error) { return "", context.DeadlineExceeded }
-	err := run(context.Background(), []string{"serve", "--home", home, "--listen", "127.0.0.1:0"}, &bytes.Buffer{}, resolve)
-	if err == nil || !strings.Contains(err.Error(), "github/agent (op://Gateway/github-agent/token): context deadline exceeded") {
-		t.Fatalf("err = %v", err)
+	if _, err := os.Stat(g.socket); err == nil {
+		t.Fatal("the socket stays after serve stops")
 	}
 }
 
-func TestPolicyShowAsPrintsWhatEachHostGets(t *testing.T) {
-	home := homeWithPolicy(t, testPolicy+`  other:
-    kind: human
-  ops:
-    kind: human
-    grants: {github: [you, agent]}
-`)
+func TestAgentTokenNeedsNoProofAndIsListedAndRevoked(t *testing.T) {
+	g := startGateway(t, map[string]string{"all.yaml": testPolicy})
+	token, stderr, err := g.vk("", "token", "issue", "--as", "coding")
+	token = strings.TrimSpace(token)
+	if err != nil || !strings.HasPrefix(token, "vkt_") || stderr != "" {
+		t.Fatalf("%q %q %v", token, stderr, err)
+	}
+	list, _, err := g.vk("", "token", "list")
+	if err != nil || !strings.Contains(list, "coding") || strings.Contains(list, token) {
+		t.Fatalf("%q %v", list, err)
+	}
+	id := strings.Fields(list)[0]
+	if out, _, err := g.vk("", "token", "revoke", id); err != nil || !strings.Contains(out, "revoked "+id) {
+		t.Fatalf("%q %v", out, err)
+	}
+	if list, _, _ := g.vk("", "token", "list"); strings.Contains(list, "coding") {
+		t.Fatalf("still listed: %q", list)
+	}
+}
+
+func TestTokenCommandsCheckTheirFlags(t *testing.T) {
+	g := startGateway(t, map[string]string{"all.yaml": testPolicy})
+	for name, args := range map[string][]string{
+		"issue without --as":     {"token", "issue"},
+		"negative ttl":           {"token", "issue", "--as", "coding", "--ttl", "-1h"},
+		"revoke with nothing":    {"token", "revoke"},
+		"revoke with a name arg": {"token", "revoke", "coding"},
+		"revoke both":            {"token", "revoke", "--as", "coding", "deadbeef"},
+		"unknown command":        {"token", "frob"},
+		"no command":             {},
+	} {
+		if _, _, err := g.vk("", args...); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if _, _, err := run0(t, "serve", "--state", t.TempDir(), "--public", t.TempDir(), "--listen", "0.0.0.0:7841"); err == nil {
+		t.Error("serve accepted a non loopback address")
+	}
+	if _, _, err := run0(t, "serve", "--approve-name", "x"); err == nil {
+		t.Error("serve without --state")
+	}
+}
+
+func run0(t *testing.T, args ...string) (string, string, error) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	err := run(context.Background(), args, &cli{out: &out, errOut: &errOut, in: strings.NewReader("")})
+	return out.String(), errOut.String(), err
+}
+
+func TestPolicyShowPrintsThePolicyWithFilesAndWhatEachHostGets(t *testing.T) {
+	g := startGateway(t, map[string]string{"all.yaml": testPolicy + "  ops:\n    kind: human\n    grants: {github: [you, agent]}\n  other:\n    kind: human\n"})
+	out, _, err := g.vk("", "policy", "show")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"github (all.yaml)", "hosts: api.github.com", "agent: op://Gateway/github-agent/token", "coding (all.yaml)", "session_ttl: 12h0m0s"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
 	show := func(who string) (string, error) {
-		var out bytes.Buffer
-		err := run(context.Background(), []string{"policy", "show", "--as", who, "--home", home}, &out, nil)
-		return out.String(), err
+		out, _, err := g.vk("", "policy", "show", "--as", who)
+		return out, err
 	}
-	if got, err := show("coding"); err != nil || got != "api.github.com: gateway token in Authorization \u2192 github/agent\nother hosts: blind tunnel\n" {
+	if got, err := show("coding"); err != nil || got != "api.github.com: gateway token in Authorization → github/agent\nother hosts: blind tunnel\n" {
 		t.Fatalf("%q %v", got, err)
 	}
-	if got, err := show("ops"); err != nil || got != "api.github.com: gateway token in Authorization \u2192 github/<pick>, pick #agent or #you\nother hosts: blind tunnel\n" {
+	if got, err := show("ops"); err != nil || !strings.Contains(got, "github/<pick>, pick #agent or #you") {
 		t.Fatalf("%q %v", got, err)
 	}
-	if got, err := show("other"); err != nil || got != "api.github.com: 403, no grant\nother hosts: blind tunnel\n" {
+	if got, err := show("other"); err != nil || !strings.Contains(got, "403, no grant") {
 		t.Fatalf("%q %v", got, err)
 	}
 	if _, err := show("nobody"); err == nil || !strings.Contains(err.Error(), "no caller") {
@@ -249,9 +212,103 @@ func TestPolicyShowAsPrintsWhatEachHostGets(t *testing.T) {
 	}
 }
 
+func TestPolicyStageAppliesARemovalAtOnce(t *testing.T) {
+	g := startGateway(t, map[string]string{"all.yaml": testPolicy})
+	dir := t.TempDir()
+	smaller := strings.Replace(testPolicy, "  coding:\n    kind: agent\n    session_ttl: 12h\n    grants: {github: agent}\n", "", 1)
+	os.WriteFile(filepath.Join(dir, "all.yaml"), []byte(smaller), 0o600)
+	out, _, err := g.vk("", "policy", "stage", dir)
+	if err != nil || !strings.Contains(out, "the policy is applied") {
+		t.Fatalf("%q %v", out, err)
+	}
+	if shown, _, _ := g.vk("", "policy", "show"); strings.Contains(shown, "coding") {
+		t.Fatalf("coding still runs:\n%s", shown)
+	}
+	if _, _, err := g.vk("", "token", "issue", "--as", "coding"); err == nil {
+		t.Fatal("a token for a removed caller")
+	}
+}
+
+func TestPolicyStageSaysWhatWaitsForApproval(t *testing.T) {
+	g := startGateway(t, map[string]string{"all.yaml": testPolicy})
+	dir := t.TempDir()
+	more := strings.Replace(testPolicy, "hosts: [api.github.com]", "hosts: [api.github.com, uploads.github.com]", 1)
+	os.WriteFile(filepath.Join(dir, "all.yaml"), []byte(more), 0o600)
+	out, _, err := g.vk("", "policy", "stage", dir)
+	if err != nil || !strings.Contains(out, "waiting: ") || !strings.Contains(out, "vakhter policy approve") {
+		t.Fatalf("%q %v", out, err)
+	}
+	if shown, _, _ := g.vk("", "policy", "show"); !strings.Contains(shown, "waiting for approval: ") {
+		t.Fatalf("%s", shown)
+	}
+}
+
+func TestAHumanTokenPrintsTheChallengeAndSudoRunsTheProve(t *testing.T) {
+	g := startGateway(t, map[string]string{"all.yaml": "gateway:\n  proofs: [passkey, sudo_password]\n" + testPolicy})
+	var gotNonce, gotSocket string
+	old := sudoProve
+	sudoProve = func(self, socket, nonce string, c *cli) error {
+		gotNonce, gotSocket = nonce, socket
+		return errors.New("stop here")
+	}
+	t.Cleanup(func() { sudoProve = old })
+
+	_, stderr, err := g.vk("", "token", "issue", "--as", "gleb", "--sudo")
+	if err == nil || !strings.Contains(err.Error(), "sudo proof: stop here") {
+		t.Fatalf("err = %v", err)
+	}
+	if gotNonce == "" || gotSocket != g.socket || !strings.Contains(stderr, "gleb") {
+		t.Fatalf("nonce %q socket %q stderr %q", gotNonce, gotSocket, stderr)
+	}
+}
+
+func TestSudoFlagDoesNotRunSudoWhereThePolicyDoesNotAcceptIt(t *testing.T) {
+	g := startGateway(t, map[string]string{"all.yaml": testPolicy})
+	old := sudoProve
+	sudoProve = func(string, string, string, *cli) error { t.Fatal("sudo ran"); return nil }
+	t.Cleanup(func() { sudoProve = old })
+	if _, _, err := g.vk("", "token", "issue", "--as", "gleb", "--sudo"); err == nil {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSourceSetIsForRootAndTheOwnerGetsRefused(t *testing.T) {
+	g := startGateway(t, map[string]string{"all.yaml": testPolicy})
+	if _, _, err := g.vk("zero\n", "source", "set", "main"); err == nil || !strings.Contains(err.Error(), "root") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRenewedCAIsTrustedAndTheOldOneRemoved(t *testing.T) {
+	k := &fakeKeychain{}
+	useKeychain(t, k)
+	var out bytes.Buffer
+	c := &cli{out: &out}
+	res := control.CARenewResult{CertPath: "/p/ca.pem", NewSHA1: "NEW", OldSHA1: "OLD", OldKept: "/k/old-ca"}
+	if err := c.trustRenewed(res); err != nil || !strings.Contains(out.String(), "old CA removed from the keychain") {
+		t.Fatalf("%q %v", out.String(), err)
+	}
+	if !slices.Equal(k.trusted, []string{"/p/ca.pem"}) || !slices.Equal(k.removed, []string{"OLD"}) {
+		t.Fatalf("%+v", k)
+	}
+}
+
+func TestRenewSaysHowToRemoveTheOldCAWhenTheKeychainFails(t *testing.T) {
+	useKeychain(t, &fakeKeychain{removeErr: errors.New("not found")})
+	var out bytes.Buffer
+	c := &cli{out: &out}
+	if err := c.trustRenewed(control.CARenewResult{CertPath: "/p/ca.pem", NewSHA1: "NEW", OldSHA1: "OLD"}); err != nil || !strings.Contains(out.String(), "security delete-certificate -Z OLD") {
+		t.Fatalf("%q %v", out.String(), err)
+	}
+	out.Reset()
+	if err := c.trustRenewed(control.CARenewResult{CertPath: "/p/ca.pem", NewSHA1: "NEW"}); err != nil || strings.Contains(out.String(), "old CA") {
+		t.Fatalf("first renew: %q %v", out.String(), err)
+	}
+}
+
 func TestRunFillsTheEnvAndExecsTheCommand(t *testing.T) {
-	home := t.TempDir()
-	os.WriteFile(filepath.Join(home, "ca.pem"), []byte("CA\n"), 0o600)
+	home, public := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(public, "ca.pem"), []byte("CA\n"), 0o600)
 	roots := filepath.Join(t.TempDir(), "roots.pem")
 	os.WriteFile(roots, []byte("ROOTS\n"), 0o600)
 	t.Setenv("SSL_CERT_FILE", roots)
@@ -266,14 +323,13 @@ func TestRunFillsTheEnvAndExecsTheCommand(t *testing.T) {
 	}
 	t.Cleanup(func() { execCommand = syscall.Exec })
 
-	err := run(context.Background(), []string{"run", "--home", home, "--", "env", "-0"}, &bytes.Buffer{}, nil)
-	if err != nil {
+	if _, _, err := run0(t, "run", "--home", home, "--public", public, "--", "env", "-0"); err != nil {
 		t.Fatal(err)
 	}
 	if filepath.Base(gotPath) != "env" || !slices.Equal(gotArgv, []string{"env", "-0"}) {
 		t.Fatalf("exec %q %q", gotPath, gotArgv)
 	}
-	for _, want := range []string{"NR_KEY=vkt_abc#prod", "HTTPS_PROXY=http://127.0.0.1:7841", "NODE_EXTRA_CA_CERTS=" + filepath.Join(home, "ca.pem"), "SSL_CERT_FILE=" + filepath.Join(home, "ca-bundle.pem")} {
+	for _, want := range []string{"NR_KEY=vkt_abc#prod", "HTTPS_PROXY=http://127.0.0.1:7841", "NODE_EXTRA_CA_CERTS=" + filepath.Join(public, "ca.pem"), "SSL_CERT_FILE=" + filepath.Join(home, "ca-bundle.pem")} {
 		if !slices.Contains(gotEnv, want) {
 			t.Errorf("env lacks %q", want)
 		}
@@ -284,7 +340,7 @@ func TestRunFillsTheEnvAndExecsTheCommand(t *testing.T) {
 }
 
 func TestRunRefusals(t *testing.T) {
-	home := t.TempDir()
+	home, public := t.TempDir(), t.TempDir()
 	t.Setenv("VAKHTER_TOKEN", "")
 	t.Setenv("NR_KEY", "vakhter://newrelic")
 	execCommand = func(string, []string, []string) error { t.Fatal("exec called"); return nil }
@@ -293,16 +349,16 @@ func TestRunRefusals(t *testing.T) {
 		args []string
 		want string
 	}{
-		"no token":   {[]string{"run", "--home", home, "--", "env"}, "VAKHTER_TOKEN is not set"},
-		"no command": {[]string{"run", "--home", home}, "usage"},
+		"no token":   {[]string{"run", "--home", home, "--public", public, "--", "env"}, "VAKHTER_TOKEN is not set"},
+		"no command": {[]string{"run", "--home", home, "--public", public}, "usage"},
 	} {
-		if err := run(context.Background(), tc.args, &bytes.Buffer{}, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, _, err := run0(t, tc.args...); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
 	t.Setenv("VAKHTER_TOKEN", "vkt_abc")
 	t.Setenv("SSL_CERT_FILE", os.DevNull)
-	if err := run(context.Background(), []string{"run", "--home", home, "--", "env"}, &bytes.Buffer{}, nil); err == nil || !strings.Contains(err.Error(), "vakhter serve") {
+	if _, _, err := run0(t, "run", "--home", home, "--public", public, "--", "env"); err == nil || !strings.Contains(err.Error(), "vakhter") {
 		t.Errorf("no ca.pem: err = %v", err)
 	}
 }

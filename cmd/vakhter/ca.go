@@ -1,15 +1,10 @@
 package main
 
 import (
-	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-
-	"github.com/glebglazov/vakhter/internal/gatewayca"
 )
 
 // keychain is where the gateway CA is trusted. Go programs on macOS read
@@ -46,40 +41,3 @@ func runSecurity(args ...string) error {
 }
 
 var userKeychain keychain = loginKeychain{}
-
-// renewCA makes a new gateway CA for the hosts of the policy, trusts it, and
-// removes the old one from the keychain. A running serve uses the new CA from
-// its next reload, so no restart is needed.
-func renewCA(args []string, stdout io.Writer) error {
-	fs := flag.NewFlagSet("ca renew", flag.ContinueOnError)
-	home := homeFlag(fs)
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *home == "" {
-		return errors.New("no home: pass --home")
-	}
-	pol, err := loadPolicy(*home)
-	if err != nil {
-		return err
-	}
-	old, renewed, err := gatewayca.Renew(*home, *home, pol.Hosts())
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(stdout, "new gateway CA (SHA-1 %s): %s\n", renewed.SHA1(), renewed.CertPath())
-	if err := userKeychain.Trust(renewed.CertPath()); err != nil {
-		return fmt.Errorf("%w; trust %s by hand", err, renewed.CertPath())
-	}
-	fmt.Fprintln(stdout, "trusted in the login keychain")
-	if old == nil {
-		return nil
-	}
-	fmt.Fprintf(stdout, "old CA kept in %s\n", filepath.Join(*home, "old-ca", old.SHA1()))
-	if err := userKeychain.Remove(old.SHA1()); err != nil {
-		fmt.Fprintf(stdout, "the old CA is not removed from the keychain (%v); remove it with: security delete-certificate -Z %s\n", err, old.SHA1())
-		return nil
-	}
-	fmt.Fprintln(stdout, "old CA removed from the keychain")
-	return nil
-}

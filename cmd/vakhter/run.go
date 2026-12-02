@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/glebglazov/vakhter/internal/install"
 	"github.com/glebglazov/vakhter/internal/runenv"
 )
 
@@ -23,7 +24,8 @@ var rootsFallbacks = []string{"/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificat
 // exit code are the command's own.
 func runCommand(args []string) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	home := homeFlag(fs)
+	home := fs.String("home", defaultHome(), "the folder for the CA bundle that run makes")
+	public := fs.String("public", install.DefaultLayout().Public, "the folder of the gateway's ca.pem")
 	proxyAddr := fs.String("proxy", "127.0.0.1:7841", "address of the tool gateway")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -38,7 +40,7 @@ func runCommand(args []string) error {
 
 	opts := runenv.Options{
 		Proxy:      *proxyAddr,
-		CAPath:     filepath.Join(*home, runenv.CAFile),
+		CAPath:     filepath.Join(*public, runenv.CAFile),
 		BundlePath: filepath.Join(*home, runenv.BundleFile),
 	}
 	environ := os.Environ()
