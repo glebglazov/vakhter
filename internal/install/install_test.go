@@ -1,0 +1,476 @@
+package install
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// fakeSystem keeps users, owners and the loaded service in memory. It can
+// fail at call number failAt, before the call has an effect or after it.
+type fakeSystem struct {
+	users    map[string]int
+	owners   map[string]string
+	loaded   bool
+	calls    []string
+	failAt   int
+	failPost bool
+	root     string
+}
+
+var errInjected = errors.New("injected failure")
+
+func newFake(root string) *fakeSystem {
+	return &fakeSystem{users: map[string]int{}, owners: map[string]string{}, root: root}
+}
+
+// do logs the call and runs effect, with the failure injected around it.
+func (f *fakeSystem) do(name string, effect func() error) error {
+	f.calls = append(f.calls, name)
+	if f.failAt == len(f.calls) && !f.failPost {
+		return errInjected
+	}
+	if err := effect(); err != nil {
+		return err
+	}
+	if f.failAt == len(f.calls) {
+		return errInjected
+	}
+	return nil
+}
+
+func (f *fakeSystem) UserID(name string) (uid int, ok bool, err error) {
+	err = f.do("UserID", func() error { uid, ok = f.users[name]; return nil })
+	return
+}
+
+func (f *fakeSystem) CreateUser(name string, uid, gid int) error {
+	return f.do("CreateUser", func() error {
+		if _, ok := f.users[name]; ok || uid != gid {
+			return errors.New("fake: user exists or gid differs")
+		}
+		f.users[name] = uid
+		return nil
+	})
+}
+
+func (f *fakeSystem) FreeSystemID() (id int, err error) {
+	err = f.do("FreeSystemID", func() error { id = 301; return nil })
+	return
+}
+
+func (f *fakeSystem) DeleteUser(name string) error {
+	return f.do("DeleteUser", func() error { delete(f.users, name); return nil })
+}
+
+func (f *fakeSystem) Chown(path string, uid, gid int) error {
+	return f.do("Chown", func() error {
+		rel, _ := filepath.Rel(f.root, path)
+		f.owners[rel] = fmt.Sprintf("%d:%d", uid, gid)
+		return nil
+	})
+}
+
+func (f *fakeSystem) ServiceLoaded(label string) (loaded bool, err error) {
+	err = f.do("ServiceLoaded", func() error { loaded = f.loaded; return nil })
+	return
+}
+
+func (f *fakeSystem) Bootstrap(plist string) error {
+	return f.do("Bootstrap", func() error {
+		if f.loaded {
+			return errors.New("fake: already loaded")
+		}
+		if _, err := os.Stat(plist); err != nil {
+			return err
+		}
+		f.loaded = true
+		return nil
+	})
+}
+
+func (f *fakeSystem) Bootout(label string) error {
+	return f.do("Bootout", func() error {
+		if !f.loaded {
+			return errors.New("fake: not loaded")
+		}
+		f.loaded = false
+		return nil
+	})
+}
+
+func (f *fakeSystem) called(names ...string) bool {
+	for _, c := range f.calls {
+		for _, n := range names {
+			if c == n {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// world is a temp root with an owner's home and a binary to install.
+type world struct {
+	root, home, binary string
+	layout             Layout
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	dir := t.TempDir()
+	w := &world{root: filepath.Join(dir, "root"), home: filepath.Join(dir, "home")}
+	w.layout = DefaultLayout()
+	w.layout.Root = w.root
+	w.binary = filepath.Join(dir, "vakhter-build")
+	w.put(w.binary, "binary v1", 0o755)
+	data := filepath.Join(w.home, "Library", "Application Support", "vakhter")
+	w.put(filepath.Join(data, "policy.d", "tools.yaml"), "tools", 0o644)
+	w.put(filepath.Join(data, "policy.d", "sub", "callers.yaml"), "callers", 0o644)
+	w.put(filepath.Join(data, "ca.pem"), "CA CERT", 0o644)
+	w.put(filepath.Join(data, "ca-key.pem"), "CA KEY", 0o600)
+	w.put(filepath.Join(data, "old-ca", "ca.pem"), "OLD CERT", 0o644)
+	w.put(filepath.Join(data, "tokens.json"), "TOKENS", 0o600)
+	return w
+}
+
+func (w *world) put(path, content string, mode os.FileMode) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		panic(err)
+	}
+}
+
+func (w *world) options() Options {
+	return Options{Owner: 501, OwnerHome: w.home, SelfBinary: w.binary,
+		ApproveName: "mac.tail1234.ts.net", ApproveAddr: "100.64.0.1:8443"}
+}
+
+// listing is every path under the root with mode, owner and bytes, plus what
+// the fake system holds.
+func (w *world) listing(t *testing.T, f *fakeSystem) string {
+	t.Helper()
+	var lines []string
+	err := filepath.WalkDir(w.root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, _ := d.Info()
+		rel, _ := filepath.Rel(w.root, path)
+		content := ""
+		if d.Type().IsRegular() {
+			b, _ := os.ReadFile(path)
+			content = string(b)
+		}
+		lines = append(lines, fmt.Sprintf("%s %v owner=%s %q", rel, info.Mode(), f.owners[rel], content))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(lines)
+	return strings.Join(lines, "\n") + fmt.Sprintf("\nusers=%v loaded=%v", f.users, f.loaded)
+}
+
+func (w *world) read(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(w.root, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestInstallBuildsTheSystem(t *testing.T) {
+	w := newWorld(t)
+	f := newFake(w.root)
+	next, err := Install(f, w.layout, w.options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(next) == 0 {
+		t.Error("no next steps")
+	}
+	l := w.layout
+	if f.users[User] != 301 || !f.loaded {
+		t.Errorf("users=%v loaded=%v", f.users, f.loaded)
+	}
+	for path, want := range map[string]string{
+		l.Binary:                             "binary v1",
+		filepath.Join(l.State, "owner"):      "501\n",
+		filepath.Join(l.State, "ca-key.pem"): "CA KEY",
+		filepath.Join(l.State, "policy.d", "sub", "callers.yaml"): "callers",
+		filepath.Join(l.State, "old-ca", "ca.pem"):                "OLD CERT",
+		filepath.Join(l.Public, "ca.pem"):                         "CA CERT",
+	} {
+		if got := w.read(t, path); got != want {
+			t.Errorf("%s = %q, want %q", path, got, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(w.root, l.State, "tokens.json")); err == nil {
+		t.Error("tokens.json was copied")
+	}
+	plist := w.read(t, l.Plist)
+	for _, want := range []string{
+		"<string>" + l.Binary + "</string>", "<string>--state</string>",
+		"<string>" + l.State + "</string>", "<string>" + l.Public + "</string>",
+		"<string>/var/run/vakhter/vakhter.sock</string>",
+		"<string>--approve-name</string>", "<string>mac.tail1234.ts.net</string>",
+		"<string>--approve-addr</string>", "<string>100.64.0.1:8443</string>",
+		"<key>UserName</key>\n\t<string>_vakhter</string>", "<key>KeepAlive</key>",
+		"<key>RunAtLoad</key>", "<string>" + l.State + "/serve.log</string>",
+	} {
+		if !strings.Contains(plist, want) {
+			t.Errorf("plist lacks %q:\n%s", want, plist)
+		}
+	}
+	for path, want := range map[string]string{
+		l.Binary: "0:0", l.State: "301:301", l.Public: "301:301",
+		filepath.Join(l.State, "policy.d", "tools.yaml"): "301:301",
+		filepath.Join(l.State, "owner"):                  "301:301",
+		l.Plist:                                          "0:0",
+	} {
+		rel := strings.TrimPrefix(path, "/")
+		if got := f.owners[rel]; got != want {
+			t.Errorf("owner of %s = %q, want %q", path, got, want)
+		}
+	}
+	if st, _ := os.Stat(filepath.Join(w.root, l.State)); st.Mode().Perm() != 0o700 {
+		t.Errorf("state mode %v", st.Mode())
+	}
+}
+
+func TestPlistEscapesValues(t *testing.T) {
+	l := DefaultLayout()
+	got, err := renderPlist(l, Options{ApproveName: `a<b>&"c`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "a&lt;b&gt;&amp;&#34;c") {
+		t.Errorf("not escaped:\n%s", got)
+	}
+}
+
+func TestSecondInstallChangesNothing(t *testing.T) {
+	w := newWorld(t)
+	f := newFake(w.root)
+	if _, err := Install(f, w.layout, w.options()); err != nil {
+		t.Fatal(err)
+	}
+	before := w.listing(t, f)
+	f.calls = nil
+	if _, err := Install(f, w.layout, w.options()); err != nil {
+		t.Fatal(err)
+	}
+	if after := w.listing(t, f); after != before {
+		t.Errorf("tree changed:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	if f.called("CreateUser", "FreeSystemID", "Bootstrap", "Bootout", "DeleteUser") {
+		t.Errorf("second run made changes: %v", f.calls)
+	}
+}
+
+func TestLaterInstallDoesNotCopyAgain(t *testing.T) {
+	w := newWorld(t)
+	f := newFake(w.root)
+	if _, err := Install(f, w.layout, w.options()); err != nil {
+		t.Fatal(err)
+	}
+	data := filepath.Join(w.home, "Library", "Application Support", "vakhter")
+	w.put(filepath.Join(data, "policy.d", "tools.yaml"), "changed in home", 0o644)
+	w.put(filepath.Join(data, "ca-key.pem"), "NEW KEY", 0o600)
+	if _, err := Install(f, w.layout, w.options()); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.read(t, filepath.Join(w.layout.State, "policy.d", "tools.yaml")); got != "tools" {
+		t.Errorf("policy.d copied again: %q", got)
+	}
+	if got := w.read(t, filepath.Join(w.layout.State, "ca-key.pem")); got != "CA KEY" {
+		t.Errorf("ca-key.pem copied again: %q", got)
+	}
+}
+
+func TestChangedBinaryIsReplacedAndDaemonRestarted(t *testing.T) {
+	w := newWorld(t)
+	f := newFake(w.root)
+	if _, err := Install(f, w.layout, w.options()); err != nil {
+		t.Fatal(err)
+	}
+	w.put(w.binary, "binary v2", 0o755)
+	f.calls = nil
+	if _, err := Install(f, w.layout, w.options()); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.read(t, w.layout.Binary); got != "binary v2" {
+		t.Errorf("binary = %q", got)
+	}
+	if !f.called("Bootout") || !f.called("Bootstrap") || !f.loaded {
+		t.Errorf("daemon not restarted: %v", f.calls)
+	}
+	if f.called("CreateUser") {
+		t.Error("user made again")
+	}
+}
+
+// A run that fails at any call, then runs again, ends as a clean run does.
+func TestFailureAtEveryCallThenRerunEndsLikeCleanRun(t *testing.T) {
+	clean := newWorld(t)
+	cf := newFake(clean.root)
+	if _, err := Install(cf, clean.layout, clean.options()); err != nil {
+		t.Fatal(err)
+	}
+	want := normalize(clean.listing(t, cf), clean.root)
+	total := len(cf.calls)
+
+	for _, post := range []bool{false, true} {
+		for k := 1; k <= total; k++ {
+			w := newWorld(t)
+			f := newFake(w.root)
+			f.failAt, f.failPost = k, post
+			if _, err := Install(f, w.layout, w.options()); !errors.Is(err, errInjected) {
+				t.Fatalf("k=%d post=%v: err = %v, want the injected failure", k, post, err)
+			}
+			f.failAt = 0
+			if _, err := Install(f, w.layout, w.options()); err != nil {
+				t.Fatalf("k=%d post=%v: rerun: %v", k, post, err)
+			}
+			if got := normalize(w.listing(t, f), w.root); got != want {
+				t.Fatalf("k=%d post=%v: end state differs:\n%s\nwant:\n%s", k, post, got, want)
+			}
+		}
+	}
+}
+
+func normalize(s, root string) string { return strings.ReplaceAll(s, root, "ROOT") }
+
+// A failure in the middle of a changed-binary run must still end with the new
+// binary loaded.
+func TestFailureDuringBinaryReplaceThenRerun(t *testing.T) {
+	probe := newWorld(t)
+	pf := newFake(probe.root)
+	Install(pf, probe.layout, probe.options())
+	probe.put(probe.binary, "binary v2", 0o755)
+	pf.calls = nil
+	Install(pf, probe.layout, probe.options())
+	total := len(pf.calls)
+
+	for k := 1; k <= total; k++ {
+		w := newWorld(t)
+		f := newFake(w.root)
+		Install(f, w.layout, w.options())
+		w.put(w.binary, "binary v2", 0o755)
+		f.calls, f.failAt = nil, k
+		Install(f, w.layout, w.options())
+		f.failAt = 0
+		if _, err := Install(f, w.layout, w.options()); err != nil {
+			t.Fatalf("k=%d: %v", k, err)
+		}
+		if got := w.read(t, w.layout.Binary); got != "binary v2" || !f.loaded {
+			t.Fatalf("k=%d: binary=%q loaded=%v", k, got, f.loaded)
+		}
+	}
+}
+
+func TestUninstallKeepsStateWithoutPurge(t *testing.T) {
+	w := newWorld(t)
+	f := newFake(w.root)
+	if _, err := Install(f, w.layout, w.options()); err != nil {
+		t.Fatal(err)
+	}
+	if err := Uninstall(f, w.layout, false); err != nil {
+		t.Fatal(err)
+	}
+	l := w.layout
+	if len(f.users) != 0 || f.loaded {
+		t.Errorf("users=%v loaded=%v", f.users, f.loaded)
+	}
+	for _, gone := range []string{l.Plist, l.Binary, l.SocketDir} {
+		if _, err := os.Stat(filepath.Join(w.root, gone)); err == nil {
+			t.Errorf("%s still there", gone)
+		}
+	}
+	if got := w.read(t, filepath.Join(l.State, "ca-key.pem")); got != "CA KEY" {
+		t.Errorf("state lost: %q", got)
+	}
+
+	// Install after an uninstall that kept state takes the state back
+	// for the new user and does not copy from home again.
+	f.owners = map[string]string{}
+	if _, err := Install(f, w.layout, w.options()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.owners[strings.TrimPrefix(filepath.Join(l.State, "ca-key.pem"), "/")]; got != "301:301" {
+		t.Errorf("kept state not chowned: %q", got)
+	}
+}
+
+func TestUninstallWithPurgeRemovesState(t *testing.T) {
+	w := newWorld(t)
+	f := newFake(w.root)
+	if _, err := Install(f, w.layout, w.options()); err != nil {
+		t.Fatal(err)
+	}
+	if err := Uninstall(f, w.layout, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{w.layout.State, w.layout.Public, filepath.Dir(w.layout.State)} {
+		if _, err := os.Stat(filepath.Join(w.root, gone)); err == nil {
+			t.Errorf("%s still there", gone)
+		}
+	}
+}
+
+func TestUninstallFailureThenRerunEndsLikeCleanRun(t *testing.T) {
+	setup := func() (*world, *fakeSystem) {
+		w := newWorld(t)
+		f := newFake(w.root)
+		if _, err := Install(f, w.layout, w.options()); err != nil {
+			t.Fatal(err)
+		}
+		f.calls = nil
+		return w, f
+	}
+	cw, cf := setup()
+	if err := Uninstall(cf, cw.layout, true); err != nil {
+		t.Fatal(err)
+	}
+	want := normalize(cw.listing(t, cf), cw.root)
+	for _, post := range []bool{false, true} {
+		for k := 1; k <= len(cf.calls); k++ {
+			w, f := setup()
+			f.failAt, f.failPost = k, post
+			if err := Uninstall(f, w.layout, true); !errors.Is(err, errInjected) {
+				t.Fatalf("k=%d: err = %v", k, err)
+			}
+			f.failAt = 0
+			if err := Uninstall(f, w.layout, true); err != nil {
+				t.Fatal(err)
+			}
+			if got := normalize(w.listing(t, f), w.root); got != want {
+				t.Fatalf("k=%d post=%v: differs:\n%s\nwant:\n%s", k, post, got, want)
+			}
+		}
+	}
+}
+
+func TestInstallNeedsOwnerAndBinary(t *testing.T) {
+	w := newWorld(t)
+	f := newFake(w.root)
+	o := w.options()
+	o.Owner = 0
+	if _, err := Install(f, w.layout, o); err == nil {
+		t.Error("owner 0 accepted")
+	}
+	o = w.options()
+	o.SelfBinary = filepath.Join(w.home, "missing")
+	if _, err := Install(f, w.layout, o); err == nil {
+		t.Error("missing binary accepted")
+	}
+}
