@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Add passkey</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body><main>
+<h1>Add this phone as your passkey</h1>
+<p>vakhter will ask for Face ID, then keep the passkey.</p>
+<div id="page" data-mode="enroll" data-party="{{.Party}}" data-challenge="{{.Challenge}}" data-userid="{{.UserID}}" data-timeout="{{.Timeout}}" data-exclude="{{range $i, $c := .Exclude}}{{if $i}},{{end}}{{$c}}{{end}}"></div>
+<button id="go" type="button">Add passkey</button>
+<div id="result" role="status"></div>
+</main><script src="/app.js"></script></body>
+</html>

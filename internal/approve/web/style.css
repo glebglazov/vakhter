@@ -1,0 +1,35 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f6f6f8; --fg: #1b1b1f; --card: #ffffff; --line: #d8d8de;
+  --muted: #62626b; --accent: #0a60d6; --accent-fg: #ffffff;
+  --ok: #176b2c; --bad: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000; --fg: #f2f2f5; --card: #1c1c1e; --line: #38383c;
+    --muted: #9a9aa3; --accent: #4c9bff; --accent-fg: #00142e;
+    --ok: #5bd37a; --bad: #ff8a80;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 1rem; background: var(--bg); color: var(--fg);
+  font: 1.0625rem/1.45 -apple-system, system-ui, sans-serif;
+}
+main { max-width: 34rem; margin: 0 auto; }
+h1 { font-size: 1.4rem; margin: 0.5rem 0 1rem; }
+.card {
+  display: block; background: var(--card); border: 1px solid var(--line);
+  border-radius: 0.9rem; padding: 1rem; margin: 0 0 0.75rem;
+  color: inherit; text-decoration: none;
+}
+.text { white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, monospace; font-size: 0.95rem; }
+.muted { color: var(--muted); font-size: 0.9rem; margin: 0.5rem 0 0; }
+button {
+  width: 100%; min-height: 3.5rem; margin-top: 0.5rem; border: 0; border-radius: 0.9rem;
+  background: var(--accent); color: var(--accent-fg); font: inherit; font-weight: 600;
+}
+button:disabled { opacity: 0.5; }
+#result { margin-top: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+#result.ok { color: var(--ok); }
+#result.bad { color: var(--bad); }

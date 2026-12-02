@@ -1,0 +1,321 @@
+package approve
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/pem"
+	"errors"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/glebglazov/vakhter/internal/proof"
+)
+
+type fake struct {
+	pending     []Pending
+	enrollment  Enrollment
+	proveErr    error
+	proved      []proof.Assertion
+	enrolled    []proof.Registration
+	proveNonces []string
+}
+
+func (f *fake) Party() proof.Party { return proof.Party{ID: "mac.tail.ts.net"} }
+func (f *fake) Pending() []Pending { return f.pending }
+func (f *fake) Prove(n string, a proof.Assertion) error {
+	f.proveNonces = append(f.proveNonces, n)
+	f.proved = append(f.proved, a)
+	return f.proveErr
+}
+func (f *fake) Credentials() [][]byte { return [][]byte{{9, 9}} }
+func (f *fake) Enrollment(id string) (Enrollment, bool) {
+	return f.enrollment, id == f.enrollment.ID
+}
+func (f *fake) Enroll(id string, r proof.Registration) error {
+	f.enrolled = append(f.enrolled, r)
+	return nil
+}
+
+var enc = base64.RawURLEncoding.EncodeToString
+
+const phone = "100.64.0.7:5555"
+
+func setup() (*fake, http.Handler) {
+	f := &fake{
+		pending:    []Pending{{Nonce: enc([]byte("nonce-bytes")), Text: "add <script>alert(1)</script>", Expires: time.Now().Add(time.Minute)}},
+		enrollment: Enrollment{ID: "e1", Challenge: []byte("c"), UserID: []byte("u"), Expires: time.Now().Add(time.Minute)},
+	}
+	return f, Handler(f, []netip.Addr{netip.MustParseAddr("100.64.0.7")})
+}
+
+func do(h http.Handler, method, path, remote, ctype, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.RemoteAddr = remote
+	if ctype != "" {
+		r.Header.Set("Content-Type", ctype)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func assertionJSON() string {
+	return `{"id":"` + enc([]byte{1}) + `","clientDataJSON":"` + enc([]byte{2}) +
+		`","authenticatorData":"` + enc([]byte{3}) + `","signature":"` + enc([]byte{4}) + `"}`
+}
+
+func TestPostFromOtherAddressIsRefused(t *testing.T) {
+	f, h := setup()
+	nonce := f.pending[0].Nonce
+	for _, remote := range []string{"100.64.0.8:1", "127.0.0.1:1", "garbage"} {
+		w := do(h, "POST", "/op/"+nonce, remote, "application/json", assertionJSON())
+		if w.Code != 403 || w.Body.Len() != 0 {
+			t.Errorf("%s: got %d %q, want empty 403", remote, w.Code, w.Body.String())
+		}
+		w = do(h, "POST", "/enroll/e1", remote, "application/json", "{}")
+		if w.Code != 403 {
+			t.Errorf("%s enroll: got %d", remote, w.Code)
+		}
+	}
+	if len(f.proved)+len(f.enrolled) != 0 {
+		t.Fatal("backend was called")
+	}
+}
+
+func TestProveGetsDecodedBytes(t *testing.T) {
+	f, h := setup()
+	w := do(h, "POST", "/op/"+f.pending[0].Nonce, phone, "application/json", assertionJSON())
+	if w.Code != 200 {
+		t.Fatalf("got %d %s", w.Code, w.Body)
+	}
+	a := f.proved[0]
+	if !bytes.Equal(a.ID, []byte{1}) || !bytes.Equal(a.ClientDataJSON, []byte{2}) ||
+		!bytes.Equal(a.AuthenticatorData, []byte{3}) || !bytes.Equal(a.Signature, []byte{4}) {
+		t.Fatalf("wrong bytes %+v", a)
+	}
+	if f.proveNonces[0] != f.pending[0].Nonce {
+		t.Fatal("wrong nonce")
+	}
+}
+
+func TestBackendRefusalIsShown(t *testing.T) {
+	f, h := setup()
+	f.proveErr = errors.New("challenge check failed")
+	w := do(h, "POST", "/op/"+f.pending[0].Nonce, phone, "application/json", assertionJSON())
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "challenge check failed") {
+		t.Fatalf("got %d %s", w.Code, w.Body)
+	}
+}
+
+func TestEnrollGetsDecodedBytes(t *testing.T) {
+	f, h := setup()
+	body := `{"id":"` + enc([]byte{1}) + `","clientDataJSON":"` + enc([]byte{2}) +
+		`","authenticatorData":"` + enc([]byte{3}) + `","publicKey":"` + enc([]byte{5}) + `","algorithm":-7}`
+	w := do(h, "POST", "/enroll/e1", phone, "application/json", body)
+	if w.Code != 200 {
+		t.Fatalf("got %d %s", w.Code, w.Body)
+	}
+	r := f.enrolled[0]
+	if !bytes.Equal(r.PublicKey, []byte{5}) || r.Algorithm != -7 || !bytes.Equal(r.AuthenticatorData, []byte{3}) {
+		t.Fatalf("wrong registration %+v", r)
+	}
+}
+
+func TestBadBodiesAreRefusedBeforeTheBackend(t *testing.T) {
+	f, h := setup()
+	n := f.pending[0].Nonce
+	cases := map[string]struct{ ctype, body string }{
+		"not json":      {"application/json", "{nope"},
+		"bad base64":    {"application/json", `{"id":"!!","clientDataJSON":"AA","authenticatorData":"AA","signature":"AA"}`},
+		"padded base64": {"application/json", `{"id":"AQ==","clientDataJSON":"AA","authenticatorData":"AA","signature":"AA"}`},
+		"missing field": {"application/json", `{"id":"AQ"}`},
+		"unknown field": {"application/json", strings.TrimSuffix(assertionJSON(), "}") + `,"x":1}`},
+		"two values":    {"application/json", assertionJSON() + assertionJSON()},
+		"not json type": {"text/plain", assertionJSON()},
+		"too big":       {"application/json", `{"id":"` + strings.Repeat("A", maxBody) + `"}`},
+	}
+	for name, c := range cases {
+		w := do(h, "POST", "/op/"+n, phone, c.ctype, c.body)
+		if w.Code != 400 {
+			t.Errorf("%s: got %d, want 400", name, w.Code)
+		}
+	}
+	w := do(h, "POST", "/enroll/e1", phone, "application/json", `{"id":"AQ"}`)
+	if w.Code != 400 {
+		t.Errorf("enroll: got %d", w.Code)
+	}
+	if len(f.proved)+len(f.enrolled) != 0 {
+		t.Fatal("backend was called")
+	}
+}
+
+func TestUnknownIsNotFound(t *testing.T) {
+	f, h := setup()
+	for _, c := range [][2]string{{"GET", "/op/nope"}, {"POST", "/op/nope"}, {"GET", "/enroll/nope"}, {"POST", "/enroll/nope"}} {
+		if w := do(h, c[0], c[1], phone, "application/json", assertionJSON()); w.Code != 404 {
+			t.Errorf("%v: got %d", c, w.Code)
+		}
+	}
+	if len(f.proved)+len(f.enrolled) != 0 {
+		t.Fatal("backend was called")
+	}
+}
+
+func TestPendingTextIsEscapedAndPagesHaveNoInlineScript(t *testing.T) {
+	f, h := setup()
+	for _, path := range []string{"/", "/op/" + f.pending[0].Nonce, "/enroll/e1"} {
+		w := do(h, "GET", path, "100.64.0.99:1", "", "")
+		if w.Code != 200 {
+			t.Fatalf("%s: %d", path, w.Code)
+		}
+		page := w.Body.String()
+		if strings.Contains(page, "<script>alert") {
+			t.Errorf("%s: text is not escaped", path)
+		}
+		if path != "/enroll/e1" && !strings.Contains(page, "&lt;script&gt;alert(1)") {
+			t.Errorf("%s: escaped text missing", path)
+		}
+		for _, m := range regexp.MustCompile(`<script[^>]*>`).FindAllString(page, -1) {
+			if !strings.Contains(m, `src="/app.js"`) {
+				t.Errorf("%s: inline script %s", path, m)
+			}
+		}
+		if regexp.MustCompile(`\son[a-z]+=`).MatchString(page) {
+			t.Errorf("%s: inline handler", path)
+		}
+		if !strings.Contains(page, `name="color-scheme" content="light dark"`) {
+			t.Errorf("%s: no color-scheme", path)
+		}
+		hd := w.Header()
+		if !strings.Contains(hd.Get("Content-Security-Policy"), "script-src 'self'") ||
+			!strings.Contains(hd.Get("Content-Security-Policy"), "frame-ancestors 'none'") ||
+			hd.Get("X-Frame-Options") != "DENY" || hd.Get("Referrer-Policy") != "no-referrer" ||
+			hd.Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: headers %v", path, hd)
+		}
+	}
+}
+
+func TestOpPageCarriesTheChallengeAndCredentials(t *testing.T) {
+	f, h := setup()
+	page := do(h, "GET", "/op/"+f.pending[0].Nonce, phone, "", "").Body.String()
+	for _, want := range []string{
+		`data-challenge="` + f.pending[0].Nonce + `"`, `data-party="mac.tail.ts.net"`,
+		`data-credentials="` + enc([]byte{9, 9}) + `"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("missing %s in %s", want, page)
+		}
+	}
+}
+
+func TestAssetsAreServed(t *testing.T) {
+	_, h := setup()
+	if w := do(h, "GET", "/app.js", phone, "", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "navigator.credentials.get") {
+		t.Errorf("app.js: %d", w.Code)
+	}
+	if w := do(h, "GET", "/style.css", phone, "", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "prefers-color-scheme: dark") {
+		t.Errorf("style.css: %d", w.Code)
+	}
+}
+
+func selfSigned(t *testing.T, cn string) (certPEM, keyPEM []byte) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: cn},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		DNSNames: []string{"localhost"}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kd, _ := x509.MarshalPKCS8PrivateKey(key)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kd})
+}
+
+func peerCN(t *testing.T, addr string) string {
+	t.Helper()
+	var lastErr error
+	for range 50 {
+		conn, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true})
+		if err == nil {
+			defer conn.Close()
+			return conn.ConnectionState().PeerCertificates[0].Subject.CommonName
+		}
+		lastErr = err
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal(lastErr)
+	return ""
+}
+
+func TestServeReloadsChangedCertificate(t *testing.T) {
+	dir := t.TempDir()
+	crt, key := filepath.Join(dir, "a.crt"), filepath.Join(dir, "a.key")
+	write := func(cn string, mod time.Time) {
+		c, k := selfSigned(t, cn)
+		os.WriteFile(crt, c, 0o600)
+		os.WriteFile(key, k, 0o600)
+		os.Chtimes(crt, mod, mod)
+		os.Chtimes(key, mod, mod)
+	}
+	write("first", time.Now().Add(-time.Hour))
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	_, h := setup()
+	go func() { done <- Serve(ctx, addr, crt, key, h) }()
+
+	if got := peerCN(t, addr); got != "first" {
+		t.Fatalf("got %q", got)
+	}
+	write("second", time.Now())
+	if got := peerCN(t, addr); got != "second" {
+		t.Fatalf("after swap got %q", got)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Serve did not stop")
+	}
+}
+
+func TestServeRefusesMissingCertificate(t *testing.T) {
+	err := Serve(context.Background(), "127.0.0.1:0", "/nonexistent.crt", "/nonexistent.key", http.NotFoundHandler())
+	if err == nil {
+		t.Fatal("want error")
+	}
+}

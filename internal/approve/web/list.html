@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="refresh" content="3">
+<title>vakhter</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body><main>
+<h1>Waiting for you</h1>
+{{range .Pending}}<a class="card" href="/op/{{.Nonce}}"><div class="text">{{.Text}}</div><p class="muted">{{.Left}}</p></a>
+{{else}}<p class="muted">Nothing is waiting.</p>
+{{end}}</main></body>
+</html>

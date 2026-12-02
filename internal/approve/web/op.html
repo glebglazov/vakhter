@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Approve</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body><main>
+<h1>Approve this change?</h1>
+<div class="card"><div class="text">{{.Text}}</div></div>
+<div id="page" data-mode="approve" data-party="{{.Party}}" data-challenge="{{.Challenge}}" data-timeout="{{.Timeout}}" data-credentials="{{range $i, $c := .Credentials}}{{if $i}},{{end}}{{$c}}{{end}}"></div>
+<button id="go" type="button">Approve with passkey</button>
+<div id="result" role="status"></div>
+</main><script src="/app.js"></script></body>
+</html>
