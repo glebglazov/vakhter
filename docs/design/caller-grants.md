@@ -5,13 +5,19 @@ session gets a gateway token that expires after its caller's `session_ttl`.
 The policy is a folder that chezmoi, a project or zavod can each add a file
 to. Decisions: ADRs 0010, 0011 and 0014. Out of scope: approval (`proof:
 approval` is parsed, and the token is refused until approval exists),
-the remote tool gateway. Hot reload (ADR 0019, `forward-proxy.md`) and
-secret sources (ADR 0015, below) came later.
+the remote tool gateway. Secret sources (ADR 0015, below) came later.
+The gateway runs as a system user and keeps its policy in its own state
+folder. You send a policy folder with `vakhter policy stage`, and
+`system-user-and-proofs.md` says how a removal applies at once and an
+addition waits for `vakhter policy approve`.
 
 ## Policy folder
 
-`<home>/policy.d/`, every `*.yaml` under it at any depth, in sorted order.
-Each file has the same schema, and any part may be absent:
+`policy.d/` in the gateway's state folder holds the policy that runs. You
+do not write it. You keep a source folder of the same shape, with every
+`*.yaml` under it at any depth, and `vakhter policy stage` sends its files
+to the gateway. The gateway reads them in sorted order. Each file has the
+same schema, and any part may be absent:
 
 ```yaml
 sources:                           # optional; 1Password accounts only for now
@@ -53,8 +59,8 @@ When it declares more, each secret must name its source: an `op://`
 reference has no account, and two accounts can have a vault of the same
 name. `vakhter serve` runs `op read --account <account>` for a secret with a
 source. The old single
-`policy.yaml` is not read any more; `serve` fails with a message that says to
-move it into `policy.d/` when `policy.yaml` exists and `policy.d/` does not.
+`policy.yaml` is not read any more. The checks above run on each staged
+folder, and the gateway refuses a folder that is not valid at once.
 
 ## Data shapes
 
@@ -97,12 +103,13 @@ be grouped). The caller's kind comes from the policy.
 
 ## CLI
 
-- `vakhter token issue --as NAME [--ttl D] [--home DIR]`: NAME must be a
-  caller in the policy. Human: 30 days unless `--ttl` (ADR 0019). Agent: expiry is
+- `vakhter token issue --as NAME [--ttl D] [--sudo]`: asks the gateway over
+  the control socket, and the gateway writes `tokens.json`. The CLI prints
+  the token one time. NAME must be a caller in the policy. Human: 30 days unless `--ttl` (ADR 0019). Agent: expiry is
   `--ttl` or the caller's `session_ttl`, and `--ttl` may not be longer than
   `session_ttl`. A caller with `proof: approval`: refused, "this caller needs
   an approval, and vakhter cannot ask for one yet". Replaces `--name/--kind`.
-- `vakhter policy show [--home DIR]`: the joined policy: each source with its
+- `vakhter policy show [--as CALLER]`: the joined policy that runs, and what waits for approval: each source with its
   account, each tool with its
   hosts, secret names and references, and each caller with kind, ttl, proof,
   grants and its file. References are pointers, not secrets, so they may be

@@ -48,7 +48,7 @@ One run of an agent, for example one Claude Code session in a tmux pane. It hold
 _Avoid_: lease, run (for the session)
 
 **Proof**:
-What a caller shows one time to get a gateway token: a person's approval, its tailnet machine, or a platform token. It is never sent with an API call.
+What a person shows one time to approve an operation that adds rights, for example a passkey on the phone. A caller can also show one to get a gateway token: its tailnet machine, or a platform token. A proof is never sent with an API call. An agent cannot give one.
 _Avoid_: credentials, authentication (for the proof itself)
 
 **Gateway token**:
@@ -61,8 +61,25 @@ The value that srt masking puts in a sandbox in place of a secret. A gateway tok
 ### Control
 
 **Policy**:
-The folder of files that lists the tools, the callers and their grants, and later the rules for the operations that each caller may do.
+The folder of files that lists the tools, the callers and their grants, and later the rules for the operations that each caller may do. The tool gateway keeps the policy that runs in its own state folder. You change it only through staging.
 _Avoid_: config, ACL, allowlist
+
+**Staging**:
+`vakhter policy stage`: you send a policy folder to the tool gateway over the control socket. It needs no proof. The tool gateway applies each removal at once, and keeps each addition until a person approves it. chezmoi runs it when the policy source changes.
+_Avoid_: apply, push, deploy (for sending the policy folder)
+
+**Addition**:
+A policy change that gives rights: a new grant or caller, a new host for a tool that has a secret, a changed reference or header, a wider operation rule, or a change to the accepted proofs. It waits until `vakhter policy approve` and a proof.
+
+**Removal**:
+A policy change that only takes rights away. It applies at once when it is staged.
+
+**Control socket**:
+The Unix socket of the tool gateway. The CLI asks it to stage the policy, issue a gateway token, renew the gateway CA and the like. It answers only its owner and root.
+_Avoid_: admin API, control port
+
+**Owner**:
+The one person whose user may ask the control socket. `install` records the owner's uid. An agent that runs as the owner's user can stage a policy, but it cannot approve one.
 
 **Grant**:
 A policy entry that lets one caller use one or more named secrets of one tool.
@@ -85,7 +102,7 @@ A person's yes or no on one marked operation, given on the phone while the tool 
 _Avoid_: confirmation, consent
 
 **Audit log**:
-The record of each API call through the tool gateway: who called, which tool, which operation, and the result. It also records each policy reload with the grants that changed, and each gateway token that was issued or revoked. It never holds a secret or a gateway token.
+The record of each API call through the tool gateway: who called, which tool, which operation, and the result. It also records each change of the policy that the tool gateway applies, with the grants that changed, and each gateway token that was issued or revoked. It never holds a secret or a gateway token.
 _Avoid_: access log, journal
 
 **Gateway CA**:

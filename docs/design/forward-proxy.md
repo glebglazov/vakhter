@@ -1,8 +1,10 @@
 # Sketch: the forward proxy (plan step 2)
 
 Callers, grants and the policy folder replaced the single `policy.yaml`, the
-one secret of a tool and the kind in the token file after this sketch. Where
-this page differs, `caller-grants.md` is right.
+one secret of a tool and the kind in the token file after this sketch. The
+system user, the control socket and the staged policy replaced the files in
+your home and the reload on a file change. Where this page differs,
+`caller-grants.md` and `system-user-and-proofs.md` are right.
 
 Goal: `gh issue list` in your shell goes through vakhter, with no `op://`
 variable in its env, and the audit log shows the call. The real secret never
@@ -39,21 +41,21 @@ gateway token goes through.
 
 ## Files
 
-All in one directory, the vakhter home: `--home`, default
-`os.UserConfigDir()/vakhter`. Later, `vakhter install` points it at the home
-of the gateway user.
+The gateway keeps its files in its state folder (`--state`), and its public
+files in `--public`. Both belong to the system user `_vakhter`.
+`system-user-and-proofs.md` has the places. You do not write any of them.
 
 | File | Mode | Who writes it |
 |---|---|---|
-| `policy.d/*.yaml` | 0600 | you, chezmoi, projects |
-| `tokens.json` | 0600 | `vakhter token issue`, atomic rename |
-| `ca.pem` | 0644 | `serve`, at first start |
-| `ca-key.pem` | 0600 | `serve`, at first start |
-| `ca-bundle.pem` | 0644 | `vakhter run`: the public roots plus the gateway CA, for `SSL_CERT_FILE` |
-| `audit.log` | 0600 | `serve`, JSON lines, append only |
+| `state/policy.d/*.yaml` | 0600 | the gateway, from `vakhter policy stage` and `vakhter policy approve` |
+| `state/tokens.json` | 0600 | the gateway, when `vakhter token issue` or `token revoke` asks it; atomic rename |
+| `public/ca.pem` | 0644 | the gateway |
+| `state/ca-key.pem` | 0600 | the gateway, at first start and at `vakhter ca renew` |
+| `ca-bundle.pem` | 0644 | `vakhter run`, in your home: the public roots plus the gateway CA, for `SSL_CERT_FILE` |
+| `state/audit.log` | 0600 | the gateway, JSON lines, append only |
 
 ```yaml
-# policy.d/tools.yaml (the schema is in caller-grants.md)
+# tools.yaml in the policy source folder (the schema is in caller-grants.md)
 tools:
   github:
     hosts: [api.github.com, uploads.github.com]
@@ -115,24 +117,25 @@ standard library: `gopkg.in/yaml.v3`.
   has `PermittedDNSDomains` = the policy hosts, marked critical. Its subject
   is `O=vakhter, OU=<user>@<host>, CN=vakhter gateway CA <date> <key id>`, so
   a keychain with several CAs tells them apart. When the stored CA does not
-  cover a policy host, `serve` (or a reload) fails, names the old CA and its
-  SHA-1, and says to run `vakhter ca renew`. That command moves the old CA to
-  `old-ca/<SHA-1>/`, makes a new one for the policy hosts, trusts it in the
-  login keychain (macOS asks for a password or Touch ID), and removes the old
-  one from the keychain. A running `serve` sees the new `ca.pem` and uses it
-  from its next reload. Leaves live 7 days and are
+  cover a policy host, `serve` (or a policy change) fails, names the old CA and its
+  SHA-1, and says to run `vakhter ca renew`. That command asks the gateway,
+  with a proof. The gateway moves the old CA to `old-ca/<SHA-1>/`, makes a
+  new one for the hosts of the policy and of the staged policy, and writes
+  `public/ca.pem`. The CLI trusts the new CA in the login keychain (macOS
+  asks for a password or Touch ID), and removes the old one from the
+  keychain. A running `serve` uses the new CA at once. Leaves live 7 days and are
   made again when less than 1 day is left.
   ```go
   func LoadOrCreate(dir string, hosts []string) (*CA, error)
-  func Open(dir string) (*CA, error)                                 // no host check; a reload uses it
+  func Open(dir string) (*CA, error)                                 // no host check; a policy change uses it
   func Renew(dir string, hosts []string) (old, renewed *CA, err error)
-  func (ca *CA) Covers(hosts []string) error                         // the same message; a reload uses it
+  func (ca *CA) Covers(hosts []string) error                         // the same message; a policy change uses it
   func (ca *CA) SHA1() string
   func (ca *CA) CertPath() string
   func (ca *CA) Leaf(host string) (*tls.Certificate, error)
   ```
 - `internal/audit` owns the audit log. It never takes a header value. Besides
-  API calls, it records each policy reload (`reloaded` with `changes`, or
+  API calls, it records each policy change that the gateway applies (`reloaded` with `changes`, or
   `error` with reason "policy reload failed"), and each `token issue`
   (`issued`, with `expires`) and `token revoke` (`revoked`). A token line has
   the token ID, never the token.
@@ -144,9 +147,9 @@ standard library: `gopkg.in/yaml.v3`.
   ```
   `Path` is without the query string.
 - `internal/proxy` is the forward proxy. Its policy and vault are one
-  `State`, which a reload swaps whole. Each request reads the state once, so
+  `State`, which a policy change swaps whole. Each request reads the state once, so
   a request in progress finishes with the policy it started with. A
-  connection can outlive a reload, so each request inside it finds its tool
+  connection can outlive a policy change, so each request inside it finds its tool
   again; a host that no longer belongs to a tool gets 403.
   ```go
   type State struct { Policy policy.Policy; Vault secrets.Vault; CA *gatewayca.CA }
@@ -167,19 +170,25 @@ standard library: `gopkg.in/yaml.v3`.
   403: a secret never goes over plain HTTP. Any other request that is not
   CONNECT gets 405.
 - `cmd/vakhter`:
-  - `vakhter serve [--home DIR] [--listen 127.0.0.1:7841]`: loads the policy,
-    loads the granted secrets, opens the CA (it prints `ca.pem`'s path), serves.
-    Every 2 seconds it compares the size and modification time of each
-    `policy.d/*.yaml` file. On a change it loads the whole policy, checks
-    that the CA covers each host, resolves only the references that are new
-    or changed (a new account of a source counts as a change), and then swaps
-    the state. Any failure keeps the old policy
-    and prints the reason (ADR 0019).
-  - `vakhter token issue --as NAME [--ttl 12h] [--home DIR]`: prints the new
-    gateway token one time. `vakhter policy show` prints the joined policy.
-  - `vakhter ca renew [--home DIR]`: a new gateway CA, trusted, with the old
+  - `vakhter serve --state DIR --public DIR [--socket PATH] [--listen 127.0.0.1:7841]`:
+    loads the policy from `state/policy.d/`, loads the granted secrets, opens
+    the CA, serves the proxy and the control socket. It does not watch files.
+    The control server loads the whole policy when `policy stage`,
+    `policy approve`, `ca renew` or `source set` changes it. It checks that
+    the CA covers each host, resolves only the references that are new or
+    changed (a new account of a source counts as a change), and then swaps
+    the state. Any failure keeps the old policy and returns the reason
+    (ADR 0019).
+  - `vakhter policy stage [DIR]`: sends the policy source folder (default
+    `~/Library/Application Support/vakhter/policy.d/`). Removals apply at
+    once. Additions wait for `vakhter policy approve`, which needs a proof
+    (ADR 0031). `vakhter policy show` prints the joined policy and what waits.
+  - `vakhter token issue --as NAME [--ttl 12h] [--sudo]`: asks the gateway,
+    which writes `tokens.json` and returns the new gateway token. The CLI
+    prints it one time.
+  - `vakhter ca renew [--sudo]`: a new gateway CA, trusted, with the old
     one kept aside and removed from the keychain.
-  - `vakhter token list [--home DIR]`: each token's ID, caller and expiry.
+  - `vakhter token list`: each token's ID, caller and expiry.
   - The gateway token's place in a tool's header: the last word (after its
     last `=` when it has one, as in PagerDuty's `Token token=<key>`), or in a
     `Basic` header the password of the decoded pair (the user when the
@@ -187,7 +196,7 @@ standard library: `gopkg.in/yaml.v3`.
     of the secret and of the encoded pair. A 401 carries a Basic challenge
     for git. `vakhter run` fills `vakhter://<user>@<tool>#<secret>` as
     `<user>:<token>%23<secret>`.
-  - `vakhter token revoke (--as NAME | ID...) [--home DIR]`: removes the
+  - `vakhter token revoke (--as NAME | ID...)`: removes the
     tokens with these IDs, or each token of the caller. A whole `vkt_` token
     is taken as its ID.
 
