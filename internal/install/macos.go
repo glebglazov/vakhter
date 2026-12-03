@@ -136,14 +136,23 @@ func (m MacOS) CreateUser(name string, uid, gid int) error {
 	return nil
 }
 
+// DeleteUser reads each record before it deletes it: dscl -delete of a
+// missing record exits with a status that also means other failures
+// (185, eDSUnknownNodeName, on macOS 27).
 func (MacOS) DeleteUser(name string) error {
 	for _, record := range []string{"/Users/" + name, "/Groups/" + name} {
-		out, code, err := run("dscl", ".", "-delete", record)
+		out, code, err := run("dscl", ".", "-read", record, "RecordName")
 		if err != nil {
 			return err
 		}
-		if code != 0 && code != dsRecordMissing {
-			return fmt.Errorf("dscl delete %s: exit %d: %s", record, code, strings.TrimSpace(out))
+		if code == dsRecordMissing {
+			continue
+		}
+		if code != 0 {
+			return fmt.Errorf("dscl read %s: exit %d: %s", record, code, strings.TrimSpace(out))
+		}
+		if err := mustRun("dscl", ".", "-delete", record); err != nil {
+			return err
 		}
 	}
 	return nil
