@@ -320,7 +320,7 @@ func (d *doctor) checkSecrets() []finding {
 		return ok("")
 	}
 	if len(d.status.NotLoadedSources) == 0 { // a daemon that does not group them
-		return bad(strings.Join(d.status.NotLoaded, "; "), "vakhter status")
+		return bad(fmt.Sprintf("%d secrets not loaded", len(d.status.NotLoaded)), "vakhter status")
 	}
 	var out []finding
 	for _, name := range sortedKeys(d.status.NotLoadedSources) {
