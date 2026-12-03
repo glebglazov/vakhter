@@ -32,12 +32,20 @@ _Avoid_: path, secret ID
 The secret that the tool gateway keeps at rest to read one secret source, for example the token of a service account. A tool gateway has one secret zero for each secret source with `read_by: gateway`. A secret source with `read_by: owner` has none.
 
 **Owner reads**:
-A secret source with `read_by: owner`. The owner reads its store with their own session, for example 1Password with Touch ID, and `vakhter secrets load` sends the values to the tool gateway. The tool gateway never reads such a source by itself, so its secrets are not loaded after each restart until the owner loads them. A source with `read_by: gateway` is the other mode: the tool gateway reads it with a secret zero. The approved policy of an older version has no `read_by`, and it reads as `gateway`.
+A secret source with `read_by: owner`. The owner reads its store with their own session, for example 1Password with Touch ID, and `vakhter secrets load` sends the values to the tool gateway. Without the 1Password app, for example over SSH, `vakhter secrets load` signs in to the op CLI with the account password, and keeps the session only in its own memory. The tool gateway never reads such a source by itself, so its secrets are not loaded after each restart until the owner loads them. A source with `read_by: gateway` is the other mode: the tool gateway reads it with a secret zero. The approved policy of an older version has no `read_by`, and it reads as `gateway`.
 _Avoid_: unlock, session source
 
 **Load**:
-To put the value of a secret in the memory of the tool gateway. It is the only step: nothing is kept on disk. The tool gateway loads a `read_by: gateway` source by itself, at start and at each policy change. A `read_by: owner` source loads only with `vakhter secrets load [SOURCE...]`, which needs a proof, and a restart takes the values away. `--refresh` loads every granted secret again and replaces the values, so a rotated secret needs no restart. A secret that is not loaded gets 503 on a call.
+To put the value of a secret in the memory of the tool gateway. It is the only step: nothing is kept on disk. The tool gateway loads a `read_by: gateway` source by itself, at start and at each policy change. A `read_by: owner` source loads only with `vakhter secrets load [SOURCE...]`, which needs a proof, and a restart takes the values away, unless root hands them over (see Handoff). `--refresh` loads every granted secret again and replaces the values, so a rotated secret needs no restart. A secret that is not loaded gets 503 on a call.
 _Avoid_: unlock, resolve, fetch
+
+**Handoff**:
+The carry of the loaded secrets of `read_by: owner` sources across a restart that root does for an upgrade. `sudo vakhter setup` and `sudo vakhter doctor --fix` ask the old tool gateway for them, restart it, and give them to the new one. They pass only through the memory of that root process. The new tool gateway takes a value only for a secret that its policy grants from the same source and reference, and that it does not hold. A restart by any other means, or after a crash, is not a handoff.
+_Avoid_: backup, migration
+
+**Start notice**:
+The notice that the tool gateway sends once for each start, 30 seconds after it, when secrets of `read_by: owner` sources are still not loaded. It holds a count and the command `vakhter secrets load`, and no nonce, so a tap opens the root of the approval page. A handoff in full leaves nothing to tell, and then no notice goes out.
+_Avoid_: alert
 
 **Service account**:
 The 1Password identity of a tool gateway in one 1Password account. It reads only the Gateway vault of that account, with no person present.

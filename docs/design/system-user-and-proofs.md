@@ -97,6 +97,8 @@ operation of each request.
 | `policy.approve` | yes: applies every waiting addition | — |
 | `secrets.needs` | none: it lists references, which are pointers | — |
 | `secrets.load` | yes: it takes the values of the secrets that the owner reads (ADR 0037) | — |
+| `vault.handoff` | none, root only: it gives root the held values of the sources that the owner reads, so that a restart can keep them (ADR 0039) | — |
+| `vault.receive` | none, root only: the new daemon takes a value only for a secret that its policy grants from the same source and reference, and that it does not hold (ADR 0039) | — |
 | `ca.renew` | yes | writing `ca-key.pem` |
 | `proof.enroll`, `proof.remove` | yes, or root when no key is enrolled | — |
 | `audit.read` | none | reading `audit.log` |
@@ -139,6 +141,13 @@ the values with their own session (ADR 0037). `secrets.needs` lists what the
 gateway still lacks. A loaded value stays in memory only, so a restart takes
 it away. `secrets.load` with `refresh` replaces every held value and makes the
 gateway read its own sources again.
+
+A restart that root does for an upgrade keeps these values (ADR 0039):
+`sudo vakhter setup` and `sudo vakhter doctor --fix` send `vault.handoff`
+before they restart the daemon and `vault.receive` after it answers. The
+values pass only through the memory of that root process. A start with
+owner secrets still not loaded sends one notice to the phones after 30
+seconds, with a count and the command that loads them.
 
 `policy.stage DIR` sends the files of `DIR` and needs no proof. By default
 `DIR` is the policy folder that chezmoi writes,
@@ -482,7 +491,8 @@ that need no proof:
 - It repairs the owner and the mode of the folders.
 - It loads or restarts a stopped daemon.
 - It installs this program when the daemon runs another one. If the
-  installed file is already this program, it restarts the daemon.
+  installed file is already this program, it restarts the daemon. Either
+  way, the daemon's loaded owner secrets go across the restart (ADR 0039).
 - It gets a new certificate for the approval page when the certificate is
   missing, wrong or has less than 14 days left.
 
