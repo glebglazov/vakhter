@@ -86,10 +86,16 @@ func tailscaleBinary() string {
 	if path, err := exec.LookPath("tailscale"); err == nil {
 		return path
 	}
-	// The Mac app has its command line inside the app.
-	const app = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
-	if _, err := os.Stat(app); err == nil {
-		return app
+	// sudo may run with a PATH that lacks Homebrew. The Mac app has its
+	// command line inside the app.
+	for _, path := range []string{
+		"/opt/homebrew/bin/tailscale",
+		"/usr/local/bin/tailscale",
+		"/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+	} {
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
 	}
 	return "tailscale"
 }
