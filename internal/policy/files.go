@@ -59,6 +59,12 @@ func Files(p Policy) (map[string][]byte, error) {
 				fc.Grants[tool] = names
 			}
 		}
+		for id, a := range c.Approvals {
+			if fc.Approvals == nil {
+				fc.Approvals = map[string]string{}
+			}
+			fc.Approvals[id.String()] = a.String()
+		}
 		f := at(c.File)
 		if f.Callers == nil {
 			f.Callers = map[string]fileCaller{}

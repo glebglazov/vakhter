@@ -139,6 +139,24 @@ type ID struct{ Tool, Name string }
 
 func (id ID) String() string { return id.Tool + "/" + id.Name }
 
+// ParseID reads "tool/secret", the form that String prints.
+func ParseID(s string) (ID, error) {
+	tool, name, ok := strings.Cut(s, "/")
+	if !ok || tool == "" || name == "" || strings.Contains(name, "/") {
+		return ID{}, fmt.Errorf("%q is not a secret: write tool/secret, for example github/work", s)
+	}
+	return ID{Tool: tool, Name: name}, nil
+}
+
+// MarshalText and UnmarshalText let an ID be a JSON map key, as in the policy
+// that the control socket shows.
+func (id ID) MarshalText() ([]byte, error) { return []byte(id.String()), nil }
+
+func (id *ID) UnmarshalText(b []byte) (err error) {
+	*id, err = ParseID(string(b))
+	return err
+}
+
 // Vault holds each secret, by its ID.
 type Vault map[ID]Secret
 

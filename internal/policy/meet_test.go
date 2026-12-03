@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const base = `tools:
@@ -62,8 +63,26 @@ func pairs(t *testing.T) []pair {
 	twoHosts := edit(t, base, "[api.github.com]", "[api.github.com, uploads.github.com]")
 	withTool := edit(t, base, "callers:", newrelic+"callers:")
 	approval := edit(t, base, "session_ttl: 8h,", "session_ttl: 8h, proof: approval,")
+	marked := edit(t, base, "grants: {github: [agent, work]}}", "grants: {github: [agent, work]}, approvals: {github/work: 15m}}")
+	markedSession := edit(t, marked, "15m", "session")
+	markedHour := edit(t, marked, "15m", "1h")
+	withMarkedOps := base + "  ops: {kind: human, grants: {github: work}, approvals: {github/work: session}}\n"
 	return []pair{
 		{name: "same", old: base, next: base},
+		{name: "approval on use marked", old: base, next: marked,
+			removals: []string{"~caller gleb: approval of github/work none -> 15m"}},
+		{name: "approval on use unmarked", old: marked, next: base,
+			additions: []string{"~caller gleb: approval of github/work 15m -> none"}},
+		{name: "approval on use longer", old: marked, next: markedHour,
+			additions: []string{"~caller gleb: approval of github/work 15m -> 1h"}},
+		{name: "approval on use shorter", old: markedHour, next: marked,
+			removals: []string{"~caller gleb: approval of github/work 1h -> 15m"}},
+		{name: "approval on use becomes the session", old: marked, next: markedSession,
+			additions: []string{"~caller gleb: approval of github/work 15m -> session"}},
+		{name: "approval on use leaves the session", old: markedSession, next: marked,
+			removals: []string{"~caller gleb: approval of github/work session -> 15m"}},
+		{name: "caller added with a marked grant", old: base, next: withMarkedOps,
+			additions: []string{"+caller ops (human)", "+caller ops: grant github/work (approval on use: session)"}},
 		{name: "grant removed", old: base, next: narrow, removals: []string{"-caller gleb: grant github/work"}},
 		{name: "grant added", old: narrow, next: base, additions: []string{"+caller gleb: grant github/work"}},
 		{name: "caller added", old: base, next: withOps, additions: []string{"+caller ops (human)", "+caller ops: grant github/work"}},
@@ -224,5 +243,24 @@ func TestEqualIgnoresFiles(t *testing.T) {
 	}
 	if !Equal(a, b) {
 		t.Fatal("same policy in two files is not equal")
+	}
+}
+
+func TestMeetKeepsTheStricterApprovalOnUse(t *testing.T) {
+	marked := parse(t, edit(t, base, "grants: {github: [agent, work]}}", "grants: {github: [agent, work]}, approvals: {github/work: 15m}}"))
+	plain := parse(t, base)
+	id := SecretID{Tool: "github", Name: "work"}
+	for _, c := range []struct {
+		name      string
+		old, next Policy
+		want      Approval
+	}{
+		{"dropped", marked, plain, Approval(15 * time.Minute)},
+		{"added", plain, marked, Approval(15 * time.Minute)},
+	} {
+		got, _ := Meet(c.old, c.next).Caller("gleb")
+		if got.Approvals[id] != c.want {
+			t.Errorf("%s: meet has %v, want %v", c.name, got.Approvals[id], c.want)
+		}
 	}
 }

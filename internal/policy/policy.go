@@ -88,7 +88,10 @@ type Caller struct {
 	SessionTTL time.Duration // agents only
 	Proof      Proof
 	Grants     map[string][]string // tool name -> secret names, sorted
-	File       string
+	// Approvals marks the grants whose use waits for an approval on the phone,
+	// and for how long one approval holds. Each key is a granted secret.
+	Approvals map[SecretID]Approval
+	File      string
 }
 
 // Refusal says why a call gets no secret. Empty means it gets one.
@@ -149,6 +152,7 @@ type fileCaller struct {
 	SessionTTL string                `yaml:"session_ttl"`
 	Proof      string                `yaml:"proof"`
 	Grants     map[string]grantNames `yaml:"grants"`
+	Approvals  map[string]string     `yaml:"approvals"`
 }
 
 type fileGateway struct {
@@ -464,6 +468,23 @@ func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
 	case Human, Agent:
 	default:
 		return Caller{}, fmt.Errorf("policy %s: caller %s: kind must be human or agent, got %q", path, name, fc.Kind)
+	}
+	for ref, text := range fc.Approvals {
+		id, err := secrets.ParseID(ref)
+		if err != nil {
+			return Caller{}, fmt.Errorf("policy %s: caller %s: approvals: %w", path, name, err)
+		}
+		if !slices.Contains(c.Grants[id.Tool], id.Name) {
+			return Caller{}, fmt.Errorf("policy %s: caller %s: approvals: %s is not a grant of this caller", path, name, id)
+		}
+		a, err := parseApproval(text)
+		if err != nil {
+			return Caller{}, fmt.Errorf("policy %s: caller %s: approvals: %s: %w", path, name, id, err)
+		}
+		if c.Approvals == nil {
+			c.Approvals = map[SecretID]Approval{}
+		}
+		c.Approvals[id] = a
 	}
 	switch c.Proof {
 	case "":

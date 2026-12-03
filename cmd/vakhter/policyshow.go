@@ -35,7 +35,21 @@ func printPolicy(pol policy.Policy, stdout io.Writer) {
 		for _, tool := range sortedKeys(c.Grants) {
 			fmt.Fprintf(stdout, "      %s: %s\n", tool, strings.Join(c.Grants[tool], ", "))
 		}
+		if len(c.Approvals) > 0 {
+			fmt.Fprintln(stdout, "    approval on use:")
+			for _, id := range sortedKeys(approvalNames(c.Approvals)) {
+				fmt.Fprintf(stdout, "      %s: %s\n", id, approvalNames(c.Approvals)[id])
+			}
+		}
 	}
+}
+
+func approvalNames(m map[policy.SecretID]policy.Approval) map[string]string {
+	out := make(map[string]string, len(m))
+	for id, a := range m {
+		out[id.String()] = a.String()
+	}
+	return out
 }
 
 // showPolicyAs prints what a call of one caller gets at each host.
@@ -49,15 +63,29 @@ func showPolicyAs(pol policy.Policy, name string, stdout io.Writer) error {
 		names, ok := caller.Grants[t.Name]
 		switch {
 		case ok && len(names) == 1:
-			fmt.Fprintf(stdout, "%s: gateway token in %s → %s/%s\n", hosts, t.Header, t.Name, names[0])
+			fmt.Fprintf(stdout, "%s: gateway token in %s → %s/%s%s\n", hosts, t.Header, t.Name, names[0], needsApproval(caller, t.Name, names[:1]))
 		case ok:
-			fmt.Fprintf(stdout, "%s: gateway token in %s → %s/<pick>, pick #%s\n", hosts, t.Header, t.Name, strings.Join(names, " or #"))
+			fmt.Fprintf(stdout, "%s: gateway token in %s → %s/<pick>, pick #%s%s\n", hosts, t.Header, t.Name, strings.Join(names, " or #"), needsApproval(caller, t.Name, names))
 		default:
 			fmt.Fprintf(stdout, "%s: 403, no grant\n", hosts)
 		}
 	}
 	fmt.Fprintln(stdout, "other hosts: blind tunnel")
 	return nil
+}
+
+// needsApproval says which of the picks wait for an approval on the phone.
+func needsApproval(c policy.Caller, tool string, names []string) string {
+	var marks []string
+	for _, n := range names {
+		if a := c.Approvals[policy.SecretID{Tool: tool, Name: n}]; a.Needed() {
+			marks = append(marks, fmt.Sprintf("%s (%s)", n, a))
+		}
+	}
+	if len(marks) == 0 {
+		return ""
+	}
+	return "; approval on use: " + strings.Join(marks, ", ")
 }
 
 func sortedKeys[V any](m map[string]V) []string {

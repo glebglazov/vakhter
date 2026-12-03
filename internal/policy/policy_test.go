@@ -1,8 +1,10 @@
 package policy
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -415,5 +417,83 @@ func TestAnApprovedPolicyWithNoReadByEqualsTheStagedOneThatNamesGateway(t *testi
 	next := parse(t, "sources:\n  work: {kind: 1password, account: w.1password.eu, read_by: gateway}\n"+tool)
 	if d := Compare(old, next); len(d.Additions)+len(d.Removals) != 0 || !Equal(old, next) {
 		t.Errorf("diff = %+v", d)
+	}
+}
+
+const markedPolicy = `tools:
+  openai:
+    hosts: [api.openai.com]
+    header: Authorization
+    secrets: {work: op://a/b/c, spare: op://a/b/d}
+callers:
+  coding:
+    kind: agent
+    grants: {openai: [work, spare]}
+    approvals: {openai/work: 15m, openai/spare: session}
+`
+
+func TestApprovalsOnUseLoadAndRoundTrip(t *testing.T) {
+	p, err := LoadFiles(map[string][]byte{"p.yaml": []byte(markedPolicy)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := p.Caller("coding")
+	want := map[SecretID]Approval{
+		{Tool: "openai", Name: "work"}:  Approval(15 * time.Minute),
+		{Tool: "openai", Name: "spare"}: ApprovalSession,
+	}
+	if !reflect.DeepEqual(c.Approvals, want) {
+		t.Fatalf("approvals = %v", c.Approvals)
+	}
+	files, err := Files(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := LoadFiles(files)
+	if err != nil || !Equal(back, p) {
+		t.Fatalf("round trip: %v\n%+v\n%+v", err, back, p)
+	}
+	// The control socket shows the policy as JSON.
+	data, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var viaJSON Policy
+	if err := json.Unmarshal(data, &viaJSON); err != nil || !Equal(viaJSON, p) {
+		t.Fatalf("json round trip: %v", err)
+	}
+}
+
+func TestApprovalsOnUseRejects(t *testing.T) {
+	for name, c := range map[string]struct{ edit, want string }{
+		"not a grant":    {"openai/other: 15m", "openai/other is not a grant of this caller"},
+		"not a secret":   {"work: 15m", "is not a secret"},
+		"no duration":    {"openai/work: soon", "must be session or a positive duration"},
+		"zero":           {"openai/work: 0s", "must be session or a positive duration"},
+		"negative":       {"openai/work: -5m", "must be session or a positive duration"},
+		"unknown caller": {"nobody/work: 5m", "nobody/work is not a grant of this caller"},
+	} {
+		doc := strings.Replace(markedPolicy, "openai/work: 15m, openai/spare: session", c.edit, 1)
+		if _, err := LoadFiles(map[string][]byte{"p.yaml": []byte(doc)}); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+func TestAnApprovedPolicyOfAnOlderVersionHasNoApprovalsAndStagingThemTakesEffectAtOnce(t *testing.T) {
+	older := strings.Replace(markedPolicy, "    approvals: {openai/work: 15m, openai/spare: session}\n", "", 1)
+	old, err := LoadApprovedFiles(map[string][]byte{"p.yaml": []byte(older)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := old.Caller("coding"); len(c.Approvals) != 0 {
+		t.Fatalf("an older policy has approvals: %v", c.Approvals)
+	}
+	next := parse(t, markedPolicy)
+	if d := Compare(old, next); len(d.Additions) != 0 || len(d.Removals) != 2 {
+		t.Fatalf("marking grants must only take rights away: %+v", d)
+	}
+	if !Equal(Meet(old, next), next) {
+		t.Fatal("marking grants does not apply at once")
 	}
 }

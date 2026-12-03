@@ -21,7 +21,8 @@ import (
 //     A tool only in old or only in next is absent, and so is a tool that ends
 //     with no hosts or no secrets, with the grants to it.
 //   - A caller in both keeps the grants of both that the meet can still serve,
-//     the shorter session_ttl, and approval when either asks for it. A kind
+//     the shorter session_ttl, the proof "approval" when either asks for it,
+//     and for each grant the stricter of the two approvals on use. A kind
 //     that differs stays old's, with old's session_ttl. A caller only in old or
 //     only in next is absent.
 //   - A source keeps old's account and read_by when they differ. A source only in
@@ -90,6 +91,13 @@ func meetCaller(m Policy, old, next Caller) Caller {
 					c.Grants = map[string][]string{}
 				}
 				c.Grants[tool] = append(c.Grants[tool], name)
+				id := SecretID{Tool: tool, Name: name}
+				if a := stricterOf(old.Approvals[id], next.Approvals[id]); a.Needed() {
+					if c.Approvals == nil {
+						c.Approvals = map[SecretID]Approval{}
+					}
+					c.Approvals[id] = a
+				}
 			}
 		}
 	}
@@ -253,6 +261,7 @@ func (d *Diff) compareCallers(old, next Policy) {
 }
 
 func (d *Diff) compareGrants(old, next Caller) {
+	d.compareApprovals(old, next)
 	for tool, names := range old.Grants {
 		for _, name := range names {
 			if !slices.Contains(next.Grants[tool], name) {
@@ -263,7 +272,33 @@ func (d *Diff) compareGrants(old, next Caller) {
 	for tool, names := range next.Grants {
 		for _, name := range names {
 			if !slices.Contains(old.Grants[tool], name) {
-				d.add("+caller %s: grant %s/%s", next.Name, tool, name)
+				line := fmt.Sprintf("+caller %s: grant %s/%s", next.Name, tool, name)
+				if a := next.Approvals[SecretID{Tool: tool, Name: name}]; a.Needed() {
+					line += " (approval on use: " + a.String() + ")"
+				}
+				d.Additions = append(d.Additions, line)
+			}
+		}
+	}
+}
+
+// compareApprovals covers a grant that both have. An approval on use that
+// lets more through than before, or none where one stood, is an addition. A
+// new grant brings its own approval, so it has no line here.
+func (d *Diff) compareApprovals(old, next Caller) {
+	for tool, names := range next.Grants {
+		for _, name := range names {
+			id := SecretID{Tool: tool, Name: name}
+			if !slices.Contains(old.Grants[tool], name) {
+				continue
+			}
+			o, n := old.Approvals[id], next.Approvals[id]
+			switch {
+			case o == n:
+			case n.reach() > o.reach():
+				d.add("~caller %s: approval of %s %s -> %s", next.Name, id, o, n)
+			default:
+				d.remove("~caller %s: approval of %s %s -> %s", next.Name, id, o, n)
 			}
 		}
 	}
@@ -305,6 +340,9 @@ func meaning(p Policy) Policy {
 		p.Callers[i].File = ""
 		if len(p.Callers[i].Grants) == 0 {
 			p.Callers[i].Grants = nil
+		}
+		if len(p.Callers[i].Approvals) == 0 {
+			p.Callers[i].Approvals = nil
 		}
 	}
 	if len(p.Sources) == 0 {
