@@ -10,6 +10,10 @@ import (
 	"time"
 )
 
+// ErrNoGateway is the error of a call that could not reach the socket at all,
+// as against one that the gateway answered with an error.
+var ErrNoGateway = errors.New("the gateway does not answer")
+
 // Call sends one operation to the socket and returns its result. A challenge
 // that comes first goes to onChallenge, which may take as long as it needs:
 // the gateway holds the connection until the proof, the expiry or this
@@ -26,7 +30,7 @@ func Call[R any](ctx context.Context, socket, op string, args any, onChallenge f
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", socket)
 	if err != nil {
-		return zero, fmt.Errorf("the gateway does not answer at %s: %w", socket, err)
+		return zero, fmt.Errorf("%w at %s: %w", ErrNoGateway, socket, err)
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.SetDeadline(time.Now()) })

@@ -46,6 +46,7 @@ type fakeTailscale struct {
 	called []string
 }
 
+func (f *fakeTailscale) Peers() ([]Peer, error)    { return nil, nil }
 func (f *fakeTailscale) Tailnet() (Tailnet, error) { return f.tn, f.err }
 func (f *fakeTailscale) Cert(name, certFile, keyFile string) error {
 	f.called = append(f.called, name)
@@ -110,5 +111,21 @@ func TestAChangedRenewalPlistRestartsOnlyTheRenewalJob(t *testing.T) {
 	}
 	if strings.Contains(w.read(t, w.layout.CertPlist), "an old plist") {
 		t.Fatal("the plist is not replaced")
+	}
+}
+
+func TestPeersComeFromTheStatusWithTheirOnlineState(t *testing.T) {
+	status := `{"Peer": {
+	  "k1": {"HostName": "localhost", "DNSName": "localhost.tail1234.ts.net.", "TailscaleIPs": ["100.64.0.31", "fd7a:115c:a1e0::31"], "Online": true},
+	  "k2": {"HostName": "ipad", "DNSName": "", "TailscaleIPs": ["100.64.0.32"], "Online": false}}}`
+	got, err := parsePeers([]byte(status))
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if got[0].Name != "ipad" || got[0].Online || got[0].IPs[0] != netip.MustParseAddr("100.64.0.32") {
+		t.Errorf("%+v", got[0])
+	}
+	if got[1].Name != "localhost.tail1234.ts.net" || !got[1].Online || len(got[1].IPs) != 2 {
+		t.Errorf("%+v", got[1])
 	}
 }

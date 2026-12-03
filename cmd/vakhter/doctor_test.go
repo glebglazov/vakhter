@@ -1,0 +1,407 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/glebglazov/vakhter/internal/callers"
+	"github.com/glebglazov/vakhter/internal/install"
+	"github.com/glebglazov/vakhter/internal/proof"
+	"github.com/glebglazov/vakhter/internal/secrets"
+)
+
+// world is a Mac where everything is right: a real daemon on its socket, the
+// fake launchd, Tailscale and keychain, a real TLS listener for the approval
+// page, and a human token. A test breaks one part and reads what doctor says.
+type world struct {
+	sys *fakeSystem
+	ts  *fakeTailscale
+	kc  *fakeKeychain
+	g   *gateway
+	l   install.Layout
+	// token is the gateway token of the shell that runs doctor.
+	token string
+}
+
+type worldOptions struct {
+	noPage   bool
+	policy   string
+	resolve  secrets.Resolver
+	validFor time.Duration // of the approval page's certificate
+}
+
+var phone = netip.MustParseAddr("100.64.0.31")
+
+func newWorld(t *testing.T, o worldOptions) *world {
+	t.Helper()
+	sys, ts, l := useMac(t)
+	isRoot = func() bool { return false }
+	ts.validFor = o.validFor
+	ts.peers = []install.Peer{{Name: "iphone", IPs: []netip.Addr{phone}, Online: true}}
+	w := &world{sys: sys, ts: ts, kc: &fakeKeychain{}}
+	useKeychain(t, w.kc)
+	if o.policy == "" {
+		o.policy = testPolicy
+	}
+	if o.resolve == nil {
+		o.resolve = func(context.Context, secrets.Location) (string, error) { return "s3cr3t", nil }
+	}
+	var flags []string
+	if !o.noPage {
+		flags = []string{"--approve-name", ts.tn.Name, "--approve-addr", "127.0.0.1:0"}
+	}
+	w.g = startGatewayWith(t, map[string]string{"all.yaml": o.policy}, o.resolve, flags...)
+
+	l.Root, l.State, l.Public = "", w.g.state, w.g.public
+	l.SocketDir = t.TempDir()
+	os.Chmod(l.SocketDir, 0o755)
+	l.Plist = filepath.Join(t.TempDir(), "gateway.plist")
+	os.WriteFile(l.Plist, []byte("plist"), 0o644)
+	layout, w.l = l, l
+	sys.users["_vakhter"], sys.loaded[install.Label], sys.proxyBusy = 301, true, true
+	oldOwner := pathOwner
+	pathOwner = func(string) (int, error) { return 301, nil }
+	t.Cleanup(func() { pathOwner = oldOwner })
+
+	w.servePage(t)
+	err := proof.OpenKeys(filepath.Join(w.g.state, "proof-keys.json")).Add(proof.Key{ID: []byte("id1"), PublicKey: []byte("pk"), Name: "phone", Added: time.Now(), From: phone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.token = w.issueToken(t, "gleb", 30*24*time.Hour)
+
+	home := t.TempDir()
+	bin := filepath.Join(home, ".local", "bin")
+	os.MkdirAll(bin, 0o755)
+	os.WriteFile(filepath.Join(bin, "vakhter-wrap"), []byte("#!/bin/sh\n"), 0o755)
+	for _, tool := range wrappedTools {
+		os.Symlink("vakhter-wrap", filepath.Join(bin, tool))
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", bin)
+	return w
+}
+
+// servePage serves the certificate that Tailscale made for the approval page
+// on a local port, and sends doctor's TLS probe there.
+func (w *world) servePage(t *testing.T) {
+	t.Helper()
+	cert, key := w.l.CertFiles()
+	cert, key = filepath.Join(t.TempDir(), filepath.Base(cert)), filepath.Join(t.TempDir(), filepath.Base(key))
+	if err := w.ts.Cert(w.ts.tn.Name, cert, key); err != nil {
+		t.Fatal(err)
+	}
+	pair, err := tls.LoadX509KeyPair(cert, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{pair}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() { conn.(*tls.Conn).Handshake(); conn.Close() }()
+		}
+	}()
+	real := tlsDial
+	tlsDial = func(_, name string) (*x509.Certificate, error) { return real(ln.Addr().String(), name) }
+	t.Cleanup(func() { tlsDial = real })
+}
+
+func (w *world) issueToken(t *testing.T, name string, ttl time.Duration) string {
+	t.Helper()
+	token, err := callers.Open(filepath.Join(w.g.state, "tokens.json")).Issue(name, ttl, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+func (w *world) doctor(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	t.Setenv("VAKHTER_TOKEN", w.token)
+	out, errOut, err := w.g.vk("", append([]string{"doctor"}, args...)...)
+	if errOut != "" {
+		t.Logf("stderr: %s", errOut)
+	}
+	return out, err
+}
+
+// has fails the test for each line that the output lacks.
+func has(t *testing.T, out string, lines ...string) {
+	t.Helper()
+	for _, want := range lines {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestDoctorPassesEveryCheckOnAHealthyMacAndPrintsNoToken(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	out, err := w.doctor(t)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	has(t, out,
+		"✓ state, public and socket folders", "✓ daemon loaded: "+install.Label, "✓ daemon running: 127.0.0.1:7841 is in use",
+		"✓ socket answers this user", "✓ daemon binary is this CLI: SHA-256 ", "✓ secrets loaded", "✓ a passkey can approve: 1 passkey(s)",
+		"✓ tailnet: mac.tail1234.ts.net, 100.64.0.1", "✓ approval page answers: TLS to 100.64.0.1:7843",
+		"✓ approval certificate name: mac.tail1234.ts.net", "✓ approval certificate days left: 8", // 89 days or 90
+		"✓ phone phone (100.64.0.31): iphone is online", "✓ gateway CA trusted by this user", "✓ VAKHTER_TOKEN is set",
+		"✓ token known to the gateway: gleb, 29 days left", "✓ vakhter-wrap link for gh", "✓ vakhter-wrap link for npm", "Every check passed.")
+	if strings.Contains(out, w.token) {
+		t.Fatal("doctor printed the gateway token")
+	}
+}
+
+func TestDoctorStopsAChainAtItsFirstFailureAndStillRunsTheOtherChains(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	delete(w.sys.loaded, install.Label)
+	out, err := w.doctor(t)
+	if err == nil || !strings.Contains(err.Error(), "1 check(s) failed") {
+		t.Fatalf("%v", err)
+	}
+	has(t, out,
+		"✗ daemon loaded: launchd does not have "+install.Label,
+		"– daemon running (skipped: daemon loaded failed)", "– socket answers this user (skipped: daemon loaded failed)",
+		"– daemon binary is this CLI (skipped: daemon loaded failed)", "– secrets loaded (skipped: daemon loaded failed)",
+		"– approval page answers (skipped: daemon loaded failed)", "– approving phones (skipped: daemon loaded failed)",
+		"– token known to the gateway (skipped: daemon loaded failed)",
+		// Independent chains still run.
+		"✓ tailnet", "✓ VAKHTER_TOKEN is set", "✓ vakhter-wrap link for gh",
+		"Root cause: daemon loaded: launchd does not have "+install.Label,
+		"✗ daemon loaded: "+doctorFixCommand+"  (⚙ mechanical")
+	if strings.Index(out, "Root cause") < strings.LastIndex(out, "–") {
+		t.Error("the summary comes before the lines")
+	}
+}
+
+func TestDoctorSaysSetupWhenTheDaemonIsNotInstalledAtAll(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	delete(w.sys.loaded, install.Label)
+	os.Remove(w.l.Plist)
+	out, _ := w.doctor(t)
+	has(t, out, "✗ daemon loaded: the daemon is not installed", "✗ daemon loaded: sudo vakhter setup")
+	if strings.Contains(out, "mechanical") {
+		t.Errorf("a missing install is not mechanical:\n%s", out)
+	}
+}
+
+func TestDoctorNamesAnOldServeWhenThePortIsInUseAndTheSocketIsSilent(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	out, err := w.doctor(t, "--socket", shortTempDir(t)+"/none.sock")
+	if err == nil {
+		t.Fatal("no error")
+	}
+	has(t, out, "✓ daemon running: 127.0.0.1:7841 is in use", "✗ socket answers this user: 127.0.0.1:7841 is in use but nothing answers", "a vakhter serve that runs as you",
+		"– daemon binary is this CLI (skipped: socket answers this user failed)")
+}
+
+func TestDoctorSaysTheDaemonIsLoadedButNotRunningWhenNothingListens(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	w.sys.proxyBusy = false
+	out, _ := w.doctor(t)
+	has(t, out, "✗ daemon running: the daemon is loaded and nothing listens on 127.0.0.1:7841", "– socket answers this user (skipped: daemon running failed)", "Root cause: daemon running")
+}
+
+func TestDoctorComparesTheDaemonsProgramHashWithThisCLIsNotTheBuildNumber(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	other := filepath.Join(t.TempDir(), "vakhter")
+	os.WriteFile(other, []byte("a newer build"), 0o755)
+	old := selfPath
+	selfPath = func() (string, error) { return other, nil }
+	t.Cleanup(func() { selfPath = old })
+	out, err := w.doctor(t)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	has(t, out, "✗ daemon binary is this CLI: the daemon runs another program: its SHA-256 is ",
+		// A stale daemon does not stop the checks that do not depend on it.
+		"✓ secrets loaded", "✓ approval page answers", "Root cause: daemon binary is this CLI")
+}
+
+func TestDoctorGroupsSecretsThatDidNotLoadBySourceAndGivesEachSourcesFix(t *testing.T) {
+	policy := "sources:\n  work: {kind: 1password, account: work.1password.com}\n" + testPolicy
+	w := newWorld(t, worldOptions{policy: policy, resolve: func(context.Context, secrets.Location) (string, error) {
+		return "", errors.New("source work has no secret zero: run sudo vakhter source set work")
+	}})
+	out, err := w.doctor(t)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	lines, summary, _ := strings.Cut(out, "\n\n")
+	if n := strings.Count(lines, "✗ secrets of source work: "); n != 1 {
+		t.Errorf("want one line for the source, got %d:\n%s", n, out)
+	}
+	has(t, lines, "github/agent (", "github/you (")
+	has(t, summary, "✗ secrets of source work: sudo vakhter source set work")
+}
+
+func TestDoctorFailsAnApprovalCertificateWithLessThan14DaysLeft(t *testing.T) {
+	w := newWorld(t, worldOptions{validFor: 5 * 24 * time.Hour})
+	out, err := w.doctor(t)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	has(t, out, "✓ approval certificate name", "✗ approval certificate days left: 4 days left, less than 14")
+}
+
+func TestDoctorFailsACertificateForAnotherName(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	w.ts.tn.Name = "renamed.tail1234.ts.net" // the page still serves the old name
+	out, err := w.doctor(t)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	has(t, out, "✗ approval certificate name: the certificate is not for renamed.tail1234.ts.net",
+		"– approval certificate days left (skipped: approval certificate name failed)")
+}
+
+func TestDoctorFailsWhenTheDaemonHasNoApprovalPage(t *testing.T) {
+	w := newWorld(t, worldOptions{noPage: true})
+	out, err := w.doctor(t)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	has(t, out, "✗ approval page answers: the daemon runs with no approval page", "– approval certificate name (skipped: approval page answers failed)", "✓ socket answers this user")
+}
+
+func TestDoctorWarnsForAnOfflinePhoneAndFailsForAnAddressOffTheTailnet(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	w.ts.peers[0].Online = false
+	out, err := w.doctor(t)
+	if err != nil {
+		t.Fatalf("a warning must not fail doctor: %v\n%s", err, out)
+	}
+	has(t, out, "! phone phone (100.64.0.31): iphone is offline", "switch on the phone", "Fixes:")
+	if strings.Contains(out, "Root cause") {
+		t.Errorf("a warning is no root cause:\n%s", out)
+	}
+
+	w.ts.peers = nil
+	out, err = w.doctor(t)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	has(t, out, "✗ phone phone (100.64.0.31): its address is not a device of this tailnet", "sudo vakhter proof reset")
+}
+
+func TestDoctorFailsWithNoPasskeyThatMayApproveAndSkipsThePhones(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	os.Remove(filepath.Join(w.g.state, "proof-keys.json"))
+	out, err := w.doctor(t)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	has(t, out, "✗ a passkey can approve: no passkey can approve", "– approving phones (skipped: a passkey can approve failed)", "sudo vakhter setup")
+}
+
+func TestDoctorFailsWhenTheUsersKeychainDoesNotTrustTheGatewayCA(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	w.kc.verifyErr = errors.New("security verify-cert: exit status 1")
+	out, err := w.doctor(t)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	has(t, out, "✗ gateway CA trusted by this user: security verify-cert", "security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db '"+filepath.Join(w.g.public, "ca.pem")+"'")
+}
+
+func TestDoctorChecksTheTokenOfTheShell(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	w.token = ""
+	tokenFile := filepath.Join(defaultHome(), "gleb.token")
+	os.MkdirAll(filepath.Dir(tokenFile), 0o700)
+	os.WriteFile(tokenFile, []byte("x"), 0o600)
+	out, err := w.doctor(t)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	has(t, out, "✗ VAKHTER_TOKEN is set: it is not set in this shell", `export VAKHTER_TOKEN="$(cat '`+tokenFile+`')"`, "– token known to the gateway (skipped: VAKHTER_TOKEN is set failed)")
+
+	w.token = "vkt_not-a-token-of-this-gateway"
+	out, _ = w.doctor(t)
+	has(t, out, "✓ VAKHTER_TOKEN is set", "✗ token known to the gateway: the gateway does not know this token")
+	if strings.Contains(out, w.token) {
+		t.Error("doctor printed the token")
+	}
+
+	w.token = w.issueToken(t, "gleb", 36*time.Hour)
+	out, err = w.doctor(t)
+	if err != nil {
+		t.Fatalf("a token near its end only warns: %v", err)
+	}
+	has(t, out, "! token known to the gateway: gleb: 36h0m0s left")
+}
+
+func TestDoctorWarnsWhenAToolOnPathIsNotAVakhterWrapLink(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	bin := filepath.Dir(mustLookPath(t, "gh"))
+	os.Remove(filepath.Join(bin, "gh"))
+	os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"), 0o755)
+	out, err := w.doctor(t)
+	if err != nil {
+		t.Fatalf("a warning must not fail doctor: %v", err)
+	}
+	has(t, out, "! vakhter-wrap link for gh: gh on PATH is "+filepath.Join(bin, "gh")+", not a link to vakhter-wrap", "chezmoi apply", "✓ vakhter-wrap link for npm")
+}
+
+func TestDoctorUnderSudoDoesNotJudgeTheTokenOrThePathItCannotSee(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	isRoot = func() bool { return true }
+	out, err := w.doctor(t)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	has(t, out, "! VAKHTER_TOKEN is set: not checked: sudo clears your environment", "! vakhter-wrap links: not checked: sudo changes PATH")
+}
+
+func TestDoctorFailsWhenAFolderBelongsToTheWrongUserAndSaysRootCanFixIt(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	pathOwner = func(path string) (int, error) {
+		if path == w.l.State {
+			return 0, nil
+		}
+		return 301, nil
+	}
+	out, err := w.doctor(t)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	has(t, out, "✗ state, public and socket folders: "+w.l.State+" belongs to uid 0, not _vakhter (301)", "– daemon loaded (skipped: state, public and socket folders failed)", doctorFixCommand+"  (⚙")
+}
+
+func mustLookPath(t *testing.T, tool string) string {
+	t.Helper()
+	p, err := exec.LookPath(tool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// shortTempDir is a folder whose path is short enough for a socket.
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "vk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}

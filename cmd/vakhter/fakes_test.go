@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -27,6 +28,7 @@ type fakeSystem struct {
 	chowns []string
 	// The approval page answers after PortBusy has been asked this many times.
 	portClosedFor, portAsked int
+	proxyBusy                bool // something listens on the proxy port
 }
 
 func (f *fakeSystem) UserID(name string) (int, bool, error) {
@@ -54,7 +56,7 @@ func (f *fakeSystem) Bootstrap(plist string) error {
 func (f *fakeSystem) Bootout(label string) error { delete(f.loaded, label); return nil }
 func (f *fakeSystem) PortBusy(addr string) (bool, error) {
 	if !strings.HasSuffix(addr, ":7843") {
-		return false, nil // the proxy port: no old serve runs
+		return f.proxyBusy, nil
 	}
 	f.portAsked++
 	return f.portAsked > f.portClosedFor, nil
@@ -65,7 +67,12 @@ type fakeTailscale struct {
 	tn    install.Tailnet
 	err   error
 	certs int
+	peers []install.Peer
+	// validFor is how long the certificates it writes last; 0 means 90 days.
+	validFor time.Duration
 }
+
+func (f *fakeTailscale) Peers() ([]install.Peer, error) { return f.peers, nil }
 
 func (f *fakeTailscale) Tailnet() (install.Tailnet, error) { return f.tn, f.err }
 func (f *fakeTailscale) Cert(name, certFile, keyFile string) error {
@@ -77,7 +84,7 @@ func (f *fakeTailscale) Cert(name, certFile, keyFile string) error {
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(1), DNSNames: []string{name},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(90 * 24 * time.Hour),
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(cmp.Or(f.validFor, 90*24*time.Hour)),
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {

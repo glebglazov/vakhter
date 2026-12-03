@@ -39,6 +39,7 @@ const usage = `usage:
   vakhter cert renew                 (root; the daily job runs it)
   vakhter source set NAME            (root; reads the secret zero from stdin)
   vakhter setup [--as CALLER] [--name PASSKEY]   (root: sudo vakhter setup) | uninstall [--purge]   (root)
+  vakhter doctor [--socket PATH]     (names the first thing that is broken, and the command that fixes it)
   vakhter run [--public DIR] [--proxy ADDR] -- CMD [ARGS...]
 Commands that talk to the gateway take --socket PATH (default $VAKHTER_SOCKET, else the installed socket).`
 
@@ -87,6 +88,8 @@ func run(ctx context.Context, args []string, c *cli) error {
 		return c.prove(ctx, args[1:])
 	case len(args) >= 2 && args[0] == "cert" && args[1] == "renew":
 		return c.renewCert(args[2:])
+	case len(args) >= 1 && args[0] == "doctor":
+		return c.doctor(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "setup":
 		return c.setup(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "uninstall":

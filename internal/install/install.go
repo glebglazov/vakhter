@@ -44,6 +44,9 @@ func DefaultLayout() Layout {
 
 func (l Layout) on(path string) string { return filepath.Join(l.Root, path) }
 
+// At is the path on the running system: the layout's own path under Root.
+func (l Layout) At(path string) string { return l.on(path) }
+
 // Options is what the CLI knows when it runs the install.
 type Options struct {
 	Owner       int    // the uid that runs sudo: SUDO_UID
@@ -256,10 +259,7 @@ func makeDirs(sys System, l Layout, id int, o Options) error {
 			return err
 		}
 	}
-	for _, d := range []struct {
-		path string
-		mode os.FileMode
-	}{{l.State, 0o700}, {l.Public, 0o755}, {l.SocketDir, 0o755}} {
+	for _, d := range folders(l) {
 		if err := makeDir(sys, l.on(d.path), d.mode, id, id); err != nil {
 			return err
 		}

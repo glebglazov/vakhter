@@ -47,9 +47,11 @@ callers:
 type fakeKeychain struct {
 	trusted, removed []string
 	removeErr        error
+	verifyErr        error // what Verify says: nil is trusted
 }
 
 func (k *fakeKeychain) Trust(p string) error  { k.trusted = append(k.trusted, p); return nil }
+func (k *fakeKeychain) Verify(string) error   { return k.verifyErr }
 func (k *fakeKeychain) Remove(s string) error { k.removed = append(k.removed, s); return k.removeErr }
 
 // gateway is a serve that runs in the test with a state folder whose owner is
@@ -60,6 +62,13 @@ type gateway struct {
 }
 
 func startGateway(t *testing.T, files map[string]string) *gateway {
+	t.Helper()
+	return startGatewayWith(t, files, func(context.Context, secrets.Location) (string, error) { return "s3cr3t", nil })
+}
+
+// startGatewayWith is startGateway with the resolver of its secrets and more
+// flags of serve.
+func startGatewayWith(t *testing.T, files map[string]string, resolve secrets.Resolver, extra ...string) *gateway {
 	t.Helper()
 	root, err := os.MkdirTemp("", "vk")
 	if err != nil {
@@ -74,13 +83,12 @@ func startGateway(t *testing.T, files map[string]string) *gateway {
 		os.WriteFile(filepath.Join(g.state, "policy.d", name), []byte(body), 0o600)
 	}
 	t.Setenv("VAKHTER_SOCKET", g.socket)
-	resolve := func(context.Context, secrets.Location) (string, error) { return "s3cr3t", nil }
 	ctx, cancel := context.WithCancel(context.Background())
 	out := &syncBuf{}
 	done := make(chan error, 1)
 	go func() {
 		c := &cli{out: out, errOut: out, in: strings.NewReader(""), resolve: resolve}
-		done <- run(ctx, []string{"serve", "--state", g.state, "--public", g.public, "--socket", g.socket, "--listen", "127.0.0.1:0"}, c)
+		done <- run(ctx, append([]string{"serve", "--state", g.state, "--public", g.public, "--socket", g.socket, "--listen", "127.0.0.1:0"}, extra...), c)
 	}()
 	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(out.String(), "listening on"); time.Sleep(10 * time.Millisecond) {
 		select {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -35,8 +36,18 @@ type Tailscale interface {
 	// Tailnet reads the name and the address of this Mac. It fails when HTTPS
 	// certificates are not on for the tailnet.
 	Tailnet() (Tailnet, error)
+	// Peers lists the other devices of the tailnet, with whether each is online.
+	Peers() ([]Peer, error)
 	// Cert gets the certificate and the key of the name, and writes both.
 	Cert(name, certFile, keyFile string) error
+}
+
+// Peer is another device of the tailnet. The tailnet names do not tell two
+// phones apart, so doctor matches a passkey's address against IPs.
+type Peer struct {
+	Name   string
+	IPs    []netip.Addr
+	Online bool
 }
 
 // statusJSON is the part of `tailscale status --json` that is read.
@@ -47,6 +58,34 @@ type statusJSON struct {
 		DNSName      string
 		TailscaleIPs []string
 	}
+	Peer map[string]struct {
+		HostName     string
+		DNSName      string
+		TailscaleIPs []string
+		Online       bool
+	}
+}
+
+func parsePeers(data []byte) ([]Peer, error) {
+	var st statusJSON
+	if err := json.Unmarshal(data, &st); err != nil {
+		return nil, fmt.Errorf("tailscale status: %w", err)
+	}
+	var out []Peer
+	for _, p := range st.Peer {
+		peer := Peer{Name: strings.TrimSuffix(p.DNSName, "."), Online: p.Online}
+		if peer.Name == "" {
+			peer.Name = p.HostName
+		}
+		for _, s := range p.TailscaleIPs {
+			if ip, err := netip.ParseAddr(s); err == nil {
+				peer.IPs = append(peer.IPs, ip)
+			}
+		}
+		out = append(out, peer)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
 }
 
 func parseTailnet(data []byte) (Tailnet, error) {
@@ -106,6 +145,14 @@ func (TailscaleCLI) Tailnet() (Tailnet, error) {
 		return Tailnet{}, fmt.Errorf("tailscale status: %w", err)
 	}
 	return parseTailnet(out)
+}
+
+func (TailscaleCLI) Peers() ([]Peer, error) {
+	out, err := exec.Command(tailscaleBinary(), "status", "--json").Output()
+	if err != nil {
+		return nil, fmt.Errorf("tailscale status: %w", err)
+	}
+	return parsePeers(out)
 }
 
 func (TailscaleCLI) Cert(name, certFile, keyFile string) error {
