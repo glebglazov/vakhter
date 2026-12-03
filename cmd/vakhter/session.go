@@ -1,0 +1,199 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/glebglazov/vakhter/internal/callers"
+	"github.com/glebglazov/vakhter/internal/control"
+	"github.com/glebglazov/vakhter/internal/runenv"
+)
+
+// agentCaller is the policy caller that every Claude Code session runs as.
+const agentCaller = "coding"
+
+// sessionNamePattern is what the gateway takes as an agent session's name.
+var sessionNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// agentSession says which Claude Code session this process belongs to. Claude
+// Code sets CLAUDECODE=1 and CLAUDE_CODE_SESSION_ID in every command that its
+// agent starts. Neither set: it is not an agent, and the caller's own token
+// applies.
+func agentSession(environ []string) (session string, isAgent bool, err error) {
+	var code, id string
+	for _, kv := range environ {
+		if v, ok := strings.CutPrefix(kv, "CLAUDECODE="); ok {
+			code = v
+		}
+		if v, ok := strings.CutPrefix(kv, "CLAUDE_CODE_SESSION_ID="); ok {
+			id = v
+		}
+	}
+	if code != "1" || id == "" {
+		return "", false, nil
+	}
+	if !sessionNamePattern.MatchString(id) {
+		return "", false, errors.New("CLAUDE_CODE_SESSION_ID is not a valid session name")
+	}
+	return id, true, nil
+}
+
+// tokenGateway is the part of the control socket that a session token needs.
+type tokenGateway interface {
+	List(ctx context.Context) ([]control.TokenInfo, error)
+	Issue(ctx context.Context, as, session string) (control.IssueResult, error)
+}
+
+// socketGateway asks the gateway over its control socket. The gateway issues
+// an agent's token with no proof, so nothing here waits for the owner.
+type socketGateway struct{ socket string }
+
+func (g socketGateway) List(ctx context.Context) ([]control.TokenInfo, error) {
+	return control.Call[[]control.TokenInfo](ctx, g.socket, "token.list", nil, nil)
+}
+
+func (g socketGateway) Issue(ctx context.Context, as, session string) (control.IssueResult, error) {
+	return control.Call[control.IssueResult](ctx, g.socket, "token.issue", control.IssueArgs{As: as, Session: session}, nil)
+}
+
+// newGateway is a variable so that a test puts its own gateway in place of the socket.
+var newGateway = func(socket string) tokenGateway { return socketGateway{socket} }
+
+// sessionToken is the gateway token of one agent session. The first call of a
+// session gets a `coding` token from the gateway and keeps it in the owner's
+// cache folder, mode 0600, under the session's name. Later calls read it. A
+// token that has expired, or that the gateway no longer knows (it was
+// revoked), gives way to a new one. Calls of one session that start together
+// take a lock, so they share one token.
+func sessionToken(ctx context.Context, gw tokenGateway, dir, session string, now time.Time) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, session+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return "", err
+	}
+	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+
+	path := filepath.Join(dir, session+".token")
+	if saved, ok := readSaved(path); ok && saved.Expires.After(now.Add(time.Minute)) {
+		known, err := gw.List(ctx)
+		if err != nil {
+			return "", err
+		}
+		for _, t := range known {
+			if t.ID == callers.TokenID(saved.Token) {
+				return saved.Token, nil
+			}
+		}
+	}
+	res, err := gw.Issue(ctx, agentCaller, session)
+	if err != nil {
+		return "", err
+	}
+	if err := writeSaved(path, saved{Token: res.Token, Expires: res.Expires}); err != nil {
+		return "", err
+	}
+	forgetExpired(dir, now)
+	return res.Token, nil
+}
+
+// saved is the content of a session's token file.
+type saved struct {
+	Token   string    `json:"token"`
+	Expires time.Time `json:"expires"`
+}
+
+func readSaved(path string) (saved, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return saved{}, false
+	}
+	var s saved
+	// A file that does not parse is treated as absent: its error text could
+	// quote the token.
+	if json.Unmarshal(data, &s) != nil || s.Token == "" {
+		return saved{}, false
+	}
+	return s, true
+}
+
+// writeSaved replaces the file in one rename, so a reader sees a whole token.
+func writeSaved(path string, s saved) error {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".token-*") // mode 0600
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// forgetExpired removes the files of sessions whose token has ended, so the
+// folder does not grow with each session.
+func forgetExpired(dir string, now time.Time) {
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		name := e.Name()
+		session, ok := strings.CutSuffix(name, ".token")
+		if !ok || strings.HasPrefix(name, ".") {
+			continue
+		}
+		if s, ok := readSaved(filepath.Join(dir, name)); !ok || s.Expires.Before(now) {
+			os.Remove(filepath.Join(dir, name))
+			os.Remove(filepath.Join(dir, session+".lock"))
+		}
+	}
+}
+
+// useSessionToken puts the token of the agent session in environ in place of
+// VAKHTER_TOKEN, when environ says that an agent runs this. Otherwise environ
+// stays as it is.
+func useSessionToken(ctx context.Context, environ []string, socket, dir string) ([]string, error) {
+	session, isAgent, err := agentSession(environ)
+	if err != nil || !isAgent {
+		return environ, err
+	}
+	token, err := sessionToken(ctx, newGateway(socket), dir, session, time.Now())
+	if err != nil {
+		return nil, fmt.Errorf("cannot get a %s token for agent session %s: %w", agentCaller, session, err)
+	}
+	out := make([]string, 0, len(environ)+1)
+	for _, kv := range environ {
+		if !strings.HasPrefix(kv, runenv.TokenVar+"=") {
+			out = append(out, kv)
+		}
+	}
+	return append(out, runenv.TokenVar+"="+token), nil
+}
+
+// sessionDir is where the tokens of agent sessions are kept.
+func sessionDir() string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "vakhter", "sessions")
+}

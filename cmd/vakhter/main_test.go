@@ -315,6 +315,7 @@ func TestRenewSaysHowToRemoveTheOldCAWhenTheKeychainFails(t *testing.T) {
 }
 
 func TestRunFillsTheEnvAndExecsTheCommand(t *testing.T) {
+	t.Setenv("CLAUDECODE", "")
 	home, public := t.TempDir(), t.TempDir()
 	os.WriteFile(filepath.Join(public, "ca.pem"), []byte("CA\n"), 0o600)
 	roots := filepath.Join(t.TempDir(), "roots.pem")
@@ -348,6 +349,7 @@ func TestRunFillsTheEnvAndExecsTheCommand(t *testing.T) {
 }
 
 func TestRunRefusals(t *testing.T) {
+	t.Setenv("CLAUDECODE", "")
 	home, public := t.TempDir(), t.TempDir()
 	t.Setenv("VAKHTER_TOKEN", "")
 	t.Setenv("NR_KEY", "vakhter://newrelic")

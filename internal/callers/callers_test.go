@@ -82,7 +82,7 @@ func TestASessionNamesItsTokenAndIdentityHasNoToken(t *testing.T) {
 		t.Fatalf("key = %q", who.Key)
 	}
 	list, _ := store.List()
-	if len(list) != 1 || list[0].Session != "s-1" {
+	if len(list) != 1 || list[0].Session != "s-1" || list[0].ID != TokenID(tok) {
 		t.Fatalf("%+v", list)
 	}
 }

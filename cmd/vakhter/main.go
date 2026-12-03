@@ -41,7 +41,7 @@ const usage = `usage:
   vakhter source set NAME            (root; reads the secret zero from stdin)
   vakhter setup [--as CALLER] [--name PASSKEY]   (root: sudo vakhter setup) | uninstall [--purge]   (root)
   vakhter doctor [--socket PATH]     (names the first thing that is broken, and the command that fixes it)
-  vakhter run [--public DIR] [--proxy ADDR] -- CMD [ARGS...]
+  vakhter run [--public DIR] [--proxy ADDR] [--socket PATH] -- CMD [ARGS...]
 Commands that talk to the gateway take --socket PATH (default $VAKHTER_SOCKET, else the installed socket).`
 
 // cli is what a command writes to and reads from. serve uses resolve for its
@@ -98,7 +98,7 @@ func run(ctx context.Context, args []string, c *cli) error {
 	case len(args) >= 1 && args[0] == "uninstall":
 		return c.uninstall(args[1:])
 	case len(args) >= 1 && args[0] == "run":
-		return runCommand(args[1:])
+		return runCommand(ctx, args[1:])
 	}
 	return errors.New(usage)
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -21,11 +22,14 @@ var rootsFallbacks = []string{"/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificat
 
 // runCommand starts a command with its token references filled and its HTTPS
 // sent through the tool gateway. It replaces the process, so signals and the
-// exit code are the command's own.
-func runCommand(args []string) error {
+// exit code are the command's own. Under a Claude Code agent it uses the
+// token of that agent session and not VAKHTER_TOKEN.
+func runCommand(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	home := fs.String("home", defaultHome(), "the folder for the CA bundle that run makes")
 	public := fs.String("public", install.DefaultLayout().Public, "the folder of the gateway's ca.pem")
+	socket := fs.String("socket", defaultSocket(), "the gateway's control socket, for the token of an agent session")
+	sessions := fs.String("sessions", sessionDir(), "the folder where the tokens of agent sessions are kept")
 	proxyAddr := fs.String("proxy", install.ProxyAddr, "address of the tool gateway")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -43,7 +47,12 @@ func runCommand(args []string) error {
 		CAPath:     filepath.Join(*public, runenv.CAFile),
 		BundlePath: filepath.Join(*home, runenv.BundleFile),
 	}
-	environ := os.Environ()
+	// A Claude Code agent runs as the caller coding, with a token of its own for
+	// this session, and not as the owner whose shell started it.
+	environ, err := useSessionToken(ctx, os.Environ(), *socket, *sessions)
+	if err != nil {
+		return err
+	}
 	env, err := runenv.Fill(environ, opts)
 	if err != nil {
 		return err
