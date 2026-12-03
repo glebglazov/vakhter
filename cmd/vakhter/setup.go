@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/control"
@@ -87,14 +89,80 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := c.loadOwnerSecrets(ctx, f, owner); err != nil {
+		return err
+	}
 	fmt.Fprintf(c.out, `
 Setup is done. To use your token in this shell:
   export VAKHTER_TOKEN="$(cat '%s')"
 Then run a command through the gateway:
   vakhter run -- COMMAND
-Still to do: give each source its secret zero with sudo vakhter source set SOURCE
 `, token)
+	return c.sayWhatIsLeft(ctx, f)
+}
+
+// loadOwnerSecrets is the last step of setup: it loads the secrets of the
+// sources that the owner reads. Setup runs as root, and only the owner's own
+// user has the owner's 1Password session, so the load runs as the owner. A
+// load that fails does not undo the setup: it is printed, and left for the
+// owner to run again.
+func (c *cli) loadOwnerSecrets(ctx context.Context, f socketFlags, owner account) error {
+	names, err := c.ownerSourcesWaiting(ctx, f)
+	if err != nil {
+		return err
+	}
+	if len(names) == 0 {
+		c.done(true, "no secret waits for you to load it")
+		return nil
+	}
+	self, err := selfPath()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "+ the secrets of %s are read by you: loading them as your user\n", strings.Join(names, ", "))
+	if err := loadAsOwner(owner, self, *f.socket, c); err != nil {
+		fmt.Fprintf(c.errOut, "the secrets are not loaded: %v\n", err)
+	}
 	return nil
+}
+
+// sayWhatIsLeft names what is still not loaded and the command that fixes each
+// source: a secret zero where the gateway reads, secrets load where you read.
+func (c *cli) sayWhatIsLeft(ctx context.Context, f socketFlags) error {
+	st, err := ask[control.Status](ctx, c, f, "status", nil)
+	if err != nil {
+		return err
+	}
+	for _, name := range sortedKeys(st.NotLoadedSources) {
+		if slices.Contains(st.OwnerSources, name) {
+			fmt.Fprintf(c.out, "Still to do: run vakhter secrets load for source %s, which you read\n", name)
+		} else {
+			fmt.Fprintf(c.out, "Still to do: give source %s its secret zero with sudo vakhter source set %s\n", name, name)
+		}
+	}
+	return nil
+}
+
+// loadAsOwner runs `vakhter secrets load` as the owner's user, with the
+// owner's home. It is a variable so that a test sees what would run.
+var loadAsOwner = func(owner account, self, socket string, c *cli) error {
+	cmd := exec.Command(self, "secrets", "load", "--socket", socket)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(owner.uid), Gid: uint32(owner.gid)}}
+	cmd.Env = append(withoutSudoEnv(os.Environ()), "HOME="+owner.home)
+	if name := os.Getenv("SUDO_USER"); name != "" {
+		cmd.Env = append(cmd.Env, "USER="+name, "LOGNAME="+name)
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.out, c.errOut
+	return cmd.Run()
+}
+
+// withoutSudoEnv drops what sudo adds, so that the owner's program does not
+// see root's mail or the SUDO_* names.
+func withoutSudoEnv(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		return strings.HasPrefix(kv, "SUDO_") || strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "MAIL=") ||
+			strings.HasPrefix(kv, "USER=") || strings.HasPrefix(kv, "LOGNAME=")
+	})
 }
 
 // installOptions is what install needs to know about the owner who ran sudo,

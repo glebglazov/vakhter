@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/glebglazov/vakhter/internal/control"
 	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
 // owner is the account that ran sudo, in a temp home, owned by this process.
@@ -18,13 +20,17 @@ func useOwner(t *testing.T) account {
 	t.Helper()
 	home := t.TempDir()
 	o := account{uid: os.Getuid(), gid: os.Getgid(), home: home}
-	old, oldSelf := sudoOwner, selfPath
+	old, oldSelf, oldLoad := sudoOwner, selfPath, loadAsOwner
 	sudoOwner = func() (account, error) { return o, nil }
+	loadAsOwner = func(account, string, string, *cli) error {
+		t.Error("setup loaded secrets as the owner, and no secret waits for it")
+		return nil
+	}
 	binary := filepath.Join(home, "vakhter-build")
 	os.WriteFile(binary, []byte("binary"), 0o755)
 	selfPath = func() (string, error) { return binary, nil }
 	setupWait, setupPoll = 2*time.Second, time.Millisecond
-	t.Cleanup(func() { sudoOwner, selfPath = old, oldSelf })
+	t.Cleanup(func() { sudoOwner, selfPath, loadAsOwner = old, oldSelf, oldLoad })
 	return o
 }
 
@@ -35,6 +41,9 @@ type gatewayState struct {
 	tokens    []control.TokenInfo
 	humans    []string
 	approvePg bool
+	needs     control.NeedsResult // what secrets.needs says
+	notLoaded map[string][]string // what status says, by source
+	owner     []string            // the sources that status says the owner reads
 }
 
 func (g *gatewayState) answer(req control.Request) []control.Reply {
@@ -42,7 +51,9 @@ func (g *gatewayState) answer(req control.Request) []control.Reply {
 	defer g.mu.Unlock()
 	switch req.Op {
 	case "status":
-		return []control.Reply{result(control.Status{ApprovePage: g.approvePg, Passkeys: g.passkeys})}
+		return []control.Reply{result(control.Status{ApprovePage: g.approvePg, Passkeys: g.passkeys, NotLoadedSources: g.notLoaded, OwnerSources: g.owner})}
+	case "secrets.needs":
+		return []control.Reply{result(g.needs)}
 	case "proof.enroll":
 		return []control.Reply{
 			{Challenge: &control.Challenge{Text: "Open this link on the phone.", Link: "https://mac.tail1234.ts.net:7843/enroll/abc", Expires: time.Now().Add(time.Minute)}},
@@ -232,5 +243,51 @@ func TestSetupRefusesWhenThePasskeyIsNotConfirmed(t *testing.T) {
 	out, _, err := runSetup(t, g, "n\n")
 	if err == nil || state.passkeys != 0 || strings.Contains(out, "Setup is done") {
 		t.Fatalf("%v passkeys=%d\n%s", err, state.passkeys, out)
+	}
+}
+
+var personalNeeds = control.NeedsResult{Sources: []control.NeedsSource{
+	{Source: secrets.Source{Name: "personal", Kind: "1password", Account: "my.1password.com", ReadBy: secrets.ByOwner}, Needs: []control.Need{{ID: "github/you", Reference: "op://Private/gh/token"}}},
+}}
+
+func TestSetupLoadsTheSecretsOfASourceTheOwnerReadsAsTheOwnerAsItsLastStep(t *testing.T) {
+	useMac(t)
+	owner := useOwner(t)
+	var ranAs account
+	var ranSocket string
+	loadAsOwner = func(o account, self, socket string, c *cli) error {
+		ranAs, ranSocket = o, socket
+		return nil
+	}
+	state := &gatewayState{approvePg: true, humans: []string{"gleb"}, needs: personalNeeds}
+	g := startFakeGateway(t, state.answer)
+	out, errOut, err := runSetup(t, g, "y\n")
+	if err != nil {
+		t.Fatalf("%v\n%s\n%s", err, out, errOut)
+	}
+	if ranAs != owner || ranSocket != g.socket {
+		t.Errorf("the load ran as %+v on %q", ranAs, ranSocket)
+	}
+	if !strings.Contains(out, "the secrets of personal are read by you: loading them as your user") ||
+		strings.Index(out, "loading them") < strings.Index(out, "+ token for gleb") || strings.Index(out, "loading them") > strings.Index(out, "Setup is done") {
+		t.Errorf("the load is not the last step:\n%s", out)
+	}
+}
+
+func TestSetupWhoseLoadFailsStillFinishesAndNamesTheCommandThatLoads(t *testing.T) {
+	useMac(t)
+	useOwner(t)
+	loadAsOwner = func(account, string, string, *cli) error { return errors.New("op is not signed in") }
+	state := &gatewayState{approvePg: true, humans: []string{"gleb"}, needs: personalNeeds,
+		notLoaded: map[string][]string{"personal": {"github/you (op://Private/gh/token in personal): read by the owner"}, "work": {"x"}}, owner: []string{"personal"}}
+	g := startFakeGateway(t, state.answer)
+	out, errOut, err := runSetup(t, g, "y\n")
+	if err != nil {
+		t.Fatalf("%v\n%s\n%s", err, out, errOut)
+	}
+	if !strings.Contains(errOut, "the secrets are not loaded: op is not signed in") ||
+		!strings.Contains(out, "Still to do: run vakhter secrets load for source personal, which you read") ||
+		!strings.Contains(out, "Still to do: give source work its secret zero with sudo vakhter source set work") {
+		t.Errorf("stdout:\n%s\nstderr:\n%s", out, errOut)
 	}
 }

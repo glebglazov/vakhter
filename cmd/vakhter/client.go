@@ -276,12 +276,11 @@ func (c *cli) approvePolicy(ctx context.Context, args []string) error {
 	}
 	if res.Applied {
 		fmt.Fprintln(c.out, "the policy is applied")
-		return nil
 	}
 	for _, a := range res.Additions {
 		fmt.Fprintf(c.out, "still waiting: %s\n", a)
 	}
-	return nil
+	return c.loadNewSecrets(ctx, f)
 }
 
 // showPolicy prints the policy that runs, with the file of each entry, and

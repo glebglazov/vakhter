@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/glebglazov/vakhter/internal/control"
 	"github.com/glebglazov/vakhter/internal/secrets"
@@ -120,4 +121,41 @@ func (c *cli) readSource(ctx context.Context, ns control.NeedsSource) (values []
 		values = append(values, control.LoadValue{Source: ns.Source.Name, Reference: n.Reference, Value: value})
 	}
 	return values, failed
+}
+
+// ownerSourcesWaiting names the sources that the owner reads and that have a
+// secret not loaded.
+func (c *cli) ownerSourcesWaiting(ctx context.Context, f socketFlags) ([]string, error) {
+	needs, err := ask[control.NeedsResult](ctx, c, f, "secrets.needs", control.NeedsArgs{})
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, ns := range needs.Sources {
+		if ns.Source.ReadBy == secrets.ByOwner {
+			names = append(names, ns.Source.Name)
+		}
+	}
+	return names, nil
+}
+
+// loadNewSecrets runs after policy approve. An approval can add a secret of a
+// source that the owner reads, and only the owner can read it, so the load
+// follows the approval. It is a second proof: the approval cannot hold the
+// values, because the gateway knows which references it needs only after the
+// policy is applied, and the values must be read before the proof.
+func (c *cli) loadNewSecrets(ctx context.Context, f socketFlags) error {
+	names, err := c.ownerSourcesWaiting(ctx, f)
+	if err != nil {
+		fmt.Fprintf(c.errOut, "the policy is approved, but vakhter could not check which secrets need a load: %v\nRun vakhter secrets load.\n", err)
+		return nil
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	fmt.Fprintf(c.out, "The secrets of %s are read by you and are not loaded. Loading them needs a second proof.\n", strings.Join(names, ", "))
+	if err := c.loadSecrets(ctx, f, names, false); err != nil {
+		return fmt.Errorf("the policy is approved, but the secrets are not loaded: %w", err)
+	}
+	return nil
 }

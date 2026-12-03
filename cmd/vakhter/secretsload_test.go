@@ -160,3 +160,54 @@ func TestSecretsLoadWithNothingReadAsksNoProof(t *testing.T) {
 		t.Fatalf("err = %v, loads = %d", err, len(g.asked("secrets.load")))
 	}
 }
+
+// approveGateway approves a policy and says which secrets wait. Both the
+// approval and the load ask for a proof, in that order.
+func approveGateway(t *testing.T, needs control.NeedsResult) *fakeGateway {
+	proof := func(text string) control.Reply {
+		return control.Reply{Challenge: &control.Challenge{Nonce: "n", Text: text, Expires: time.Now().Add(time.Minute)}}
+	}
+	return startFakeGateway(t, func(req control.Request) []control.Reply {
+		switch req.Op {
+		case "policy.approve":
+			return []control.Reply{proof("Approve the policy change."), result(control.StageResult{Applied: true})}
+		case "secrets.needs":
+			return []control.Reply{result(needs)}
+		case "secrets.load":
+			return []control.Reply{proof("Load 1 secret: personal 1."), result(control.LoadResult{Loaded: map[string]int{"personal": 1}})}
+		}
+		return []control.Reply{{Error: "unexpected " + req.Op}}
+	})
+}
+
+func TestPolicyApproveLoadsTheNewSecretsOfASourceTheOwnerReadsWithASecondProof(t *testing.T) {
+	g := approveGateway(t, control.NeedsResult{Sources: twoSources.Sources[:1]})
+	fakeOwnerSession(t, nil)
+	out, errOut, err := runCLI(g, "policy", "approve")
+	if err != nil {
+		t.Fatalf("%v\n%s\n%s", err, out, errOut)
+	}
+	if ops := g.requests(); len(ops) < 3 || !strings.HasPrefix(ops[0], "policy.approve") || !strings.HasPrefix(ops[len(ops)-1], "secrets.load") {
+		t.Fatalf("requests: %q", ops)
+	}
+	if !strings.Contains(out, "the policy is applied") || !strings.Contains(out, "Loading them needs a second proof") || !strings.Contains(out, "✓ 1 loaded") {
+		t.Errorf("stdout:\n%s", out)
+	}
+}
+
+func TestPolicyApproveLoadsNothingWhenNoOwnerSecretWaits(t *testing.T) {
+	g := approveGateway(t, control.NeedsResult{Sources: twoSources.Sources[1:]}) // only the gateway's own source lacks a value
+	fakeOwnerSession(t, nil)
+	if _, _, err := runCLI(g, "policy", "approve"); err != nil || len(g.asked("secrets.load")) != 0 {
+		t.Fatalf("err = %v, loads = %d", err, len(g.asked("secrets.load")))
+	}
+}
+
+func TestPolicyApproveKeepsItsApprovalAndSaysSoWhenTheLoadFails(t *testing.T) {
+	g := approveGateway(t, control.NeedsResult{Sources: twoSources.Sources[:1]})
+	fakeOwnerSession(t, map[secrets.Reference]bool{"op://Gateway/gh/token": true, "op://Private/jira/token": true})
+	out, _, err := runCLI(g, "policy", "approve")
+	if err == nil || !strings.Contains(err.Error(), "the policy is approved, but the secrets are not loaded") || !strings.Contains(out, "the policy is applied") {
+		t.Fatalf("err = %v\n%s", err, out)
+	}
+}
