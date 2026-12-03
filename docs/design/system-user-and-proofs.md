@@ -8,7 +8,7 @@ Next, and not in this step: `vakhter elevate` (ADR 0027) and operation
 rules (ADR 0033). The socket reserves their operations. Out of scope: Linux
 and the remote tool gateway.
 
-Status: built on 2 Dec 2026, except the Touch ID prompt program. The
+Status: built on 2 Dec 2026, with the Touch ID prompt program (ADR 0040). The
 notice channel (Web Push, ADR 0034) is built too, but nobody has tried it
 on a real iPhone yet. Not yet installed on this Mac. O1–O4 were decided on
 2 Dec 2026: O1 = a, O2 = b, O3 = a, O4 = b. The Secure Enclave spike is
@@ -16,7 +16,7 @@ done: the prompt program is Swift. The risk review of the same day
 (N1–N6) changed this sketch: agent sessions with base grants need no proof
 (ADR 0030), chezmoi stages the policy and only additions wait for a proof
 (ADR 0031), and a passkey on the phone is the proof on every machine
-(ADR 0032). The Touch ID prompt program (ADR 0028) waits. There is no agent
+(ADR 0032). The Touch ID prompt program (ADR 0028) is built, and asked at the same time as the passkey (ADR 0040). There is no agent
 sandbox for now (N6 = b).
 
 ## Before step 1
@@ -43,7 +43,11 @@ sandbox for now (N6 = b).
 | Socket | directory owned by `_vakhter`, socket mode 0666 | `/Library/Application Support/vakhter/run/vakhter.sock` (not `/var/run`: macOS clears it at boot) |
 | The CLI | you | `~/.local/bin/vakhter`, or any build |
 | Your human token | you, mode 0600 | `~/Library/Application Support/vakhter/NAME.token` |
-| The Touch ID proof key (waits, ADR 0028) | you, but only the Secure Enclave can use it | `~/Library/Application Support/vakhter/proof-key` |
+| The prompt program (ADR 0040) | owned by root, mode 0755, in a folder that only root writes | `/usr/local/libexec/vakhter/vakhter-prompt` |
+| Its LaunchAgent | owned by root, mode 0644, loads in your session | `/Library/LaunchAgents/dev.glebglazov.vakhter.prompt.plist` |
+| The pinned code hash | `_vakhter`, mode 0600 | `state/prompt-pin` |
+| The Touch ID public key | `_vakhter`, mode 0600 | `state/touchid-key.json` |
+| The Touch ID key handle | you, mode 0600; only the Secure Enclave can use the key | `~/Library/Application Support/vakhter/touchid-key.bin` |
 
 The daemon must not run a binary that you can write. An agent could put
 its own build at that path, and the next restart would give it the
@@ -101,6 +105,8 @@ operation of each request.
 | `vault.receive` | none, root only: the new daemon takes a value only for a secret that its policy grants from the same source and reference, and that it does not hold (ADR 0039) | — |
 | `ca.renew` | yes | writing `ca-key.pem` |
 | `proof.enroll`, `proof.remove` | yes, or root when no key is enrolled | — |
+| `touchid.enroll` | yes, and the proof is not Touch ID: the prompt program makes the key, and a fingerprint signs the enrollment (ADR 0040) | — |
+| `prompt.attach` | none: it is the program's own connection, taken only for the pinned code, the installed path, files that root owns, and the owner's user (ADR 0040) | — |
 | `audit.read` | none | reading `audit.log` |
 
 An operation that needs a proof has two steps on the one connection:
@@ -178,8 +184,9 @@ gateway:
 ```
 
 `sudo_password` belongs only on a machine where no agent runs as your
-user (ADR 0032). `touch_id` comes back when the prompt program of ADR 0028
-is built.
+user (ADR 0032). `touch_id` is a proof where the prompt program of ADR 0028
+is installed and a key is enrolled (ADR 0040). The gateway asks it at the
+same time as the passkey, and the first valid proof wins.
 
 A change to `proofs` is a policy change. So the proofs that are accepted
 before the change approve it.
@@ -269,7 +276,11 @@ stop it.
 policy or the secret zeros. When the phone is stolen and not only lost,
 also run `vakhter token revoke --as NAME` for each human token.
 
-### touch_id (waits, ADR 0032)
+### touch_id (built, ADR 0040)
+
+This section is the first sketch. ADR 0040 has what was built: the key is made
+by the prompt program, the gateway keeps its public key in
+`state/touchid-key.json`, and `proof enroll --touch-id` makes a new one.
 
 - `vakhter proof enroll` makes a P-256 key in the Secure Enclave. The
   private key never leaves the Secure Enclave. The CLI keeps only its

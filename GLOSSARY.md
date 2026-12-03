@@ -71,6 +71,14 @@ _Avoid_: credentials, authentication (for the proof itself)
 The key on the owner's phone that signs a proof. It keeps the tailnet IP that its registration came from, and the approval page takes a proof only from such an IP. A passkey counts only after the person at the CLI confirms that IP. A passkey of an older version has no IP and must be enrolled again.
 _Avoid_: credential, device key
 
+**Prompt program**:
+The Swift program `vakhter-prompt` that holds the Touch ID key and shows its dialog. Root owns its binary and its LaunchAgent plist. It runs in the owner's session and keeps a connection to the tool gateway. The gateway takes it only when its code hash is the one that `sudo vakhter setup` pinned. The gateway sends it the text and the nonce of an operation, and no other source gives it text.
+_Avoid_: helper, agent (an agent is a caller), daemon
+
+**Touch ID proof**:
+A proof of the kind `touch_id`: a signature by the key of the Mac, made after a fingerprint, over the nonce and the gateway's text of the operation. It is asked at the same time as the passkey, and the first proof that is valid wins. It counts only when a key is enrolled and the prompt program is connected.
+_Avoid_: fingerprint (for the proof), biometric
+
 **Notice**:
 A Web Push message that the tool gateway sends to the owner's phone when an operation waits for a passkey. It holds the nonce and the first line of the gateway's text, encrypted for the phone. A tap on it opens the page of that operation. A notice is not a proof.
 _Avoid_: alert, push (for the message itself), approval

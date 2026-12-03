@@ -4,7 +4,7 @@ The tool gateway serves an approval page on the tailnet, at an HTTPS `*.ts.net` 
 
 The same page works at the desk, on the Mac over SSH, and on a Linux machine with no Touch ID, such as hetzner-workbench. A remote tool gateway for agent systems with their own identities ([ADR 0012](0012-local-and-remote-tool-gateways.md)) sends its approvals to the same phone. An agent cannot drive the phone.
 
-The sudo password is a proof only on a machine where no agent runs as your user. Where an agent shares your user, it can put a fake `sudo` in your shell files, or read the password from a terminal that it controls, and the gateway then sees a correct root peer. This narrows [ADR 0025](0025-each-installation-names-the-proofs-it-accepts.md). The Mac prompt program of [ADR 0028](0028-a-root-owned-prompt-program-shows-the-gateways-text.md) waits until phone approvals feel slow at the desk.
+The sudo password is a proof only on a machine where no agent runs as your user. Where an agent shares your user, it can put a fake `sudo` in your shell files, or read the password from a terminal that it controls, and the gateway then sees a correct root peer. This narrows [ADR 0025](0025-each-installation-names-the-proofs-it-accepts.md). The Mac prompt program of [ADR 0028](0028-a-root-owned-prompt-program-shows-the-gateways-text.md) is built now, as a second proof that is asked at the same time ([ADR 0040](0040-the-mac-prompt-program-gives-a-touch-id-proof-asked-with-the-phone-passkey.md)).
 
 The phone must be on the tailnet, and the notice needs a channel on the tailnet. Both are not set up yet.
 
