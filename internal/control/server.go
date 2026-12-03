@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -46,6 +47,10 @@ type Config struct {
 	Party   proof.Party // zero Origin: the approval page does not run, and no passkey can prove
 	Log     io.Writer
 
+	// PushClient reaches the push service of the phone's browser. Default: a
+	// client with a 10-second timeout. Tests put one that never leaves the process.
+	PushClient *http.Client
+
 	// Peer reads who is at the other end of a connection. Default: the kernel's
 	// answer (LOCAL_PEERCRED and LOCAL_PEERPID). Tests put their own.
 	Peer       func(*net.UnixConn) (Peer, error)
@@ -57,9 +62,10 @@ type Config struct {
 // Server owns the policy on disk, the state of the gateway, the pending
 // proofs and the socket. It is also what the approval page talks to.
 type Server struct {
-	cfg   Config
-	owner int
-	keys  *proof.Keys
+	cfg     Config
+	owner   int
+	keys    *proof.Keys
+	notices notices
 
 	mu      sync.Mutex // one change of the policy or the state at a time
 	cur     proxy.State
@@ -97,8 +103,12 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Log == nil {
 		cfg.Log = io.Discard
 	}
+	n, err := newNotices(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("notices: %w", err)
+	}
 	return &Server{
-		cfg: cfg, owner: owner, keys: proof.OpenKeys(filepath.Join(cfg.State, "proof-keys.json")),
+		cfg: cfg, owner: owner, keys: proof.OpenKeys(filepath.Join(cfg.State, "proof-keys.json")), notices: n,
 		pending: map[string]*pendingOp{}, enrolls: map[string]*enrollment{}, waiting: map[string]*registration{},
 	}, nil
 }
@@ -340,6 +350,9 @@ func (s *Server) awaitProof(ctx context.Context, text string, gone <-chan struct
 		ch.Link = s.cfg.Party.Origin + "/op/" + p.nonce
 	}
 	send(Reply{Challenge: &ch})
+	if slices.Contains(accepts, policy.Passkey) {
+		s.notify(p)
+	}
 
 	timer := time.NewTimer(s.cfg.ProofWait)
 	defer timer.Stop()

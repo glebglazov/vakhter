@@ -1,0 +1,128 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/glebglazov/vakhter/internal/webpush"
+)
+
+// Notices tell the owner's phone that an operation waits for a passkey. A
+// notice proves nothing: the passkey's signature over the challenge is still
+// the proof. So a notice that is lost, late or sent to the wrong phone costs
+// the owner a glance at the terminal and nothing else.
+
+const (
+	noticeBodyLimit = 160 // bytes
+	noticeSendWait  = 10 * time.Second
+)
+
+// notices is the push side of the gateway: its key, the phones, and how to
+// reach the push service. Its zero value is off, for a gateway with no
+// approval page.
+type notices struct {
+	sender *webpush.Sender
+	subs   *webpush.Subscriptions
+}
+
+func newNotices(cfg Config) (notices, error) {
+	if cfg.Party.Origin == "" {
+		return notices{}, nil
+	}
+	key, err := webpush.LoadOrCreateVAPID(filepath.Join(cfg.State, "push-vapid.pem"))
+	if err != nil {
+		return notices{}, err
+	}
+	client := cfg.PushClient
+	if client == nil {
+		client = &http.Client{Timeout: noticeSendWait}
+	}
+	return notices{
+		sender: &webpush.Sender{Key: key, Subject: cfg.Party.Origin, Client: client, Now: cfg.Now},
+		subs:   webpush.OpenSubscriptions(filepath.Join(cfg.State, "push-subscriptions.json")),
+	}, nil
+}
+
+// VAPIDPublic is the key that the page subscribes with.
+func (s *Server) VAPIDPublic() []byte {
+	if s.notices.sender == nil {
+		return nil
+	}
+	return s.notices.sender.Key.Public()
+}
+
+// Subscribe keeps a phone's push subscription. The page's gate has checked
+// where it came from.
+func (s *Server) Subscribe(sub webpush.Subscription) error {
+	if s.notices.subs == nil {
+		return errors.New("notices are off: the approval page does not run")
+	}
+	return s.notices.subs.Add(sub)
+}
+
+// Notices says how many phones get notices.
+func (s *Server) Notices() int {
+	if s.notices.subs == nil {
+		return 0
+	}
+	subs, err := s.notices.subs.List()
+	if err != nil {
+		return 0
+	}
+	return len(subs)
+}
+
+// notify sends a notice for a pending operation to every phone. It returns at
+// once: each send runs in its own goroutine, and an error only goes to the log.
+func (s *Server) notify(p *pendingOp) {
+	if s.notices.subs == nil {
+		return
+	}
+	subs, err := s.notices.subs.List()
+	if err != nil {
+		s.logf("notices: %v", err)
+		return
+	}
+	payload, _ := json.Marshal(map[string]string{
+		"nonce": p.nonce,
+		"title": "Approve with your passkey",
+		"body":  cut(firstLine(p.text), noticeBodyLimit),
+	})
+	ttl := (s.cfg.ProofWait + time.Second - 1).Truncate(time.Second)
+	for _, sub := range subs {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), noticeSendWait)
+			defer cancel()
+			err := s.notices.sender.Send(ctx, sub, payload, ttl)
+			if errors.Is(err, webpush.ErrGone) {
+				err = s.notices.subs.Remove(sub.Endpoint)
+			}
+			if err != nil {
+				s.logf("notices: a phone did not get its notice: %v", err)
+			}
+		}()
+	}
+}
+
+func firstLine(text string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	return strings.TrimSpace(line)
+}
+
+// cut shortens s to at most n bytes, on a character boundary, with an ellipsis.
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n-len("…")]
+	for !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s + "…"
+}
