@@ -17,6 +17,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/callers"
 	"github.com/glebglazov/vakhter/internal/gatewayca"
 	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/proof"
 	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
@@ -42,7 +43,9 @@ type prepared struct {
 //	             stage only ever adds to the waiting policy)
 //	token.issue  a proof for a human caller, none for an agent
 //	policy.approve, ca.renew, proof.remove   a proof
-//	proof.enroll a proof, or root when no passkey is enrolled
+//	proof.enroll a proof, or root when no passkey can approve
+//	proof.confirm the uid that enrolled, or root, with the one-use token of the
+//	             enrollment: the person has seen the address of the phone
 //	source.set   root (sudo is its proof)
 //	prove        root, with the nonce of an operation that waits for sudo_password
 var ops = map[string]op{
@@ -55,6 +58,7 @@ var ops = map[string]op{
 	"policy.approve": {prepare: preparePolicyApprove},
 	"ca.renew":       {prepare: prepareCARenew},
 	"proof.enroll":   {prepare: prepareProofEnroll},
+	"proof.confirm":  {prepare: prepareProofConfirm},
 	"proof.remove":   {prepare: prepareProofRemove},
 	"proof.list":     {prepare: prepareProofList},
 	"audit.read":     {prepare: prepareAuditRead},
@@ -86,8 +90,9 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		s.mu.Lock()
 		sha := s.cur.CA.SHA1()
 		s.mu.Unlock()
+		usable := len(proof.Approvers(keys))
 		return Status{
-			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: len(keys),
+			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: usable, NoAddress: len(keys) - usable,
 			Waiting: v.waiting(), NotLoaded: v.notLoaded, CASHA1: sha,
 		}, nil
 	})
@@ -280,9 +285,10 @@ func prepareCARenew(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 	}}, nil
 }
 
-// proof.enroll needs a proof, or a root peer while no passkey is enrolled. Its
+// proof.enroll needs a proof, or a root peer while no passkey can approve. Its
 // run starts the registration on the approval page, sends the link, and waits
-// for the phone.
+// for the phone. The key is not kept: the result carries the phone's address
+// and a token for proof.confirm.
 func prepareProofEnroll(s *Server, p Peer, args json.RawMessage) (prepared, error) {
 	a, err := decode[EnrollArgs](args)
 	if err != nil {
@@ -302,7 +308,7 @@ func prepareProofEnroll(s *Server, p Peer, args json.RawMessage) (prepared, erro
 		return prepared{}, err
 	}
 	out := prepared{run: func(c *call) (any, error) {
-		e, err := s.newEnrollment(a.Name)
+		e, err := s.newEnrollment(a.Name, p.UID)
 		if err != nil {
 			return nil, err
 		}
@@ -312,8 +318,8 @@ func prepareProofEnroll(s *Server, p Peer, args json.RawMessage) (prepared, erro
 		defer timer.Stop()
 		select {
 		case <-e.done:
-			c.entry.Reason = "passkey " + a.Name
-			return PasskeyInfo{Name: a.Name}, nil
+			c.entry.Reason = "passkey " + a.Name + " from " + e.key.From.String() + ", not confirmed"
+			return EnrollResult{Name: a.Name, From: e.key.From.String(), Confirm: e.confirm}, nil
 		case <-timer.C:
 			return nil, errors.New("the phone did not register in time")
 		case <-c.gone:
@@ -322,10 +328,28 @@ func prepareProofEnroll(s *Server, p Peer, args json.RawMessage) (prepared, erro
 			return nil, c.ctx.Err()
 		}
 	}}
-	if len(keys) > 0 || p.UID != 0 {
+	if len(proof.Approvers(keys)) > 0 || p.UID != 0 {
 		out.text = "Enroll a new passkey named " + a.Name + "."
 	}
 	return out, nil
+}
+
+// proof.confirm keeps the passkey that the phone registered. It needs no proof:
+// the one-use token went to the peer that enrolled, and only that uid or root
+// may send it.
+func prepareProofConfirm(s *Server, p Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[ConfirmArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	return immediate(func(c *call) (any, error) {
+		key, err := s.confirm(a.Confirm, p)
+		if err != nil {
+			return nil, err
+		}
+		c.entry.Reason = "passkey " + key.Name + " from " + key.From.String()
+		return PasskeyInfo{Name: key.Name, From: key.From.String()}, nil
+	})
 }
 
 // passkeyRef and passkeyID are what the client may send as a passkey name or
@@ -366,6 +390,9 @@ func prepareProofList(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		out := make([]PasskeyInfo, len(keys))
 		for i, k := range keys {
 			out[i] = PasskeyInfo{Name: k.Name, ID: base64.RawURLEncoding.EncodeToString(k.ID), Added: k.Added, SignCount: k.SignCount}
+			if k.From.IsValid() {
+				out[i].From = k.From.String()
+			}
 		}
 		return out, err
 	})

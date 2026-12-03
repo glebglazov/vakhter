@@ -1,6 +1,7 @@
 package proof
 
 import (
+	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,6 +21,7 @@ func TestKeysRoundTrip(t *testing.T) {
 	ka, kb := a.key(t, 0), b.key(t, 0)
 	ka.Added = time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	kb.Name = "ipad"
+	ka.From, kb.From = netip.MustParseAddr("100.64.0.7"), netip.MustParseAddr("100.64.0.8")
 	for _, k := range []Key{ka, kb} {
 		if err := keys.Add(k); err != nil {
 			t.Fatal(err)
@@ -34,7 +36,7 @@ func TestKeysRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 2 || string(got[0].ID) != string(ka.ID) || !got[0].Added.Equal(ka.Added) ||
-		string(got[0].PublicKey) != string(ka.PublicKey) || got[1].Name != "ipad" {
+		string(got[0].PublicKey) != string(ka.PublicKey) || got[1].Name != "ipad" || got[0].From != ka.From {
 		t.Fatalf("round trip changed the keys: %+v", got)
 	}
 
@@ -58,6 +60,7 @@ func TestKeysUpdateAndRemove(t *testing.T) {
 	b.id = []byte("credential-id-2")
 	ka, kb := a.key(t, 0), b.key(t, 0)
 	kb.Name = "ipad"
+	ka.From, kb.From = netip.MustParseAddr("100.64.0.7"), netip.MustParseAddr("100.64.0.8")
 	if err := keys.Add(ka); err != nil {
 		t.Fatal(err)
 	}
@@ -89,5 +92,28 @@ func TestKeysUpdateAndRemove(t *testing.T) {
 	}
 	if got, _ := keys.Load(); len(got) != 0 {
 		t.Fatalf("keys left: %+v", got)
+	}
+}
+
+// A keys file of an older version has no From. It loads, its key cannot
+// approve, and enrolling the same credential again replaces it.
+func TestAKeyWithNoAddressLoadsAndTheSameCredentialReplacesIt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "proof-keys.json")
+	old := `[{"id":"Y3JlZA==","public_key":"cGs=","sign_count":3,"added":"2026-12-01T10:00:00Z","name":"phone"}]`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keys := OpenKeys(path)
+	got, err := keys.Load()
+	if err != nil || len(got) != 1 || got[0].From.IsValid() || len(Approvers(got)) != 0 {
+		t.Fatalf("%v %+v", err, got)
+	}
+	fresh := Key{ID: got[0].ID, PublicKey: []byte("pk2"), Name: "phone", From: netip.MustParseAddr("100.64.0.7")}
+	if err := keys.Add(fresh); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = keys.Load()
+	if len(got) != 1 || got[0].From != fresh.From || len(Approvers(got)) != 1 {
+		t.Fatalf("%+v", got)
 	}
 }

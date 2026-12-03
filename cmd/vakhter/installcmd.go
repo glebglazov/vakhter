@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/user"
 	"strconv"
-	"strings"
 
 	"github.com/glebglazov/vakhter/internal/install"
 )
@@ -33,7 +32,6 @@ func (c *cli) install(args []string) error {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
 	name := fs.String("approve-name", "", "tailnet name of the approval page")
 	addr := fs.String("approve-addr", "", "tailnet ip:port the approval page listens on")
-	from := fs.String("approve-from", "", "tailnet IPs that may post to the approval page, comma separated")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -49,9 +47,6 @@ func (c *cli) install(args []string) error {
 		return err
 	}
 	opts := install.Options{Owner: uid, OwnerHome: home, SelfBinary: self, ApproveName: *name, ApproveAddr: *addr}
-	if *from != "" {
-		opts.ApproveFrom = strings.Split(*from, ",")
-	}
 	next, err := install.Install(system, install.DefaultLayout(), opts)
 	if err != nil {
 		return err

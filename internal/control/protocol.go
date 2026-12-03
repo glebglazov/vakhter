@@ -98,6 +98,20 @@ type PasskeyInfo struct {
 	ID        string    `json:"id"` // base64url
 	Added     time.Time `json:"added"`
 	SignCount uint32    `json:"sign_count"`
+	From      string    `json:"from,omitempty"` // the IP of the registration; empty: enroll it again
+}
+
+// EnrollResult is what proof.enroll returns once the phone has registered. The
+// passkey does not count yet: the person at the CLI must see From and send
+// proof.confirm with Confirm, within the 5 minutes of the enrollment.
+type EnrollResult struct {
+	Name    string `json:"name"`
+	From    string `json:"from"`
+	Confirm string `json:"confirm"` // one use, for the uid that enrolled
+}
+
+type ConfirmArgs struct {
+	Confirm string `json:"confirm"`
 }
 
 type RemoveArgs struct {
@@ -120,8 +134,9 @@ type ProveArgs struct {
 // Status is what the gateway says about itself.
 type Status struct {
 	Proofs      []policy.ProofKind `json:"proofs"`
-	ApprovePage bool               `json:"approve_page"` // false: a passkey cannot be used
-	Passkeys    int                `json:"passkeys"`
+	ApprovePage bool               `json:"approve_page"`         // false: a passkey cannot be used
+	Passkeys    int                `json:"passkeys"`             // the ones that can approve
+	NoAddress   int                `json:"no_address,omitempty"` // older passkeys with no address: enroll again
 	Waiting     []string           `json:"waiting,omitempty"`
 	NotLoaded   []string           `json:"not_loaded,omitempty"` // secrets that did not load
 	CASHA1      string             `json:"ca_sha1"`

@@ -33,18 +33,35 @@ func (k *Keys) Load() ([]Key, error) {
 	return keys, nil
 }
 
-// Add keeps a new key. A credential ID that is already enrolled is an error.
+// Add keeps a new key. A credential ID that is already enrolled is an error,
+// unless the old key has no From: it is an older version's key that cannot
+// approve, and the new key takes its place.
 func (k *Keys) Add(key Key) error {
 	keys, err := k.Load()
 	if err != nil {
 		return err
 	}
-	for _, have := range keys {
+	for i, have := range keys {
 		if bytes.Equal(have.ID, key.ID) {
-			return errors.New("passkey is already enrolled")
+			if have.From.IsValid() {
+				return errors.New("passkey is already enrolled")
+			}
+			keys[i] = key
+			return k.write(keys)
 		}
 	}
 	return k.write(append(keys, key))
+}
+
+// Approvers returns the keys that can approve: those with a From.
+func Approvers(keys []Key) []Key {
+	var out []Key
+	for _, key := range keys {
+		if key.From.IsValid() {
+			out = append(out, key)
+		}
+	}
+	return out
 }
 
 // Update replaces the enrolled key that has the same credential ID. The

@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -51,6 +52,9 @@ callers:
 
 const basePolicy = baseTools + baseCallers
 
+// phoneIP is the tailnet address that the rig's passkey was enrolled from.
+var phoneIP = netip.MustParseAddr("100.64.0.7")
+
 var party = proof.Party{ID: "mac.test.ts.net", Origin: "https://mac.test.ts.net:7843"}
 
 // rig is a gateway on a real socket in a temp folder, with a passkey
@@ -89,7 +93,7 @@ func newRig(t *testing.T, files map[string]string, tweak ...func(*Config)) *rig 
 	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	r.phone = authenticator{priv: priv, id: []byte("phone-credential")}
 	spki, _ := x509.MarshalPKIXPublicKey(&priv.PublicKey)
-	if err := proof.OpenKeys(filepath.Join(r.state, "proof-keys.json")).Add(proof.Key{ID: r.phone.id, PublicKey: spki, Name: "phone", Added: time.Now()}); err != nil {
+	if err := proof.OpenKeys(filepath.Join(r.state, "proof-keys.json")).Add(proof.Key{ID: r.phone.id, PublicKey: spki, Name: "phone", Added: time.Now(), From: phoneIP}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -714,24 +718,113 @@ func TestEnrollingWithRootWhenNoPasskeyIsEnrolled(t *testing.T) {
 	if !ok || len(e.Challenge) == 0 || len(e.Exclude) != 0 {
 		t.Fatalf("%+v %v", e, ok)
 	}
-	if err := r.srv.Enroll(id, proof.Registration{}); err == nil {
+	if err := r.srv.Enroll(id, phoneIP, proof.Registration{}); err == nil {
 		t.Fatal("an empty registration was accepted")
 	}
-	if err := r.srv.Enroll(id, r.registration(e.Challenge)); err != nil {
+	if err := r.srv.Enroll(id, phoneIP, r.registration(e.Challenge)); err != nil {
 		t.Fatal(err)
 	}
-	if res := result[PasskeyInfo](t, s); res.Name != "iphone" {
+	res := result[EnrollResult](t, s)
+	if res.Name != "iphone" || res.From != phoneIP.String() || res.Confirm == "" {
 		t.Fatalf("%+v", res)
 	}
-	if list := result[[]PasskeyInfo](t, r.open(r.owner, "proof.list", nil)); len(list) != 1 || list[0].Name != "iphone" {
+	if list := result[[]PasskeyInfo](t, r.open(r.owner, "proof.list", nil)); len(list) != 0 {
+		t.Fatalf("a passkey counts before it is confirmed: %+v", list)
+	}
+	if r.srv.MayApprove(phoneIP) {
+		t.Fatal("an address may approve before its passkey is confirmed")
+	}
+	if err := r.srv.Enroll(id, phoneIP, r.registration(e.Challenge)); err == nil {
+		t.Fatal("a registration finished twice")
+	}
+	// Root alone still enrolls: no passkey can approve yet.
+	if ch := r.open(0, "proof.enroll", nil).challenge(); ch.Nonce != "" {
+		t.Fatalf("%+v", ch)
+	}
+
+	// Only the uid that enrolled, or root, confirms. A stranger's token is no use.
+	if got := r.open(r.owner, "proof.confirm", ConfirmArgs{Confirm: res.Confirm}).errorText(); !strings.Contains(got, "must confirm") {
+		t.Fatalf("%q", got)
+	}
+	if got := r.open(0, "proof.confirm", ConfirmArgs{Confirm: "nope"}).errorText(); !strings.Contains(got, "no registration waits") {
+		t.Fatalf("%q", got)
+	}
+	if got := result[PasskeyInfo](t, r.open(0, "proof.confirm", ConfirmArgs{Confirm: res.Confirm})); got.Name != "iphone" || got.From != phoneIP.String() {
+		t.Fatalf("%+v", got)
+	}
+	if list := result[[]PasskeyInfo](t, r.open(r.owner, "proof.list", nil)); len(list) != 1 || list[0].From != phoneIP.String() {
 		t.Fatalf("%+v", list)
 	}
-	if err := r.srv.Enroll(id, r.registration(e.Challenge)); err == nil {
-		t.Fatal("a registration finished twice")
+	if !r.srv.MayApprove(phoneIP) || r.srv.MayApprove(netip.MustParseAddr("100.64.0.8")) {
+		t.Fatal("the address of the confirmed passkey, and no other, may approve")
+	}
+	if got := r.open(0, "proof.confirm", ConfirmArgs{Confirm: res.Confirm}).errorText(); !strings.Contains(got, "no registration waits") {
+		t.Fatalf("a confirmation worked twice: %q", got)
 	}
 	// A second passkey needs a proof, and root alone is not enough any more.
 	if ch := r.open(0, "proof.enroll", nil).challenge(); ch.Nonce == "" {
 		t.Fatalf("%+v", ch)
+	}
+}
+
+func TestARegistrationNobodyConfirmsExpiresWithTheEnrollment(t *testing.T) {
+	var now atomic.Int64
+	now.Store(time.Now().UnixNano())
+	clock := func() time.Time { return time.Unix(0, now.Load()) }
+	r := newRig(t, defaultFiles(), func(c *Config) { c.Now = clock })
+	os.Remove(filepath.Join(r.state, "proof-keys.json"))
+	s := r.open(0, "proof.enroll", EnrollArgs{Name: "iphone"})
+	id := strings.TrimPrefix(s.challenge().Link, party.Origin+"/enroll/")
+	e, _ := r.srv.Enrollment(id)
+	if err := r.srv.Enroll(id, phoneIP, r.registration(e.Challenge)); err != nil {
+		t.Fatal(err)
+	}
+	res := result[EnrollResult](t, s)
+	now.Add(int64(3 * time.Second)) // the rig's enrollment lasts 2 s
+	if got := r.open(0, "proof.confirm", ConfirmArgs{Confirm: res.Confirm}).errorText(); !strings.Contains(got, "expired") {
+		t.Fatalf("%q", got)
+	}
+	if list := result[[]PasskeyInfo](t, r.open(r.owner, "proof.list", nil)); len(list) != 0 {
+		t.Fatalf("%+v", list)
+	}
+}
+
+// A key that an older version kept has no address: it cannot approve, status
+// says to enroll again, root may enroll without a proof, and the new
+// registration of the same credential takes its place.
+func TestAKeyWithNoAddressCannotApproveAndIsReplacedByAnEnrollment(t *testing.T) {
+	r := newRig(t, defaultFiles())
+	spki, _ := x509.MarshalPKIXPublicKey(&r.phone.priv.PublicKey)
+	old := []proof.Key{{ID: r.phone.id, PublicKey: spki, Name: "phone", Added: time.Now()}}
+	data, _ := json.Marshal(old)
+	os.WriteFile(filepath.Join(r.state, "proof-keys.json"), data, 0o600)
+
+	st := result[Status](t, r.open(r.owner, "status", nil))
+	if st.Passkeys != 0 || st.NoAddress != 1 {
+		t.Fatalf("%+v", st)
+	}
+	if r.srv.MayApprove(phoneIP) || len(r.srv.Credentials()) != 0 {
+		t.Fatal("a key with no address can approve")
+	}
+	if ch := r.open(r.owner, "token.issue", IssueArgs{As: "gleb"}).challenge(); len(ch.Nonce) == 0 {
+		t.Fatal("no challenge")
+	} else if a := r.assertion(ch.Nonce); r.srv.Prove(ch.Nonce, a) == nil {
+		t.Fatal("the old key proved")
+	}
+
+	s := r.open(0, "proof.enroll", EnrollArgs{Name: "phone"})
+	id := strings.TrimPrefix(s.challenge().Link, party.Origin+"/enroll/")
+	e, _ := r.srv.Enrollment(id)
+	if len(e.Exclude) != 0 {
+		t.Fatal("the phone may not register again: the old key is excluded")
+	}
+	if err := r.srv.Enroll(id, phoneIP, r.registration(e.Challenge)); err != nil {
+		t.Fatal(err)
+	}
+	res := result[EnrollResult](t, s)
+	result[PasskeyInfo](t, r.open(0, "proof.confirm", ConfirmArgs{Confirm: res.Confirm}))
+	if list := result[[]PasskeyInfo](t, r.open(r.owner, "proof.list", nil)); len(list) != 1 || list[0].From == "" {
+		t.Fatalf("%+v", list)
 	}
 }
 

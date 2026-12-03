@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -68,6 +69,7 @@ type Server struct {
 	pmu     sync.Mutex // the pending proofs and registrations
 	pending map[string]*pendingOp
 	enrolls map[string]*enrollment
+	waiting map[string]*registration // registered, not yet confirmed
 }
 
 // New reads the owner's uid that install wrote into the state folder.
@@ -97,7 +99,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	return &Server{
 		cfg: cfg, owner: owner, keys: proof.OpenKeys(filepath.Join(cfg.State, "proof-keys.json")),
-		pending: map[string]*pendingOp{}, enrolls: map[string]*enrollment{},
+		pending: map[string]*pendingOp{}, enrolls: map[string]*enrollment{}, waiting: map[string]*registration{},
 	}, nil
 }
 
@@ -406,7 +408,7 @@ func (s *Server) Prove(nonce string, a proof.Assertion) error {
 		if err != nil {
 			return err
 		}
-		key, err := s.cfg.Party.CheckAssertion(p.challenge, a, keys)
+		key, err := s.cfg.Party.CheckAssertion(p.challenge, a, proof.Approvers(keys))
 		if err != nil {
 			return err
 		}
@@ -425,28 +427,56 @@ func (s *Server) proveAsRoot(nonce string) error {
 // Party is the relying party that the passkeys are for.
 func (s *Server) Party() proof.Party { return s.cfg.Party }
 
-// Credentials lists the IDs of the enrolled passkeys, for the page's
+// Credentials lists the IDs of the passkeys that can approve, for the page's
 // allowCredentials.
 func (s *Server) Credentials() [][]byte {
 	keys, err := s.keys.Load()
 	if err != nil {
 		return nil
 	}
-	out := make([][]byte, len(keys))
-	for i, k := range keys {
-		out[i] = k.ID
+	var out [][]byte
+	for _, k := range proof.Approvers(keys) {
+		out = append(out, k.ID)
 	}
 	return out
+}
+
+// MayApprove says whether a passkey was enrolled from this address. The
+// approval page asks before it takes a proof.
+func (s *Server) MayApprove(from netip.Addr) bool {
+	keys, err := s.keys.Load()
+	if err != nil {
+		return false
+	}
+	for _, k := range proof.Approvers(keys) {
+		if k.From == from {
+			return true
+		}
+	}
+	return false
 }
 
 type enrollment struct {
 	approve.Enrollment
 	name string
+	uid  int // the peer that asked; only it may confirm
 	done chan struct{}
+	// Set before done closes: the checked key, with the address it came from,
+	// and the token that confirms it.
+	key     proof.Key
+	confirm string
+}
+
+// registration is a passkey that the phone registered and nobody confirmed.
+// It is not in the keys file, so it cannot approve anything.
+type registration struct {
+	key     proof.Key
+	uid     int
+	expires time.Time
 }
 
 // newEnrollment starts a registration for a passkey with this name.
-func (s *Server) newEnrollment(name string) (*enrollment, error) {
+func (s *Server) newEnrollment(name string, uid int) (*enrollment, error) {
 	keys, err := s.keys.Load()
 	if err != nil {
 		return nil, err
@@ -463,9 +493,10 @@ func (s *Server) newEnrollment(name string) (*enrollment, error) {
 			Expires:   s.cfg.Now().Add(s.cfg.EnrollWait),
 		},
 		name: name,
+		uid:  uid,
 		done: make(chan struct{}),
 	}
-	for _, k := range keys {
+	for _, k := range proof.Approvers(keys) {
 		e.Exclude = append(e.Exclude, k.ID)
 	}
 	s.pmu.Lock()
@@ -491,24 +522,54 @@ func (s *Server) Enrollment(id string) (approve.Enrollment, bool) {
 	return e.Enrollment, true
 }
 
-// Enroll checks what the page posted for a registration and keeps the key. A
+// Enroll checks what the page posted for a registration and holds the key
+// with the address it came from. The key counts only after confirm. A
 // registration finishes once; a check that fails leaves it open until it
 // expires.
-func (s *Server) Enroll(id string, r proof.Registration) error {
+func (s *Server) Enroll(id string, from netip.Addr, r proof.Registration) error {
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
+	now := s.cfg.Now()
 	e, ok := s.enrolls[id]
-	if !ok || !s.cfg.Now().Before(e.Expires) {
+	if !ok || !now.Before(e.Expires) {
 		return errors.New("no registration waits for this link: it is unknown or expired")
 	}
-	key, err := s.cfg.Party.CheckRegistration(e.Challenge, r, e.name, s.cfg.Now())
+	key, err := s.cfg.Party.CheckRegistration(e.Challenge, r, e.name, now)
 	if err != nil {
 		return err
 	}
-	if err := s.keys.Add(key); err != nil {
+	key.From = from
+	token := make([]byte, 32)
+	if _, err := rand.Read(token); err != nil {
 		return err
 	}
+	e.key, e.confirm = key, base64.RawURLEncoding.EncodeToString(token)
+	for t, w := range s.waiting {
+		if !now.Before(w.expires) {
+			delete(s.waiting, t)
+		}
+	}
+	s.waiting[e.confirm] = &registration{key: key, uid: e.uid, expires: e.Expires}
 	delete(s.enrolls, id)
 	close(e.done)
 	return nil
+}
+
+// confirm keeps the registration that the token names. The peer must be the
+// uid that enrolled, or root, and the enrollment's time must not be over.
+func (s *Server) confirm(token string, p Peer) (proof.Key, error) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	w, ok := s.waiting[token]
+	if !ok || !s.cfg.Now().Before(w.expires) {
+		return proof.Key{}, errors.New("no registration waits for this confirmation: it is unknown or expired")
+	}
+	if p.UID != w.uid && p.UID != 0 {
+		return proof.Key{}, errors.New("the user that started the enrollment must confirm it")
+	}
+	if err := s.keys.Add(w.key); err != nil {
+		return proof.Key{}, err
+	}
+	delete(s.waiting, token)
+	return w.key, nil
 }

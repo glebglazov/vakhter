@@ -29,7 +29,7 @@ func main() {
 }
 
 const usage = `usage:
-  vakhter serve --state DIR --public DIR [--socket PATH] [--listen ADDR] [--approve-name NAME --approve-addr ADDR] [--approve-from IP,...]
+  vakhter serve --state DIR --public DIR [--socket PATH] [--listen ADDR] [--approve-name NAME --approve-addr ADDR]
   vakhter status
   vakhter token issue --as NAME [--ttl 12h] [--sudo] | token list | token revoke (--as NAME | ID...)
   vakhter policy show [--as CALLER] | policy stage [DIR] | policy approve [--sudo]
@@ -37,7 +37,7 @@ const usage = `usage:
   vakhter proof enroll [--name NAME] [--sudo] | proof remove REF [--sudo] | proof list
   vakhter audit [-n N]
   vakhter source set NAME            (root; reads the secret zero from stdin)
-  vakhter install [--approve-name NAME --approve-addr ADDR --approve-from IP,...] | uninstall [--purge]   (root)
+  vakhter install [--approve-name NAME --approve-addr ADDR] | uninstall [--purge]   (root)
   vakhter run [--public DIR] [--proxy ADDR] -- CMD [ARGS...]
 Commands that talk to the gateway take --socket PATH (default $VAKHTER_SOCKET, else the installed socket).`
 

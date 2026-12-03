@@ -55,9 +55,18 @@ func post(t *testing.T, url string, body []byte) int {
 	return res.StatusCode
 }
 
+// tailnetPeer makes every request look like it came from the address, as a
+// request over the tailnet does. The test server is on loopback.
+func tailnetPeer(h http.Handler, ip string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = netip.AddrPortFrom(netip.MustParseAddr(ip), 50000).String()
+		h.ServeHTTP(w, r)
+	})
+}
+
 func TestThePhoneApprovesAHumanTokenThroughThePage(t *testing.T) {
 	r := newRig(t, defaultFiles())
-	page := httptest.NewServer(approve.Handler(r.srv, []netip.Addr{netip.MustParseAddr("127.0.0.1")}))
+	page := httptest.NewServer(tailnetPeer(approve.Handler(r.srv), phoneIP.String()))
 	defer page.Close()
 
 	s := r.open(r.owner, "token.issue", IssueArgs{As: "gleb"})
@@ -82,9 +91,9 @@ func TestThePhoneApprovesAHumanTokenThroughThePage(t *testing.T) {
 	}
 }
 
-func TestAPostFromAnotherAddressProvesNothing(t *testing.T) {
+func TestAProofFromAnAddressThatEnrolledNothingProvesNothing(t *testing.T) {
 	r := newRig(t, defaultFiles())
-	page := httptest.NewServer(approve.Handler(r.srv, []netip.Addr{netip.MustParseAddr("100.64.0.9")}))
+	page := httptest.NewServer(tailnetPeer(approve.Handler(r.srv), "100.64.0.9"))
 	defer page.Close()
 
 	s := r.open(r.owner, "token.issue", IssueArgs{As: "gleb"})
@@ -101,8 +110,11 @@ func TestAPostFromAnotherAddressProvesNothing(t *testing.T) {
 func TestThePhoneEnrollsItsFirstPasskeyThroughThePage(t *testing.T) {
 	r := newRig(t, defaultFiles())
 	os.Remove(filepath.Join(r.state, "proof-keys.json"))
-	page := httptest.NewServer(approve.Handler(r.srv, []netip.Addr{netip.MustParseAddr("127.0.0.1")}))
+	// Any tailnet device may register while the enrollment is live.
+	page := httptest.NewServer(tailnetPeer(approve.Handler(r.srv), "100.64.0.31"))
 	defer page.Close()
+	outside := httptest.NewServer(tailnetPeer(approve.Handler(r.srv), "192.168.1.9"))
+	defer outside.Close()
 
 	s := r.open(0, "proof.enroll", EnrollArgs{Name: "iphone"})
 	link := s.challenge().Link
@@ -113,14 +125,36 @@ func TestThePhoneEnrollsItsFirstPasskeyThroughThePage(t *testing.T) {
 		t.Fatal("no enrollment")
 	}
 	reg := r.registration(e.Challenge)
-	if code := post(t, page.URL+path, phoneBody(reg.ID, reg.ClientDataJSON, reg.AuthenticatorData, nil, reg.PublicKey, reg.Algorithm)); code >= 300 {
+	body := phoneBody(reg.ID, reg.ClientDataJSON, reg.AuthenticatorData, nil, reg.PublicKey, reg.Algorithm)
+	if code := post(t, outside.URL+path, body); code != http.StatusForbidden {
+		t.Fatalf("a registration from outside the tailnet: %d", code)
+	}
+	if code := post(t, page.URL+path, body); code >= 300 {
 		t.Fatalf("the registration was refused: %d", code)
 	}
-	if res := result[PasskeyInfo](t, s); res.Name != "iphone" {
+	res := result[EnrollResult](t, s)
+	if res.Name != "iphone" || res.From != "100.64.0.31" {
 		t.Fatalf("%+v", res)
 	}
 	keys, err := proof.OpenKeys(filepath.Join(r.state, "proof-keys.json")).Load()
-	if err != nil || len(keys) != 1 {
-		t.Fatalf("%v %+v", err, keys)
+	if err != nil || len(keys) != 0 {
+		t.Fatalf("the key is kept before the confirmation: %v %+v", err, keys)
+	}
+	result[PasskeyInfo](t, r.open(0, "proof.confirm", ConfirmArgs{Confirm: res.Confirm}))
+
+	// The phone's address now approves; another tailnet device does not.
+	approver := httptest.NewServer(tailnetPeer(approve.Handler(r.srv), "100.64.0.31"))
+	defer approver.Close()
+	stranger := httptest.NewServer(tailnetPeer(approve.Handler(r.srv), "100.64.0.32"))
+	defer stranger.Close()
+	op := r.open(0, "token.issue", IssueArgs{As: "gleb"})
+	ch := op.challenge()
+	a := r.assertion(ch.Nonce)
+	proveBody := phoneBody(a.ID, a.ClientDataJSON, a.AuthenticatorData, a.Signature, nil, 0)
+	if code := post(t, stranger.URL+"/op/"+ch.Nonce, proveBody); code != http.StatusForbidden {
+		t.Fatalf("a stranger on the tailnet: %d", code)
+	}
+	if code := post(t, approver.URL+"/op/"+ch.Nonce, proveBody); code >= 300 {
+		t.Fatalf("the enrolled phone was refused: %d", code)
 	}
 }

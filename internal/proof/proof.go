@@ -15,6 +15,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"time"
 )
 
@@ -31,6 +32,10 @@ type Key struct {
 	SignCount uint32    `json:"sign_count"`
 	Added     time.Time `json:"added"`
 	Name      string    `json:"name"`
+	// From is the tailnet IP that the registration came from. The approval
+	// page accepts a proof only from this address. A key that an older
+	// version enrolled has none, and cannot approve: enroll it again.
+	From netip.Addr `json:"from,omitzero"`
 }
 
 // Registration is what the enroll page posts. The browser's getPublicKey()

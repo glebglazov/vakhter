@@ -156,8 +156,7 @@ func (w *world) put(path, content string, mode os.FileMode) {
 
 func (w *world) options() Options {
 	return Options{Owner: 501, OwnerHome: w.home, SelfBinary: w.binary,
-		ApproveName: "mac.tail1234.ts.net", ApproveAddr: "100.64.0.1:8443",
-		ApproveFrom: []string{"100.64.0.2", "100.64.0.3"}}
+		ApproveName: "mac.tail1234.ts.net", ApproveAddr: "100.64.0.1:8443"}
 }
 
 // listing is every path under the root with mode, owner and bytes, plus what
@@ -231,7 +230,6 @@ func TestInstallBuildsTheSystem(t *testing.T) {
 		"<string>/Library/Application Support/vakhter/run/vakhter.sock</string>",
 		"<string>--approve-name</string>", "<string>mac.tail1234.ts.net</string>",
 		"<string>--approve-addr</string>", "<string>100.64.0.1:8443</string>",
-		"<string>--approve-from</string>", "<string>100.64.0.2,100.64.0.3</string>",
 		"<key>UserName</key>\n\t<string>_vakhter</string>", "<key>KeepAlive</key>",
 		"<key>RunAtLoad</key>", "<string>" + l.State + "/serve.log</string>",
 	} {

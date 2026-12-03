@@ -7,10 +7,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/approve"
@@ -29,7 +27,6 @@ type approveSettings struct {
 	addr     string
 	certFile string
 	keyFile  string
-	from     []netip.Addr
 }
 
 // serve runs the forward proxy on loopback and the control socket. It runs as
@@ -42,7 +39,6 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 	listen := fs.String("listen", install.ProxyAddr, "address of the proxy; must be a loopback address")
 	approveName := fs.String("approve-name", "", "tailnet name of the approval page")
 	approveAddr := fs.String("approve-addr", "", "tailnet ip:port of the approval page")
-	approveFrom := fs.String("approve-from", "", "comma list of the tailnet IPs that may post to the approval page")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -52,7 +48,7 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 	if err := checkLoopback(*listen); err != nil {
 		return err
 	}
-	approveCfg, err := parseApprove(*state, *approveName, *approveAddr, *approveFrom)
+	approveCfg, err := parseApprove(*state, *approveName, *approveAddr)
 	if err != nil {
 		return err
 	}
@@ -124,7 +120,7 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 // address can be missing, and before the first `tailscale cert` the pair is
 // missing, so a failed start is tried again; each new error is logged once.
 func (c *cli) keepApprove(ctx context.Context, srv *control.Server, a approveSettings) {
-	h := approve.Handler(srv, a.from)
+	h := approve.Handler(srv)
 	last := ""
 	for {
 		err := approve.Serve(ctx, a.addr, a.certFile, a.keyFile, h)
@@ -144,19 +140,9 @@ func (c *cli) keepApprove(ctx context.Context, srv *control.Server, a approveSet
 }
 
 // parseApprove checks the flags of the approval page: a name and an address
-// go together, and the posting IPs must be IPs.
-func parseApprove(state, name, addr, from string) (approveSettings, error) {
+// go together.
+func parseApprove(state, name, addr string) (approveSettings, error) {
 	a := approveSettings{certFile: filepath.Join(state, "approve.crt"), keyFile: filepath.Join(state, "approve.key")}
-	for _, f := range strings.Split(from, ",") {
-		if f = strings.TrimSpace(f); f == "" {
-			continue
-		}
-		ip, err := netip.ParseAddr(f)
-		if err != nil {
-			return a, fmt.Errorf("--approve-from %q: not an IP address", f)
-		}
-		a.from = append(a.from, ip)
-	}
 	if name == "" && addr == "" {
 		return a, nil
 	}

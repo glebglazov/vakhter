@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,12 +29,14 @@ import (
 )
 
 type fake struct {
-	pending     []Pending
-	enrollment  Enrollment
-	proveErr    error
-	proved      []proof.Assertion
-	enrolled    []proof.Registration
-	proveNonces []string
+	pending      []Pending
+	enrollment   Enrollment
+	proveErr     error
+	proved       []proof.Assertion
+	enrolled     []proof.Registration
+	enrolledFrom []netip.Addr
+	approvers    []netip.Addr
+	proveNonces  []string
 }
 
 func (f *fake) Party() proof.Party { return proof.Party{ID: "mac.tail.ts.net"} }
@@ -47,10 +50,12 @@ func (f *fake) Credentials() [][]byte { return [][]byte{{9, 9}} }
 func (f *fake) Enrollment(id string) (Enrollment, bool) {
 	return f.enrollment, id == f.enrollment.ID
 }
-func (f *fake) Enroll(id string, r proof.Registration) error {
+func (f *fake) Enroll(id string, from netip.Addr, r proof.Registration) error {
 	f.enrolled = append(f.enrolled, r)
+	f.enrolledFrom = append(f.enrolledFrom, from)
 	return nil
 }
+func (f *fake) MayApprove(a netip.Addr) bool { return slices.Contains(f.approvers, a) }
 
 var enc = base64.RawURLEncoding.EncodeToString
 
@@ -61,7 +66,8 @@ func setup() (*fake, http.Handler) {
 		pending:    []Pending{{Nonce: enc([]byte("nonce-bytes")), Text: "add <script>alert(1)</script>", Expires: time.Now().Add(time.Minute)}},
 		enrollment: Enrollment{ID: "e1", Challenge: []byte("c"), UserID: []byte("u"), Expires: time.Now().Add(time.Minute)},
 	}
-	return f, Handler(f, []netip.Addr{netip.MustParseAddr("100.64.0.7")})
+	f.approvers = []netip.Addr{netip.MustParseAddr("100.64.0.7")}
+	return f, Handler(f)
 }
 
 func do(h http.Handler, method, path, remote, ctype, body string) *httptest.ResponseRecorder {
@@ -80,7 +86,7 @@ func assertionJSON() string {
 		`","authenticatorData":"` + enc([]byte{3}) + `","signature":"` + enc([]byte{4}) + `"}`
 }
 
-func TestPostFromOtherAddressIsRefused(t *testing.T) {
+func TestAProofIsTakenOnlyFromTheAddressOfAnEnrolledPasskey(t *testing.T) {
 	f, h := setup()
 	nonce := f.pending[0].Nonce
 	for _, remote := range []string{"100.64.0.8:1", "127.0.0.1:1", "garbage"} {
@@ -88,13 +94,36 @@ func TestPostFromOtherAddressIsRefused(t *testing.T) {
 		if w.Code != 403 || w.Body.Len() != 0 {
 			t.Errorf("%s: got %d %q, want empty 403", remote, w.Code, w.Body.String())
 		}
-		w = do(h, "POST", "/enroll/e1", remote, "application/json", "{}")
-		if w.Code != 403 {
-			t.Errorf("%s enroll: got %d", remote, w.Code)
+	}
+	if len(f.proved) != 0 {
+		t.Fatal("backend was called")
+	}
+	if w := do(h, "POST", "/op/"+nonce, phone, "application/json", assertionJSON()); w.Code != 200 {
+		t.Fatalf("the enrolled phone: got %d", w.Code)
+	}
+}
+
+func TestARegistrationIsTakenFromAnyTailnetAddressAndKeepsIt(t *testing.T) {
+	f, h := setup()
+	body := `{"id":"AQ","clientDataJSON":"Ag","authenticatorData":"Aw","publicKey":"BQ","algorithm":-7}`
+	for _, remote := range []string{"127.0.0.1:1", "192.168.1.5:1", "8.8.8.8:1", "100.128.0.1:1", "garbage"} {
+		if w := do(h, "POST", "/enroll/e1", remote, "application/json", body); w.Code != 403 || w.Body.Len() != 0 {
+			t.Errorf("%s: got %d %q, want empty 403", remote, w.Code, w.Body.String())
 		}
 	}
-	if len(f.proved)+len(f.enrolled) != 0 {
+	if len(f.enrolled) != 0 {
 		t.Fatal("backend was called")
+	}
+	for _, remote := range []string{"100.64.0.8:1", "100.127.255.254:1", "[fd7a:115c:a1e0::1]:1", "[::ffff:100.64.0.9]:1"} {
+		if w := do(h, "POST", "/enroll/e1", remote, "application/json", body); w.Code != 200 {
+			t.Errorf("%s: got %d %s", remote, w.Code, w.Body)
+		}
+	}
+	want := []string{"100.64.0.8", "100.127.255.254", "fd7a:115c:a1e0::1", "100.64.0.9"}
+	for i, from := range f.enrolledFrom {
+		if from.String() != want[i] {
+			t.Errorf("the backend got %s, want %s", from, want[i])
+		}
 	}
 }
 

@@ -42,7 +42,27 @@ type Backend interface {
 	Prove(nonce string, a proof.Assertion) error // one use per nonce
 	Credentials() [][]byte                       // allowCredentials for get()
 	Enrollment(id string) (Enrollment, bool)
-	Enroll(id string, r proof.Registration) error // checks, then keeps the key
+	// Enroll checks the registration and holds the key until the person at
+	// the CLI confirms the address it came from.
+	Enroll(id string, from netip.Addr, r proof.Registration) error
+	// MayApprove says whether the address belongs to an enrolled passkey.
+	MayApprove(from netip.Addr) bool
+}
+
+// Tailnet is the address space of a tailnet: the IPv4 range of Tailscale and
+// its IPv6 range. A registration may come from any address in it.
+var Tailnet = []netip.Prefix{
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("fd7a:115c:a1e0::/48"),
+}
+
+func onTailnet(a netip.Addr) bool {
+	for _, p := range Tailnet {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
 }
 
 //go:embed web
@@ -56,28 +76,23 @@ const maxBody = 64 << 10
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; " +
 	"connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-// Handler serves the pages. Every POST from a remote address that is not in
-// from is refused with 403 and no detail.
-func Handler(b Backend, from []netip.Addr) http.Handler {
-	s := &server{b: b, from: make(map[netip.Addr]bool, len(from))}
-	for _, a := range from {
-		s.from[a.Unmap()] = true
-	}
+// Handler serves the pages. A POST that a remote address may not make is
+// refused with 403 and no detail: a proof only from the address of an enrolled
+// passkey, a registration from any address of the tailnet.
+func Handler(b Backend) http.Handler {
+	s := &server{b: b}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.list)
 	mux.HandleFunc("GET /op/{nonce}", s.op)
-	mux.HandleFunc("POST /op/{nonce}", s.prove)
+	mux.HandleFunc("POST /op/{nonce}", s.gate(s.b.MayApprove, s.prove))
 	mux.HandleFunc("GET /enroll/{id}", s.enroll)
-	mux.HandleFunc("POST /enroll/{id}", s.register)
+	mux.HandleFunc("POST /enroll/{id}", s.gate(onTailnet, s.register))
 	mux.Handle("GET /app.js", asset("web/app.js", "text/javascript; charset=utf-8"))
 	mux.Handle("GET /style.css", asset("web/style.css", "text/css; charset=utf-8"))
-	return headers(s.gatePosts(mux))
+	return headers(mux)
 }
 
-type server struct {
-	b    Backend
-	from map[netip.Addr]bool
-}
+type server struct{ b Backend }
 
 func headers(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -91,21 +106,17 @@ func headers(next http.Handler) http.Handler {
 	})
 }
 
-// gatePosts refuses a POST whose peer address is not the phone's. It trusts
-// only the TCP peer, never a header.
-func (s *server) gatePosts(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && !s.allowed(r.RemoteAddr) {
+// gate refuses a request whose peer address fails may. It trusts only the TCP
+// peer, never a header.
+func (s *server) gate(may func(netip.Addr) bool, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ap, err := netip.ParseAddrPort(r.RemoteAddr)
+		if err != nil || !may(ap.Addr().Unmap()) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func (s *server) allowed(remote string) bool {
-	ap, err := netip.ParseAddrPort(remote)
-	return err == nil && s.from[ap.Addr().Unmap()]
+		next(w, r)
+	}
 }
 
 func asset(name, contentType string) http.Handler {
@@ -305,7 +316,8 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reg := proof.Registration{ID: f[0], ClientDataJSON: f[1], AuthenticatorData: f[2], PublicKey: f[3], Algorithm: in.Algorithm}
-	if err := s.b.Enroll(id, reg); err != nil {
+	from, _ := netip.ParseAddrPort(r.RemoteAddr) // the gate parsed it
+	if err := s.b.Enroll(id, from.Addr().Unmap(), reg); err != nil {
 		reply(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}

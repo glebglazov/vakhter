@@ -57,7 +57,11 @@ func (c *cli) onChallenge(f socketFlags) func(control.Challenge) error {
 	return func(ch control.Challenge) error {
 		fmt.Fprintln(c.errOut, ch.Text)
 		if ch.Link != "" {
-			fmt.Fprintf(c.errOut, "Open this link on the phone: %s\n", ch.Link)
+			fmt.Fprintf(c.errOut, "Open this link on the phone, or scan the code:\n%s\n", ch.Link)
+			// A code that cannot be drawn leaves the link, which is enough.
+			if code, err := terminalQR(ch.Link); err == nil {
+				fmt.Fprint(c.errOut, code)
+			}
 		}
 		if ch.Nonce == "" { // a second line of enroll: nothing to prove here
 			return nil
@@ -99,6 +103,9 @@ func (c *cli) status(ctx context.Context, args []string) error {
 		proofs[i] = string(p)
 	}
 	fmt.Fprintf(c.out, "gateway CA: SHA-1 %s\naccepted proofs: %s\npasskeys enrolled: %d\n", st.CASHA1, strings.Join(proofs, ", "), st.Passkeys)
+	if st.NoAddress > 0 {
+		fmt.Fprintf(c.out, "warning: %d passkey(s) have no address from an older version and cannot approve: enroll again with vakhter proof enroll\n", st.NoAddress)
+	}
 	if !st.ApprovePage {
 		fmt.Fprintln(c.out, "approval page: not running (serve has no --approve-name and --approve-addr), so a passkey cannot prove")
 	}
@@ -310,11 +317,27 @@ func (c *cli) enrollProof(ctx context.Context, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	res, err := ask[control.PasskeyInfo](ctx, c, f, "proof.enroll", control.EnrollArgs{Name: *name})
+	return c.enrollPasskey(ctx, f, *name)
+}
+
+// enrollPasskey registers a passkey on the phone and keeps it only when the
+// person says that the address it came from is the phone in their hand. The
+// tailnet names do not tell the phone from another device, the address does.
+func (c *cli) enrollPasskey(ctx context.Context, f socketFlags, name string) error {
+	res, err := ask[control.EnrollResult](ctx, c, f, "proof.enroll", control.EnrollArgs{Name: name})
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "enrolled the passkey %s\n", res.Name)
+	fmt.Fprintf(c.errOut, "The passkey came from %s. Is this your phone? [y/N] ", res.From)
+	answer, _ := bufio.NewReader(c.in).ReadString('\n')
+	if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+		fmt.Fprintln(c.out, "not kept: the passkey is not enrolled")
+		return errors.New("the address of the passkey was not confirmed")
+	}
+	if _, err := ask[control.PasskeyInfo](ctx, c, f, "proof.confirm", control.ConfirmArgs{Confirm: res.Confirm}); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "enrolled the passkey %s from %s\n", res.Name, res.From)
 	return nil
 }
 
@@ -343,7 +366,11 @@ func (c *cli) listProofs(ctx context.Context, args []string) error {
 		return err
 	}
 	for _, k := range keys {
-		fmt.Fprintf(c.out, "%s  %s  added %s\n", k.Name, k.ID, k.Added.Local().Format(time.RFC3339))
+		from := k.From
+		if from == "" {
+			from = "no address: enroll again"
+		}
+		fmt.Fprintf(c.out, "%s  %s  from %s  added %s\n", k.Name, k.ID, from, k.Added.Local().Format(time.RFC3339))
 	}
 	return nil
 }
