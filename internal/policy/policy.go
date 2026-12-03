@@ -52,6 +52,10 @@ type ProofKind string
 const (
 	Passkey      ProofKind = "passkey"
 	SudoPassword ProofKind = "sudo_password"
+	// TouchID is a fingerprint at the Mac, shown by the root-owned prompt
+	// program. It is asked at the same time as the passkey, and the first
+	// proof wins.
+	TouchID ProofKind = "touch_id"
 )
 
 // Gateway is the `gateway:` key of the policy: which proofs this installation
@@ -315,9 +319,9 @@ func checkGateway(fg fileGateway, path string) (Gateway, error) {
 	for _, name := range fg.Proofs {
 		kind := ProofKind(name)
 		switch kind {
-		case Passkey, SudoPassword:
+		case Passkey, SudoPassword, TouchID:
 		default:
-			return Gateway{}, fmt.Errorf("policy %s: gateway: proof must be passkey or sudo_password, got %q", path, name)
+			return Gateway{}, fmt.Errorf("policy %s: gateway: proof must be passkey, touch_id or sudo_password, got %q", path, name)
 		}
 		if slices.Contains(g.Proofs, kind) {
 			return Gateway{}, fmt.Errorf("policy %s: gateway: proof %s is listed twice", path, name)

@@ -336,10 +336,16 @@ func (s *Server) accepts() []policy.ProofKind {
 		if k == policy.Passkey && s.cfg.Party.Origin == "" {
 			continue
 		}
+		if k == policy.TouchID && !s.touchIDReady() {
+			continue
+		}
 		out = append(out, k)
 	}
 	return out
 }
+
+// touchIDReady says whether a Touch ID dialog can open now.
+func (s *Server) touchIDReady() bool { return false }
 
 // awaitProof sends the challenge of an operation and waits until a proof
 // comes, the time is up, or the client leaves.

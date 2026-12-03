@@ -119,6 +119,8 @@ func pairs(t *testing.T) []pair {
 			removals: []string{"~caller coding: proof none -> approval"}},
 		{name: "proofs widened", old: base, next: "gateway: {proofs: [passkey, sudo_password]}\n" + base,
 			additions: []string{"~gateway: proofs [passkey] -> [passkey sudo_password]"}},
+		{name: "Touch ID added", old: base, next: "gateway: {proofs: [passkey, touch_id]}\n" + base,
+			additions: []string{"~gateway: proofs [passkey] -> [passkey touch_id]"}},
 		{name: "proofs narrowed", old: "gateway: {proofs: [passkey, sudo_password]}\n" + base, next: base,
 			additions: []string{"~gateway: proofs [passkey sudo_password] -> [passkey]"}},
 		{name: "source account changed", old: withSource,

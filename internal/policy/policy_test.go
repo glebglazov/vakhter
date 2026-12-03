@@ -327,6 +327,7 @@ func TestGatewayProofs(t *testing.T) {
 		{"absent", "", []ProofKind{Passkey}, false},
 		{"passkey", "gateway: {proofs: [passkey]}\n", []ProofKind{Passkey}, true},
 		{"both, sorted", "gateway: {proofs: [sudo_password, passkey]}\n", []ProofKind{Passkey, SudoPassword}, true},
+		{"passkey and Touch ID", "gateway: {proofs: [touch_id, passkey]}\n", []ProofKind{Passkey, TouchID}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -345,7 +346,7 @@ func TestGatewayRejects(t *testing.T) {
 	for name, gateway := range map[string]string{
 		"empty list":    "gateway: {proofs: []}\n",
 		"no proofs key": "gateway: {}\n",
-		"unknown kind":  "gateway: {proofs: [touch_id]}\n",
+		"unknown kind":  "gateway: {proofs: [face_id]}\n",
 		"duplicate":     "gateway: {proofs: [passkey, passkey]}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
