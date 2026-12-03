@@ -69,12 +69,24 @@ func (s *Server) Load(ctx context.Context) error {
 			v.stagedFiles, v.staged = stagedFiles, staged
 		}
 	}
-	state, err := s.build(ctx, v)
+	state, err := s.build(ctx, v, &load{})
 	if err != nil {
 		return err
 	}
 	s.commit(v, state)
 	return nil
+}
+
+// load is what a build takes in besides the policy and the secrets it keeps.
+type load struct {
+	// given holds values that the owner sent, for secrets of sources that the
+	// owner reads. They replace what the gateway holds.
+	given map[secrets.ID]secrets.Secret
+	// reread names the secrets of sources that the gateway reads that it must
+	// read again although it holds them. A read that fails keeps the old
+	// value, and its line goes to rereadFailed.
+	reread       map[secrets.ID]bool
+	rereadFailed []string
 }
 
 // build makes the gateway state for the policy of v. It reads only the
@@ -83,7 +95,7 @@ func (s *Server) Load(ctx context.Context) error {
 // reads a source that the owner reads: those values come only from
 // secrets.load, so a secret of such a source that is not held is not loaded. The CA is the
 // one on disk: ca.renew puts a new one there.
-func (s *Server) build(ctx context.Context, v *view) (proxy.State, error) {
+func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, error) {
 	running := v.approved
 	var ca *gatewayca.CA
 	var err error
@@ -107,7 +119,11 @@ func (s *Server) build(ctx context.Context, v *view) (proxy.State, error) {
 		oldRefs = s.cur.Policy.GrantedLocations()
 	}
 	for id, loc := range running.GrantedLocations() {
-		if held, ok := s.cur.Vault[id]; ok && oldRefs[id] == loc {
+		if given, ok := l.given[id]; ok {
+			vault[id] = given
+			continue
+		}
+		if held, ok := s.cur.Vault[id]; ok && oldRefs[id] == loc && !l.reread[id] {
 			vault[id] = held
 			continue
 		}
@@ -120,6 +136,12 @@ func (s *Server) build(ctx context.Context, v *view) (proxy.State, error) {
 		loaded, err := secrets.Load(ctx, map[secrets.ID]secrets.Location{id: loc}, s.cfg.Resolve)
 		if err != nil {
 			line := strings.TrimPrefix(err.Error(), "secrets did not resolve:\n  ")
+			if held, ok := s.cur.Vault[id]; ok && oldRefs[id] == loc {
+				// A read again that fails leaves the value that works.
+				vault[id] = held
+				l.rereadFailed = append(l.rereadFailed, line)
+				continue
+			}
 			failed = append(failed, line)
 			bySource[loc.Source.Name] = append(bySource[loc.Source.Name], line)
 			continue
@@ -146,7 +168,7 @@ func (s *Server) commit(v *view, state proxy.State) {
 // failed before is tried again, and the CA on disk is used.
 func (s *Server) reload(ctx context.Context) (*view, error) {
 	next := *s.view.Load()
-	state, err := s.build(ctx, &next)
+	state, err := s.build(ctx, &next, &load{})
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +213,7 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[stri
 		}
 	}
 	before := s.view.Load()
-	state, err := s.build(ctx, v)
+	state, err := s.build(ctx, v, &load{})
 	if err != nil {
 		return nil, nil, err
 	}

@@ -59,6 +59,9 @@ func (l Location) String() string {
 // line or an error cannot leak it.
 type Secret struct{ value string }
 
+// NewSecret wraps a value that the gateway holds in memory.
+func NewSecret(value string) Secret { return Secret{value: value} }
+
 func (s Secret) Value() string                 { return s.value }
 func (s Secret) String() string                { return "[secret]" }
 func (s Secret) GoString() string              { return "[secret]" }

@@ -46,6 +46,8 @@ type prepared struct {
 //	proof.enroll a proof, or root when no passkey can approve
 //	proof.confirm the uid that enrolled, or root, with the one-use token of the
 //	             enrollment: the person has seen the address of the phone
+//	secrets.needs no proof: it lists references, which are pointers
+//	secrets.load a proof: it takes the values of the secrets that the owner reads
 //	source.set   root (sudo is its proof)
 //	proof.reset  root (sudo is its proof): removes every passkey, for a lost phone
 //	prove        root, with the nonce of an operation that waits for sudo_password
@@ -64,6 +66,8 @@ var ops = map[string]op{
 	"proof.list":     {prepare: prepareProofList},
 	"proof.reset":    {prepare: prepareProofReset, rootOnly: true},
 	"audit.read":     {prepare: prepareAuditRead},
+	"secrets.needs":  {prepare: prepareSecretsNeeds},
+	"secrets.load":   {prepare: prepareSecretsLoad},
 	"source.set":     {prepare: prepareSourceSet, rootOnly: true},
 	"prove":          {prepare: prepareProve, rootOnly: true},
 }

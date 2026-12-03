@@ -12,6 +12,7 @@ import (
 
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
 // Request is the one line that a client sends.
@@ -159,4 +160,56 @@ type Status struct {
 type ResetResult struct {
 	Removed int      `json:"removed"`
 	Names   []string `json:"names,omitempty"`
+}
+
+// NeedsArgs asks which granted secrets the gateway wants a value for. No
+// Sources means every source. With Refresh it wants every granted secret of
+// the sources, also the ones that it holds.
+type NeedsArgs struct {
+	Sources []string `json:"sources,omitempty"`
+	Refresh bool     `json:"refresh,omitempty"`
+}
+
+// Need is one secret that the gateway wants a value for. The reference is a
+// pointer, not a secret.
+type Need struct {
+	ID        string            `json:"id"` // tool/secret
+	Reference secrets.Reference `json:"reference"`
+}
+
+// NeedsSource is what the gateway wants of one source. Source tells the CLI
+// whether the owner reads it, and which store and account to read with.
+type NeedsSource struct {
+	Source secrets.Source `json:"source"`
+	Needs  []Need         `json:"needs"`
+}
+
+// NeedsResult lists the sources that have a need, sorted by name.
+type NeedsResult struct {
+	Sources []NeedsSource `json:"sources"`
+}
+
+// LoadValue is the value of one reference of a source that the owner reads.
+// It is a secret: it lives in a request and in the gateway's memory, and
+// nowhere else.
+type LoadValue struct {
+	Source    string            `json:"source"`
+	Reference secrets.Reference `json:"reference"`
+	Value     string            `json:"value"`
+}
+
+// LoadArgs loads the secrets of the named sources (none named: all of them).
+// Values come only for sources that the owner reads, and only for references
+// that the gateway needs. The gateway reads the sources that it reads itself.
+type LoadArgs struct {
+	Sources []string    `json:"sources,omitempty"`
+	Refresh bool        `json:"refresh,omitempty"`
+	Values  []LoadValue `json:"values,omitempty"`
+}
+
+// LoadResult counts the secrets that are loaded now, by source, and names
+// each one that could not be loaded or read again.
+type LoadResult struct {
+	Loaded map[string]int `json:"loaded"`
+	Failed []string       `json:"failed,omitempty"`
 }
