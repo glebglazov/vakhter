@@ -205,3 +205,11 @@ func TestTheTextOfARequestHoldsNoLineFromTheAgent(t *testing.T) {
 }
 
 func proofPartyOff() proof.Party { return proof.Party{} }
+
+func TestTheProxyAsksTheServerForApprovals(t *testing.T) {
+	var gw *proxy.Gateway
+	r := newRig(t, defaultFiles(), func(c *Config) { gw = c.Gateway })
+	if gw.Approver != proxy.Approver(r.srv) {
+		t.Fatal("the gateway's approver is not the control server")
+	}
+}

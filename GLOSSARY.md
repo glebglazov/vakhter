@@ -52,7 +52,7 @@ A person or an agent that sends API calls through the tool gateway. Each caller 
 _Avoid_: client, user, identity
 
 **Agent session**:
-One run of an agent, for example one Claude Code session in a tmux pane. It holds one gateway token that expires when the session should end.
+One run of an agent, for example one Claude Code session in a tmux pane. It holds one gateway token of the caller `coding` that expires after the caller's `session_ttl`, and the token names the session. `vakhter run` sees the session by `CLAUDECODE=1` and `CLAUDE_CODE_SESSION_ID`, gets the token with no proof, and keeps it in the owner's cache folder.
 _Avoid_: lease, run (for the session)
 
 **Proof**:
@@ -122,6 +122,10 @@ _Avoid_: tenant, zone
 **Approval**:
 A person's yes or no on one marked operation, given on the phone while the tool gateway holds the request.
 _Avoid_: confirmation, consent
+
+**Approval on use**:
+A mark on a grant, written in the caller's `approvals` as `tool/secret: 15m` or `tool/secret: session`. A call of a token that uses a marked grant waits for an approval on the phone, unless the token holds a live one. The proxy holds the call up to 30 seconds. After the approval, the token holds that grant for the time of the mark, or for the rest of its life with `session`. With no answer the call gets 403, and the request stays open for its own 60 seconds, so a retry after the approval goes through. The mark applies to any token of the caller, a human's too. Making a mark weaker is an addition.
+_Avoid_: elevation, step-up, unlock
 
 **Audit log**:
 The record of each API call through the tool gateway: who called, which tool, which operation, and the result. It also records each change of the policy that the tool gateway applies, with the grants that changed, and each gateway token that was issued or revoked. It never holds a secret or a gateway token.
