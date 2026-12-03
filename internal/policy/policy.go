@@ -341,9 +341,6 @@ func checkTool(name string, ft fileTool, path string) (Tool, error) {
 		if !entryName.MatchString(sname) {
 			return Tool{}, fmt.Errorf("policy %s: tool %s: %q is not a valid secret name", path, name, sname)
 		}
-		if !strings.HasPrefix(fs.Reference, "op://") {
-			return Tool{}, fmt.Errorf("policy %s: tool %s: secret %s must have a reference that starts with op://", path, name, sname)
-		}
 		// The source has only its name here: placeSecrets finds it when all files are read.
 		refs[sname] = secrets.Location{Source: secrets.Source{Name: fs.Source}, Reference: secrets.Reference(fs.Reference)}
 	}
@@ -354,13 +351,15 @@ func checkSource(name string, fs fileSource, path string) (Source, error) {
 	if !entryName.MatchString(name) {
 		return Source{}, fmt.Errorf("policy %s: %q is not a valid source name", path, name)
 	}
-	if fs.Kind != "1password" {
-		return Source{}, fmt.Errorf("policy %s: source %s: kind must be 1password, got %q", path, name, fs.Kind)
+	store, ok := secrets.StoreOf(fs.Kind)
+	if !ok {
+		return Source{}, fmt.Errorf("policy %s: source %s: kind must be one of %s, got %q", path, name, strings.Join(secrets.Kinds(), ", "), fs.Kind)
 	}
-	if fs.Account == "" {
-		return Source{}, fmt.Errorf("policy %s: source %s: account: is required, for example account: my.1password.com", path, name)
+	src := secrets.Source{Name: name, Kind: fs.Kind, Account: fs.Account}
+	if err := store.CheckSource(src); err != nil {
+		return Source{}, fmt.Errorf("policy %s: source %s: %w", path, name, err)
 	}
-	return Source{Source: secrets.Source{Name: name, Account: fs.Account}, File: path}, nil
+	return Source{Source: src, File: path}, nil
 }
 
 // placeSecrets gives each secret of a tool its declared source. With no
@@ -383,6 +382,14 @@ func (p Policy) placeSecrets(t *Tool) error {
 		case len(p.Sources) > 1:
 			return fmt.Errorf("policy %s: tool %s: secret %s names no source, and the policy declares %d (%s); write {source: <name>, reference: %s}",
 				t.File, t.Name, sname, len(p.Sources), strings.Join(p.sourceNames(), ", "), loc.Reference)
+		}
+		// A policy that declares no source reads from op's default account.
+		kind := loc.Source.Kind
+		if kind == "" {
+			kind = "1password"
+		}
+		if err := secrets.MustStoreOf(kind).CheckReference(loc.Reference); err != nil {
+			return fmt.Errorf("policy %s: tool %s: secret %s: %w", t.File, t.Name, sname, err)
 		}
 		t.Secrets[sname] = loc
 	}

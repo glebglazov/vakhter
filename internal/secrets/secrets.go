@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -19,10 +18,12 @@ import (
 // It has no account, so it needs its Source to name one place.
 type Reference string
 
-// Source is one secret source: one 1Password account, by the sign-in address,
-// email or ID that `op --account` takes. The zero Source is op's default
-// account; a policy that declares no source reads from it.
-type Source struct{ Name, Account string }
+// Source is one secret source: one account of one kind of store. Kind picks
+// the Store that reads it. Account is how that store names the account; for
+// 1Password it is the sign-in address, email or ID that `op --account` takes.
+// The zero Source is op's default account; a policy that declares no source
+// reads from it.
+type Source struct{ Name, Kind, Account string }
 
 // Location is where one secret is: a reference in a secret source.
 type Location struct {
@@ -51,46 +52,25 @@ func (s Secret) Format(f fmt.State, verb rune) { fmt.Fprint(f, "[secret]") }
 // Resolver turns a location into the secret value.
 type Resolver func(ctx context.Context, at Location) (string, error)
 
-// OpCLI resolves a location with `op read`, and with `--account` when the
-// source names an account. op uses OP_SERVICE_ACCOUNT_TOKEN from the
-// environment when it is set. A failed read has op's stderr in its error: op
-// prints the value only to stdout, and only when the read works.
-func OpCLI(ctx context.Context, at Location) (string, error) {
-	args := []string{"read", "--no-newline"}
-	if at.Source.Account != "" {
-		args = append(args, "--account", at.Source.Account)
-	}
-	cmd := exec.CommandContext(ctx, "op", append(args, string(at.Reference))...)
-	cmd.Env = os.Environ()
-	var out, stderr bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return "", fmt.Errorf("op read: %s", msg)
-		}
-		return "", fmt.Errorf("op read: %w", err)
-	}
-	return out.String(), nil
-}
-
 // zeroName is the pattern of a source name. It is the policy's entry-name
 // pattern: the policy package imports this one, so the pattern is copied here.
 // It also keeps a name from leaving the folder of the zeros.
 var zeroName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
-// ServiceAccounts is the resolver of a gateway that has no 1Password session.
-// It reads each location with `op read` and the secret zero of its source: the
-// file dir/<source name>, given to op as OP_SERVICE_ACCOUNT_TOKEN. The child
-// env is only PATH, HOME=opHome (op writes its config there) and that
-// variable. --account is not passed: the token already names the account.
-// A source with no zero fails with the command that makes it. The zero's
-// value never goes into an error.
+// ServiceAccounts is the resolver of a gateway that has no session of the
+// owner. It reads each location with the Store of its source and the secret
+// zero of that source: the file dir/<source name>. opHome is a folder for the
+// store's own config. A source with no zero fails with the command that makes
+// it. The zero's value never goes into an error.
 func ServiceAccounts(dir, opHome string) Resolver {
 	return func(ctx context.Context, at Location) (string, error) {
 		name := at.Source.Name
 		if !zeroName.MatchString(name) {
 			return "", fmt.Errorf("source name %q is not valid, and a zero is kept for a named source only", name)
+		}
+		store, ok := StoreOf(at.Source.Kind)
+		if !ok {
+			return "", fmt.Errorf("source %s: no store reads the kind %q", name, at.Source.Kind)
 		}
 		raw, err := os.ReadFile(filepath.Join(dir, name))
 		if errors.Is(err, fs.ErrNotExist) {
@@ -103,20 +83,7 @@ func ServiceAccounts(dir, opHome string) Resolver {
 		if zero == "" {
 			return "", fmt.Errorf("source %s has an empty secret zero: run sudo vakhter source set %s", name, name)
 		}
-		cmd := exec.CommandContext(ctx, "op", "read", "--no-newline", string(at.Reference))
-		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + opHome, "OP_SERVICE_ACCOUNT_TOKEN=" + zero}
-		var out, stderr bytes.Buffer
-		cmd.Stdout = &out
-		cmd.Stderr = &stderr
-		if err := cmd.Run(); err != nil {
-			// op may echo its token in a message, so the zero is cut out.
-			msg := strings.ReplaceAll(strings.TrimSpace(stderr.String()), zero, "[secret]")
-			if msg != "" {
-				return "", fmt.Errorf("op read: %s", msg)
-			}
-			return "", errors.New("op read failed")
-		}
-		return out.String(), nil
+		return store.ReadWithZero(ctx, at.Source, zero, opHome, at.Reference)
 	}
 }
 

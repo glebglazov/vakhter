@@ -252,8 +252,8 @@ tools:
       account: {source: work, reference: op://Backend/pd/password}
       user: %s
 `
-	personal := secrets.Source{Name: "personal", Account: "my.1password.com"}
-	work := secrets.Source{Name: "work", Account: "work.1password.eu"}
+	personal := secrets.Source{Name: "personal", Kind: "1password", Account: "my.1password.com"}
+	work := secrets.Source{Name: "work", Kind: "1password", Account: "work.1password.eu"}
 	for name, c := range map[string]struct {
 		files   map[string]string
 		want    map[string]secrets.Source // secret of pagerduty -> its source
@@ -288,7 +288,7 @@ tools:
 		},
 		"a kind that is not 1password": {
 			files:   map[string]string{"t.yaml": "sources:\n  aws: {kind: aws, account: x}\n" + strings.Replace(pagerduty, "%s", "op://x/y/z", 1)},
-			wantErr: "source aws: kind must be 1password",
+			wantErr: "source aws: kind must be one of 1password",
 		},
 		"no account": {
 			files:   map[string]string{"t.yaml": "sources:\n  work: {kind: 1password}\n" + strings.Replace(pagerduty, "%s", "op://x/y/z", 1)},
