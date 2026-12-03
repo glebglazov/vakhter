@@ -5,8 +5,8 @@ read the token store, or replace the binary of the tool gateway. Only a
 proof from a person does these things, and only a change that adds rights
 needs that proof. Decisions: ADRs 0021, 0025, 0030, 0031 and 0032.
 Next, and not in this step: `vakhter elevate` (ADR 0027) and operation
-rules (ADR 0033). The socket reserves their operations. Out of scope: Linux
-and the remote tool gateway.
+rules (ADR 0033). The socket reserves their operations. Out of scope: the
+remote tool gateway. Linux has its own part at the end of this sketch (ADR 0041).
 
 Status: built on 2 Dec 2026, with the Touch ID prompt program (ADR 0040). The
 notice channel (Web Push, ADR 0034) is built too, but nobody has tried it
@@ -568,3 +568,23 @@ Without `sudo`, `doctor --fix` stops and says to use `sudo`.
 | O4 | Until the work account has a service account: wait, ship with personal only, or copy the work secrets? | Ship with personal only, and ask the work 1Password admin. |
 | Spike | Secure Enclave from a Go CLI: a Swift helper or cgo? | Done: Swift with CryptoKit. cgo cannot save a key with no entitlement. |
 | N1–N6 | Risk review, 2 Dec 2026 | Decided: N1–N5 = a (ADRs 0030–0033), N6 = b (no agent sandbox for now). |
+
+## Linux
+
+The same sketch holds on Linux with systemd (ADR 0041). What differs:
+
+| Part | macOS | Linux |
+|---|---|---|
+| System user | `_vakhter`, made with `dscl` | `_vakhter`, made with `useradd --system` |
+| Daemon | LaunchDaemon plist | `/etc/systemd/system/vakhter.service` |
+| Daily renewal | second LaunchDaemon | `vakhter-cert.service` and `vakhter-cert.timer` |
+| Folders | `/Library/Application Support/vakhter/{state,public,run}` | `/var/lib/vakhter/{state,public}`, and `/run/vakhter` made by the unit |
+| Who called | `LOCAL_PEERCRED`, `LOCAL_PEERPID` | `SO_PEERCRED`, `/proc/<pid>/comm` |
+| Trust in the gateway CA | login keychain | none: `vakhter run` sets `SSL_CERT_FILE` |
+| Owner's policy and token folder | `~/Library/Application Support/vakhter` | `~/.config/vakhter` |
+| Touch ID | the prompt program | none; Safari on the Mac is a passkey device |
+
+A policy that lists `touch_id` in the gateway proofs is refused at stage on
+Linux. Ahead of the first start the owner builds the program from the clone
+and runs `sudo ./vakhter setup`. A reboot loses the owner secrets, and the
+owner loads them again with `vakhter secrets load`.
