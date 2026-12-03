@@ -39,7 +39,8 @@ func (a account) dataDir() string {
 	return filepath.Join(a.home, "Library", "Application Support", "vakhter")
 }
 
-func sudoOwner() (account, error) {
+// sudoOwner is a variable so that a test names a temp home.
+var sudoOwner = func() (account, error) {
 	uid, err := strconv.Atoi(os.Getenv("SUDO_UID"))
 	if err != nil || uid <= 0 {
 		return account{}, errors.New("run it with sudo from the owner's account: SUDO_UID is not set")

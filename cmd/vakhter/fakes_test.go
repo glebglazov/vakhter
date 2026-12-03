@@ -1,12 +1,19 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
+	"math/big"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/glebglazov/vakhter/internal/install"
 )
@@ -18,6 +25,8 @@ type fakeSystem struct {
 	loaded map[string]bool
 	owners map[string]string
 	chowns []string
+	// The approval page answers after PortBusy has been asked this many times.
+	portClosedFor, portAsked int
 }
 
 func (f *fakeSystem) UserID(name string) (int, bool, error) {
@@ -44,7 +53,11 @@ func (f *fakeSystem) Bootstrap(plist string) error {
 }
 func (f *fakeSystem) Bootout(label string) error { delete(f.loaded, label); return nil }
 func (f *fakeSystem) PortBusy(addr string) (bool, error) {
-	return false, nil
+	if !strings.HasSuffix(addr, ":7843") {
+		return false, nil // the proxy port: no old serve runs
+	}
+	f.portAsked++
+	return f.portAsked > f.portClosedFor, nil
 }
 
 // fakeTailscale writes the files as `tailscale cert` does.
@@ -58,10 +71,23 @@ func (f *fakeTailscale) Tailnet() (install.Tailnet, error) { return f.tn, f.err 
 func (f *fakeTailscale) Cert(name, certFile, keyFile string) error {
 	f.certs++
 	os.MkdirAll(filepath.Dir(certFile), 0o700)
-	if err := os.WriteFile(certFile, []byte("CERT "+name), 0o644); err != nil {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
 		return err
 	}
-	return os.WriteFile(keyFile, []byte("KEY "+name), 0o600)
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), DNSNames: []string{name},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(90 * 24 * time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		return err
+	}
+	keyDER, _ := x509.MarshalPKCS8PrivateKey(key)
+	if err := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600)
 }
 
 // useMac puts a fake Mac, a fake Tailscale and a temp layout in place of the

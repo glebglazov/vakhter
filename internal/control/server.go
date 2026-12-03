@@ -76,7 +76,7 @@ type Server struct {
 func New(cfg Config) (*Server, error) {
 	data, err := os.ReadFile(filepath.Join(cfg.State, "owner"))
 	if err != nil {
-		return nil, fmt.Errorf("no owner: %w (sudo vakhter install writes it)", err)
+		return nil, fmt.Errorf("no owner: %w (sudo vakhter setup writes it)", err)
 	}
 	owner, err := strconv.Atoi(strings.TrimSpace(string(data)))
 	if err != nil || owner <= 0 {

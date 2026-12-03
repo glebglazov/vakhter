@@ -58,33 +58,50 @@ func (o Options) ownerData() string {
 	return filepath.Join(o.OwnerHome, "Library", "Application Support", "vakhter")
 }
 
+// Step is one part of the install and whether it was already in place.
+type Step struct {
+	Name    string
+	Already bool
+}
+
+// Report says what Install checked, in order, and what the person must do
+// by hand.
+type Report struct {
+	Steps []Step
+	// OldServe is true when a vakhter serve of the owner holds the proxy port,
+	// so the daemon cannot start until it stops.
+	OldServe bool
+}
+
+func (r *Report) step(name string, already bool) { r.Steps = append(r.Steps, Step{name, already}) }
+
 // Install makes the system user, the root-owned binary, the folders, the first
-// copy of the old state and the daemon. Each step does nothing when it is
-// already done, so after a failure the same call finishes the work. It
-// returns the lines to show as next steps.
-func Install(sys System, l Layout, o Options) ([]string, error) {
+// copy of the old state and the two daemons. Each step does nothing when it
+// is already done, so after a failure the same call finishes the work.
+func Install(sys System, l Layout, o Options) (Report, error) {
+	var rep Report
 	if o.Owner <= 0 {
-		return nil, errors.New("install: the owner uid is not set; run it with sudo from the owner's account")
+		return rep, errors.New("install: the owner uid is not set; run it with sudo from the owner's account")
 	}
 	if o.SelfBinary == "" {
-		return nil, errors.New("install: no binary to copy")
+		return rep, errors.New("install: no binary to copy")
 	}
-	id, err := ensureUser(sys)
+	id, madeUser, err := ensureUser(sys)
 	if err != nil {
-		return nil, err
+		return rep, err
 	}
+	rep.step("system user "+User, !madeUser)
 	binary, err := os.ReadFile(o.SelfBinary)
 	if err != nil {
-		return nil, fmt.Errorf("install: read the binary: %w", err)
+		return rep, fmt.Errorf("install: read the binary: %w", err)
 	}
 	plist, err := renderPlist(l, o)
 	if err != nil {
-		return nil, fmt.Errorf("install: write the plist: %w", err)
+		return rep, fmt.Errorf("install: write the plist: %w", err)
 	}
-
 	certPlist, err := renderCertPlist(l)
 	if err != nil {
-		return nil, fmt.Errorf("install: write the renewal plist: %w", err)
+		return rep, fmt.Errorf("install: write the renewal plist: %w", err)
 	}
 
 	// The daemon holds the old binary and plist in memory. Stop it before any
@@ -93,54 +110,51 @@ func Install(sys System, l Layout, o Options) ([]string, error) {
 	// only its own plist makes it stop.
 	if differs(l.on(l.Binary), binary) || differs(l.on(l.Plist), plist) {
 		if err := stopService(sys, Label); err != nil {
-			return nil, err
+			return rep, err
 		}
 	}
 	if differs(l.on(l.CertPlist), certPlist) {
 		if err := stopService(sys, CertLabel); err != nil {
-			return nil, err
+			return rep, err
 		}
 	}
-	if err := installBinary(sys, l, binary); err != nil {
-		return nil, err
-	}
-	if err := makeDirs(sys, l, id, o); err != nil {
-		return nil, err
-	}
-	if err := copyOldState(sys, l, id, o); err != nil {
-		return nil, err
-	}
-	if _, err := writeFile(sys, l.on(l.Plist), plist, 0o644, 0, 0); err != nil {
-		return nil, err
-	}
-	if _, err := writeFile(sys, l.on(l.CertPlist), certPlist, 0o644, 0, 0); err != nil {
-		return nil, err
-	}
-	oldServe, err := portHeldByOther(sys)
+	binaryChanged, err := installBinary(sys, l, binary)
 	if err != nil {
-		return nil, err
+		return rep, err
 	}
-	if err := startService(sys, Label, l.on(l.Plist)); err != nil {
-		return nil, err
+	rep.step("binary "+l.Binary, !binaryChanged)
+	dirsDone := !differs(l.on(filepath.Join(l.State, "owner")), []byte(strconv.Itoa(o.Owner)+"\n"))
+	if err := makeDirs(sys, l, id, o); err != nil {
+		return rep, err
 	}
-	if err := startService(sys, CertLabel, l.on(l.CertPlist)); err != nil {
-		return nil, err
+	rep.step("folders and owner", dirsDone)
+	copied, err := copyOldState(sys, l, id, o)
+	if err != nil {
+		return rep, err
 	}
-	var steps []string
-	if oldServe {
-		steps = append(steps, "Stop the old vakhter serve that runs as you: it holds "+ProxyAddr+", so the gateway cannot start.")
+	rep.step("your old policy and CA copied", !copied)
+	plistChanged, err := writeFile(sys, l.on(l.Plist), plist, 0o644, 0, 0)
+	if err != nil {
+		return rep, err
 	}
-	if o.ApproveName != "" {
-		state := l.on(l.State)
-		steps = append(steps, fmt.Sprintf("Give the approval page its certificate: sudo tailscale cert --cert-file %q --key-file %q %s && sudo chown %s %q %q",
-			filepath.Join(state, "approve.crt"), filepath.Join(state, "approve.key"), o.ApproveName, User,
-			filepath.Join(state, "approve.crt"), filepath.Join(state, "approve.key")))
+	rep.step("gateway LaunchDaemon", !plistChanged)
+	certChanged, err := writeFile(sys, l.on(l.CertPlist), certPlist, 0o644, 0, 0)
+	if err != nil {
+		return rep, err
 	}
-	return append(steps,
-		"Enroll the phone that approves changes: sudo vakhter proof enroll --name iphone",
-		"Give each source its token: sudo vakhter source set <source>",
-		"Issue your own token: vakhter token issue --as <your caller>",
-	), nil
+	rep.step("certificate renewal LaunchDaemon", !certChanged)
+	if rep.OldServe, err = portHeldByOther(sys); err != nil {
+		return rep, err
+	}
+	started, err := startService(sys, Label, l.on(l.Plist))
+	if err != nil {
+		return rep, err
+	}
+	rep.step("gateway running", !started)
+	if _, err := startService(sys, CertLabel, l.on(l.CertPlist)); err != nil {
+		return rep, err
+	}
+	return rep, nil
 }
 
 // Uninstall stops the daemon and removes the plist, the binary and the user.
@@ -180,20 +194,21 @@ func Uninstall(sys System, l Layout, purge bool) error {
 	return nil
 }
 
-// ensureUser returns the id of _vakhter, which is both its uid and its gid.
-func ensureUser(sys System) (int, error) {
+// ensureUser returns the id of _vakhter, which is both its uid and its gid,
+// and whether this call made the user.
+func ensureUser(sys System) (id int, made bool, err error) {
 	uid, ok, err := sys.UserID(User)
 	if err != nil || ok {
-		return uid, err
+		return uid, false, err
 	}
-	id, err := sys.FreeSystemID()
+	id, err = sys.FreeSystemID()
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if err := sys.CreateUser(User, id, id); err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return id, nil
+	return id, true, nil
 }
 
 func stopService(sys System, label string) error {
@@ -214,21 +229,21 @@ func portHeldByOther(sys System) (bool, error) {
 	return sys.PortBusy(ProxyAddr)
 }
 
-func startService(sys System, label, plist string) error {
+// startService loads the service when it is not loaded, and says whether it did.
+func startService(sys System, label, plist string) (bool, error) {
 	loaded, err := sys.ServiceLoaded(label)
 	if err != nil || loaded {
-		return err
+		return false, err
 	}
-	return sys.Bootstrap(plist)
+	return true, sys.Bootstrap(plist)
 }
 
-func installBinary(sys System, l Layout, binary []byte) error {
+func installBinary(sys System, l Layout, binary []byte) (changed bool, err error) {
 	dir := l.on(filepath.Dir(l.Binary))
 	if err := makeDir(sys, dir, 0o755, 0, 0); err != nil {
-		return err
+		return false, err
 	}
-	_, err := writeFile(sys, l.on(l.Binary), binary, 0o755, 0, 0)
-	return err
+	return writeFile(sys, l.on(l.Binary), binary, 0o755, 0, 0)
 }
 
 // makeDirs makes state and public, owned by _vakhter, and puts the owner's uid
@@ -249,27 +264,27 @@ func makeDirs(sys System, l Layout, id int, o Options) error {
 			return err
 		}
 	}
-	owner := []byte(strconv.Itoa(o.Owner) + "\n")
-	if _, err := writeFile(sys, l.on(filepath.Join(l.State, "owner")), owner, 0o600, id, id); err != nil {
-		return err
-	}
 	for _, path := range []string{l.State, l.Public} {
 		if err := chownTree(sys, l.on(path), id, id); err != nil {
 			return err
 		}
 	}
-	return nil
+	// The owner file comes last: a run that has it has done the rest of this
+	// step, so Install can report the step as already done.
+	owner := []byte(strconv.Itoa(o.Owner) + "\n")
+	_, err := writeFile(sys, l.on(filepath.Join(l.State, "owner")), owner, 0o600, id, id)
+	return err
 }
 
 // copyOldState moves the owner's CA and policy into state. It runs only while
 // state has no policy.d, and policy.d is made last, so a run that stopped half
 // way copies again. tokens.json is never copied.
-func copyOldState(sys System, l Layout, id int, o Options) error {
+func copyOldState(sys System, l Layout, id int, o Options) (copied bool, err error) {
 	policy := l.on(filepath.Join(l.State, "policy.d"))
 	if _, err := os.Stat(policy); err == nil {
-		return nil
+		return false, nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return false, err
 	}
 	src := o.ownerData()
 	copies := []struct {
@@ -285,18 +300,18 @@ func copyOldState(sys System, l Layout, id int, o Options) error {
 			continue
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
 		if _, err := writeFile(sys, l.on(c.to), data, c.mode, id, id); err != nil {
-			return err
+			return false, err
 		}
 	}
 	for _, name := range []string{"old-ca", "policy.d"} {
 		if err := copyTree(sys, filepath.Join(src, name), l.on(filepath.Join(l.State, name)), id); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return true, nil
 }
 
 // copyTree copies the regular files of a folder to a new folder that

@@ -1,5 +1,5 @@
 // Command vakhter is the tool gateway. serve runs the forward proxy and the
-// control socket as the system user; every other command but run, install and
+// control socket as the system user; every other command but run, setup, cert renew and
 // uninstall asks the gateway over that socket. run starts a command with its
 // token references filled and its HTTPS sent through the gateway.
 package main
@@ -38,7 +38,7 @@ const usage = `usage:
   vakhter audit [-n N]
   vakhter cert renew                 (root; the daily job runs it)
   vakhter source set NAME            (root; reads the secret zero from stdin)
-  vakhter install [--approve-name NAME --approve-addr ADDR] | uninstall [--purge]   (root)
+  vakhter setup [--as CALLER] [--name PASSKEY]   (root: sudo vakhter setup) | uninstall [--purge]   (root)
   vakhter run [--public DIR] [--proxy ADDR] -- CMD [ARGS...]
 Commands that talk to the gateway take --socket PATH (default $VAKHTER_SOCKET, else the installed socket).`
 
@@ -85,8 +85,8 @@ func run(ctx context.Context, args []string, c *cli) error {
 		return c.prove(ctx, args[1:])
 	case len(args) >= 2 && args[0] == "cert" && args[1] == "renew":
 		return c.renewCert(args[2:])
-	case len(args) >= 1 && args[0] == "install":
-		return c.install(args[1:])
+	case len(args) >= 1 && args[0] == "setup":
+		return c.setup(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "uninstall":
 		return c.uninstall(args[1:])
 	case len(args) >= 1 && args[0] == "run":

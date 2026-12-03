@@ -198,12 +198,17 @@ func (w *world) read(t *testing.T, path string) string {
 func TestInstallBuildsTheSystem(t *testing.T) {
 	w := newWorld(t)
 	f := newFake(w.root)
-	next, err := Install(f, w.layout, w.options())
+	rep, err := Install(f, w.layout, w.options())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(next) == 0 {
-		t.Error("no next steps")
+	for _, s := range rep.Steps {
+		if s.Already {
+			t.Errorf("a first run says %q is done already", s.Name)
+		}
+	}
+	if len(rep.Steps) != 7 {
+		t.Errorf("steps: %+v", rep.Steps)
 	}
 	l := w.layout
 	if f.users[User] != 301 || !f.loaded[Label] || !f.loaded[CertLabel] {
@@ -497,30 +502,57 @@ func TestInstallNeedsOwnerAndBinary(t *testing.T) {
 	}
 }
 
-func TestInstallAsksToStopTheOldServeOnlyWhenItHoldsThePort(t *testing.T) {
-	stopLine := func(next []string) bool {
-		for _, line := range next {
-			if strings.HasPrefix(line, "Stop the old vakhter serve") {
-				return true
-			}
-		}
-		return false
-	}
+func TestInstallSaysTheOldServeHoldsThePortOnlyWhenItDoes(t *testing.T) {
 	w := newWorld(t)
 	f := newFake(w.root)
 	f.busy = true
-	next, err := Install(f, w.layout, w.options())
-	if err != nil || !stopLine(next) {
-		t.Fatalf("an old serve holds the port: %v %q", err, next)
+	rep, err := Install(f, w.layout, w.options())
+	if err != nil || !rep.OldServe {
+		t.Fatalf("an old serve holds the port: %v %+v", err, rep)
 	}
-	next, err = Install(f, w.layout, w.options())
-	if err != nil || stopLine(next) {
-		t.Fatalf("the daemon holds the port: %v %q", err, next)
+	rep, err = Install(f, w.layout, w.options())
+	if err != nil || rep.OldServe {
+		t.Fatalf("the daemon holds the port: %v %+v", err, rep)
 	}
 
 	w = newWorld(t)
-	next, err = Install(newFake(w.root), w.layout, w.options())
-	if err != nil || stopLine(next) {
-		t.Fatalf("no process holds the port: %v %q", err, next)
+	rep, err = Install(newFake(w.root), w.layout, w.options())
+	if err != nil || rep.OldServe {
+		t.Fatalf("no process holds the port: %v %+v", err, rep)
+	}
+}
+
+// A rerun says every step is done already, and a half-done Mac gets only the
+// missing steps done.
+func TestARerunReportsEveryStepDoneAndARepairDoesOnlyWhatIsMissing(t *testing.T) {
+	w := newWorld(t)
+	f := newFake(w.root)
+	if _, err := Install(f, w.layout, w.options()); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Install(f, w.layout, w.options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range rep.Steps {
+		if !s.Already {
+			t.Errorf("a rerun does %q again", s.Name)
+		}
+	}
+
+	os.Remove(filepath.Join(w.root, w.layout.CertPlist))
+	delete(f.loaded, CertLabel)
+	rep, err = Install(f, w.layout, w.options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var did []string
+	for _, s := range rep.Steps {
+		if !s.Already {
+			did = append(did, s.Name)
+		}
+	}
+	if len(did) != 1 || did[0] != "certificate renewal LaunchDaemon" {
+		t.Errorf("a repair did %q", did)
 	}
 }

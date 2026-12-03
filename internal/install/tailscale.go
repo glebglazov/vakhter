@@ -1,6 +1,8 @@
 package install
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // ApprovePort is the port of the approval page on the tailnet address.
@@ -112,30 +115,64 @@ func (l Layout) CertFiles() (cert, key string) {
 	return filepath.Join(l.State, "approve.crt"), filepath.Join(l.State, "approve.key")
 }
 
+// renewBefore is how long before its end a certificate counts as due.
+const renewBefore = 14 * 24 * time.Hour
+
 // RenewCert gets the certificate of the approval page and gives both files to
 // _vakhter, which serves them. The page loads the pair again when a file's
 // time changes, so the gateway needs no restart. It returns the tailnet it
 // made the certificate for.
 func RenewCert(sys System, ts Tailscale, l Layout) (Tailnet, error) {
+	_, tn, err := ensureCert(sys, ts, l, time.Time{})
+	return tn, err
+}
+
+// EnsureCert is RenewCert unless the files already hold a certificate for the
+// name that is good beyond renewBefore from now. It always gives the files to
+// _vakhter, so a run that stopped between the two steps repairs itself. It
+// says whether it asked Tailscale for a new certificate.
+func EnsureCert(sys System, ts Tailscale, l Layout, now time.Time) (renewed bool, tn Tailnet, err error) {
+	return ensureCert(sys, ts, l, now)
+}
+
+// ensureCert with a zero now always renews.
+func ensureCert(sys System, ts Tailscale, l Layout, now time.Time) (bool, Tailnet, error) {
 	id, ok, err := sys.UserID(User)
 	if err != nil {
-		return Tailnet{}, err
+		return false, Tailnet{}, err
 	}
 	if !ok {
-		return Tailnet{}, fmt.Errorf("the system user %s does not exist: run sudo vakhter setup first", User)
+		return false, Tailnet{}, fmt.Errorf("the system user %s does not exist: run sudo vakhter setup first", User)
 	}
 	tn, err := ts.Tailnet()
 	if err != nil {
-		return Tailnet{}, err
+		return false, Tailnet{}, err
 	}
 	cert, key := l.CertFiles()
-	if err := ts.Cert(tn.Name, l.on(cert), l.on(key)); err != nil {
-		return Tailnet{}, err
+	renewed := now.IsZero() || !certCurrent(l.on(cert), l.on(key), tn.Name, now)
+	if renewed {
+		if err := ts.Cert(tn.Name, l.on(cert), l.on(key)); err != nil {
+			return false, Tailnet{}, err
+		}
 	}
 	for _, f := range []string{cert, key} {
 		if err := sys.Chown(l.on(f), id, id); err != nil {
-			return Tailnet{}, err
+			return false, Tailnet{}, err
 		}
 	}
-	return tn, nil
+	return renewed, tn, nil
+}
+
+// certCurrent says whether the pair loads, is for the name, and is good
+// beyond renewBefore from now.
+func certCurrent(certFile, keyFile, name string, now time.Time) bool {
+	pair, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil || len(pair.Certificate) == 0 {
+		return false
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		return false
+	}
+	return leaf.VerifyHostname(name) == nil && now.Add(renewBefore).Before(leaf.NotAfter)
 }

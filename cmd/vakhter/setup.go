@@ -1,0 +1,197 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/glebglazov/vakhter/internal/control"
+	"github.com/glebglazov/vakhter/internal/install"
+	"github.com/glebglazov/vakhter/internal/policy"
+)
+
+// How long setup waits for the gateway and the approval page to come up after
+// it starts them, and how often it looks. Tests make them short.
+var (
+	setupWait = 90 * time.Second
+	setupPoll = time.Second
+)
+
+// setup puts the gateway on this Mac, from nothing to the owner's token, with
+// one command. Each step looks first and does only what is missing, so a rerun
+// repairs a half-done Mac and says "✓" for what was right already. The steps
+// that need the owner's phone come last: the passkey, then the proof for the
+// token.
+func (c *cli) setup(ctx context.Context, args []string) error {
+	fs, f := newFlags("setup", false)
+	as := fs.String("as", "", "the human caller of the policy that gets your token; needed when the policy has more than one")
+	passkey := fs.String("name", "phone", "a name for the passkey")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if !isRoot() {
+		return errors.New("setup needs root: run sudo vakhter setup")
+	}
+	owner, err := sudoOwner()
+	if err != nil {
+		return err
+	}
+	self, err := selfPath()
+	if err != nil {
+		return err
+	}
+	tn, err := tailscale.Tailnet()
+	if err != nil {
+		return err
+	}
+	c.done(true, fmt.Sprintf("tailnet name %s, address %s", tn.Name, tn.IP))
+
+	rep, err := install.Install(system, layout, install.Options{
+		Owner: owner.uid, OwnerHome: owner.home, SelfBinary: self,
+		ApproveName: tn.Name, ApproveAddr: tn.ApproveAddr(),
+	})
+	for _, s := range rep.Steps {
+		c.done(s.Already, s.Name)
+	}
+	if err != nil {
+		return err
+	}
+	if rep.OldServe {
+		return errors.New("a vakhter serve that runs as you holds " + install.ProxyAddr + ", so the gateway cannot start: stop it, then run sudo vakhter setup again")
+	}
+
+	renewed, _, err := install.EnsureCert(system, tailscale, layout, time.Now())
+	if err != nil {
+		return err
+	}
+	c.done(!renewed, "certificate of the approval page for "+tn.Name)
+	if err := c.waitFor(ctx, "the approval page at "+tn.ApproveAddr(), func() (bool, error) {
+		return system.PortBusy(tn.ApproveAddr())
+	}); err != nil {
+		return err
+	}
+
+	st, err := c.waitForGateway(ctx, f)
+	if err != nil {
+		return err
+	}
+	if !st.ApprovePage {
+		return errors.New("the gateway runs without its approval page: a passkey cannot prove")
+	}
+	if st.NoAddress > 0 {
+		fmt.Fprintf(c.out, "%d passkey(s) from an older version have no address and cannot approve; they are replaced when you enroll again.\n", st.NoAddress)
+	}
+	if st.Passkeys > 0 {
+		c.done(true, fmt.Sprintf("%d passkey(s) enrolled", st.Passkeys))
+	} else {
+		if err := c.enrollPasskey(ctx, f, *passkey); err != nil {
+			return err
+		}
+		c.done(false, "passkey enrolled")
+	}
+
+	token, err := c.ensureToken(ctx, f, *as, owner)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, `
+Setup is done. To use your token in this shell:
+  export VAKHTER_TOKEN="$(cat '%s')"
+Then run a command through the gateway:
+  vakhter run -- COMMAND
+Still to do: give each source its secret zero with sudo vakhter source set SOURCE
+`, token)
+	return nil
+}
+
+// done prints one step: "✓" when it was right already, "+" when this run did it.
+func (c *cli) done(already bool, step string) {
+	mark := "+"
+	if already {
+		mark = "✓"
+	}
+	fmt.Fprintf(c.out, "%s %s\n", mark, step)
+}
+
+// waitFor looks every setupPoll until ready says yes, for setupWait at most.
+func (c *cli) waitFor(ctx context.Context, what string, ready func() (bool, error)) error {
+	deadline := time.Now().Add(setupWait)
+	for {
+		ok, err := ready()
+		if err != nil {
+			return err
+		}
+		if ok {
+			c.done(true, what+" answers")
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s does not answer after %s: see %s", what, setupWait, layout.State+"/serve.log")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(setupPoll):
+		}
+	}
+}
+
+// waitForGateway asks for the status until the daemon answers on its socket.
+func (c *cli) waitForGateway(ctx context.Context, f socketFlags) (control.Status, error) {
+	var st control.Status
+	err := c.waitFor(ctx, "the gateway at "+*f.socket, func() (bool, error) {
+		var err error
+		st, err = ask[control.Status](ctx, c, f, "status", nil)
+		return err == nil, nil // not up yet: try again
+	})
+	return st, err
+}
+
+// ensureToken gives the owner a token file for the human caller of the policy,
+// unless the file is there and the gateway still lists a token of that caller.
+// It returns the path of the file.
+func (c *cli) ensureToken(ctx context.Context, f socketFlags, as string, owner account) (string, error) {
+	shown, err := ask[control.PolicyShow](ctx, c, f, "policy.show", nil)
+	if err != nil {
+		return "", err
+	}
+	var humans []string
+	for _, caller := range shown.Running.Callers {
+		if caller.Kind == policy.Human {
+			humans = append(humans, caller.Name)
+		}
+	}
+	switch {
+	case as != "" && !slices.Contains(humans, as):
+		return "", fmt.Errorf("--as: the policy has no human caller %q", as)
+	case as != "":
+	case len(humans) == 1:
+		as = humans[0]
+	case len(humans) == 0:
+		return "", errors.New("the policy has no human caller: add one to your policy.d, run vakhter policy stage and vakhter policy approve, then run sudo vakhter setup again")
+	default:
+		return "", fmt.Errorf("the policy has several human callers (%s): say which one is you with --as", strings.Join(humans, ", "))
+	}
+
+	dir := tokenDir{path: owner.dataDir(), uid: owner.uid, gid: owner.gid}
+	path := dir.file(as)
+	tokens, err := ask[[]control.TokenInfo](ctx, c, f, "token.list", nil)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(path); err == nil && slices.ContainsFunc(tokens, func(t control.TokenInfo) bool {
+		return t.Name == as && (t.Expires == nil || t.Expires.After(time.Now()))
+	}) {
+		c.done(true, "token file "+path)
+		return path, nil
+	}
+	if err := c.issueTo(ctx, f, as, 0, dir); err != nil {
+		return "", err
+	}
+	c.done(false, "token for "+as)
+	return path, nil
+}

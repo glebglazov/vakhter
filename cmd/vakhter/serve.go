@@ -118,10 +118,14 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 
 // keepApprove runs the approval page until ctx is done. At boot the tailnet
 // address can be missing, and before the first `tailscale cert` the pair is
-// missing, so a failed start is tried again; each new error is logged once.
+// missing, so a failed start is tried again, first after a second and then
+// with longer waits up to 30 seconds: setup waits for the page, and the
+// first retry comes soon after it makes the certificate. Each new error is
+// logged once.
 func (c *cli) keepApprove(ctx context.Context, srv *control.Server, a approveSettings) {
 	h := approve.Handler(srv)
 	last := ""
+	wait := time.Second
 	for {
 		err := approve.Serve(ctx, a.addr, a.certFile, a.keyFile, h)
 		if ctx.Err() != nil {
@@ -129,13 +133,14 @@ func (c *cli) keepApprove(ctx context.Context, srv *control.Server, a approveSet
 		}
 		if err != nil && err.Error() != last {
 			last = err.Error()
-			fmt.Fprintf(c.out, "approval page: %v; trying again every 30s\n", err)
+			fmt.Fprintf(c.out, "approval page: %v; trying again\n", err)
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(30 * time.Second):
+		case <-time.After(wait):
 		}
+		wait = min(2*wait, 30*time.Second)
 	}
 }
 
