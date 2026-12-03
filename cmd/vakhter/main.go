@@ -35,6 +35,7 @@ const usage = `usage:
   vakhter policy show [--as CALLER] | policy stage [DIR] | policy approve [--sudo]
   vakhter ca renew [--sudo]
   vakhter proof enroll [--name NAME] [--sudo] | proof remove REF [--sudo] | proof list | proof reset   (root; removes every passkey, for a lost phone)
+  vakhter secrets load [SOURCE...] [--refresh] [--sudo]   (reads the secrets of the sources that you read, with your own session, and sends them with one proof)
   vakhter audit [-n N]
   vakhter cert renew                 (root; the daily job runs it)
   vakhter source set NAME            (root; reads the secret zero from stdin)
@@ -82,6 +83,8 @@ func run(ctx context.Context, args []string, c *cli) error {
 		return c.listProofs(ctx, args[2:])
 	case len(args) >= 1 && args[0] == "audit":
 		return c.readAudit(ctx, args[1:])
+	case len(args) >= 2 && args[0] == "secrets" && args[1] == "load":
+		return c.secretsLoad(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "source" && args[1] == "set":
 		return c.setSource(ctx, args[2:])
 	case len(args) >= 1 && args[0] == "prove":
