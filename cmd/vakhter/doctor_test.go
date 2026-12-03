@@ -65,8 +65,8 @@ func newWorld(t *testing.T, o worldOptions) *world {
 	l.Root, l.State, l.Public = "", w.g.state, w.g.public
 	l.SocketDir = t.TempDir()
 	os.Chmod(l.SocketDir, 0o755)
-	l.Plist = filepath.Join(t.TempDir(), install.Label+".plist")
-	os.WriteFile(l.Plist, []byte("plist"), 0o644)
+	l.Daemon.File = filepath.Join(t.TempDir(), install.Label+".plist")
+	os.WriteFile(l.Daemon.File, []byte("plist"), 0o644)
 	layout, w.l = l, l
 	sys.users["_vakhter"], sys.loaded[install.Label], sys.proxyBusy = 301, true, true
 	oldOwner := pathOwner
@@ -197,7 +197,7 @@ func TestDoctorStopsAChainAtItsFirstFailureAndStillRunsTheOtherChains(t *testing
 func TestDoctorSaysSetupWhenTheDaemonIsNotInstalledAtAll(t *testing.T) {
 	w := newWorld(t, worldOptions{})
 	delete(w.sys.loaded, install.Label)
-	os.Remove(w.l.Plist)
+	os.Remove(w.l.Daemon.File)
 	out, _ := w.doctor(t)
 	has(t, out, "✗ daemon loaded: the daemon is not installed", "✗ daemon loaded: sudo vakhter setup")
 	if strings.Contains(out, "mechanical") {

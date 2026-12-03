@@ -18,7 +18,7 @@ import (
 // replace it: the real one needs swiftc and codesign.
 var promptInstaller = func(ctx context.Context, owner int) (install.PromptReport, error) {
 	socket := filepath.Join(layout.SocketDir, install.SocketName)
-	return install.InstallPrompt(system, layout, install.PromptOptions{
+	return install.InstallPrompt(system, agents, layout, install.PromptOptions{
 		Owner: owner,
 		Build: func(out string) error {
 			return prompt.Build(ctx, out, prompt.BuildOptions{Socket: socket})

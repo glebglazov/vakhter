@@ -1,53 +1,21 @@
 package install
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
-	"net"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
-	"time"
 )
 
-// MacOS is the real System. It runs dscl and launchctl, and it must run as root.
-type MacOS struct{}
+// MacOS is the real System on macOS. It runs dscl and launchctl, and it must
+// run as root.
+type MacOS struct{ Launchd }
 
 const (
-	firstSystemID    = 200
-	lastSystemID     = 499
-	dsRecordMissing  = 56  // dscl exit status for eDSRecordNotFound
-	launchdNoService = 113 // launchctl exit status for a service it does not know
+	firstSystemID   = 200
+	lastSystemID    = 499
+	dsRecordMissing = 56 // dscl exit status for eDSRecordNotFound
 )
-
-func run(name string, args ...string) (string, int, error) {
-	cmd := exec.Command(name, args...)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	err := cmd.Run()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		return out.String(), exit.ExitCode(), nil
-	}
-	if err != nil {
-		return "", -1, fmt.Errorf("%s: %w", name, err)
-	}
-	return out.String(), 0, nil
-}
-
-func mustRun(name string, args ...string) error {
-	out, code, err := run(name, args...)
-	if err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("%s %s: exit %d: %s", name, strings.Join(args, " "), code, strings.TrimSpace(out))
-	}
-	return nil
-}
 
 func (MacOS) UserID(name string) (int, bool, error) {
 	out, code, err := run("dscl", ".", "-read", "/Users/"+name, "UniqueID")
@@ -160,61 +128,6 @@ func (MacOS) DeleteUser(name string) error {
 	return nil
 }
 
-func (MacOS) Chown(path string, uid, gid int) error {
-	return os.Chown(path, uid, gid)
-}
+func (MacOS) Chown(path string, uid, gid int) error { return os.Chown(path, uid, gid) }
 
-func (MacOS) ServiceLoaded(label string) (bool, error) {
-	out, code, err := run("launchctl", "print", "system/"+label)
-	if err != nil {
-		return false, err
-	}
-	switch code {
-	case 0:
-		return true, nil
-	case launchdNoService:
-		return false, nil
-	}
-	return false, fmt.Errorf("launchctl print %s: exit %d: %s", label, code, strings.TrimSpace(out))
-}
-
-func (MacOS) Bootstrap(plist string) error {
-	return mustRun("launchctl", "bootstrap", "system", plist)
-}
-
-func guiDomain(uid int) string { return "gui/" + strconv.Itoa(uid) }
-
-func (MacOS) AgentLoaded(uid int, label string) (bool, error) {
-	out, code, err := run("launchctl", "print", guiDomain(uid)+"/"+label)
-	if err != nil {
-		return false, err
-	}
-	switch code {
-	case 0:
-		return true, nil
-	case launchdNoService:
-		return false, nil
-	}
-	return false, fmt.Errorf("launchctl print %s/%s: exit %d: %s", guiDomain(uid), label, code, strings.TrimSpace(out))
-}
-
-func (MacOS) BootstrapAgent(uid int, plist string) error {
-	return mustRun("launchctl", "bootstrap", guiDomain(uid), plist)
-}
-
-func (MacOS) BootoutAgent(uid int, label string) error {
-	return mustRun("launchctl", "bootout", guiDomain(uid)+"/"+label)
-}
-
-func (MacOS) PortBusy(addr string) (bool, error) {
-	conn, err := net.DialTimeout("tcp", addr, time.Second)
-	if err != nil {
-		return false, nil
-	}
-	conn.Close()
-	return true, nil
-}
-
-func (MacOS) Bootout(label string) error {
-	return mustRun("launchctl", "bootout", "system/"+label)
-}
+func (MacOS) PortBusy(addr string) (bool, error) { return portBusy(addr) }

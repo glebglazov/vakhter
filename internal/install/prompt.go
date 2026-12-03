@@ -40,7 +40,7 @@ func (r *PromptReport) step(name string, already bool) {
 // the owner's session. Each step does nothing when it is done already: the
 // program is replaced, and the agent restarted, only when the new build has
 // another code hash than the installed one.
-func InstallPrompt(sys System, l Layout, o PromptOptions) (PromptReport, error) {
+func InstallPrompt(sys System, agents PromptAgents, l Layout, o PromptOptions) (PromptReport, error) {
 	var rep PromptReport
 	if o.Owner <= 0 {
 		return rep, errors.New("install: the owner uid is not set; run it with sudo from the owner's account")
@@ -79,7 +79,7 @@ func InstallPrompt(sys System, l Layout, o PromptOptions) (PromptReport, error) 
 
 	// The running program holds the old code: stop it before anything changes.
 	if changed || plistChanged {
-		if err := stopAgent(sys, o.Owner); err != nil {
+		if err := stopAgent(agents, o.Owner); err != nil {
 			return rep, err
 		}
 	}
@@ -111,12 +111,12 @@ func InstallPrompt(sys System, l Layout, o PromptOptions) (PromptReport, error) 
 	}
 	rep.step("Touch ID LaunchAgent", !plistChanged)
 
-	loaded, err := sys.AgentLoaded(o.Owner, PromptLabel)
+	loaded, err := agents.AgentLoaded(o.Owner, PromptLabel)
 	if err != nil {
 		return rep, err
 	}
 	if !loaded {
-		if err := sys.BootstrapAgent(o.Owner, l.on(l.PromptPlist)); err != nil {
+		if err := agents.BootstrapAgent(o.Owner, l.on(l.PromptPlist)); err != nil {
 			rep.NotRunning = err.Error()
 			return rep, nil
 		}
@@ -133,20 +133,20 @@ func shortHash(h string) string {
 }
 
 // stopAgent unloads the agent from the owner's session, when it is loaded.
-func stopAgent(sys System, owner int) error {
-	loaded, err := sys.AgentLoaded(owner, PromptLabel)
+func stopAgent(agents PromptAgents, owner int) error {
+	loaded, err := agents.AgentLoaded(owner, PromptLabel)
 	if err != nil || !loaded {
 		return err
 	}
-	return sys.BootoutAgent(owner, PromptLabel)
+	return agents.BootoutAgent(owner, PromptLabel)
 }
 
 // uninstallPrompt stops the agent and removes the program, its plist and the
 // pin. A state that has no owner file has no agent to stop.
-func uninstallPrompt(sys System, l Layout) error {
+func uninstallPrompt(agents PromptAgents, l Layout) error {
 	if data, err := os.ReadFile(l.on(filepath.Join(l.State, "owner"))); err == nil {
 		if owner, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && owner > 0 {
-			if err := stopAgent(sys, owner); err != nil {
+			if err := stopAgent(agents, owner); err != nil {
 				return err
 			}
 		}

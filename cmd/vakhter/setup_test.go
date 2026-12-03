@@ -129,7 +129,7 @@ func TestSetupDoesEveryStepOnABareMacAndPrintsHowToLoadTheToken(t *testing.T) {
 	if ts.certs != 1 {
 		t.Errorf("tailscale cert ran %d times", ts.certs)
 	}
-	plist, _ := os.ReadFile(filepath.Join(l.Root, l.Plist))
+	plist, _ := os.ReadFile(filepath.Join(l.Root, l.Daemon.File))
 	for _, want := range []string{"<string>mac.tail1234.ts.net</string>", "<string>100.64.0.1:7843</string>"} {
 		if !strings.Contains(string(plist), want) {
 			t.Errorf("plist lacks %q", want)

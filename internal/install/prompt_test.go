@@ -35,7 +35,7 @@ func installedWorld(t *testing.T) (*world, *fakeSystem) {
 func TestInstallPromptPutsTheProgramWherePinnedAndLoadsItInTheOwnersSession(t *testing.T) {
 	w, f := installedWorld(t)
 	version := "prompt v1"
-	rep, err := InstallPrompt(f, w.layout, promptOptions(&version))
+	rep, err := InstallPrompt(f, f, w.layout, promptOptions(&version))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestInstallPromptPutsTheProgramWherePinnedAndLoadsItInTheOwnersSession(t *t
 	if !strings.Contains(plist, "<string>"+w.layout.PromptBinary+"</string>") || strings.Contains(plist, "--") {
 		t.Errorf("the agent starts the program with no argument: %s", plist)
 	}
-	if !strings.Contains(w.read(t, w.layout.Plist), "<string>"+w.layout.PromptBinary+"</string>") {
+	if !strings.Contains(w.read(t, w.layout.Daemon.File), "<string>"+w.layout.PromptBinary+"</string>") {
 		t.Error("the daemon is told where the program is")
 	}
 }
@@ -69,12 +69,12 @@ func TestInstallPromptPutsTheProgramWherePinnedAndLoadsItInTheOwnersSession(t *t
 func TestInstallPromptAgainChangesNothingAndAnotherBuildReplacesAndRestarts(t *testing.T) {
 	w, f := installedWorld(t)
 	version := "prompt v1"
-	if _, err := InstallPrompt(f, w.layout, promptOptions(&version)); err != nil {
+	if _, err := InstallPrompt(f, f, w.layout, promptOptions(&version)); err != nil {
 		t.Fatal(err)
 	}
 	before := w.listing(t, f)
 	f.calls = nil
-	if _, err := InstallPrompt(f, w.layout, promptOptions(&version)); err != nil {
+	if _, err := InstallPrompt(f, f, w.layout, promptOptions(&version)); err != nil {
 		t.Fatal(err)
 	}
 	if f.called("BootstrapAgent", "BootoutAgent") || w.listing(t, f) != before {
@@ -83,7 +83,7 @@ func TestInstallPromptAgainChangesNothingAndAnotherBuildReplacesAndRestarts(t *t
 
 	version = "prompt v2"
 	f.calls = nil
-	rep, err := InstallPrompt(f, w.layout, promptOptions(&version))
+	rep, err := InstallPrompt(f, f, w.layout, promptOptions(&version))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestInstallPromptWithNoGraphicalSessionFinishesAndSaysWhy(t *testing.T) {
 	w, f := installedWorld(t)
 	f.noSession = true
 	version := "prompt v1"
-	rep, err := InstallPrompt(f, w.layout, promptOptions(&version))
+	rep, err := InstallPrompt(f, f, w.layout, promptOptions(&version))
 	if err != nil || !strings.Contains(rep.NotRunning, "no graphical session") {
 		t.Fatalf("%+v %v", rep, err)
 	}
@@ -118,7 +118,7 @@ func TestInstallPromptStopsWhenTheBuildFailsOrDoesNotMatchItsSignature(t *testin
 	w, f := installedWorld(t)
 	o := promptOptions(new(string))
 	o.Build = func(string) error { return errors.New("swiftc is missing") }
-	if _, err := InstallPrompt(f, w.layout, o); err == nil || !strings.Contains(err.Error(), "swiftc is missing") {
+	if _, err := InstallPrompt(f, f, w.layout, o); err == nil || !strings.Contains(err.Error(), "swiftc is missing") {
 		t.Fatalf("%v", err)
 	}
 	if _, err := os.Stat(filepath.Join(w.root, w.layout.PromptBinary)); err == nil {
@@ -127,7 +127,7 @@ func TestInstallPromptStopsWhenTheBuildFailsOrDoesNotMatchItsSignature(t *testin
 	version := "v"
 	o = promptOptions(&version)
 	o.CodeHash = func(string) (string, error) { return "", errors.New("code object is not signed at all") }
-	if _, err := InstallPrompt(f, w.layout, o); err == nil {
+	if _, err := InstallPrompt(f, f, w.layout, o); err == nil {
 		t.Fatal("an unsigned build was installed")
 	}
 }
@@ -135,7 +135,7 @@ func TestInstallPromptStopsWhenTheBuildFailsOrDoesNotMatchItsSignature(t *testin
 func TestPromptFaultsNameAFileThatRootDoesNotOwnOrOthersMayWrite(t *testing.T) {
 	w, f := installedWorld(t)
 	version := "v"
-	if _, err := InstallPrompt(f, w.layout, promptOptions(&version)); err != nil {
+	if _, err := InstallPrompt(f, f, w.layout, promptOptions(&version)); err != nil {
 		t.Fatal(err)
 	}
 	root := func(string) (int, error) { return 0, nil }
@@ -158,10 +158,10 @@ func TestPromptFaultsNameAFileThatRootDoesNotOwnOrOthersMayWrite(t *testing.T) {
 func TestUninstallTakesTheProgramTheAgentAndThePinAway(t *testing.T) {
 	w, f := installedWorld(t)
 	version := "v"
-	if _, err := InstallPrompt(f, w.layout, promptOptions(&version)); err != nil {
+	if _, err := InstallPrompt(f, f, w.layout, promptOptions(&version)); err != nil {
 		t.Fatal(err)
 	}
-	if err := Uninstall(f, w.layout, false); err != nil {
+	if err := Uninstall(f, f, w.layout, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{w.layout.PromptBinary, w.layout.PromptPlist, filepath.Join(w.layout.State, "prompt-pin")} {

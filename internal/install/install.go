@@ -10,52 +10,6 @@ import (
 	"strconv"
 )
 
-// SocketName is the control socket's file name inside Layout.SocketDir.
-const SocketName = "vakhter.sock"
-
-// ProxyAddr is where the gateway's proxy listens and where vakhter run sends
-// the calls.
-const ProxyAddr = "127.0.0.1:7841"
-
-// Layout says where each part lives. The fields are the paths on the running
-// system. Root is put in front of them when the steps touch files, so a test
-// can use a temp folder. In production Root is empty.
-type Layout struct {
-	Root      string
-	Binary    string // root:wheel 0755
-	State     string // _vakhter 0700
-	Public    string // _vakhter 0755
-	SocketDir string // _vakhter 0755; not /var/run, which macOS clears at boot
-	Plist     string // root:wheel 0644
-	CertPlist string // root:wheel 0644; the daily renewal of the approval page's certificate
-	// PromptBinary and PromptPlist are the Touch ID prompt program and the
-	// LaunchAgent that starts it in the owner's session. Root owns both, and
-	// nobody else may write them: the gateway checks this before it trusts
-	// the program.
-	PromptBinary string // root:wheel 0755
-	PromptPlist  string // root:wheel 0644
-}
-
-// DefaultLayout is the production layout.
-func DefaultLayout() Layout {
-	return Layout{
-		Binary:    "/usr/local/libexec/vakhter/vakhter",
-		State:     "/Library/Application Support/vakhter/state",
-		Public:    "/Library/Application Support/vakhter/public",
-		SocketDir: "/Library/Application Support/vakhter/run",
-		Plist:     "/Library/LaunchDaemons/" + Label + ".plist",
-		CertPlist: "/Library/LaunchDaemons/" + CertLabel + ".plist",
-
-		PromptBinary: "/usr/local/libexec/vakhter/vakhter-prompt",
-		PromptPlist:  "/Library/LaunchAgents/" + PromptLabel + ".plist",
-	}
-}
-
-func (l Layout) on(path string) string { return filepath.Join(l.Root, path) }
-
-// At is the path on the running system: the layout's own path under Root.
-func (l Layout) At(path string) string { return l.on(path) }
-
 // Options is what the CLI knows when it runs the install.
 type Options struct {
 	Owner       int    // the uid that runs sudo: SUDO_UID
@@ -67,7 +21,7 @@ type Options struct {
 
 // ownerData is the folder in the owner's home that the gateway used before.
 func (o Options) ownerData() string {
-	return filepath.Join(o.OwnerHome, "Library", "Application Support", "vakhter")
+	return OwnerDataDir(o.OwnerHome)
 }
 
 // Step is one part of the install and whether it was already in place.
@@ -88,7 +42,7 @@ type Report struct {
 func (r *Report) step(name string, already bool) { r.Steps = append(r.Steps, Step{name, already}) }
 
 // Install makes the system user, the root-owned binary, the folders, the first
-// copy of the old state and the two daemons. Each step does nothing when it
+// copy of the old state and the daemon with its renewal job. Each step does nothing when it
 // is already done, so after a failure the same call finishes the work.
 func Install(sys System, l Layout, o Options) (Report, error) {
 	var rep Report
@@ -107,26 +61,26 @@ func Install(sys System, l Layout, o Options) (Report, error) {
 	if err != nil {
 		return rep, fmt.Errorf("install: read the binary: %w", err)
 	}
-	plist, err := renderPlist(l, o)
+	daemon, err := l.daemonFiles(o)
 	if err != nil {
-		return rep, fmt.Errorf("install: write the plist: %w", err)
+		return rep, fmt.Errorf("install: write the daemon definition: %w", err)
 	}
-	certPlist, err := renderCertPlist(l)
+	renewal, err := l.renewalFiles()
 	if err != nil {
-		return rep, fmt.Errorf("install: write the renewal plist: %w", err)
+		return rep, fmt.Errorf("install: write the renewal definition: %w", err)
 	}
 
-	// The daemon holds the old binary and plist in memory. Stop it before any
-	// of them changes: if a later step fails, the next run sees it unloaded
+	// The daemon holds the old binary and definition in memory. Stop it before
+	// any of them changes: if a later step fails, the next run sees it unloaded
 	// and starts it again. The renewal job loads its binary at each run, so
-	// only its own plist makes it stop.
-	if differs(l.on(l.Binary), binary) || differs(l.on(l.Plist), plist) {
-		if err := stopService(sys, Label); err != nil {
+	// only its own definition makes it stop.
+	if differs(l.on(l.Binary), binary) || anyDiffers(l, daemon) {
+		if err := stopService(sys, l.Daemon.Name); err != nil {
 			return rep, err
 		}
 	}
-	if differs(l.on(l.CertPlist), certPlist) {
-		if err := stopService(sys, CertLabel); err != nil {
+	if anyDiffers(l, renewal) {
+		if err := stopService(sys, l.Renewal.Name); err != nil {
 			return rep, err
 		}
 	}
@@ -145,42 +99,44 @@ func Install(sys System, l Layout, o Options) (Report, error) {
 		return rep, err
 	}
 	rep.step("your old policy and CA copied", !copied)
-	plistChanged, err := writeFile(sys, l.on(l.Plist), plist, 0o644, 0, 0)
+	daemonChanged, err := writeUnits(sys, l, daemon)
 	if err != nil {
 		return rep, err
 	}
-	rep.step("gateway LaunchDaemon", !plistChanged)
-	certChanged, err := writeFile(sys, l.on(l.CertPlist), certPlist, 0o644, 0, 0)
+	rep.step("gateway "+l.Manager.unitNoun(), !daemonChanged)
+	renewalChanged, err := writeUnits(sys, l, renewal)
 	if err != nil {
 		return rep, err
 	}
-	rep.step("certificate renewal LaunchDaemon", !certChanged)
-	if rep.OldServe, err = portHeldByOther(sys); err != nil {
+	rep.step("certificate renewal "+l.Manager.unitNoun(), !renewalChanged)
+	if rep.OldServe, err = portHeldByOther(sys, l); err != nil {
 		return rep, err
 	}
-	started, err := startService(sys, Label, l.on(l.Plist))
+	started, err := startService(sys, l.Daemon, l)
 	if err != nil {
 		return rep, err
 	}
 	rep.step("gateway running", !started)
-	if _, err := startService(sys, CertLabel, l.on(l.CertPlist)); err != nil {
+	if _, err := startService(sys, l.Renewal, l); err != nil {
 		return rep, err
 	}
 	return rep, nil
 }
 
-// Uninstall stops the daemon and removes the plist, the binary and the user.
-// It keeps state and public files unless purge is set.
-func Uninstall(sys System, l Layout, purge bool) error {
-	for _, label := range []string{Label, CertLabel} {
-		if err := stopService(sys, label); err != nil {
+// Uninstall stops the daemon and removes its definition, the binary and the
+// user. Agents is nil when the layout has no prompt program. It keeps state and public files unless purge is set.
+func Uninstall(sys System, agents PromptAgents, l Layout, purge bool) error {
+	for _, svc := range []Service{l.Daemon, l.Renewal} {
+		if err := stopService(sys, svc.Name); err != nil {
 			return err
 		}
 	}
-	if err := uninstallPrompt(sys, l); err != nil {
-		return err
+	if l.HasPromptProgram() {
+		if err := uninstallPrompt(agents, l); err != nil {
+			return err
+		}
 	}
-	for _, path := range []string{l.Plist, l.CertPlist, l.Binary} {
+	for _, path := range append(l.unitPaths(), l.Binary) {
 		if err := os.Remove(l.on(path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -226,18 +182,18 @@ func ensureUser(sys System) (id int, made bool, err error) {
 	return id, true, nil
 }
 
-func stopService(sys System, label string) error {
-	loaded, err := sys.ServiceLoaded(label)
+func stopService(sys System, name string) error {
+	loaded, err := sys.ServiceLoaded(name)
 	if err != nil || !loaded {
 		return err
 	}
-	return sys.Bootout(label)
+	return sys.UnloadService(name)
 }
 
 // portHeldByOther says whether a process that is not the daemon holds the
 // proxy port, such as a vakhter serve that runs as the owner.
-func portHeldByOther(sys System) (bool, error) {
-	loaded, err := sys.ServiceLoaded(Label)
+func portHeldByOther(sys System, l Layout) (bool, error) {
+	loaded, err := sys.ServiceLoaded(l.Daemon.Name)
 	if err != nil || loaded {
 		return false, err
 	}
@@ -245,12 +201,12 @@ func portHeldByOther(sys System) (bool, error) {
 }
 
 // startService loads the service when it is not loaded, and says whether it did.
-func startService(sys System, label, plist string) (bool, error) {
-	loaded, err := sys.ServiceLoaded(label)
+func startService(sys System, svc Service, l Layout) (bool, error) {
+	loaded, err := sys.ServiceLoaded(svc.Name)
 	if err != nil || loaded {
 		return false, err
 	}
-	return true, sys.Bootstrap(plist)
+	return true, sys.LoadService(svc.Name, l.on(svc.File))
 }
 
 func installBinary(sys System, l Layout, binary []byte) (changed bool, err error) {
@@ -308,17 +264,26 @@ func ensureFolders(sys System, l Layout, id int) error {
 	return nil
 }
 
-// RestartDaemon unloads the gateway and loads it again from its plist, so it
-// runs the program file on disk now.
+// RestartDaemon unloads the gateway and loads it again from its definition,
+// so it runs the program file on disk now.
 func RestartDaemon(sys System, l Layout) error {
-	plist := l.on(l.Plist)
-	if _, err := os.Stat(plist); err != nil {
-		return fmt.Errorf("no plist at %s: run sudo vakhter setup", plist)
+	return restart(sys, l, l.Daemon)
+}
+
+// RestartRenewal loads the certificate renewal job again, for doctor.
+func RestartRenewal(sys System, l Layout) error {
+	return restart(sys, l, l.Renewal)
+}
+
+func restart(sys System, l Layout, svc Service) error {
+	file := l.on(svc.File)
+	if _, err := os.Stat(file); err != nil {
+		return fmt.Errorf("no %s: run sudo vakhter setup", file)
 	}
-	if err := stopService(sys, Label); err != nil {
+	if err := stopService(sys, svc.Name); err != nil {
 		return err
 	}
-	_, err := startService(sys, Label, plist)
+	_, err := startService(sys, svc, l)
 	return err
 }
 

@@ -101,15 +101,15 @@ func TestAChangedRenewalPlistRestartsOnlyTheRenewalJob(t *testing.T) {
 	if _, err := Install(f, w.layout, w.options()); err != nil {
 		t.Fatal(err)
 	}
-	w.put(filepath.Join(w.root, w.layout.CertPlist), "an old plist", 0o644)
+	w.put(filepath.Join(w.root, w.layout.Renewal.File), "an old plist", 0o644)
 	f.calls = nil
 	if _, err := Install(f, w.layout, w.options()); err != nil {
 		t.Fatal(err)
 	}
-	if !f.called("Bootout") || !f.loaded[CertLabel] || !f.loaded[Label] {
+	if !f.called("UnloadService") || !f.loaded[CertLabel] || !f.loaded[Label] {
 		t.Fatalf("%v %v", f.calls, f.loaded)
 	}
-	if strings.Contains(w.read(t, w.layout.CertPlist), "an old plist") {
+	if strings.Contains(w.read(t, w.layout.Renewal.File), "an old plist") {
 		t.Fatal("the plist is not replaced")
 	}
 }

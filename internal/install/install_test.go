@@ -83,8 +83,8 @@ func (f *fakeSystem) ServiceLoaded(label string) (loaded bool, err error) {
 	return
 }
 
-func (f *fakeSystem) Bootstrap(plist string) error {
-	return f.do("Bootstrap", func() error {
+func (f *fakeSystem) LoadService(_, plist string) error {
+	return f.do("LoadService", func() error {
 		label := strings.TrimSuffix(filepath.Base(plist), ".plist")
 		if f.loaded[label] {
 			return errors.New("fake: already loaded")
@@ -97,8 +97,8 @@ func (f *fakeSystem) Bootstrap(plist string) error {
 	})
 }
 
-func (f *fakeSystem) Bootout(label string) error {
-	return f.do("Bootout", func() error {
+func (f *fakeSystem) UnloadService(label string) error {
+	return f.do("UnloadService", func() error {
 		if !f.loaded[label] {
 			return errors.New("fake: not loaded")
 		}
@@ -163,11 +163,11 @@ func newWorld(t *testing.T) *world {
 	t.Helper()
 	dir := t.TempDir()
 	w := &world{root: filepath.Join(dir, "root"), home: filepath.Join(dir, "home")}
-	w.layout = DefaultLayout()
+	w.layout = DefaultLayoutFor("darwin")
 	w.layout.Root = w.root
 	w.binary = filepath.Join(dir, "vakhter-build")
 	w.put(w.binary, "binary v1", 0o755)
-	data := filepath.Join(w.home, "Library", "Application Support", "vakhter")
+	data := OwnerDataDir(w.home)
 	w.put(filepath.Join(data, "policy.d", "tools.yaml"), "tools", 0o644)
 	w.put(filepath.Join(data, "policy.d", "sub", "callers.yaml"), "callers", 0o644)
 	w.put(filepath.Join(data, "ca.pem"), "CA CERT", 0o644)
@@ -260,7 +260,7 @@ func TestInstallBuildsTheSystem(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(w.root, l.State, "tokens.json")); err == nil {
 		t.Error("tokens.json was copied")
 	}
-	plist := w.read(t, l.Plist)
+	plist := w.read(t, l.Daemon.File)
 	for _, want := range []string{
 		"<string>" + l.Binary + "</string>", "<string>--state</string>",
 		"<string>" + l.State + "</string>", "<string>" + l.Public + "</string>",
@@ -274,7 +274,7 @@ func TestInstallBuildsTheSystem(t *testing.T) {
 			t.Errorf("plist lacks %q:\n%s", want, plist)
 		}
 	}
-	certPlist := w.read(t, l.CertPlist)
+	certPlist := w.read(t, l.Renewal.File)
 	for _, want := range []string{
 		"<string>" + CertLabel + "</string>", "<string>" + l.Binary + "</string>",
 		"<string>cert</string>", "<string>renew</string>",
@@ -290,10 +290,10 @@ func TestInstallBuildsTheSystem(t *testing.T) {
 		}
 	}
 	for path, want := range map[string]string{
-		l.Binary: "0:0", l.CertPlist: "0:0", l.State: "301:301", l.Public: "301:301",
+		l.Binary: "0:0", l.Renewal.File: "0:0", l.State: "301:301", l.Public: "301:301",
 		filepath.Join(l.State, "policy.d", "tools.yaml"): "301:301",
 		filepath.Join(l.State, "owner"):                  "301:301",
-		l.Plist:                                          "0:0",
+		l.Daemon.File:                                    "0:0",
 	} {
 		rel := strings.TrimPrefix(path, "/")
 		if got := f.owners[rel]; got != want {
@@ -306,7 +306,7 @@ func TestInstallBuildsTheSystem(t *testing.T) {
 }
 
 func TestPlistEscapesValues(t *testing.T) {
-	l := DefaultLayout()
+	l := DefaultLayoutFor("darwin")
 	got, err := renderPlist(l, Options{ApproveName: `a<b>&"c`})
 	if err != nil {
 		t.Fatal(err)
@@ -330,7 +330,7 @@ func TestSecondInstallChangesNothing(t *testing.T) {
 	if after := w.listing(t, f); after != before {
 		t.Errorf("tree changed:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
-	if f.called("CreateUser", "FreeSystemID", "Bootstrap", "Bootout", "DeleteUser") {
+	if f.called("CreateUser", "FreeSystemID", "LoadService", "UnloadService", "DeleteUser") {
 		t.Errorf("second run made changes: %v", f.calls)
 	}
 }
@@ -341,7 +341,7 @@ func TestLaterInstallDoesNotCopyAgain(t *testing.T) {
 	if _, err := Install(f, w.layout, w.options()); err != nil {
 		t.Fatal(err)
 	}
-	data := filepath.Join(w.home, "Library", "Application Support", "vakhter")
+	data := OwnerDataDir(w.home)
 	w.put(filepath.Join(data, "policy.d", "tools.yaml"), "changed in home", 0o644)
 	w.put(filepath.Join(data, "ca-key.pem"), "NEW KEY", 0o600)
 	if _, err := Install(f, w.layout, w.options()); err != nil {
@@ -369,7 +369,7 @@ func TestChangedBinaryIsReplacedAndDaemonRestarted(t *testing.T) {
 	if got := w.read(t, w.layout.Binary); got != "binary v2" {
 		t.Errorf("binary = %q", got)
 	}
-	if !f.called("Bootout") || !f.called("Bootstrap") || !f.loaded[Label] {
+	if !f.called("UnloadService") || !f.called("LoadService") || !f.loaded[Label] {
 		t.Errorf("daemon not restarted: %v", f.calls)
 	}
 	if f.called("CreateUser") {
@@ -442,14 +442,14 @@ func TestUninstallKeepsStateWithoutPurge(t *testing.T) {
 	if _, err := Install(f, w.layout, w.options()); err != nil {
 		t.Fatal(err)
 	}
-	if err := Uninstall(f, w.layout, false); err != nil {
+	if err := Uninstall(f, f, w.layout, false); err != nil {
 		t.Fatal(err)
 	}
 	l := w.layout
 	if len(f.users) != 0 || len(f.loaded) != 0 {
 		t.Errorf("users=%v loaded=%v", f.users, f.loaded)
 	}
-	for _, gone := range []string{l.Plist, l.CertPlist, l.Binary, l.SocketDir} {
+	for _, gone := range []string{l.Daemon.File, l.Renewal.File, l.Binary, l.SocketDir} {
 		if _, err := os.Stat(filepath.Join(w.root, gone)); err == nil {
 			t.Errorf("%s still there", gone)
 		}
@@ -475,7 +475,7 @@ func TestUninstallWithPurgeRemovesState(t *testing.T) {
 	if _, err := Install(f, w.layout, w.options()); err != nil {
 		t.Fatal(err)
 	}
-	if err := Uninstall(f, w.layout, true); err != nil {
+	if err := Uninstall(f, f, w.layout, true); err != nil {
 		t.Fatal(err)
 	}
 	for _, gone := range []string{w.layout.State, w.layout.Public, filepath.Dir(w.layout.State)} {
@@ -496,7 +496,7 @@ func TestUninstallFailureThenRerunEndsLikeCleanRun(t *testing.T) {
 		return w, f
 	}
 	cw, cf := setup()
-	if err := Uninstall(cf, cw.layout, true); err != nil {
+	if err := Uninstall(cf, cf, cw.layout, true); err != nil {
 		t.Fatal(err)
 	}
 	want := normalize(cw.listing(t, cf), cw.root)
@@ -504,11 +504,11 @@ func TestUninstallFailureThenRerunEndsLikeCleanRun(t *testing.T) {
 		for k := 1; k <= len(cf.calls); k++ {
 			w, f := setup()
 			f.failAt, f.failPost = k, post
-			if err := Uninstall(f, w.layout, true); !errors.Is(err, errInjected) {
+			if err := Uninstall(f, f, w.layout, true); !errors.Is(err, errInjected) {
 				t.Fatalf("k=%d: err = %v", k, err)
 			}
 			f.failAt = 0
-			if err := Uninstall(f, w.layout, true); err != nil {
+			if err := Uninstall(f, f, w.layout, true); err != nil {
 				t.Fatal(err)
 			}
 			if got := normalize(w.listing(t, f), w.root); got != want {
@@ -571,7 +571,7 @@ func TestARerunReportsEveryStepDoneAndARepairDoesOnlyWhatIsMissing(t *testing.T)
 		}
 	}
 
-	os.Remove(filepath.Join(w.root, w.layout.CertPlist))
+	os.Remove(filepath.Join(w.root, w.layout.Renewal.File))
 	delete(f.loaded, CertLabel)
 	rep, err = Install(f, w.layout, w.options())
 	if err != nil {

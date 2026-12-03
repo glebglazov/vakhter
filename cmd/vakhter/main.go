@@ -103,13 +103,14 @@ func run(ctx context.Context, args []string, c *cli) error {
 	return errors.New(usage)
 }
 
-// defaultHome is the user's own folder for the CA bundle that run makes.
+// defaultHome is the user's own folder for vakhter files: the policy folder,
+// the token files, and the CA bundle that run makes.
 func defaultHome() string {
-	dir, err := os.UserConfigDir()
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "vakhter")
+	return install.OwnerDataDir(home)
 }
 
 func defaultSocket() string {

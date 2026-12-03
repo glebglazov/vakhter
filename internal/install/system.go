@@ -3,13 +3,24 @@
 // through System, so tests run the steps against a temp folder and a fake.
 package install
 
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net"
+	"os/exec"
+	"strings"
+	"time"
+)
+
 // User is the system user, and the group with the same name and number.
 const User = "_vakhter"
 
 // Label is the launchd label of the gateway daemon.
 const Label = "dev.glebglazov.vakhter"
 
-// System is the part of macOS that the install steps change. The files are
+// System is the part of the operating system that the install steps change:
+// the system user, who owns a path, and the service manager. The files are
 // not here: the steps write them under Layout.Root.
 type System interface {
 	// UserID says whether the user exists with all its records, and its uid.
@@ -24,12 +35,27 @@ type System interface {
 	DeleteUser(name string) error
 	// Chown sets the owner of one path.
 	Chown(path string, uid, gid int) error
-	// ServiceLoaded says whether launchd has the service in the system domain.
-	ServiceLoaded(label string) (bool, error)
-	// Bootstrap loads the daemon in the plist file into the system domain.
-	Bootstrap(plist string) error
-	// Bootout stops the daemon and unloads it.
-	Bootout(label string) error
+	// PortBusy says whether a process listens on the address.
+	PortBusy(addr string) (bool, error)
+	Services
+}
+
+// Services is the service manager: launchd or systemd. A job has a name in
+// the manager and a definition file.
+type Services interface {
+	// ServiceLoaded says whether the manager has the job and keeps it: loaded
+	// in launchd's system domain, or enabled and active in systemd.
+	ServiceLoaded(name string) (bool, error)
+	// LoadService makes the manager start the job from its definition file,
+	// now and at every boot.
+	LoadService(name, file string) error
+	// UnloadService stops the job and takes it out of the manager.
+	UnloadService(name string) error
+}
+
+// PromptAgents is the part of launchd that runs the Touch ID prompt program
+// in the owner's graphical session. Only macOS has it.
+type PromptAgents interface {
 	// AgentLoaded says whether launchd has the LaunchAgent in the owner's
 	// graphical session, the gui/<uid> domain.
 	AgentLoaded(uid int, label string) (bool, error)
@@ -38,6 +64,40 @@ type System interface {
 	BootstrapAgent(uid int, plist string) error
 	// BootoutAgent stops the LaunchAgent in the owner's session and unloads it.
 	BootoutAgent(uid int, label string) error
-	// PortBusy says whether a process listens on the address.
-	PortBusy(addr string) (bool, error)
+}
+
+func portBusy(addr string) (bool, error) {
+	conn, err := net.DialTimeout("tcp", addr, time.Second)
+	if err != nil {
+		return false, nil
+	}
+	conn.Close()
+	return true, nil
+}
+
+func run(name string, args ...string) (string, int, error) {
+	cmd := exec.Command(name, args...)
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err := cmd.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return out.String(), exit.ExitCode(), nil
+	}
+	if err != nil {
+		return "", -1, fmt.Errorf("%s: %w", name, err)
+	}
+	return out.String(), 0, nil
+}
+
+func mustRun(name string, args ...string) error {
+	out, code, err := run(name, args...)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("%s %s: exit %d: %s", name, strings.Join(args, " "), code, strings.TrimSpace(out))
+	}
+	return nil
 }

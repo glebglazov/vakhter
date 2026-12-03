@@ -258,17 +258,18 @@ func (d *doctor) checkFolders() []finding {
 }
 
 func (d *doctor) checkLoaded() []finding {
-	loaded, err := system.ServiceLoaded(install.Label)
+	name := layout.Daemon.Name
+	loaded, err := system.ServiceLoaded(name)
 	switch {
 	case err != nil:
-		return bad(err.Error(), "launchctl print system/"+install.Label)
+		return bad(err.Error(), layout.Manager.StatusCommand(name))
 	case loaded:
-		return ok(install.Label)
+		return ok(name)
 	}
-	if _, err := os.Stat(layout.At(layout.Plist)); err != nil {
+	if _, err := os.Stat(layout.At(layout.Daemon.File)); err != nil {
 		return bad("the daemon is not installed", "sudo vakhter setup")
 	}
-	return mechanical("launchd does not have "+install.Label, fixRestart)
+	return mechanical(layout.Manager.String()+" does not have "+name, fixRestart)
 }
 
 // checkPort says whether anything listens on the proxy port. The socket check

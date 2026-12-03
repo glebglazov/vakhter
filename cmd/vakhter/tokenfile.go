@@ -7,6 +7,8 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+
+	"github.com/glebglazov/vakhter/internal/install"
 )
 
 // tokenDir is the folder of the owner's token files, and who owns them. A
@@ -36,7 +38,7 @@ type account struct {
 
 // dataDir is the owner's folder for vakhter files.
 func (a account) dataDir() string {
-	return filepath.Join(a.home, "Library", "Application Support", "vakhter")
+	return install.OwnerDataDir(a.home)
 }
 
 // sudoOwner is a variable so that a test names a temp home.

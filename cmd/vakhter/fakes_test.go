@@ -53,12 +53,12 @@ func (f *fakeSystem) Chown(path string, uid, gid int) error {
 	return nil
 }
 func (f *fakeSystem) ServiceLoaded(label string) (bool, error) { return f.loaded[label], nil }
-func (f *fakeSystem) Bootstrap(plist string) error {
+func (f *fakeSystem) LoadService(_, plist string) error {
 	f.calls = append(f.calls, "bootstrap "+strings.TrimSuffix(filepath.Base(plist), ".plist"))
 	f.loaded[strings.TrimSuffix(filepath.Base(plist), ".plist")] = true
 	return nil
 }
-func (f *fakeSystem) Bootout(label string) error {
+func (f *fakeSystem) UnloadService(label string) error {
 	f.calls = append(f.calls, "bootout "+label)
 	delete(f.loaded, label)
 	return nil

@@ -11,10 +11,11 @@ import (
 
 // What the root commands change and ask. A test puts fakes and a temp layout here.
 var (
-	system    install.System    = install.MacOS{}
-	tailscale install.Tailscale = install.TailscaleCLI{}
-	layout                      = install.DefaultLayout()
-	isRoot                      = func() bool { return os.Geteuid() == 0 }
+	system    install.System       = install.MacOS{}
+	agents    install.PromptAgents = install.MacOS{} // nil where the layout has no prompt program
+	tailscale install.Tailscale    = install.TailscaleCLI{}
+	layout                         = install.DefaultLayout()
+	isRoot                         = func() bool { return os.Geteuid() == 0 }
 )
 
 func (c *cli) uninstall(args []string) error {
@@ -26,7 +27,7 @@ func (c *cli) uninstall(args []string) error {
 	if !isRoot() {
 		return errors.New("uninstall needs root: run it with sudo")
 	}
-	if err := install.Uninstall(system, layout, *purge); err != nil {
+	if err := install.Uninstall(system, agents, layout, *purge); err != nil {
 		return err
 	}
 	fmt.Fprintln(c.out, "uninstalled")
@@ -34,7 +35,7 @@ func (c *cli) uninstall(args []string) error {
 }
 
 // renewCert gets the certificate of the approval page again. The daily job of
-// the renewal plist runs it as root, and the owner may run it with sudo.
+// the renewal job runs it as root, and the owner may run it with sudo.
 func (c *cli) renewCert(args []string) error {
 	fs := flag.NewFlagSet("cert renew", flag.ContinueOnError)
 	if err := fs.Parse(args); err != nil {
