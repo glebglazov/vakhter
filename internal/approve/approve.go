@@ -6,6 +6,7 @@
 package approve
 
 import (
+	"crypto/ecdh"
 	"embed"
 	"encoding/base64"
 	"encoding/json"
@@ -14,9 +15,11 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/proof"
+	"github.com/glebglazov/vakhter/internal/webpush"
 )
 
 // Pending is an operation that waits for a passkey.
@@ -47,6 +50,12 @@ type Backend interface {
 	Enroll(id string, from netip.Addr, r proof.Registration) error
 	// MayApprove says whether the address belongs to an enrolled passkey.
 	MayApprove(from netip.Addr) bool
+	// VAPIDPublic is the key a phone subscribes to notices with; nil when
+	// notices are off.
+	VAPIDPublic() []byte
+	// Subscribe keeps a phone's push subscription, replacing one with the
+	// same endpoint.
+	Subscribe(sub webpush.Subscription) error
 }
 
 // Tailnet is the address space of a tailnet: the IPv4 range of Tailscale and
@@ -73,12 +82,16 @@ var pages = template.Must(template.ParseFS(webFS, "web/*.html"))
 // maxBody is far above any real assertion or registration.
 const maxBody = 64 << 10
 
+// worker-src and manifest-src let the page run its service worker and be
+// added to the Home Screen; everything else stays shut.
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; " +
-	"connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	"connect-src 'self'; worker-src 'self'; manifest-src 'self'; " +
+	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // Handler serves the pages. A POST that a remote address may not make is
 // refused with 403 and no detail: a proof only from the address of an enrolled
-// passkey, a registration from any address of the tailnet.
+// passkey (so is a subscription to notices), a registration from any address
+// of the tailnet.
 func Handler(b Backend) http.Handler {
 	s := &server{b: b}
 	mux := http.NewServeMux()
@@ -87,7 +100,15 @@ func Handler(b Backend) http.Handler {
 	mux.HandleFunc("POST /op/{nonce}", s.gate(s.b.MayApprove, s.prove))
 	mux.HandleFunc("GET /enroll/{id}", s.enroll)
 	mux.HandleFunc("POST /enroll/{id}", s.gate(onTailnet, s.register))
+	mux.HandleFunc("POST /notices", s.gate(s.b.MayApprove, s.subscribe))
 	mux.Handle("GET /app.js", asset("web/app.js", "text/javascript; charset=utf-8"))
+	mux.Handle("GET /notices.js", asset("web/notices.js", "text/javascript; charset=utf-8"))
+	// The service worker is at the root so that its scope holds /op/*.
+	mux.Handle("GET /sw.js", asset("web/sw.js", "text/javascript; charset=utf-8"))
+	mux.Handle("GET /manifest.webmanifest", asset("web/manifest.webmanifest", "application/manifest+json"))
+	for _, size := range []string{"180", "192", "512"} {
+		mux.Handle("GET /icon-"+size+".png", asset("web/icon-"+size+".png", "image/png"))
+	}
 	mux.Handle("GET /style.css", asset("web/style.css", "text/css; charset=utf-8"))
 	return headers(mux)
 }
@@ -153,6 +174,7 @@ type view struct {
 	Challenge   string
 	UserID      string
 	Exclude     []string
+	VAPID       string // base64url of the key for notices; empty: notices are off
 }
 
 type pendingView struct {
@@ -184,7 +206,7 @@ func timeoutMs(t time.Time) int {
 }
 
 func (s *server) list(w http.ResponseWriter, r *http.Request) {
-	var v view
+	v := view{VAPID: b64(s.b.VAPIDPublic())}
 	for _, p := range s.b.Pending() {
 		v.Pending = append(v.Pending, pendingView{p.Nonce, p.Text, timeLeft(p.Expires)})
 	}
@@ -241,8 +263,8 @@ type body struct {
 }
 
 // readBody parses the request at the boundary: JSON only, size limited.
-func readBody(w http.ResponseWriter, r *http.Request) (body, error) {
-	var in body
+func readBody[T any](w http.ResponseWriter, r *http.Request) (T, error) {
+	var in T
 	if r.Header.Get("Content-Type") != "application/json" {
 		return in, errors.New("content type must be application/json")
 	}
@@ -281,7 +303,7 @@ func (s *server) prove(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	in, err := readBody(w, r)
+	in, err := readBody[body](w, r)
 	if err != nil {
 		reply(w, http.StatusBadRequest, err.Error())
 		return
@@ -305,7 +327,7 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	in, err := readBody(w, r)
+	in, err := readBody[body](w, r)
 	if err != nil {
 		reply(w, http.StatusBadRequest, err.Error())
 		return
@@ -322,4 +344,60 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, "")
+}
+
+// subscription is the PushSubscription of the browser, as its toJSON gives it.
+type subscription struct {
+	Endpoint       string `json:"endpoint"`
+	ExpirationTime any    `json:"expirationTime"`
+	Keys           struct {
+		P256dh string `json:"p256dh"`
+		Auth   string `json:"auth"`
+	} `json:"keys"`
+}
+
+// maxEndpoint is above any real push service endpoint.
+const maxEndpoint = 2048
+
+func (s *server) subscribe(w http.ResponseWriter, r *http.Request) {
+	in, err := readBody[subscription](w, r)
+	if err != nil {
+		reply(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	f, err := decode(in.Keys.P256dh, in.Keys.Auth)
+	if err != nil {
+		reply(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	sub := webpush.Subscription{Endpoint: in.Endpoint, P256dh: f[0], Auth: f[1]}
+	if err := checkSubscription(sub); err != nil {
+		reply(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.b.Subscribe(sub); err != nil {
+		reply(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	reply(w, http.StatusOK, "")
+}
+
+// checkSubscription keeps out what the gateway could not send to or that
+// would point it at a machine on its own network: the endpoint must be an
+// https URL with a host name, and the keys must be what RFC 8291 needs.
+func checkSubscription(sub webpush.Subscription) error {
+	u, err := url.Parse(sub.Endpoint)
+	if err != nil || len(sub.Endpoint) > maxEndpoint || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return errors.New("the endpoint is not an https URL")
+	}
+	if _, err := netip.ParseAddr(u.Hostname()); err == nil {
+		return errors.New("the endpoint's host is an IP address, not a name")
+	}
+	if _, err := ecdh.P256().NewPublicKey(sub.P256dh); err != nil {
+		return errors.New("the p256dh key is not a P-256 point")
+	}
+	if len(sub.Auth) != 16 {
+		return errors.New("the auth secret is not 16 bytes")
+	}
+	return nil
 }

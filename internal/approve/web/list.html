@@ -4,13 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta http-equiv="refresh" content="3">
 <title>vakhter</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<meta name="apple-mobile-web-app-title" content="vakhter">
 </head>
 <body><main>
 <h1>Waiting for you</h1>
 {{range .Pending}}<a class="card" href="/op/{{.Nonce}}"><div class="text">{{.Text}}</div><p class="muted">{{.Left}}</p></a>
 {{else}}<p class="muted">Nothing is waiting.</p>
-{{end}}</main></body>
+{{end}}
+<section id="notices" data-vapid="{{.VAPID}}"{{if not .VAPID}} hidden{{end}}>
+<h2>Notices</h2>
+<p id="notices-status" role="status">Checking...</p>
+<button id="notices-on" type="button" hidden>Turn on notices</button>
+<p class="muted">A notice tells this phone that an operation waits for you, and a tap opens it. On an iPhone (iOS 16.4 or later) add this page to the Home Screen first: tap Share, then Add to Home Screen. Open vakhter from the Home Screen, then turn on notices.</p>
+</section>
+</main><script src="/notices.js"></script></body>
 </html>

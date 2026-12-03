@@ -15,6 +15,7 @@ import (
 
 	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/proof"
+	"github.com/glebglazov/vakhter/internal/webpush/webpushtest"
 )
 
 // phoneBody is the JSON the page's script posts.
@@ -156,5 +157,60 @@ func TestThePhoneEnrollsItsFirstPasskeyThroughThePage(t *testing.T) {
 	}
 	if code := post(t, approver.URL+"/op/"+ch.Nonce, proveBody); code >= 300 {
 		t.Fatalf("the enrolled phone was refused: %d", code)
+	}
+}
+
+// subscriptionBody is what the page's script posts for a PushSubscription.
+func subscriptionBody(p *webpushtest.Phone, endpoint string) []byte {
+	b64 := base64.RawURLEncoding.EncodeToString
+	sub := p.Subscription(endpoint)
+	out, _ := json.Marshal(map[string]any{
+		"endpoint": sub.Endpoint, "expirationTime": nil,
+		"keys": map[string]string{"p256dh": b64(sub.P256dh), "auth": b64(sub.Auth)},
+	})
+	return out
+}
+
+func TestThePhoneTurnsOnNoticesThroughThePageAndGetsOneForTheNextOperation(t *testing.T) {
+	svc := newPushService()
+	r := pushRig(t, svc)
+	page := httptest.NewServer(tailnetPeer(approve.Handler(r.srv), phoneIP.String()))
+	defer page.Close()
+	stranger := httptest.NewServer(tailnetPeer(approve.Handler(r.srv), "100.64.0.9"))
+	defer stranger.Close()
+
+	vapid := base64.RawURLEncoding.EncodeToString(r.srv.VAPIDPublic())
+	if !strings.Contains(get(t, page.URL+"/"), `data-vapid="`+vapid+`"`) {
+		t.Fatal("the page does not give the phone the gateway's push key")
+	}
+
+	phone := webpushtest.NewPhone()
+	body := subscriptionBody(phone, "https://web.push.apple.com/PHONE")
+	if code := post(t, stranger.URL+"/notices", body); code != http.StatusForbidden {
+		t.Fatalf("a stranger on the tailnet subscribed: %d", code)
+	}
+	if r.srv.Notices() != 0 {
+		t.Fatal("the stranger's subscription was kept")
+	}
+	if code := post(t, page.URL+"/notices", body); code != http.StatusOK {
+		t.Fatalf("the enrolled phone was refused: %d", code)
+	}
+	if code := post(t, page.URL+"/notices", body); code != http.StatusOK || r.srv.Notices() != 1 {
+		t.Fatalf("the same subscription again: %d, %d kept", code, r.srv.Notices())
+	}
+
+	s := r.open(r.owner, "token.issue", IssueArgs{As: "gleb"})
+	ch := s.challenge()
+	p := svc.next(t)
+	if p.url != "https://web.push.apple.com/PHONE" {
+		t.Fatalf("the notice went to %s", p.url)
+	}
+	clear, err := phone.Decrypt(p.body)
+	if err != nil || !strings.Contains(string(clear), ch.Nonce) {
+		t.Fatalf("%s %v", clear, err)
+	}
+	// The notice proves nothing: the tap lands on the page, which needs the passkey.
+	if !strings.Contains(get(t, page.URL+"/op/"+ch.Nonce), "gleb") {
+		t.Fatal("the operation page does not open for the notice's nonce")
 	}
 }

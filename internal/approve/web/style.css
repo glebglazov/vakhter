@@ -33,3 +33,5 @@ button:disabled { opacity: 0.5; }
 #result { margin-top: 1rem; font-weight: 600; overflow-wrap: anywhere; }
 #result.ok { color: var(--ok); }
 #result.bad { color: var(--bad); }
+h2 { font-size: 1.1rem; margin: 1.5rem 0 0.5rem; }
+#notices-status { margin: 0.25rem 0; font-weight: 600; }

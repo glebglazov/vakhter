@@ -3,6 +3,7 @@ package approve
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -10,6 +11,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"math/big"
@@ -26,6 +28,7 @@ import (
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/proof"
+	"github.com/glebglazov/vakhter/internal/webpush"
 )
 
 type fake struct {
@@ -37,6 +40,8 @@ type fake struct {
 	enrolledFrom []netip.Addr
 	approvers    []netip.Addr
 	proveNonces  []string
+	subscribed   []webpush.Subscription
+	subscribeErr error
 }
 
 func (f *fake) Party() proof.Party { return proof.Party{ID: "mac.tail.ts.net"} }
@@ -56,6 +61,11 @@ func (f *fake) Enroll(id string, from netip.Addr, r proof.Registration) error {
 	return nil
 }
 func (f *fake) MayApprove(a netip.Addr) bool { return slices.Contains(f.approvers, a) }
+func (f *fake) VAPIDPublic() []byte          { return []byte{4, 5, 6} }
+func (f *fake) Subscribe(s webpush.Subscription) error {
+	f.subscribed = append(f.subscribed, s)
+	return f.subscribeErr
+}
 
 var enc = base64.RawURLEncoding.EncodeToString
 
@@ -221,7 +231,7 @@ func TestPendingTextIsEscapedAndPagesHaveNoInlineScript(t *testing.T) {
 			t.Errorf("%s: escaped text missing", path)
 		}
 		for _, m := range regexp.MustCompile(`<script[^>]*>`).FindAllString(page, -1) {
-			if !strings.Contains(m, `src="/app.js"`) {
+			if !strings.Contains(m, `src="/app.js"`) && !strings.Contains(m, `src="/notices.js"`) {
 				t.Errorf("%s: inline script %s", path, m)
 			}
 		}
@@ -234,6 +244,9 @@ func TestPendingTextIsEscapedAndPagesHaveNoInlineScript(t *testing.T) {
 		hd := w.Header()
 		if !strings.Contains(hd.Get("Content-Security-Policy"), "script-src 'self'") ||
 			!strings.Contains(hd.Get("Content-Security-Policy"), "frame-ancestors 'none'") ||
+			!strings.Contains(hd.Get("Content-Security-Policy"), "worker-src 'self'") ||
+			!strings.Contains(hd.Get("Content-Security-Policy"), "manifest-src 'self'") ||
+			!strings.Contains(hd.Get("Content-Security-Policy"), "default-src 'none'") ||
 			hd.Get("X-Frame-Options") != "DENY" || hd.Get("Referrer-Policy") != "no-referrer" ||
 			hd.Get("Cache-Control") != "no-store" {
 			t.Errorf("%s: headers %v", path, hd)
@@ -346,5 +359,100 @@ func TestServeRefusesMissingCertificate(t *testing.T) {
 	err := Serve(context.Background(), "127.0.0.1:0", "/nonexistent.crt", "/nonexistent.key", http.NotFoundHandler())
 	if err == nil {
 		t.Fatal("want error")
+	}
+}
+
+func TestThePageCanBeAddedToTheHomeScreenAndRunsItsServiceWorkerFromTheRoot(t *testing.T) {
+	_, h := setup()
+	m := do(h, "GET", "/manifest.webmanifest", phone, "", "")
+	var manifest struct {
+		Name, Display, Scope string
+		Icons                []struct{ Src, Sizes string }
+	}
+	if err := json.Unmarshal(m.Body.Bytes(), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Name != "vakhter" || manifest.Display != "standalone" || manifest.Scope != "/" || len(manifest.Icons) == 0 ||
+		!strings.HasPrefix(m.Header().Get("Content-Type"), "application/manifest+json") {
+		t.Fatalf("%+v %v", manifest, m.Header())
+	}
+	for _, icon := range append([]string{"/icon-180.png"}, func() (s []string) {
+		for _, i := range manifest.Icons {
+			s = append(s, i.Src)
+		}
+		return
+	}()...) {
+		w := do(h, "GET", icon, phone, "", "")
+		if w.Code != 200 || !bytes.HasPrefix(w.Body.Bytes(), []byte("\x89PNG")) || w.Header().Get("Content-Type") != "image/png" {
+			t.Errorf("%s: %d %v", icon, w.Code, w.Header())
+		}
+	}
+	sw := do(h, "GET", "/sw.js", phone, "", "")
+	if sw.Code != 200 || !strings.HasPrefix(sw.Header().Get("Content-Type"), "text/javascript") ||
+		!strings.Contains(sw.Body.String(), `"/op/" + nonce`) {
+		t.Fatalf("%d %v", sw.Code, sw.Header())
+	}
+	list := do(h, "GET", "/", phone, "", "").Body.String()
+	for _, want := range []string{`rel="manifest"`, `data-vapid="` + enc([]byte{4, 5, 6}) + `"`, "Turn on notices", "Home Screen"} {
+		if !strings.Contains(list, want) {
+			t.Errorf("the list page lacks %q", want)
+		}
+	}
+}
+
+func subscriptionJSON(endpoint string, p256dh, auth []byte) string {
+	return `{"endpoint":"` + endpoint + `","expirationTime":null,"keys":{"p256dh":"` + enc(p256dh) + `","auth":"` + enc(auth) + `"}}`
+}
+
+func TestASubscriptionIsTakenOnlyFromTheAddressOfAnEnrolledPasskey(t *testing.T) {
+	f, h := setup()
+	key, _ := ecdh.P256().GenerateKey(rand.Reader)
+	auth := bytes.Repeat([]byte{7}, 16)
+	body := subscriptionJSON("https://web.push.apple.com/abc", key.PublicKey().Bytes(), auth)
+	for _, remote := range []string{"100.64.0.8:1", "127.0.0.1:1", "garbage"} {
+		if w := do(h, "POST", "/notices", remote, "application/json", body); w.Code != 403 || w.Body.Len() != 0 {
+			t.Errorf("%s: got %d %q, want empty 403", remote, w.Code, w.Body.String())
+		}
+	}
+	if len(f.subscribed) != 0 {
+		t.Fatal("backend was called")
+	}
+	if w := do(h, "POST", "/notices", phone, "application/json", body); w.Code != 200 {
+		t.Fatalf("the enrolled phone: got %d %s", w.Code, w.Body)
+	}
+	if len(f.subscribed) != 1 || f.subscribed[0].Endpoint != "https://web.push.apple.com/abc" ||
+		!bytes.Equal(f.subscribed[0].P256dh, key.PublicKey().Bytes()) || !bytes.Equal(f.subscribed[0].Auth, auth) {
+		t.Fatalf("%+v", f.subscribed)
+	}
+}
+
+func TestASubscriptionThatCouldNotBeSentToIsRefused(t *testing.T) {
+	f, h := setup()
+	key, _ := ecdh.P256().GenerateKey(rand.Reader)
+	good, auth := key.PublicKey().Bytes(), bytes.Repeat([]byte{7}, 16)
+	for name, body := range map[string]string{
+		"http endpoint":     subscriptionJSON("http://push.example/a", good, auth),
+		"ip endpoint":       subscriptionJSON("https://100.64.0.1/a", good, auth),
+		"endpoint userinfo": subscriptionJSON("https://u:p@push.example/a", good, auth),
+		"not a url":         subscriptionJSON("push", good, auth),
+		"short key":         subscriptionJSON("https://push.example/a", good[:30], auth),
+		"point off curve":   subscriptionJSON("https://push.example/a", append([]byte{4}, make([]byte, 64)...), auth),
+		"short auth":        subscriptionJSON("https://push.example/a", good, auth[:8]),
+		"extra field":       `{"endpoint":"https://push.example/a","keys":{"p256dh":"AQ","auth":"AQ"},"x":1}`,
+		"not json":          "garbage",
+	} {
+		if w := do(h, "POST", "/notices", phone, "application/json", body); w.Code != 400 {
+			t.Errorf("%s: got %d", name, w.Code)
+		}
+	}
+	if w := do(h, "POST", "/notices", phone, "text/plain", subscriptionJSON("https://push.example/a", good, auth)); w.Code != 400 {
+		t.Errorf("content type: got %d", w.Code)
+	}
+	if len(f.subscribed) != 0 {
+		t.Fatalf("a refused subscription was kept: %+v", f.subscribed)
+	}
+	f.subscribeErr = errors.New("notices are off")
+	if w := do(h, "POST", "/notices", phone, "application/json", subscriptionJSON("https://push.example/a", good, auth)); w.Code != 422 {
+		t.Errorf("backend refusal: got %d", w.Code)
 	}
 }
