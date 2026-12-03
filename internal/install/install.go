@@ -13,6 +13,10 @@ import (
 // SocketName is the control socket's file name inside Layout.SocketDir.
 const SocketName = "vakhter.sock"
 
+// ProxyAddr is where the gateway's proxy listens and where vakhter run sends
+// the calls.
+const ProxyAddr = "127.0.0.1:7841"
+
 // Layout says where each part lives. The fields are the paths on the running
 // system. Root is put in front of them when the steps touch files, so a test
 // can use a temp folder. In production Root is empty.
@@ -100,10 +104,17 @@ func Install(sys System, l Layout, o Options) ([]string, error) {
 	if _, err := writeFile(sys, l.on(l.Plist), plist, 0o644, 0, 0); err != nil {
 		return nil, err
 	}
+	oldServe, err := portHeldByOther(sys)
+	if err != nil {
+		return nil, err
+	}
 	if err := startService(sys, l); err != nil {
 		return nil, err
 	}
-	steps := []string{"Stop the old vakhter serve that runs as you: the gateway needs its port."}
+	var steps []string
+	if oldServe {
+		steps = append(steps, "Stop the old vakhter serve that runs as you: it holds "+ProxyAddr+", so the gateway cannot start.")
+	}
 	if o.ApproveName != "" {
 		state := l.on(l.State)
 		steps = append(steps, fmt.Sprintf("Give the approval page its certificate: sudo tailscale cert --cert-file %q --key-file %q %s && sudo chown %s %q %q",
@@ -174,6 +185,16 @@ func stopService(sys System) error {
 		return err
 	}
 	return sys.Bootout(Label)
+}
+
+// portHeldByOther says whether a process that is not the daemon holds the
+// proxy port, such as a vakhter serve that runs as the owner.
+func portHeldByOther(sys System) (bool, error) {
+	loaded, err := sys.ServiceLoaded(Label)
+	if err != nil || loaded {
+		return false, err
+	}
+	return sys.PortBusy(ProxyAddr)
 }
 
 func startService(sys System, l Layout) error {

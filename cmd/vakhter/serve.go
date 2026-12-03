@@ -39,7 +39,7 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 	state := fs.String("state", "", "the private folder: policy, tokens, CA key, secret zeros, audit log")
 	public := fs.String("public", "", "the public folder: ca.pem")
 	socket := fs.String("socket", filepath.Join(install.DefaultLayout().SocketDir, install.SocketName), "the control socket")
-	listen := fs.String("listen", "127.0.0.1:7841", "address of the proxy; must be a loopback address")
+	listen := fs.String("listen", install.ProxyAddr, "address of the proxy; must be a loopback address")
 	approveName := fs.String("approve-name", "", "tailnet name of the approval page")
 	approveAddr := fs.String("approve-addr", "", "tailnet ip:port of the approval page")
 	approveFrom := fs.String("approve-from", "", "comma list of the tailnet IPs that may post to the approval page")

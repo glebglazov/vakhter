@@ -30,4 +30,6 @@ type System interface {
 	Bootstrap(plist string) error
 	// Bootout stops the daemon and unloads it.
 	Bootout(label string) error
+	// PortBusy says whether a process listens on the address.
+	PortBusy(addr string) (bool, error)
 }

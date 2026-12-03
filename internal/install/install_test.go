@@ -17,6 +17,7 @@ type fakeSystem struct {
 	users    map[string]int
 	owners   map[string]string
 	loaded   bool
+	busy     bool // a process that is not the daemon holds the proxy port
 	calls    []string
 	failAt   int
 	failPost bool
@@ -102,6 +103,11 @@ func (f *fakeSystem) Bootout(label string) error {
 		f.loaded = false
 		return nil
 	})
+}
+
+func (f *fakeSystem) PortBusy(addr string) (busy bool, err error) {
+	err = f.do("PortBusy", func() error { busy = f.busy && !f.loaded; return nil })
+	return
 }
 
 func (f *fakeSystem) called(names ...string) bool {
@@ -474,5 +480,33 @@ func TestInstallNeedsOwnerAndBinary(t *testing.T) {
 	o.SelfBinary = filepath.Join(w.home, "missing")
 	if _, err := Install(f, w.layout, o); err == nil {
 		t.Error("missing binary accepted")
+	}
+}
+
+func TestInstallAsksToStopTheOldServeOnlyWhenItHoldsThePort(t *testing.T) {
+	stopLine := func(next []string) bool {
+		for _, line := range next {
+			if strings.HasPrefix(line, "Stop the old vakhter serve") {
+				return true
+			}
+		}
+		return false
+	}
+	w := newWorld(t)
+	f := newFake(w.root)
+	f.busy = true
+	next, err := Install(f, w.layout, w.options())
+	if err != nil || !stopLine(next) {
+		t.Fatalf("an old serve holds the port: %v %q", err, next)
+	}
+	next, err = Install(f, w.layout, w.options())
+	if err != nil || stopLine(next) {
+		t.Fatalf("the daemon holds the port: %v %q", err, next)
+	}
+
+	w = newWorld(t)
+	next, err = Install(newFake(w.root), w.layout, w.options())
+	if err != nil || stopLine(next) {
+		t.Fatalf("no process holds the port: %v %q", err, next)
 	}
 }

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // MacOS is the real System. It runs dscl and launchctl, and it must run as root.
@@ -178,6 +180,15 @@ func (MacOS) ServiceLoaded(label string) (bool, error) {
 
 func (MacOS) Bootstrap(plist string) error {
 	return mustRun("launchctl", "bootstrap", "system", plist)
+}
+
+func (MacOS) PortBusy(addr string) (bool, error) {
+	conn, err := net.DialTimeout("tcp", addr, time.Second)
+	if err != nil {
+		return false, nil
+	}
+	conn.Close()
+	return true, nil
 }
 
 func (MacOS) Bootout(label string) error {

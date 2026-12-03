@@ -26,7 +26,7 @@ func runCommand(args []string) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	home := fs.String("home", defaultHome(), "the folder for the CA bundle that run makes")
 	public := fs.String("public", install.DefaultLayout().Public, "the folder of the gateway's ca.pem")
-	proxyAddr := fs.String("proxy", "127.0.0.1:7841", "address of the tool gateway")
+	proxyAddr := fs.String("proxy", install.ProxyAddr, "address of the tool gateway")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
