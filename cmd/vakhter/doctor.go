@@ -644,9 +644,9 @@ func (c *cli) applyFix(ctx context.Context, f socketFlags, kind fixKind) error {
 		}
 		c.done(false, "certificate of the approval page for "+tn.Name)
 	case fixInstall:
-		return c.installOrRestart(ctx, f)
+		return c.keepVault(ctx, f, func() error { return c.installOrRestart(ctx, f) })
 	case fixRestart:
-		return c.restartDaemon(ctx, f)
+		return c.keepVault(ctx, f, func() error { return c.restartDaemon(ctx, f) })
 	}
 	return nil
 }

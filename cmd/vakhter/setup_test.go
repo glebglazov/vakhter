@@ -230,8 +230,10 @@ func TestSetupStopsWhenTheApprovalPageNeverAnswers(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "does not answer") {
 		t.Fatalf("%v", err)
 	}
-	if len(g.requests()) != 0 {
-		t.Error("setup asked the gateway before the page was up")
+	for _, op := range g.requests() { // only the handoff of the secrets, which comes before the install
+		if !strings.HasPrefix(op, "vault.handoff") {
+			t.Errorf("setup asked the gateway %q before the page was up", op)
+		}
 	}
 }
 

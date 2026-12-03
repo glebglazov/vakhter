@@ -44,7 +44,11 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 	}
 	c.done(true, fmt.Sprintf("tailnet name %s, address %s", tn.Name, tn.IP))
 
-	rep, err := install.Install(system, layout, opts)
+	var rep install.Report
+	err = c.keepVault(ctx, f, func() (err error) {
+		rep, err = install.Install(system, layout, opts)
+		return err
+	})
 	for _, s := range rep.Steps {
 		c.done(s.Already, s.Name)
 	}
