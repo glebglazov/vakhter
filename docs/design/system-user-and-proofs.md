@@ -224,6 +224,33 @@ the challenge still lives 60 seconds.
   gateway needs a route to the push service, so the notice goes through the
   internet, through Apple.
 
+### A lost phone
+
+The phone holds the only key that can approve. If you lose the phone, no
+passkey can prove, and so no passkey can enroll the new phone. The way back
+is root.
+
+1. Run `sudo vakhter proof reset`.
+2. The CLI shows how many passkeys the gateway has. It asks
+   "Remove all N passkeys? [y/N]". Type `y`.
+3. The gateway removes every passkey. It writes one audit entry that has
+   the count and the name of each passkey.
+4. Run `sudo vakhter setup`. No passkey can approve now, so root enrolls the
+   new phone. Setup prints a link and a QR code, and asks you to confirm the
+   address of the new phone.
+5. Run `vakhter proof list` to see the new passkey.
+
+`proof reset` is an operation of the socket that only root can send. It
+needs no passkey, because the lost phone cannot give one. The sudo password
+is its proof. So the limit of `sudo_password` holds here too: on a machine
+where an agent runs as your user, an agent can get the sudo password and
+remove your passkeys. The audit entry shows when this happens. It does not
+stop it.
+
+`proof reset` removes the passkeys only. It does not touch tokens, the
+policy or the secret zeros. When the phone is stolen and not only lost,
+also run `vakhter token revoke --as NAME` for each human token.
+
 ### touch_id (waits, ADR 0032)
 
 - `vakhter proof enroll` makes a P-256 key in the Secure Enclave. The
@@ -389,6 +416,75 @@ After the move, `policy.d/` in your home is only the source for
 
 `sudo vakhter uninstall` stops the daemon and removes the user, the plist
 and the binary. It keeps `state/` unless you add `--purge`.
+
+## When vakhter does not work
+
+`vakhter doctor` finds the cause. It runs the checks in the order of their
+dependencies and prints one line for each check:
+
+- `✓` the check passed.
+- `✗` the check failed.
+- `!` the check found a problem that does not stop vakhter, for example a
+  phone that is offline.
+- `–` the check did not run, because a check it depends on failed.
+
+When a check fails, the checks that depend on it do not run. The first
+failed check is the root cause. Checks that do not depend on it still run,
+so one command shows every separate problem. The summary names the root
+cause and gives one fix command for each failure. `doctor` exits with a
+non-zero status when a check fails. A warning does not change the status.
+
+The checks, in order:
+
+1. The state, public and socket folders have the owner and the mode that
+   setup gives them.
+2. The daemon is loaded in launchd.
+3. A process listens on `127.0.0.1:7841`.
+4. The socket answers this user. If the port is in use and the socket is
+   silent, an old `vakhter serve` of yours probably holds the port.
+5. The daemon runs this program. The status operation gives the SHA-256 of
+   the daemon's program file. `doctor` compares it with the SHA-256 of the
+   CLI. The build number is not enough, because a dirty build has the
+   number of the last clean build.
+6. Each secret loaded. `doctor` groups the failures by source and prints
+   `sudo vakhter source set SOURCE` for each source.
+7. At least one passkey can approve (it has an address).
+8. Tailscale is up, and the tailnet gives this Mac a name.
+9. The approval page answers TLS on the tailnet address. Its certificate is
+   for the tailnet name and has at least 14 days left.
+10. Each approving passkey has an address that is a device of the tailnet.
+    A device that is offline is a warning.
+11. The user's login keychain trusts the gateway CA.
+12. `VAKHTER_TOKEN` is set, the gateway knows the token, and the token has
+    not expired.
+13. The first `gh` and `npm` on `PATH` are links to `vakhter-wrap`. If not,
+    run `chezmoi apply`.
+
+`sudo` clears your environment and changes `PATH`. So under `sudo`, checks
+12 and 13 print `!` and do not judge. Run `doctor` without `sudo` for them.
+Check 11 runs as the user who ran `sudo`, because the trust is in that
+user's keychain.
+
+### What `doctor --fix` does
+
+`sudo vakhter doctor --fix` fixes only faults that root alone can fix and
+that need no proof:
+
+- It repairs the owner and the mode of the folders.
+- It loads or restarts a stopped daemon.
+- It installs this program when the daemon runs another one. If the
+  installed file is already this program, it restarts the daemon.
+- It gets a new certificate for the approval page when the certificate is
+  missing, wrong or has less than 14 days left.
+
+After the fixes it runs the checks again, up to three times, because a fix
+can show the next fault. It runs each fix once. It prints the result.
+
+`doctor --fix` never enrolls a passkey, issues a token, approves a policy
+change, sets a secret zero or changes a proof. Each of these needs a proof.
+If `doctor` could do them, a process of yours could run `doctor` to get past
+the proof (ADR 0036). For these faults, `doctor` only prints the command.
+Without `sudo`, `doctor --fix` stops and says to use `sudo`.
 
 ## What changes in the code
 

@@ -59,6 +59,12 @@ _Avoid_: credential, device key
 A Web Push message that the tool gateway sends to the owner's phone when an operation waits for a passkey. It holds the nonce and the first line of the gateway's text, encrypted for the phone. A tap on it opens the page of that operation. A notice is not a proof.
 _Avoid_: alert, push (for the message itself), approval
 
+**Proof reset**:
+`sudo vakhter proof reset`: root removes every passkey, for a lost phone, and the audit log names each one. The phone cannot prove its own replacement, so the sudo password is the proof. `sudo vakhter setup` then enrolls the new phone.
+
+**Doctor**:
+`vakhter doctor`: it checks the parts of the tool gateway in the order of their dependencies. The first failed check of a chain is the root cause, and the checks after it do not run. `sudo vakhter doctor --fix` also fixes the faults that root alone can fix and that need no proof.
+
 **Gateway token**:
 The value that a caller holds in place of a secret. It names the caller to the tool gateway and has no value at the API.
 _Avoid_: lease token, API key, sentinel (for the value a caller holds)
