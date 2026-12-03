@@ -21,7 +21,7 @@ The real token of a tool. A tool can have several secrets, each with a name, for
 _Avoid_: credentials, key, real token (in code)
 
 **Secret source**:
-A store that the tool gateway reads secrets from: one 1Password account, or one account and region of AWS Secrets Manager. The policy names each secret source, and each secret names its source.
+A store that the tool gateway reads secrets from: one 1Password account, or one account and region of AWS Secrets Manager. The policy names each secret source, and each secret names its source. A secret source has a `kind`, the store adapter that knows its references (`1password` today), and a required `read_by`: `gateway` or `owner`. See Owner reads.
 _Avoid_: backend, provider, store
 
 **Reference**:
@@ -29,7 +29,15 @@ Where a secret is in its secret source, in the format of that source, for exampl
 _Avoid_: path, secret ID
 
 **Secret zero**:
-The secret that the tool gateway keeps at rest to read one secret source, for example the token of a service account. A tool gateway has one secret zero for each secret source.
+The secret that the tool gateway keeps at rest to read one secret source, for example the token of a service account. A tool gateway has one secret zero for each secret source with `read_by: gateway`. A secret source with `read_by: owner` has none.
+
+**Owner reads**:
+A secret source with `read_by: owner`. The owner reads its store with their own session, for example 1Password with Touch ID, and `vakhter secrets load` sends the values to the tool gateway. The tool gateway never reads such a source by itself, so its secrets are not loaded after each restart until the owner loads them. A source with `read_by: gateway` is the other mode: the tool gateway reads it with a secret zero. The approved policy of an older version has no `read_by`, and it reads as `gateway`.
+_Avoid_: unlock, session source
+
+**Load**:
+To put the value of a secret in the memory of the tool gateway. It is the only step: nothing is kept on disk. The tool gateway loads a `read_by: gateway` source by itself, at start and at each policy change. A `read_by: owner` source loads only with `vakhter secrets load [SOURCE...]`, which needs a proof, and a restart takes the values away. `--refresh` loads every granted secret again and replaces the values, so a rotated secret needs no restart. A secret that is not loaded gets 503 on a call.
+_Avoid_: unlock, resolve, fetch
 
 **Service account**:
 The 1Password identity of a tool gateway in one 1Password account. It reads only the Gateway vault of that account, with no person present.

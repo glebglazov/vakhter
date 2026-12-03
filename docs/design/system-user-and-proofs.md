@@ -94,6 +94,8 @@ operation of each request.
 | `token.issue` for an agent caller with base grants | none (ADR 0030); the token lasts the caller's `session_ttl`, 12 h at most | writing `tokens.json` |
 | `policy.stage` | none: a removal applies at once, an addition waits | writing `policy.d/` |
 | `policy.approve` | yes: applies every waiting addition | — |
+| `secrets.needs` | none: it lists references, which are pointers | — |
+| `secrets.load` | yes: it takes the values of the secrets that the owner reads (ADR 0037) | — |
 | `ca.renew` | yes | writing `ca-key.pem` |
 | `proof.enroll`, `proof.remove` | yes, or root when no key is enrolled | — |
 | `audit.read` | none | reading `audit.log` |
@@ -129,7 +131,13 @@ nonce: its link is the enrolment page. The CLI prints the link and waits.
 
 A secret that does not load does not stop the gateway. A call that needs it
 gets 503 `secret not loaded`, `status` lists it, and `source.set` and every
-policy change try it again.
+policy change try it again. They never try a source with `read_by: owner`:
+that source has no secret zero, and its secrets load only with
+`secrets.load`, which `vakhter secrets load` sends after the owner has read
+the values with their own session (ADR 0037). `secrets.needs` lists what the
+gateway still lacks. A loaded value stays in memory only, so a restart takes
+it away. `secrets.load` with `refresh` replaces every held value and makes the
+gateway read its own sources again.
 
 `policy.stage DIR` sends the files of `DIR` and needs no proof. By default
 `DIR` is the policy folder that chezmoi writes,
