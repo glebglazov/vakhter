@@ -51,6 +51,10 @@ _Avoid_: lease, run (for the session)
 What a person shows one time to approve an operation that adds rights, for example a passkey on the phone. A caller can also show one to get a gateway token: its tailnet machine, or a platform token. A proof is never sent with an API call. An agent cannot give one.
 _Avoid_: credentials, authentication (for the proof itself)
 
+**Passkey**:
+The key on the owner's phone that signs a proof. It keeps the tailnet IP that its registration came from, and the approval page takes a proof only from such an IP. A passkey counts only after the person at the CLI confirms that IP. A passkey of an older version has no IP and must be enrolled again.
+_Avoid_: credential, device key
+
 **Gateway token**:
 The value that a caller holds in place of a secret. It names the caller to the tool gateway and has no value at the API.
 _Avoid_: lease token, API key, sentinel (for the value a caller holds)

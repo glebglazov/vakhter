@@ -35,17 +35,19 @@ sandbox for now (N6 = b).
 | Part | User | Place |
 |---|---|---|
 | `vakhter serve` | `_vakhter`, a system user with no login and no shell | LaunchDaemon `/Library/LaunchDaemons/dev.glebglazov.vakhter.plist` |
+| `vakhter cert renew` | root | LaunchDaemon `/Library/LaunchDaemons/dev.glebglazov.vakhter.cert.plist`, once a day at 04:17 |
 | The binary that the daemon runs | owned by root, mode 0755 | `/usr/local/libexec/vakhter/vakhter` |
 | Gateway state | `_vakhter`, mode 0700 | `/Library/Application Support/vakhter/state/` |
 | Public files | `_vakhter`, mode 0755 and files 0644 | `/Library/Application Support/vakhter/public/` |
 | Socket | directory owned by `_vakhter`, socket mode 0666 | `/Library/Application Support/vakhter/run/vakhter.sock` (not `/var/run`: macOS clears it at boot) |
 | The CLI | you | `~/.local/bin/vakhter`, or any build |
+| Your human token | you, mode 0600 | `~/Library/Application Support/vakhter/NAME.token` |
 | The Touch ID proof key (waits, ADR 0028) | you, but only the Secure Enclave can use it | `~/Library/Application Support/vakhter/proof-key` |
 
 The daemon must not run a binary that you can write. An agent could put
 its own build at that path, and the next restart would give it the
-gateway's memory. So `sudo vakhter install` copies the binary to a path
-that root owns. Each new build needs `sudo vakhter install` again.
+gateway's memory. So `sudo vakhter setup` copies the binary to a path
+that root owns. Each new build needs `sudo vakhter setup` again.
 
 `state/` holds `policy.d/`, `staged/`, `tokens.json`, `ca-key.pem`,
 `old-ca/`, `audit.log`, `proof-keys.json`, `owner` and the secret zeros.
@@ -54,10 +56,18 @@ that root owns. Each new build needs `sudo vakhter install` again.
 for `SSL_CERT_FILE` in your own `~/Library/Application Support/vakhter`.
 
 The daemon runs `vakhter serve --state DIR --public DIR --socket PATH`,
-and the plist can add `--approve-name`, `--approve-addr` and
-`--approve-from`. `--approve-from` is a comma list of the tailnet IPs that
-may post to the approval page, for example the phone's. The plist is
-root's, so a process of the owner cannot add itself to it.
+and the plist can add `--approve-name` and `--approve-addr`. The approval
+page takes a proof only from the tailnet IP of an enrolled passkey. Each
+passkey keeps the IP that its registration came from. While an enrollment
+waits, the page takes a registration from any tailnet IP. The passkey
+counts only after the person at the CLI confirms the IP. See
+[ADR 0035](../adr/0035-the-phone-that-enrolls-a-passkey-is-the-only-address-that-may-approve.md).
+A passkey from an older version has no IP. It cannot approve, and
+`vakhter status` tells you to enroll it again.
+
+The page reads its certificate from `state/approve.crt` and
+`state/approve.key`. `vakhter cert renew` makes both with `tailscale cert`
+and gives them to `_vakhter`. The page reads them again when they change.
 
 The proxy stays on `127.0.0.1:7841`, so `vakhter run` and the tools do
 not change.
@@ -69,7 +79,7 @@ either one line out, or a challenge line, a wait, and the result on the
 same connection. The
 gateway reads the peer's uid and pid with `LOCAL_PEERCRED` and
 `LOCAL_PEERPID` (`unix.GetsockoptXucred`). It answers only the owner's uid,
-which `install` writes into `state/`, and root. Any other uid gets a
+which `setup` writes into `state/`, and root. Any other uid gets a
 refusal with no details. The audit log records the uid, the pid and the
 operation of each request.
 
@@ -238,7 +248,7 @@ password that you type into its terminal.
     the Touch ID prompt, and it holds the Secure Enclave key. The program
     runs as you, so the gateway checks its code, not its path: the binary
     is signed (ad-hoc is enough) with the hardened runtime, which refuses
-    injected libraries and a debugger; `install` records its cdhash; and the
+    injected libraries and a debugger; `setup` records its cdhash; and the
     gateway checks the peer's code against that cdhash through the peer's
     audit token (`LOCAL_PEERTOKEN`). Then it does not matter who started
     the program. More code and more parts, but the text comes from the
@@ -284,7 +294,7 @@ each secret source, which reads only the Gateway vault of its account.
   `op://` in the env files; or c) copy them into the personal Gateway
   vault. Recommendation: b.
 
-`install` takes a secret zero from `sudo vakhter source set NAME`, which
+`setup` takes a secret zero from `sudo vakhter source set NAME`, which
 reads it from stdin. `op read` is never run as `_vakhter`.
 
 ## The gateway CA
@@ -297,22 +307,37 @@ trusts the new CA in your login keychain, and removes the old one, as
 ADR 0023 says. macOS asks for your password or Touch ID for that step, as
 today.
 
-## Install and move
+## Setup and move
 
-`sudo vakhter install` does these steps, and each step does nothing when
-it is already done, so a second run after a failure finishes the work:
+`sudo vakhter setup` does these steps. Each step looks first and does only
+what is missing. It prints `✓` for a step that was already done and `+` for a
+step that it did now, so a second run after a failure finishes the work.
 
-1. Make `_vakhter` with `dscl`, with a free uid below 500.
-2. Copy the binary to `/usr/local/libexec/vakhter/vakhter`.
-3. Make `state/` and `public/`, and write the owner's uid into `state/`.
-4. On the first install: copy `policy.d/`, `ca.pem`, `ca-key.pem` and
+1. Read the tailnet name, the tailnet IP and the HTTPS setting from
+   `tailscale status --json`. Stop with a message when HTTPS certificates
+   are off.
+2. Make `_vakhter` with `dscl`, with a free uid below 500.
+3. Copy the binary to `/usr/local/libexec/vakhter/vakhter`.
+4. Make `state/` and `public/`, and write the owner's uid into `state/`.
+5. On the first run: copy `policy.d/`, `ca.pem`, `ca-key.pem` and
    `old-ca/` from your home. The CA stays the same, so no new trust is
-   needed. `tokens.json` is not copied: the old tokens stop, and you issue
-   a new one.
-5. Write the LaunchDaemon plist and load it with `launchctl bootstrap system`.
-6. Print the next steps: `vakhter proof enroll`, `vakhter source set` for
-   each source, `vakhter token issue --as gleb`, and stop the old
-   `vakhter serve`.
+   needed. `tokens.json` is not copied: the old tokens stop, and setup
+   issues a new one.
+6. Write the two LaunchDaemon plists and load them with
+   `launchctl bootstrap system`.
+7. Get the certificate of the approval page with `tailscale cert`, unless
+   the files hold a good one. Wait until the page answers on port 7843.
+8. Enroll your phone when no passkey can approve. Setup prints the link and
+   a QR code. Then it asks "The passkey came from IP. Is this your phone?"
+   and keeps the passkey only after you answer `y`.
+9. Issue your token. The policy must have one human caller, or you say
+   which with `--as`. This needs a proof, so setup prints the challenge, the
+   link and a QR code again. The token goes to
+   `~/Library/Application Support/vakhter/NAME.token`, and setup prints
+   how to load it in your shell.
+
+Setup stops with a message when an old `vakhter serve` of yours holds the
+proxy port.
 
 After the move, `policy.d/` in your home is only the source for
 `policy stage`. chezmoi manages it.
@@ -322,7 +347,7 @@ and the binary. It keeps `state/` unless you add `--purge`.
 
 ## What changes in the code
 
-- `cmd/vakhter`: `install`, `uninstall`, `proof enroll`, `proof remove`,
+- `cmd/vakhter`: `setup`, `cert renew`, `uninstall`, `proof enroll`, `proof remove`,
   `source set`, `policy stage` and `policy approve` are new. `token`, `ca renew` and
   `policy show` become socket clients. `serve` gets `--state`,
   `--public`, `--socket` and the `--approve-*` flags in place of `--home`,
@@ -357,7 +382,7 @@ and the binary. It keeps `state/` unless you add `--purge`.
   passkey assertion with a wrong `origin`, `rpIdHash` or nonce is refused.
 - Proofs: a policy with `proofs: [touch_id]` refuses a root peer; a change
   to `proofs` needs the old proofs.
-- `install`: a second run does nothing; a run that stops after each step
+- `setup`: a second run does nothing; a run that stops after each step
   and runs again ends in the same state.
 - The Secure Enclave and LaunchDaemon steps are checked by hand on this
   Mac, with a list in the PR.

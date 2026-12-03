@@ -104,8 +104,11 @@ be grouped). The caller's kind comes from the policy.
 ## CLI
 
 - `vakhter token issue --as NAME [--ttl D] [--sudo]`: asks the gateway over
-  the control socket, and the gateway writes `tokens.json`. The CLI prints
-  the token one time. NAME must be a caller in the policy. Human: 30 days unless `--ttl` (ADR 0019). Agent: expiry is
+  the control socket, and the gateway writes `tokens.json`. For a human
+  caller, the CLI writes the token to
+  `~/Library/Application Support/vakhter/NAME.token` (mode 0600) and prints
+  only the path and the expiry. For an agent caller, the CLI prints the token
+  one time on stdout. NAME must be a caller in the policy. Human: 30 days unless `--ttl` (ADR 0019). Agent: expiry is
   `--ttl` or the caller's `session_ttl`, and `--ttl` may not be longer than
   `session_ttl`. A caller with `proof: approval`: refused, "this caller needs
   an approval, and vakhter cannot ask for one yet". Replaces `--name/--kind`.
