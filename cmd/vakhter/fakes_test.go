@@ -142,7 +142,7 @@ func useMac(t *testing.T) (*fakeSystem, *fakeTailscale, install.Layout) {
 	t.Cleanup(func() { os.RemoveAll(root) })
 	f := &fakeSystem{users: map[string]int{}, loaded: map[string]bool{}, owners: map[string]string{}}
 	ts := &fakeTailscale{tn: install.Tailnet{Name: "mac.tail1234.ts.net", IP: netip.MustParseAddr("100.64.0.1")}}
-	l := install.DefaultLayout()
+	l := install.DefaultLayoutFor("darwin")
 	l.Root = root
 	system, tailscale, layout, isRoot = f, ts, l, func() bool { return true }
 	return f, ts, l

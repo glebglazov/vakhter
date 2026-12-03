@@ -3,6 +3,7 @@ package prompt
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -12,6 +13,9 @@ import (
 func TestBuildMakesASignedProgramWithTheHardenedRuntime(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the Swift program")
+	}
+	if _, err := exec.LookPath("swiftc"); err != nil {
+		t.Skip("swiftc is not installed: the prompt program is built on a Mac")
 	}
 	out := filepath.Join(t.TempDir(), "prompt")
 	if err := Build(context.Background(), out, BuildOptions{Socket: "/tmp/s.sock", Test: true}); err != nil {
@@ -39,6 +43,9 @@ func TestBuildRefusesASocketPathThatCouldChangeTheSource(t *testing.T) {
 func TestTwoBuildsOfTheSameSourceHaveTheSameCodeHash(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the Swift program")
+	}
+	if _, err := exec.LookPath("swiftc"); err != nil {
+		t.Skip("swiftc is not installed: the prompt program is built on a Mac")
 	}
 	var hashes [2]string
 	for i := range hashes {

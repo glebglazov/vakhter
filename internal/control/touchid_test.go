@@ -38,6 +38,7 @@ type mac struct {
 func macRig(t *testing.T, tweak ...func(*Config)) *rig {
 	t.Helper()
 	dir := t.TempDir()
+	os.Chmod(dir, 0o755) // the gateway refuses a folder that others may write, as a umask of 002 makes it
 	binary, plist := filepath.Join(dir, "vakhter-prompt"), filepath.Join(dir, "prompt.plist")
 	os.WriteFile(binary, []byte("program"), 0o755)
 	os.WriteFile(plist, []byte("plist"), 0o644)
@@ -296,15 +297,15 @@ func TestTheGatewayTakesTheProgramOnlyWhenItsCodeAndFilesAreRight(t *testing.T) 
 			if r.srv.touch.current() != nil {
 				t.Fatal("a refused program is attached")
 			}
-			found := c.why == ""
-			for _, l := range auditLines(t, r.state) {
-				if reason, _ := l["reason"].(string); l["outcome"] == "refused" && strings.Contains(reason, c.why) {
-					found = true
+			// The refusal reaches the program before the gateway writes its audit line.
+			waitFor(t, func() bool {
+				for _, l := range auditLines(t, r.state) {
+					if reason, _ := l["reason"].(string); l["outcome"] == "refused" && strings.Contains(reason, c.why) {
+						return true
+					}
 				}
-			}
-			if !found {
-				t.Fatalf("the audit log must say why (%q): %v", c.why, auditLines(t, r.state))
-			}
+				return c.why == ""
+			})
 		})
 	}
 }
