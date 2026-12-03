@@ -2,12 +2,14 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"math/big"
 	"net/netip"
 	"os"
@@ -28,6 +30,7 @@ type fakeSystem struct {
 	chowns []string
 	// The approval page answers after PortBusy has been asked this many times.
 	portClosedFor, portAsked int
+	noSession                bool     // the owner has no graphical session
 	proxyBusy                bool     // something listens on the proxy port
 	calls                    []string // "bootstrap LABEL" and "bootout LABEL", in order
 }
@@ -58,6 +61,23 @@ func (f *fakeSystem) Bootstrap(plist string) error {
 func (f *fakeSystem) Bootout(label string) error {
 	f.calls = append(f.calls, "bootout "+label)
 	delete(f.loaded, label)
+	return nil
+}
+func (f *fakeSystem) AgentLoaded(uid int, label string) (bool, error) {
+	return f.loaded[fmt.Sprintf("gui/%d/%s", uid, label)], nil
+}
+func (f *fakeSystem) BootstrapAgent(uid int, plist string) error {
+	if f.noSession {
+		return errors.New("no graphical session")
+	}
+	label := strings.TrimSuffix(filepath.Base(plist), ".plist")
+	f.calls = append(f.calls, "bootstrap agent "+label)
+	f.loaded[fmt.Sprintf("gui/%d/%s", uid, label)] = true
+	return nil
+}
+func (f *fakeSystem) BootoutAgent(uid int, label string) error {
+	f.calls = append(f.calls, "bootout agent "+label)
+	delete(f.loaded, fmt.Sprintf("gui/%d/%s", uid, label))
 	return nil
 }
 func (f *fakeSystem) PortBusy(addr string) (bool, error) {
@@ -107,8 +127,14 @@ func (f *fakeTailscale) Cert(name, certFile, keyFile string) error {
 // real ones, and makes the process root.
 func useMac(t *testing.T) (*fakeSystem, *fakeTailscale, install.Layout) {
 	t.Helper()
-	oldSys, oldTS, oldLayout, oldRoot := system, tailscale, layout, isRoot
-	t.Cleanup(func() { system, tailscale, layout, isRoot = oldSys, oldTS, oldLayout, oldRoot })
+	oldSys, oldTS, oldLayout, oldRoot, oldPrompt := system, tailscale, layout, isRoot, promptInstaller
+	t.Cleanup(func() {
+		system, tailscale, layout, isRoot, promptInstaller = oldSys, oldTS, oldLayout, oldRoot, oldPrompt
+	})
+	// The real one needs swiftc. A Mac without it must still set up.
+	promptInstaller = func(context.Context, int) (install.PromptReport, error) {
+		return install.PromptReport{}, errors.New("swiftc is missing")
+	}
 	root, err := os.MkdirTemp("", "vk")
 	if err != nil {
 		t.Fatal(err)

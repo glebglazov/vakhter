@@ -14,14 +14,15 @@ import (
 // fakeSystem keeps users, owners and the loaded service in memory. It can
 // fail at call number failAt, before the call has an effect or after it.
 type fakeSystem struct {
-	users    map[string]int
-	owners   map[string]string
-	loaded   map[string]bool // by launchd label
-	busy     bool            // a process that is not the daemon holds the proxy port
-	calls    []string
-	failAt   int
-	failPost bool
-	root     string
+	users     map[string]int
+	owners    map[string]string
+	loaded    map[string]bool // by launchd label
+	busy      bool            // a process that is not the daemon holds the proxy port
+	calls     []string
+	failAt    int
+	failPost  bool
+	root      string
+	noSession bool // the owner has no graphical session
 }
 
 var errInjected = errors.New("injected failure")
@@ -102,6 +103,36 @@ func (f *fakeSystem) Bootout(label string) error {
 			return errors.New("fake: not loaded")
 		}
 		delete(f.loaded, label)
+		return nil
+	})
+}
+
+func (f *fakeSystem) AgentLoaded(uid int, label string) (loaded bool, err error) {
+	err = f.do("AgentLoaded", func() error { loaded = f.loaded[fmt.Sprintf("gui/%d/%s", uid, label)]; return nil })
+	return
+}
+
+func (f *fakeSystem) BootstrapAgent(uid int, plist string) error {
+	return f.do("BootstrapAgent", func() error {
+		key := fmt.Sprintf("gui/%d/%s", uid, strings.TrimSuffix(filepath.Base(plist), ".plist"))
+		if f.loaded[key] {
+			return errors.New("fake: already loaded")
+		}
+		if f.noSession {
+			return errors.New("fake: no graphical session")
+		}
+		f.loaded[key] = true
+		return nil
+	})
+}
+
+func (f *fakeSystem) BootoutAgent(uid int, label string) error {
+	return f.do("BootoutAgent", func() error {
+		key := fmt.Sprintf("gui/%d/%s", uid, label)
+		if !f.loaded[key] {
+			return errors.New("fake: not loaded")
+		}
+		delete(f.loaded, key)
 		return nil
 	})
 }

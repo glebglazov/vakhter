@@ -34,7 +34,7 @@ const usage = `usage:
   vakhter token issue --as NAME [--ttl 12h] [--sudo] | token list | token revoke (--as NAME | ID...)
   vakhter policy show [--as CALLER] | policy stage [DIR] | policy approve [--sudo]
   vakhter ca renew [--sudo]
-  vakhter proof enroll [--name NAME] [--sudo] | proof remove REF [--sudo] | proof list | proof reset   (root; removes every passkey, for a lost phone)
+  vakhter proof enroll [--name NAME | --touch-id] [--sudo] | proof remove REF [--sudo] | proof list | proof reset   (root; removes every passkey, for a lost phone)
   vakhter secrets load [SOURCE...] [--refresh] [--sudo]   (reads the secrets of the sources that you read, with your own session, and sends them with one proof)
   vakhter audit [-n N]
   vakhter cert renew                 (root; the daily job runs it)

@@ -38,6 +38,8 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 	socket := fs.String("socket", filepath.Join(install.DefaultLayout().SocketDir, install.SocketName), "the control socket")
 	listen := fs.String("listen", install.ProxyAddr, "address of the proxy; must be a loopback address")
 	approveName := fs.String("approve-name", "", "tailnet name of the approval page")
+	promptBinary := fs.String("prompt-binary", "", "the installed Touch ID prompt program; empty: no Touch ID")
+	promptPlist := fs.String("prompt-plist", "", "the LaunchAgent plist of the prompt program")
 	approveAddr := fs.String("approve-addr", "", "tailnet ip:port of the approval page")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -76,6 +78,7 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 	srv, err := control.New(control.Config{
 		BinarySHA256: binarySHA,
 		State:        *state, Public: *public, Socket: *socket, Gateway: gw, Audit: log,
+		PromptBinary: *promptBinary, PromptPlist: *promptPlist,
 		Resolve: resolve, Party: approveCfg.party, Log: c.out,
 	})
 	if err != nil {

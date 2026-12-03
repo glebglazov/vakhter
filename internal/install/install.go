@@ -28,6 +28,12 @@ type Layout struct {
 	SocketDir string // _vakhter 0755; not /var/run, which macOS clears at boot
 	Plist     string // root:wheel 0644
 	CertPlist string // root:wheel 0644; the daily renewal of the approval page's certificate
+	// PromptBinary and PromptPlist are the Touch ID prompt program and the
+	// LaunchAgent that starts it in the owner's session. Root owns both, and
+	// nobody else may write them: the gateway checks this before it trusts
+	// the program.
+	PromptBinary string // root:wheel 0755
+	PromptPlist  string // root:wheel 0644
 }
 
 // DefaultLayout is the production layout.
@@ -39,6 +45,9 @@ func DefaultLayout() Layout {
 		SocketDir: "/Library/Application Support/vakhter/run",
 		Plist:     "/Library/LaunchDaemons/" + Label + ".plist",
 		CertPlist: "/Library/LaunchDaemons/" + CertLabel + ".plist",
+
+		PromptBinary: "/usr/local/libexec/vakhter/vakhter-prompt",
+		PromptPlist:  "/Library/LaunchAgents/" + PromptLabel + ".plist",
 	}
 }
 
@@ -167,6 +176,9 @@ func Uninstall(sys System, l Layout, purge bool) error {
 		if err := stopService(sys, label); err != nil {
 			return err
 		}
+	}
+	if err := uninstallPrompt(sys, l); err != nil {
+		return err
 	}
 	for _, path := range []string{l.Plist, l.CertPlist, l.Binary} {
 		if err := os.Remove(l.on(path)); err != nil && !errors.Is(err, fs.ErrNotExist) {

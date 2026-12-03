@@ -79,6 +79,9 @@ func (c *cli) onChallenge(f socketFlags) func(control.Challenge) error {
 			}
 			return nil
 		}
+		if slices.Contains(ch.Accepts, policy.TouchID) {
+			fmt.Fprintln(c.errOut, "Or touch the sensor at the Mac when it asks.")
+		}
 		fmt.Fprintf(c.errOut, "Waiting for the proof until %s ...\n", ch.Expires.Local().Format("15:04:05"))
 		return nil
 	}
@@ -103,6 +106,7 @@ func (c *cli) status(ctx context.Context, args []string) error {
 		proofs[i] = string(p)
 	}
 	fmt.Fprintf(c.out, "gateway CA: SHA-1 %s\naccepted proofs: %s\npasskeys enrolled: %d\n", st.CASHA1, strings.Join(proofs, ", "), st.Passkeys)
+	c.printTouchIDStatus(st.TouchID)
 	if st.BinarySHA256 != "" {
 		fmt.Fprintf(c.out, "daemon binary: SHA-256 %.12s\n", st.BinarySHA256)
 	}
@@ -329,8 +333,12 @@ func (c *cli) trustRenewed(res control.CARenewResult) error {
 func (c *cli) enrollProof(ctx context.Context, args []string) error {
 	fs, f := newFlags("proof enroll", true)
 	name := fs.String("name", "phone", "a name for the passkey")
+	touchID := fs.Bool("touch-id", false, "enroll the Touch ID key of this Mac instead of a passkey")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *touchID {
+		return c.enrollTouchIDKey(ctx, f)
 	}
 	return c.enrollPasskey(ctx, f, *name)
 }

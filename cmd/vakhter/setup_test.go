@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/control"
+	"github.com/glebglazov/vakhter/internal/install"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/secrets"
 )
@@ -44,6 +45,8 @@ type gatewayState struct {
 	needs     control.NeedsResult // what secrets.needs says
 	notLoaded map[string][]string // what status says, by source
 	owner     []string            // the sources that status says the owner reads
+	touchID   control.TouchIDStatus
+	enrolls   int // how many touchid.enroll calls
 }
 
 func (g *gatewayState) answer(req control.Request) []control.Reply {
@@ -51,7 +54,14 @@ func (g *gatewayState) answer(req control.Request) []control.Reply {
 	defer g.mu.Unlock()
 	switch req.Op {
 	case "status":
-		return []control.Reply{result(control.Status{ApprovePage: g.approvePg, Passkeys: g.passkeys, NotLoadedSources: g.notLoaded, OwnerSources: g.owner})}
+		return []control.Reply{result(control.Status{ApprovePage: g.approvePg, Passkeys: g.passkeys, NotLoadedSources: g.notLoaded, OwnerSources: g.owner, TouchID: g.touchID})}
+	case "touchid.enroll":
+		g.enrolls++
+		g.touchID.Enrolled = true
+		return []control.Reply{
+			{Challenge: &control.Challenge{Nonce: "t", Text: "Enroll Touch ID.", Link: "https://mac.tail1234.ts.net:7843/op/t", Expires: time.Now().Add(time.Minute), Accepts: []policy.ProofKind{policy.Passkey}}},
+			result(control.TouchIDEnrolled{Added: time.Now()}),
+		}
 	case "secrets.needs":
 		return []control.Reply{result(g.needs)}
 	case "proof.enroll":
@@ -291,5 +301,64 @@ func TestSetupWhoseLoadFailsStillFinishesAndNamesTheCommandThatLoads(t *testing.
 		!strings.Contains(out, "Still to do: run vakhter secrets load for source personal, which you read") ||
 		!strings.Contains(out, "Still to do: give source work its secret zero with sudo vakhter source set work") {
 		t.Errorf("stdout:\n%s\nstderr:\n%s", out, errOut)
+	}
+}
+
+func TestSetupWithNoSwiftSaysTouchIDIsOffAndStillFinishes(t *testing.T) {
+	useMac(t)
+	useOwner(t)
+	state := &gatewayState{approvePg: true, humans: []string{"gleb"}}
+	g := startFakeGateway(t, state.answer)
+	out, errOut, err := runSetup(t, g, "y\n")
+	if err != nil || !strings.Contains(out, "Setup is done") {
+		t.Fatalf("%v\n%s\n%s", err, out, errOut)
+	}
+	if !strings.Contains(errOut, "Touch ID is not set up: swiftc is missing") || !strings.Contains(errOut, "passkey on the phone still works") {
+		t.Errorf("stderr: %s", errOut)
+	}
+	if state.enrolls != 0 {
+		t.Error("enrolled a key with no program")
+	}
+}
+
+func TestSetupEnrollsTheTouchIDKeyOnceTheProgramConnects(t *testing.T) {
+	useMac(t)
+	useOwner(t)
+	var built int
+	promptInstaller = func(context.Context, int) (install.PromptReport, error) {
+		built++
+		return install.PromptReport{Steps: []install.Step{{Name: "Touch ID prompt program", Already: false}}}, nil
+	}
+	state := &gatewayState{approvePg: true, humans: []string{"gleb"}, touchID: control.TouchIDStatus{Pinned: true, Attached: true}}
+	g := startFakeGateway(t, state.answer)
+	out, errOut, err := runSetup(t, g, "y\n")
+	if err != nil {
+		t.Fatalf("%v\n%s\n%s", err, out, errOut)
+	}
+	if built != 1 || state.enrolls != 1 || !strings.Contains(out, "+ Touch ID key enrolled") {
+		t.Fatalf("built %d, enrolls %d\n%s", built, state.enrolls, out)
+	}
+	// A second run finds the key and asks nothing.
+	out, _, err = runSetup(t, g, "y\n")
+	if err != nil || state.enrolls != 1 || !strings.Contains(out, "✓ Touch ID key enrolled") {
+		t.Fatalf("%v enrolls %d\n%s", err, state.enrolls, out)
+	}
+}
+
+func TestSetupSaysTheProgramIsNotConnectedWhenNobodyIsLoggedIn(t *testing.T) {
+	useMac(t)
+	useOwner(t)
+	setupWait, setupPoll = 50*time.Millisecond, 10*time.Millisecond
+	promptInstaller = func(context.Context, int) (install.PromptReport, error) {
+		return install.PromptReport{NotRunning: "no graphical session"}, nil
+	}
+	state := &gatewayState{approvePg: true, humans: []string{"gleb"}, touchID: control.TouchIDStatus{Pinned: true}}
+	g := startFakeGateway(t, state.answer)
+	out, errOut, err := runSetup(t, g, "y\n")
+	if err != nil {
+		t.Fatalf("%v\n%s\n%s", err, out, errOut)
+	}
+	if !strings.Contains(out, "does not run yet: no graphical session") || !strings.Contains(out, "run vakhter proof enroll --touch-id") || state.enrolls != 0 {
+		t.Errorf("%s", out)
 	}
 }

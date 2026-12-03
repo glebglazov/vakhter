@@ -59,6 +59,8 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 		return errors.New("a vakhter serve that runs as you holds " + install.ProxyAddr + ", so the gateway cannot start: stop it, then run sudo vakhter setup again")
 	}
 
+	promptOn := c.installPrompt(ctx, owner.uid)
+
 	renewed, _, err := install.EnsureCert(system, tailscale, layout, time.Now())
 	if err != nil {
 		return err
@@ -87,6 +89,10 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 			return err
 		}
 		c.done(false, "passkey enrolled")
+	}
+
+	if promptOn {
+		c.enrollTouchID(ctx, f)
 	}
 
 	token, err := c.ensureToken(ctx, f, *as, owner)

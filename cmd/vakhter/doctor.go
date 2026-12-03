@@ -19,6 +19,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/callers"
 	"github.com/glebglazov/vakhter/internal/control"
 	"github.com/glebglazov/vakhter/internal/install"
+	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
@@ -232,6 +233,7 @@ func (d *doctor) checks() []check {
 		{"secrets loaded", []string{"socket answers this user"}, (*doctor).checkSecrets},
 		{"owner source accounts added to op", []string{"socket answers this user"}, (*doctor).checkOwnerAccounts},
 		{"a passkey can approve", []string{"socket answers this user"}, (*doctor).checkPasskeys},
+		{"Touch ID can prove", []string{"socket answers this user"}, (*doctor).checkTouchID},
 		{"tailnet", nil, (*doctor).checkTailnet},
 		{"approval page answers", []string{"tailnet", "socket answers this user"}, (*doctor).checkPage},
 		{"approval certificate name", []string{"approval page answers"}, (*doctor).checkCertName},
@@ -404,6 +406,40 @@ func notLoadedSummary(lines []string) string {
 		}
 	}
 	return fmt.Sprintf("%d not loaded: %s", len(lines), strings.Join(reasons, "; "))
+}
+
+// checkTouchID speaks only when the policy lists touch_id or setup pinned a
+// program: a Mac with no Touch ID wish has nothing to fault.
+func (d *doctor) checkTouchID() []finding {
+	t := d.status.TouchID
+	wanted := slices.Contains(d.status.Proofs, policy.TouchID)
+	if !wanted && !t.Pinned {
+		return []finding{{verdict: skip, detail: "not set up: the policy does not list touch_id"}}
+	}
+	if !t.Pinned {
+		return bad("the policy lists touch_id, but no prompt program is pinned", "sudo vakhter setup")
+	}
+	faults, err := install.PromptFaults(layout, ownerOfFile)
+	if err != nil {
+		return bad(err.Error(), "sudo vakhter setup")
+	}
+	if len(faults) > 0 {
+		return bad(strings.Join(faults, "; "), "sudo vakhter setup")
+	}
+	if !t.Attached {
+		return bad("the prompt program is not connected, or its code is not the pinned code", "sudo vakhter setup")
+	}
+	if !t.Enrolled || t.Failure != "" {
+		detail := "no Touch ID key is enrolled"
+		if t.Failure != "" {
+			detail = "the Touch ID key does not work (" + t.Failure + "): the fingerprints on this Mac changed"
+		}
+		return bad(detail, "vakhter proof enroll --touch-id")
+	}
+	if !wanted {
+		return []finding{{verdict: warn, detail: "ready, but the policy does not list touch_id in gateway proofs", fix: "add touch_id to gateway: proofs in the policy"}}
+	}
+	return ok("program connected, key enrolled")
 }
 
 func (d *doctor) checkPasskeys() []finding {

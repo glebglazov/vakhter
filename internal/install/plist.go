@@ -49,6 +49,8 @@ func renderPlist(l Layout, o Options) ([]byte, error) {
 		"--state", l.State,
 		"--public", l.Public,
 		"--socket", filepath.Join(l.SocketDir, SocketName),
+		"--prompt-binary", l.PromptBinary,
+		"--prompt-plist", l.PromptPlist,
 	}
 	if o.ApproveName != "" {
 		args = append(args, "--approve-name", o.ApproveName)
@@ -113,5 +115,48 @@ func renderCertPlist(l Layout) ([]byte, error) {
 		"Args":  []string{l.Binary, "cert", "renew"},
 		"Log":   filepath.Join(l.State, "cert.log"),
 	})
+	return b.Bytes(), err
+}
+
+// PromptLabel is the launchd label of the Touch ID prompt program.
+const PromptLabel = Label + ".prompt"
+
+var promptPlistTemplate = template.Must(template.New("promptplist").Funcs(template.FuncMap{
+	"esc": func(s string) (string, error) {
+		var b bytes.Buffer
+		err := xml.EscapeText(&b, []byte(s))
+		return b.String(), err
+	},
+}).Parse(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>{{esc .Label}}</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>{{esc .Program}}</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>StandardOutPath</key>
+	<string>/dev/null</string>
+	<key>StandardErrorPath</key>
+	<string>/dev/null</string>
+</dict>
+</plist>
+`))
+
+// renderPromptPlist is the LaunchAgent of the prompt program. It names the
+// program and no argument: the program takes none. It runs in the graphical
+// session of whoever logs in, as that user, which is the only place where macOS
+// shows a Touch ID dialog.
+func renderPromptPlist(l Layout) ([]byte, error) {
+	var b bytes.Buffer
+	err := promptPlistTemplate.Execute(&b, map[string]any{"Label": PromptLabel, "Program": l.PromptBinary})
 	return b.Bytes(), err
 }

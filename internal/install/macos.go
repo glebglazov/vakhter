@@ -182,6 +182,30 @@ func (MacOS) Bootstrap(plist string) error {
 	return mustRun("launchctl", "bootstrap", "system", plist)
 }
 
+func guiDomain(uid int) string { return "gui/" + strconv.Itoa(uid) }
+
+func (MacOS) AgentLoaded(uid int, label string) (bool, error) {
+	out, code, err := run("launchctl", "print", guiDomain(uid)+"/"+label)
+	if err != nil {
+		return false, err
+	}
+	switch code {
+	case 0:
+		return true, nil
+	case launchdNoService:
+		return false, nil
+	}
+	return false, fmt.Errorf("launchctl print %s/%s: exit %d: %s", guiDomain(uid), label, code, strings.TrimSpace(out))
+}
+
+func (MacOS) BootstrapAgent(uid int, plist string) error {
+	return mustRun("launchctl", "bootstrap", guiDomain(uid), plist)
+}
+
+func (MacOS) BootoutAgent(uid int, label string) error {
+	return mustRun("launchctl", "bootout", guiDomain(uid)+"/"+label)
+}
+
 func (MacOS) PortBusy(addr string) (bool, error) {
 	conn, err := net.DialTimeout("tcp", addr, time.Second)
 	if err != nil {
