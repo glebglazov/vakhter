@@ -64,7 +64,7 @@ func newWorld(t *testing.T, o worldOptions) *world {
 	l.Root, l.State, l.Public = "", w.g.state, w.g.public
 	l.SocketDir = t.TempDir()
 	os.Chmod(l.SocketDir, 0o755)
-	l.Plist = filepath.Join(t.TempDir(), "gateway.plist")
+	l.Plist = filepath.Join(t.TempDir(), install.Label+".plist")
 	os.WriteFile(l.Plist, []byte("plist"), 0o644)
 	layout, w.l = l, l
 	sys.users["_vakhter"], sys.loaded[install.Label], sys.proxyBusy = 301, true, true
@@ -96,15 +96,16 @@ func newWorld(t *testing.T, o worldOptions) *world {
 func (w *world) servePage(t *testing.T) {
 	t.Helper()
 	cert, key := w.l.CertFiles()
-	cert, key = filepath.Join(t.TempDir(), filepath.Base(cert)), filepath.Join(t.TempDir(), filepath.Base(key))
 	if err := w.ts.Cert(w.ts.tn.Name, cert, key); err != nil {
 		t.Fatal(err)
 	}
-	pair, err := tls.LoadX509KeyPair(cert, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{pair}})
+	w.ts.certs = 0
+	// Like the approval page, the listener serves the pair on disk as it is
+	// at each handshake, so a renewed certificate shows at once.
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		pair, err := tls.LoadX509KeyPair(cert, key)
+		return &pair, err
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -36,24 +36,13 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 	if !isRoot() {
 		return errors.New("setup needs root: run sudo vakhter setup")
 	}
-	owner, err := sudoOwner()
-	if err != nil {
-		return err
-	}
-	self, err := selfPath()
-	if err != nil {
-		return err
-	}
-	tn, err := tailscale.Tailnet()
+	opts, owner, tn, err := installOptions()
 	if err != nil {
 		return err
 	}
 	c.done(true, fmt.Sprintf("tailnet name %s, address %s", tn.Name, tn.IP))
 
-	rep, err := install.Install(system, layout, install.Options{
-		Owner: owner.uid, OwnerHome: owner.home, SelfBinary: self,
-		ApproveName: tn.Name, ApproveAddr: tn.ApproveAddr(),
-	})
+	rep, err := install.Install(system, layout, opts)
 	for _, s := range rep.Steps {
 		c.done(s.Already, s.Name)
 	}
@@ -106,6 +95,27 @@ Then run a command through the gateway:
 Still to do: give each source its secret zero with sudo vakhter source set SOURCE
 `, token)
 	return nil
+}
+
+// installOptions is what install needs to know about the owner who ran sudo,
+// this program file and the tailnet. Setup and doctor --fix both install.
+func installOptions() (install.Options, account, install.Tailnet, error) {
+	owner, err := sudoOwner()
+	if err != nil {
+		return install.Options{}, account{}, install.Tailnet{}, err
+	}
+	self, err := selfPath()
+	if err != nil {
+		return install.Options{}, account{}, install.Tailnet{}, err
+	}
+	tn, err := tailscale.Tailnet()
+	if err != nil {
+		return install.Options{}, account{}, install.Tailnet{}, err
+	}
+	return install.Options{
+		Owner: owner.uid, OwnerHome: owner.home, SelfBinary: self,
+		ApproveName: tn.Name, ApproveAddr: tn.ApproveAddr(),
+	}, owner, tn, nil
 }
 
 // done prints one step: "✓" when it was right already, "+" when this run did it.

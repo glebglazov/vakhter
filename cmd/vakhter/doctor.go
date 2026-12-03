@@ -126,12 +126,21 @@ type doctor struct {
 
 func (c *cli) doctor(ctx context.Context, args []string) error {
 	fs, f := newFlags("doctor", false)
+	fix := fs.Bool("fix", false, "root: fix the faults that only root can fix, then check again")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	d := &doctor{ctx: ctx, c: c, f: f}
-	rows := d.run()
-	return c.report(rows)
+	if !*fix {
+		return c.report(c.newDoctor(ctx, f).run())
+	}
+	if !isRoot() {
+		return errors.New("doctor --fix needs root: run sudo vakhter doctor --fix")
+	}
+	return c.fixAndCheck(ctx, f)
+}
+
+func (c *cli) newDoctor(ctx context.Context, f socketFlags) *doctor {
+	return &doctor{ctx: ctx, c: c, f: f}
 }
 
 // run goes through the checks in order, which is dependency order.
@@ -491,4 +500,121 @@ func (d *doctor) checkWrapLinks() []finding {
 		out = append(out, finding{name: "vakhter-wrap link for " + tool, verdict: warn, detail: tool + " on PATH is " + path + ", not a link to vakhter-wrap", fix: "chezmoi apply"})
 	}
 	return out
+}
+
+// fixOrder is the order of the mechanical fixes: the folders first, because
+// the daemon needs them, and a restart last.
+var fixOrder = []fixKind{fixFolders, fixInstall, fixCert, fixRestart}
+
+// maxFixRounds bounds the loop of fix and check. A fault hides the checks
+// below it, so a fix can show the next fault.
+const maxFixRounds = 3
+
+// fixAndCheck applies each mechanical fix that a failed check asks for, then
+// checks again, a few times over. A fix runs once: if its fault stays, the
+// last check says so. Nothing here asks the phone for anything.
+func (c *cli) fixAndCheck(ctx context.Context, f socketFlags) error {
+	applied := map[fixKind]bool{}
+	var rows []row
+	for round := 0; ; round++ {
+		rows = c.newDoctor(ctx, f).run()
+		todo := pendingFixes(rows, applied)
+		if len(todo) == 0 || round == maxFixRounds {
+			break
+		}
+		for _, kind := range todo {
+			applied[kind] = true
+			if kind == fixInstall {
+				applied[fixRestart] = true // an install starts the daemon again
+			}
+			if err := c.applyFix(ctx, f, kind); err != nil {
+				fmt.Fprintf(c.out, "✗ %v\n", err)
+			}
+		}
+	}
+	if len(applied) > 0 {
+		fmt.Fprintln(c.out, "\nChecking again:")
+	}
+	return c.report(rows)
+}
+
+// pendingFixes lists, in fixOrder, the mechanical fixes that failed checks ask
+// for and that have not run yet.
+func pendingFixes(rows []row, applied map[fixKind]bool) []fixKind {
+	asked := map[fixKind]bool{}
+	for _, r := range rows {
+		if r.verdict == fail && r.mech != manualFix && !applied[r.mech] {
+			asked[r.mech] = true
+		}
+	}
+	if asked[fixInstall] {
+		delete(asked, fixRestart)
+	}
+	var todo []fixKind
+	for _, kind := range fixOrder {
+		if asked[kind] {
+			todo = append(todo, kind)
+		}
+	}
+	return todo
+}
+
+func (c *cli) applyFix(ctx context.Context, f socketFlags, kind fixKind) error {
+	switch kind {
+	case fixFolders:
+		if err := install.RepairFolders(system, layout); err != nil {
+			return fmt.Errorf("folders: %w", err)
+		}
+		c.done(false, "owner and mode of the state, public and socket folders")
+	case fixCert:
+		tn, err := install.RenewCert(system, tailscale, layout)
+		if err != nil {
+			return fmt.Errorf("certificate: %w", err)
+		}
+		c.done(false, "certificate of the approval page for "+tn.Name)
+	case fixInstall:
+		return c.installOrRestart(ctx, f)
+	case fixRestart:
+		return c.restartDaemon(ctx, f)
+	}
+	return nil
+}
+
+// installOrRestart puts this program file in place when the installed file
+// differs. When the installed file is already this one, the daemon only holds
+// the old copy in memory, and a restart is enough.
+func (c *cli) installOrRestart(ctx context.Context, f socketFlags) error {
+	opts, _, _, err := installOptions()
+	if err != nil {
+		return err
+	}
+	mine, _ := install.FileSHA256(opts.SelfBinary)
+	if installed, err := install.FileSHA256(layout.At(layout.Binary)); err == nil && installed == mine {
+		return c.restartDaemon(ctx, f)
+	}
+	rep, err := install.Install(system, layout, opts)
+	if err != nil {
+		return fmt.Errorf("install: %w", err)
+	}
+	c.done(false, "installed this program at "+layout.Binary)
+	if rep.OldServe {
+		return errors.New("a vakhter serve that runs as you holds " + install.ProxyAddr + ": stop it, then run sudo vakhter doctor --fix again")
+	}
+	return c.waitFor(ctx, "the gateway at "+*f.socket, c.gatewayUp(ctx, f))
+}
+
+func (c *cli) restartDaemon(ctx context.Context, f socketFlags) error {
+	if err := install.RestartDaemon(system, layout); err != nil {
+		return err
+	}
+	c.done(false, "daemon restarted")
+	return c.waitFor(ctx, "the gateway at "+*f.socket, c.gatewayUp(ctx, f))
+}
+
+// gatewayUp says whether the socket answers a status call yet.
+func (c *cli) gatewayUp(ctx context.Context, f socketFlags) func() (bool, error) {
+	return func() (bool, error) {
+		_, err := ask[control.Status](ctx, c, f, "status", nil)
+		return err == nil, nil
+	}
 }

@@ -28,7 +28,8 @@ type fakeSystem struct {
 	chowns []string
 	// The approval page answers after PortBusy has been asked this many times.
 	portClosedFor, portAsked int
-	proxyBusy                bool // something listens on the proxy port
+	proxyBusy                bool     // something listens on the proxy port
+	calls                    []string // "bootstrap LABEL" and "bootout LABEL", in order
 }
 
 func (f *fakeSystem) UserID(name string) (int, bool, error) {
@@ -50,10 +51,15 @@ func (f *fakeSystem) Chown(path string, uid, gid int) error {
 }
 func (f *fakeSystem) ServiceLoaded(label string) (bool, error) { return f.loaded[label], nil }
 func (f *fakeSystem) Bootstrap(plist string) error {
+	f.calls = append(f.calls, "bootstrap "+strings.TrimSuffix(filepath.Base(plist), ".plist"))
 	f.loaded[strings.TrimSuffix(filepath.Base(plist), ".plist")] = true
 	return nil
 }
-func (f *fakeSystem) Bootout(label string) error { delete(f.loaded, label); return nil }
+func (f *fakeSystem) Bootout(label string) error {
+	f.calls = append(f.calls, "bootout "+label)
+	delete(f.loaded, label)
+	return nil
+}
 func (f *fakeSystem) PortBusy(addr string) (bool, error) {
 	if !strings.HasSuffix(addr, ":7843") {
 		return f.proxyBusy, nil

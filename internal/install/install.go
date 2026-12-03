@@ -253,6 +253,30 @@ func installBinary(sys System, l Layout, binary []byte) (changed bool, err error
 // in state. A state that an earlier uninstall kept may belong to an old uid,
 // so the whole tree is chowned.
 func makeDirs(sys System, l Layout, id int, o Options) error {
+	if err := ensureFolders(sys, l, id); err != nil {
+		return err
+	}
+	// The owner file comes last: a run that has it has done the rest of this
+	// step, so Install can report the step as already done.
+	owner := []byte(strconv.Itoa(o.Owner) + "\n")
+	_, err := writeFile(sys, l.on(filepath.Join(l.State, "owner")), owner, 0o600, id, id)
+	return err
+}
+
+// RepairFolders gives the state, public and socket folders their owner and
+// mode again, for doctor. It never touches the files' contents.
+func RepairFolders(sys System, l Layout) error {
+	id, ok, err := sys.UserID(User)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("the system user %s does not exist: run sudo vakhter setup", User)
+	}
+	return ensureFolders(sys, l, id)
+}
+
+func ensureFolders(sys System, l Layout, id int) error {
 	// The folder above state and public is root's, and others may walk it.
 	for _, path := range []string{filepath.Dir(l.State), filepath.Dir(l.Public)} {
 		if err := makeDir(sys, l.on(path), 0o755, 0, 0); err != nil {
@@ -269,10 +293,20 @@ func makeDirs(sys System, l Layout, id int, o Options) error {
 			return err
 		}
 	}
-	// The owner file comes last: a run that has it has done the rest of this
-	// step, so Install can report the step as already done.
-	owner := []byte(strconv.Itoa(o.Owner) + "\n")
-	_, err := writeFile(sys, l.on(filepath.Join(l.State, "owner")), owner, 0o600, id, id)
+	return nil
+}
+
+// RestartDaemon unloads the gateway and loads it again from its plist, so it
+// runs the program file on disk now.
+func RestartDaemon(sys System, l Layout) error {
+	plist := l.on(l.Plist)
+	if _, err := os.Stat(plist); err != nil {
+		return fmt.Errorf("no plist at %s: run sudo vakhter setup", plist)
+	}
+	if err := stopService(sys, Label); err != nil {
+		return err
+	}
+	_, err := startService(sys, Label, plist)
 	return err
 }
 
