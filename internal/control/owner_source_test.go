@@ -265,3 +265,78 @@ func TestARefreshThatFailsToReadAGatewaySourceKeepsTheValueAndNamesTheFailure(t 
 		t.Fatalf("the working value was dropped: %q %v", v, ok)
 	}
 }
+
+// agentOnlyPolicy grants github/agent only; sourcesPolicy adds github/you.
+var agentOnlyPolicy = strings.Replace(sourcesPolicy, "grants: {github: [agent, you], pagerduty: account}", "grants: {github: agent, pagerduty: account}", 1)
+
+func (r *rig) approve(t *testing.T, args ApproveArgs) (StageResult, Challenge) {
+	t.Helper()
+	s := r.open(r.owner, "policy.approve", args)
+	ch := s.challenge()
+	if err := r.srv.Prove(ch.Nonce, r.assertion(ch.Nonce)); err != nil {
+		t.Fatal(err)
+	}
+	return result[StageResult](t, s), ch
+}
+
+func TestApproveLoadsTheOwnersNewSecretsUnderTheOneProof(t *testing.T) {
+	r := newRig(t, map[string]string{"all.yaml": agentOnlyPolicy}, func(c *Config) { c.Resolve = (&readLog{}).resolve })
+	r.load(t, LoadArgs{Values: ownerValues[:1]})
+	if got := r.open(r.owner, "secrets.needs", NeedsArgs{Staged: true}).errorText(); !strings.Contains(got, "no policy change") {
+		t.Fatalf("needs with nothing staged: %q", got)
+	}
+	r.stage(map[string]string{"all.yaml": sourcesPolicy})
+
+	// It lists the owner's secrets that the staged policy adds, and no other.
+	got := r.needs(NeedsArgs{Staged: true})
+	if len(got.Sources) != 1 || got.Sources[0].Source.Name != "personal" || len(got.Sources[0].Needs) != 1 ||
+		got.Sources[0].Needs[0] != (Need{ID: "github/you", Reference: "op://Private/github-you/token"}) {
+		t.Fatalf("staged needs: %+v", got)
+	}
+
+	res, ch := r.approve(t, ApproveArgs{Values: ownerValues[1:]})
+	if !strings.Contains(ch.Text, "+caller gleb: grant github/you") || !strings.Contains(ch.Text, "\nand load 1 secret: personal 1") {
+		t.Errorf("challenge: %q", ch.Text)
+	}
+	if !res.Applied || res.Loaded["personal"] != 1 {
+		t.Fatalf("result: %+v", res)
+	}
+	if v, ok := r.held(secrets.ID{Tool: "github", Name: "you"}); !ok || v != "owner-you-token" {
+		t.Fatalf("held value: %q %v", v, ok)
+	}
+	if st := result[Status](t, r.open(r.owner, "status", nil)); len(st.NotLoaded) != 0 {
+		t.Fatalf("not loaded after the approval: %v", st.NotLoaded)
+	}
+	var reason any
+	for _, l := range auditLines(t, r.state) {
+		if l["op"] == "policy.approve" && l["outcome"] == "reloaded" {
+			reason = l["reason"]
+		}
+	}
+	if reason != "loaded 1 secret: personal 1" {
+		t.Errorf("audit reason: %v", reason)
+	}
+}
+
+func TestApproveRefusesValuesThatTheStagedPolicyDoesNotNeed(t *testing.T) {
+	r := newRig(t, map[string]string{"all.yaml": agentOnlyPolicy}, func(c *Config) { c.Resolve = (&readLog{}).resolve })
+	r.load(t, LoadArgs{Values: ownerValues[:1]})
+	r.stage(map[string]string{"all.yaml": sourcesPolicy})
+	for name, vals := range map[string][]LoadValue{
+		"a secret that is held":      ownerValues[:1],
+		"a reference nobody grants":  {{Source: "personal", Reference: "op://Private/other/token", Value: "x"}},
+		"a source the gateway reads": {{Source: "work", Reference: "op://Backend/pd/password", Value: "x"}},
+		"an empty value":             {{Source: "personal", Reference: ownerValues[1].Reference}},
+	} {
+		got := r.open(r.owner, "policy.approve", ApproveArgs{Values: vals}).errorText()
+		if got == "" || strings.Contains(got, `"x"`) {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	if got := r.open(r.owner, "policy.approve", ApproveArgs{Values: ownerValues[:1]}).errorText(); !strings.Contains(got, "run policy approve again") {
+		t.Errorf("the refusal does not say to run again: %q", got)
+	}
+	if _, ok := r.held(secrets.ID{Tool: "github", Name: "you"}); ok {
+		t.Fatal("a refused approval left a value")
+	}
+}

@@ -42,7 +42,8 @@ type prepared struct {
 //	audit.read   no proof (a revoke and a removal only take rights away; a
 //	             stage only ever adds to the waiting policy)
 //	token.issue  a proof for a human caller, none for an agent
-//	policy.approve, ca.renew, proof.remove   a proof
+//	policy.approve, ca.renew, proof.remove   a proof (policy.approve also takes
+//	             the owner's values for the staged policy's owner secrets)
 //	proof.enroll a proof, or root when no passkey can approve
 //	proof.confirm the uid that enrolled, or root, with the one-use token of the
 //	             enrollment: the person has seen the address of the phone
@@ -227,7 +228,7 @@ func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		before := s.view.Load()
-		v, changes, err := s.settle(c.ctx, before.approvedFiles, files)
+		v, changes, err := s.settle(c.ctx, before.approvedFiles, files, &load{})
 		if err != nil {
 			return nil, err
 		}
@@ -242,14 +243,34 @@ func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 
 // policy.approve needs a proof, and the text is the additions that wait. It
 // applies the bytes that it reads here, not what the staged folder holds when
-// the proof comes.
-func preparePolicyApprove(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
+// the proof comes. The owner may send values for the secrets of the staged
+// policy that the owner reads, as secrets.load takes them; they load in the
+// same step, so one proof covers the policy and its secrets, and the text
+// counts them.
+func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[ApproveArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	s.mu.Lock()
 	v := s.view.Load()
+	var ws []want
+	if v.hasStaged() {
+		ws = s.stagedWants(v)
+	}
+	s.mu.Unlock()
 	if !v.hasStaged() {
 		return prepared{}, errors.New("no policy change waits")
 	}
+	plan, covered, err := planValues(ws, a.Values, false)
+	if err != nil {
+		return prepared{}, fmt.Errorf("%w; the staged policy changed since secrets.needs, run policy approve again", err)
+	}
 	base, captured := v.approvedFiles, v.stagedFiles
 	text := "Approve the policy change:\n" + strings.Join(v.waiting(), "\n")
+	if len(covered) > 0 {
+		text += "\nand load " + describeCounts(len(covered), countBySource(covered))
+	}
 	return prepared{text: text, run: func(c *call) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -260,12 +281,17 @@ func preparePolicyApprove(s *Server, _ Peer, _ json.RawMessage) (prepared, error
 			return nil, errors.New("the running policy changed while the proof was pending; run policy approve again")
 		}
 		// What was staged after the prepare step waits as it did before.
-		_, changes, err := s.settle(c.ctx, captured, now.stagedFiles)
+		_, changes, err := s.settle(c.ctx, captured, now.stagedFiles, plan)
 		if err != nil {
 			return nil, err
 		}
 		c.entry.Outcome, c.entry.Changes = audit.Reloaded, changes
-		return StageResult{Applied: !s.view.Load().hasStaged(), Additions: s.view.Load().waiting()}, nil
+		res := StageResult{Applied: !s.view.Load().hasStaged(), Additions: s.view.Load().waiting()}
+		if len(covered) > 0 {
+			res.Loaded = countBySource(covered)
+			c.entry.Reason = "loaded " + describeCounts(len(covered), res.Loaded)
+		}
+		return res, nil
 	}}, nil
 }
 

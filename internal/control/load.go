@@ -42,8 +42,45 @@ func wants(p policy.Policy, held secrets.Vault, names []string, refresh bool) ([
 	return out, nil
 }
 
+// stagedWants lists the secrets of the staged policy that a policy.approve
+// can take values for: the granted ones of sources that the owner reads, that
+// the gateway does not hold at that reference. It is sorted by secret. The
+// caller holds s.mu.
+func (s *Server) stagedWants(v *view) []want {
+	running := s.cur.Policy.GrantedLocations()
+	var out []want
+	for id, loc := range v.staged.GrantedLocations() {
+		if loc.Source.ReadBy != secrets.ByOwner {
+			continue
+		}
+		if _, ok := s.cur.Vault[id]; ok && running[id] == loc {
+			continue
+		}
+		out = append(out, want{id, loc})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].id.String() < out[j].id.String() })
+	return out
+}
+
+// groupNeeds lists wants, sorted by secret, as needs by source, sorted by name.
+func groupNeeds(ws []want) NeedsResult {
+	res := NeedsResult{Sources: []NeedsSource{}}
+	for _, w := range ws {
+		i := slices.IndexFunc(res.Sources, func(ns NeedsSource) bool { return ns.Source.Name == w.loc.Source.Name })
+		if i < 0 {
+			res.Sources = append(res.Sources, NeedsSource{Source: w.loc.Source})
+			i = len(res.Sources) - 1
+		}
+		res.Sources[i].Needs = append(res.Sources[i].Needs, Need{ID: w.id.String(), Reference: w.loc.Reference})
+	}
+	sort.Slice(res.Sources, func(i, j int) bool { return res.Sources[i].Source.Name < res.Sources[j].Source.Name })
+	return res
+}
+
 // secrets.needs: no proof. It says only which references the gateway wants,
 // and a reference is a pointer, so the CLI knows what to read as the owner.
+// With Staged it says which references of the staged policy, for sources that
+// the owner reads, the gateway would want once policy.approve applies it.
 func prepareSecretsNeeds(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
 	a, err := decode[NeedsArgs](args)
 	if err != nil {
@@ -52,21 +89,21 @@ func prepareSecretsNeeds(s *Server, _ Peer, args json.RawMessage) (prepared, err
 	return immediate(func(*call) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if a.Staged {
+			if len(a.Sources) > 0 || a.Refresh {
+				return nil, errors.New("staged takes no sources and no refresh")
+			}
+			v := s.view.Load()
+			if !v.hasStaged() {
+				return nil, errors.New("no policy change waits")
+			}
+			return groupNeeds(s.stagedWants(v)), nil
+		}
 		ws, err := wants(s.view.Load().approved, s.cur.Vault, a.Sources, a.Refresh)
 		if err != nil {
 			return nil, err
 		}
-		res := NeedsResult{Sources: []NeedsSource{}}
-		for _, w := range ws { // sorted by secret; sources are sorted below
-			i := slices.IndexFunc(res.Sources, func(ns NeedsSource) bool { return ns.Source.Name == w.loc.Source.Name })
-			if i < 0 {
-				res.Sources = append(res.Sources, NeedsSource{Source: w.loc.Source})
-				i = len(res.Sources) - 1
-			}
-			res.Sources[i].Needs = append(res.Sources[i].Needs, Need{ID: w.id.String(), Reference: w.loc.Reference})
-		}
-		sort.Slice(res.Sources, func(i, j int) bool { return res.Sources[i].Source.Name < res.Sources[j].Source.Name })
-		return res, nil
+		return groupNeeds(ws), nil
 	})
 }
 
@@ -91,36 +128,9 @@ func prepareSecretsLoad(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 		return prepared{}, err
 	}
 
-	type place struct {
-		source string
-		ref    secrets.Reference
-	}
-	given := map[place]string{}
-	for _, val := range a.Values {
-		if val.Value == "" {
-			return prepared{}, fmt.Errorf("the value of %s in source %s is empty", val.Reference, val.Source)
-		}
-		given[place{val.Source, val.Reference}] = val.Value
-	}
-	plan := &load{given: map[secrets.ID]secrets.Secret{}, reread: map[secrets.ID]bool{}}
-	covered := map[secrets.ID]string{} // the secrets that this load covers, by source name
-	used := map[place]bool{}
-	for _, w := range ws {
-		p := place{w.loc.Source.Name, w.loc.Reference}
-		switch {
-		case w.loc.Source.ReadBy != secrets.ByOwner:
-			covered[w.id] = w.loc.Source.Name
-			plan.reread[w.id] = a.Refresh
-		case given[p] != "":
-			covered[w.id] = w.loc.Source.Name
-			plan.given[w.id] = secrets.NewSecret(given[p])
-			used[p] = true
-		}
-	}
-	for p := range given {
-		if !used[p] {
-			return prepared{}, fmt.Errorf("refused: the gateway does not need a value for %s in source %s", p.ref, p.source)
-		}
+	plan, covered, err := planValues(ws, a.Values, a.Refresh)
+	if err != nil {
+		return prepared{}, err
 	}
 	if len(covered) == 0 {
 		return immediate(func(*call) (any, error) { return LoadResult{Loaded: map[string]int{}}, nil })
@@ -174,6 +184,46 @@ func prepareSecretsLoad(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 		}
 		return res, nil
 	}}, nil
+}
+
+// planValues matches the owner's values to the wants. A want of a source that
+// the gateway reads is covered with no value, and is read again with refresh.
+// A want of a source that the owner reads is covered only by a value. A value
+// that no want asks for is refused, and so is an empty one. covered maps each
+// covered secret to the name of its source.
+func planValues(ws []want, values []LoadValue, refresh bool) (*load, map[secrets.ID]string, error) {
+	type place struct {
+		source string
+		ref    secrets.Reference
+	}
+	given := map[place]string{}
+	for _, val := range values {
+		if val.Value == "" {
+			return nil, nil, fmt.Errorf("the value of %s in source %s is empty", val.Reference, val.Source)
+		}
+		given[place{val.Source, val.Reference}] = val.Value
+	}
+	plan := &load{given: map[secrets.ID]secrets.Secret{}, reread: map[secrets.ID]bool{}}
+	covered := map[secrets.ID]string{}
+	used := map[place]bool{}
+	for _, w := range ws {
+		p := place{w.loc.Source.Name, w.loc.Reference}
+		switch {
+		case w.loc.Source.ReadBy != secrets.ByOwner:
+			covered[w.id] = w.loc.Source.Name
+			plan.reread[w.id] = refresh
+		case given[p] != "":
+			covered[w.id] = w.loc.Source.Name
+			plan.given[w.id] = secrets.NewSecret(given[p])
+			used[p] = true
+		}
+	}
+	for p := range given {
+		if !used[p] {
+			return nil, nil, fmt.Errorf("refused: the gateway does not need a value for %s in source %s", p.ref, p.source)
+		}
+	}
+	return plan, covered, nil
 }
 
 func countBySource(covered map[secrets.ID]string) map[string]int {

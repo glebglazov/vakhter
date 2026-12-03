@@ -182,8 +182,9 @@ func (s *Server) reload(ctx context.Context) (*view, error) {
 // compared with the policy that runs and cannot bring a removal back. A staged
 // policy that adds nothing becomes the approved one. It builds the new state
 // first and writes the files only when that works; then it swaps the state
-// in. It returns the new view and the changes of the running policy.
-func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[string][]byte) (*view, []string, error) {
+// in. l carries the values that the owner sent, for the build. It returns the
+// new view and the changes of the running policy.
+func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[string][]byte, l *load) (*view, []string, error) {
 	approved, err := policy.LoadApprovedFiles(approvedFiles)
 	if err != nil {
 		return nil, nil, err
@@ -213,7 +214,7 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[stri
 		}
 	}
 	before := s.view.Load()
-	state, err := s.build(ctx, v, &load{})
+	state, err := s.build(ctx, v, l)
 	if err != nil {
 		return nil, nil, err
 	}

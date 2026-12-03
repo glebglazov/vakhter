@@ -86,6 +86,16 @@ type StageResult struct {
 	Applied   bool     `json:"applied"`
 	Removals  []string `json:"removals,omitempty"`
 	Additions []string `json:"additions,omitempty"` // the ones that wait
+	// Loaded counts, by source, the secrets that policy.approve took values for.
+	Loaded map[string]int `json:"loaded,omitempty"`
+}
+
+// ApproveArgs are the arguments of policy.approve. Values are the owner's
+// values for the secrets that secrets.needs lists with Staged. They are
+// checked as secrets.load checks them, and they load with the approval, under
+// the one proof.
+type ApproveArgs struct {
+	Values []LoadValue `json:"values,omitempty"`
 }
 
 type CARenewResult struct {
@@ -168,8 +178,11 @@ type ResetResult struct {
 
 // NeedsArgs asks which granted secrets the gateway wants a value for. No
 // Sources means every source. With Refresh it wants every granted secret of
-// the sources, also the ones that it holds.
+// the sources, also the ones that it holds. With Staged it wants the secrets
+// that policy.approve would need values for, which are the granted ones of
+// the staged policy, for sources that the owner reads, that it does not hold.
 type NeedsArgs struct {
+	Staged  bool     `json:"staged,omitempty"`
 	Sources []string `json:"sources,omitempty"`
 	Refresh bool     `json:"refresh,omitempty"`
 }
