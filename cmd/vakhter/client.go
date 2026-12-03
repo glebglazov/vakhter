@@ -109,6 +109,9 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	if !st.ApprovePage {
 		fmt.Fprintln(c.out, "approval page: not running (serve has no --approve-name and --approve-addr), so a passkey cannot prove")
 	}
+	if st.ApprovePage {
+		fmt.Fprintf(c.out, "devices with notices: %d\n", st.Notices)
+	}
 	for _, w := range st.Waiting {
 		fmt.Fprintf(c.out, "waiting for approval: %s\n", w)
 	}

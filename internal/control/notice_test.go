@@ -235,3 +235,21 @@ func waitFor(t *testing.T, ok func() bool) {
 	}
 	t.Fatal("the condition did not come true")
 }
+
+func TestStatusCountsTheDevicesWithNoticesAndNamesNoEndpoint(t *testing.T) {
+	r := pushRig(t, newPushService())
+	for _, ep := range []string{"https://push.example/SECRET1", "https://push.example/SECRET2"} {
+		if err := r.srv.Subscribe(webpushtest.NewPhone().Subscription(ep)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := r.open(r.owner, "status", nil)
+	rep := s.next()
+	if strings.Contains(string(rep.Result), "SECRET") || strings.Contains(string(rep.Result), "push.example") {
+		t.Fatalf("status shows an endpoint: %s", rep.Result)
+	}
+	var st Status
+	if err := json.Unmarshal(rep.Result, &st); err != nil || st.Notices != 2 {
+		t.Fatalf("%+v %v", st, err)
+	}
+}

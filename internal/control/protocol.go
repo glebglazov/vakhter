@@ -138,6 +138,7 @@ type Status struct {
 	ApprovePage bool               `json:"approve_page"`         // false: a passkey cannot be used
 	Passkeys    int                `json:"passkeys"`             // the ones that can approve
 	NoAddress   int                `json:"no_address,omitempty"` // older passkeys with no address: enroll again
+	Notices     int                `json:"notices"`              // devices that get a notice when a passkey is needed
 	Waiting     []string           `json:"waiting,omitempty"`
 	NotLoaded   []string           `json:"not_loaded,omitempty"` // secrets that did not load
 	CASHA1      string             `json:"ca_sha1"`

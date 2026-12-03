@@ -8,8 +8,9 @@ Next, and not in this step: `vakhter elevate` (ADR 0027) and operation
 rules (ADR 0033). The socket reserves their operations. Out of scope: Linux
 and the remote tool gateway.
 
-Status: built on 2 Dec 2026, except the Touch ID prompt program and the
-notice channel. Not yet installed on this Mac. O1–O4 were decided on
+Status: built on 2 Dec 2026, except the Touch ID prompt program. The
+notice channel (Web Push, ADR 0034) is built too, but nobody has tried it
+on a real iPhone yet. Not yet installed on this Mac. O1–O4 were decided on
 2 Dec 2026: O1 = a, O2 = b, O3 = a, O4 = b. The Secure Enclave spike is
 done: the prompt program is Swift. The risk review of the same day
 (N1–N6) changed this sketch: agent sessions with base grants need no proof
@@ -50,7 +51,8 @@ gateway's memory. So `sudo vakhter setup` copies the binary to a path
 that root owns. Each new build needs `sudo vakhter setup` again.
 
 `state/` holds `policy.d/`, `staged/`, `tokens.json`, `ca-key.pem`,
-`old-ca/`, `audit.log`, `proof-keys.json`, `owner` and the secret zeros.
+`old-ca/`, `audit.log`, `proof-keys.json`, `push-vapid.pem`,
+`push-subscriptions.json`, `owner` and the secret zeros.
 `public/` holds `ca.pem` only. `vakhter run` reads it from there (flag
 `--public`) and puts it in `NODE_EXTRA_CA_CERTS`; it makes `ca-bundle.pem`
 for `SSL_CERT_FILE` in your own `~/Library/Application Support/vakhter`.
@@ -173,11 +175,54 @@ before the change approve it.
   passkey on the phone, and the gateway keeps its public key in
   `state/proof-keys.json`.
 - To prove, the CLI prints a link to the prepared operation, and the phone
-  gets a notice. The page shows the gateway's own text of the operation.
-  Face ID unlocks the passkey, and it signs the nonce. The gateway checks
-  the `rpIdHash`, the `origin` and the nonce, and then commits.
-- Not set up yet: the phone on the tailnet, and a notice channel on the
-  tailnet (for example ntfy).
+  gets a notice (see Notices below). The page shows the gateway's own text
+  of the operation. Face ID unlocks the passkey, and it signs the nonce.
+  The gateway checks the `rpIdHash`, the `origin` and the nonce, and then
+  commits.
+
+#### Notices
+
+A notice is a Web Push message that tells the phone that an operation
+waits for a passkey. A tap on it opens the page of that operation
+(ADR 0034). A notice proves nothing. The passkey is still the proof, and
+the challenge still lives 60 seconds.
+
+- **Phone setup.** On an iPhone (iOS 16.4 or later), add the approval page
+  to the Home Screen. Open it from the Home Screen and tap "Turn on
+  notices". iOS gives notices only to a Home Screen web app. The page then
+  asks for the permission, subscribes to the gateway's push key, and posts
+  the subscription to `POST /notices`. The page takes this POST only from
+  the address of an enrolled passkey, the same gate as a proof. The page
+  posts the subscription again at most once a day, so it stays on the
+  gateway after a restart of the gateway's state.
+- **Keys.** The gateway makes a VAPID key pair (P-256) one time and keeps
+  the private key in `state/push-vapid.pem` (mode 0600). The subscriptions
+  (endpoint, `p256dh` and `auth` of each phone) are in
+  `state/push-subscriptions.json` (mode 0600). Several phones are allowed.
+  The gateway forgets a subscription that its push service answers with
+  404 or 410.
+- **Send.** When a pending operation accepts a passkey, the gateway sends
+  one push to each subscription, each in its own goroutine. A slow or
+  failed push never delays or fails the operation. The gateway logs the
+  failure with the status only, never the endpoint.
+- **Message.** A JSON object with the nonce, a fixed title, and the first
+  line of the gateway's text, cut to 160 bytes. It is encrypted for the
+  phone (RFC 8291, `aes128gcm` of RFC 8188), so Apple's push service
+  cannot read it. The request has `TTL: 60`, `Urgency: high` and a VAPID
+  token (RFC 8292). The token's `aud` is the origin of the endpoint, and
+  its `sub` is the origin of the approval page.
+- **Page.** `/manifest.webmanifest` makes the page a Home Screen web app.
+  `/sw.js` is at the root, so its scope holds `/op/*`. It shows the notice.
+  On a tap, it moves an open window to `/op/NONCE` or opens a new one. The
+  page's content security policy adds `worker-src 'self'` and
+  `manifest-src 'self'`, and nothing else.
+- **Status.** `vakhter status` prints `devices with notices: N`. It never
+  prints an endpoint.
+- **Limits.** A tap on a notice after the 60 seconds opens a page that says
+  the operation is not found. The page has no button that turns notices
+  off: turn them off in the iOS settings of the Home Screen app. The
+  gateway needs a route to the push service, so the notice goes through the
+  internet, through Apple.
 
 ### touch_id (waits, ADR 0032)
 

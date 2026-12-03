@@ -92,7 +92,7 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		s.mu.Unlock()
 		usable := len(proof.Approvers(keys))
 		return Status{
-			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: usable, NoAddress: len(keys) - usable,
+			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: usable, NoAddress: len(keys) - usable, Notices: s.Notices(),
 			Waiting: v.waiting(), NotLoaded: v.notLoaded, CASHA1: sha,
 		}, nil
 	})
