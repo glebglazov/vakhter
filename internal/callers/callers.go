@@ -27,6 +27,7 @@ const tokenPrefix = "vkt_"
 type entry struct {
 	Hash    string     `json:"sha256"`
 	Name    string     `json:"name"`
+	Session string     `json:"session,omitempty"`
 	Expires *time.Time `json:"expires,omitempty"`
 }
 
@@ -65,7 +66,8 @@ func readEntries(path string) ([]entry, error) {
 }
 
 // Issue makes a new gateway token and stores its hash. ttl 0 means no expiry.
-func (s *Store) Issue(name string, ttl time.Duration, now time.Time) (string, error) {
+// session names the agent session that holds the token, or is empty.
+func (s *Store) Issue(name, session string, ttl time.Duration, now time.Time) (string, error) {
 	if name == "" {
 		return "", errors.New("caller name is empty")
 	}
@@ -81,7 +83,7 @@ func (s *Store) Issue(name string, ttl time.Duration, now time.Time) (string, er
 	if err != nil {
 		return "", err
 	}
-	e := entry{Hash: hashOf(token), Name: name}
+	e := entry{Hash: hashOf(token), Name: name, Session: session}
 	if ttl > 0 {
 		exp := now.Add(ttl)
 		e.Expires = &exp
@@ -96,10 +98,13 @@ func (s *Store) Issue(name string, ttl time.Duration, now time.Time) (string, er
 type Token struct {
 	ID      string // as TokenID gives it
 	Name    string
+	Session string
 	Expires *time.Time
 }
 
-func (e entry) token() Token { return Token{ID: e.Hash[:8], Name: e.Name, Expires: e.Expires} }
+func (e entry) token() Token {
+	return Token{ID: e.Hash[:8], Name: e.Name, Session: e.Session, Expires: e.Expires}
+}
 
 // List gives the stored tokens in the order they were issued.
 func (s *Store) List() ([]Token, error) {
@@ -172,21 +177,33 @@ func (s *Store) write(es []entry) error {
 // entries of one agent session apart and cannot be used as the token.
 func TokenID(token string) string { return hashOf(token)[:8] }
 
-// Identify returns the name of the caller of a gateway token.
-func (s *Store) Identify(token string, now time.Time) (string, error) {
+// Identity is who a valid gateway token names.
+type Identity struct {
+	Name    string
+	Session string    // the agent session that holds the token, or empty
+	Key     string    // tells this token from every other; not the token, and not usable as it
+	Expires time.Time // zero: the token never ends
+}
+
+// Identify returns who holds a gateway token.
+func (s *Store) Identify(token string, now time.Time) (Identity, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.refresh(); err != nil {
-		return "", err
+		return Identity{}, err
 	}
 	e, ok := s.entries[hashOf(token)]
 	if !ok {
-		return "", ErrUnknownToken
+		return Identity{}, ErrUnknownToken
 	}
-	if e.Expires != nil && !now.Before(*e.Expires) {
-		return "", ErrExpiredToken
+	id := Identity{Name: e.Name, Session: e.Session, Key: e.Hash}
+	if e.Expires != nil {
+		if !now.Before(*e.Expires) {
+			return Identity{}, ErrExpiredToken
+		}
+		id.Expires = *e.Expires
 	}
-	return e.Name, nil
+	return id, nil
 }
 
 func (s *Store) refresh() error {

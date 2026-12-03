@@ -110,7 +110,7 @@ func prepareTokenList(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		tokens, err := s.cfg.Gateway.Callers.List()
 		out := make([]TokenInfo, len(tokens))
 		for i, t := range tokens {
-			out[i] = TokenInfo{ID: t.ID, Name: t.Name, Expires: t.Expires}
+			out[i] = TokenInfo{ID: t.ID, Name: t.Name, Session: t.Session, Expires: t.Expires}
 		}
 		return out, err
 	})
@@ -165,6 +165,9 @@ func prepareTokenIssue(s *Server, _ Peer, args json.RawMessage) (prepared, error
 	if !ok {
 		return prepared{}, fmt.Errorf("--as: the policy has no caller %q", a.As)
 	}
+	if a.Session != "" && (caller.Kind != policy.Agent || !sessionName.MatchString(a.Session)) {
+		return prepared{}, errors.New("a session is for an agent caller, and its name is 1 to 64 letters, digits, dots, dashes or underscores")
+	}
 	life, err := caller.TokenTTL(a.TTL)
 	if err != nil {
 		return prepared{}, err
@@ -175,11 +178,11 @@ func prepareTokenIssue(s *Server, _ Peer, args json.RawMessage) (prepared, error
 			return nil, fmt.Errorf("--as: the policy has no caller %q", caller.Name)
 		}
 		now := s.cfg.Now()
-		token, err := s.cfg.Gateway.Callers.Issue(caller.Name, life, now)
+		token, err := s.cfg.Gateway.Callers.Issue(caller.Name, a.Session, life, now)
 		if err != nil {
 			return nil, err
 		}
-		c.entry.Outcome, c.entry.Caller, c.entry.CallerKind, c.entry.Token = audit.Issued, caller.Name, caller.Kind, callers.TokenID(token)
+		c.entry.Outcome, c.entry.Caller, c.entry.CallerKind, c.entry.Token, c.entry.Session = audit.Issued, caller.Name, caller.Kind, callers.TokenID(token), a.Session
 		res := IssueResult{Token: token, Kind: caller.Kind}
 		if life > 0 {
 			res.Expires = now.Add(life)
@@ -358,6 +361,11 @@ func prepareProofConfirm(s *Server, p Peer, args json.RawMessage) (prepared, err
 		return PasskeyInfo{Name: key.Name, From: key.From.String()}, nil
 	})
 }
+
+// sessionName is what the client may send as the name of an agent session. It
+// goes into the text that the phone shows, so it holds no space, newline or
+// other character that could pass for more of the request.
+var sessionName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // passkeyRef and passkeyID are what the client may send as a passkey name or
 // ID. Each goes into the text the phone shows, so it holds no newline or other

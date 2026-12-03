@@ -241,7 +241,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 		return
 	}
 	word := cred.word
-	callerName, err := g.Callers.Identify(word.Token, g.now())
+	who, err := g.Callers.Identify(word.Token, g.now())
 	switch {
 	case errors.Is(err, callers.ErrUnknownToken):
 		refuse("unknown gateway token")
@@ -254,8 +254,8 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 		http.Error(w, "vakhter: token store failed", http.StatusBadGateway)
 		return
 	}
-	entry.Caller, entry.Token = callerName, callers.TokenID(word.Token)
-	caller, ok := state.Policy.Caller(callerName)
+	entry.Caller, entry.Token, entry.Session = who.Name, callers.TokenID(word.Token), who.Session
+	caller, ok := state.Policy.Caller(who.Name)
 	if !ok {
 		refuse("caller not in policy")
 		return

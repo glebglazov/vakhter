@@ -47,6 +47,9 @@ type Peer = audit.Peer
 type IssueArgs struct {
 	As  string        `json:"as"`
 	TTL time.Duration `json:"ttl,omitempty"`
+	// Session names the agent session that will hold the token, for an agent
+	// caller. The approval page and the audit log show it.
+	Session string `json:"session,omitempty"`
 }
 
 type IssueResult struct {
@@ -58,6 +61,7 @@ type IssueResult struct {
 type TokenInfo struct {
 	ID      string     `json:"id"`
 	Name    string     `json:"name"`
+	Session string     `json:"session,omitempty"`
 	Expires *time.Time `json:"expires,omitempty"`
 }
 

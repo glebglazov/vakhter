@@ -41,6 +41,7 @@ type Entry struct {
 	CallerKind policy.Kind
 	Secret     string // name of the secret that was used, never its value
 	Token      string // callers.TokenID: groups the entries of one agent session
+	Session    string // the agent session that holds the token, when it said so
 	Tool       string
 	Host       string
 	Method     string
@@ -62,6 +63,7 @@ type line struct {
 	CallerKind policy.Kind `json:"caller_kind,omitempty"`
 	Secret     string      `json:"secret,omitempty"`
 	Token      string      `json:"token,omitempty"`
+	Session    string      `json:"session,omitempty"`
 	Tool       string      `json:"tool,omitempty"`
 	Host       string      `json:"host,omitempty"`
 	Method     string      `json:"method,omitempty"`
@@ -94,7 +96,7 @@ func Open(path string) (*Log, error) {
 // happened, so it goes to stderr and not back to the caller of Write.
 func (l *Log) Write(e Entry) {
 	out := line{
-		Time: e.Time.UTC(), Caller: e.Caller, CallerKind: e.CallerKind, Secret: e.Secret, Token: e.Token, Tool: e.Tool,
+		Time: e.Time.UTC(), Caller: e.Caller, CallerKind: e.CallerKind, Secret: e.Secret, Token: e.Token, Session: e.Session, Tool: e.Tool,
 		Host: e.Host, Method: e.Method, Path: e.Path, Status: e.Status,
 		Outcome: e.Outcome, Reason: e.Reason, DurationMS: e.Duration.Milliseconds(), Changes: e.Changes,
 		Peer: e.Peer, Op: e.Op,

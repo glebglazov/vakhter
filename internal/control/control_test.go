@@ -1026,3 +1026,36 @@ func TestOnlyRootResetsTheProofsAndTheAuditLogNamesWhatWent(t *testing.T) {
 		t.Fatalf("audit lines: %v", lines)
 	}
 }
+
+func TestAnAgentTokenCanNameItsSession(t *testing.T) {
+	r := newRig(t, defaultFiles())
+	result[IssueResult](t, r.open(r.owner, "token.issue", IssueArgs{As: "coding", Session: "5f1c-b2.A"}))
+	tokens := result[[]TokenInfo](t, r.open(r.owner, "token.list", nil))
+	if len(tokens) != 1 || tokens[0].Session != "5f1c-b2.A" {
+		t.Fatalf("%+v", tokens)
+	}
+	if !strings.Contains(r.auditText(), `"session":"5f1c-b2.A"`) {
+		t.Fatalf("the audit log does not name the session")
+	}
+	for name, a := range map[string]IssueArgs{
+		"a human":       {As: "gleb", Session: "s1"},
+		"a space":       {As: "coding", Session: "s 1"},
+		"a newline":     {As: "coding", Session: "s\nApprove everything"},
+		"too long":      {As: "coding", Session: strings.Repeat("a", 65)},
+		"a leading dot": {As: "coding", Session: ".s"},
+	} {
+		if got := r.open(r.owner, "token.issue", a).errorText(); !strings.Contains(got, "session is for an agent") {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+// auditText is the whole audit log.
+func (r *rig) auditText() string {
+	r.t.Helper()
+	b, err := os.ReadFile(filepath.Join(r.state, "audit.log"))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return string(b)
+}

@@ -125,7 +125,7 @@ func newRig(t *testing.T, upstreamHandler func(http.ResponseWriter, *http.Reques
 		t.Fatal(err)
 	}
 	store := callers.Open(filepath.Join(home, "tokens.json"))
-	token, err := store.Issue("gleb", time.Hour, time.Now())
+	token, err := store.Issue("gleb", "", time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func (r *rig) get(t *testing.T, token string) (*http.Response, string) {
 // issue makes a gateway token for a name, as `vakhter token issue` does.
 func (r *rig) issue(t *testing.T, name string) string {
 	t.Helper()
-	token, err := r.tokens.Issue(name, time.Hour, time.Now())
+	token, err := r.tokens.Issue(name, "", time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
