@@ -49,6 +49,9 @@ type prepared struct {
 //	secrets.needs no proof: it lists references, which are pointers
 //	secrets.load a proof: it takes the values of the secrets that the owner reads
 //	source.set   root (sudo is its proof)
+//	vault.handoff, vault.receive   root, no proof: the root process that
+//	             restarts the daemon carries the owner's loaded secrets from
+//	             the old daemon to the new one, through its own memory
 //	proof.reset  root (sudo is its proof): removes every passkey, for a lost phone
 //	prove        root, with the nonce of an operation that waits for sudo_password
 var ops = map[string]op{
@@ -68,6 +71,8 @@ var ops = map[string]op{
 	"audit.read":     {prepare: prepareAuditRead},
 	"secrets.needs":  {prepare: prepareSecretsNeeds},
 	"secrets.load":   {prepare: prepareSecretsLoad},
+	"vault.handoff":  {prepare: prepareVaultHandoff, rootOnly: true},
+	"vault.receive":  {prepare: prepareVaultReceive, rootOnly: true},
 	"source.set":     {prepare: prepareSourceSet, rootOnly: true},
 	"prove":          {prepare: prepareProve, rootOnly: true},
 }
