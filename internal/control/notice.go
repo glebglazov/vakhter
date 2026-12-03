@@ -97,6 +97,14 @@ func (s *Server) notify(p *pendingOp) {
 	s.push(payload, (s.cfg.ProofWait + time.Second - 1).Truncate(time.Second))
 }
 
+// noticeClose tells the phones that an operation ended, so that each removes
+// its notice. The worker finds the notice by the nonce that tags it. Like a
+// notice, it proves nothing.
+func (s *Server) noticeClose(p *pendingOp) {
+	payload, _ := json.Marshal(map[string]string{"close": p.nonce})
+	s.push(payload, (s.cfg.ProofWait + time.Second - 1).Truncate(time.Second))
+}
+
 // noticeOnStart tells the phones, once for each start of the gateway, how many
 // secrets of the sources that the owner reads are not loaded, so that the owner
 // knows to run vakhter secrets load. It waits first: a restart that root does

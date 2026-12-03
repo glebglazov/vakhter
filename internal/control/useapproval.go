@@ -91,13 +91,17 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest) (*useAsk, error) {
 	if keys, err := s.keys.Load(); err != nil || len(proof.Approvers(keys)) == 0 {
 		return nil, fmt.Errorf("%w: no passkey is enrolled (vakhter proof enroll)", proxy.ErrCannotAsk)
 	}
-	p, err := s.newPending(useText(r), []policy.ProofKind{policy.Passkey}, s.cfg.ProofWait)
+	kinds := []policy.ProofKind{policy.Passkey}
+	if slices.Contains(s.accepts(), policy.TouchID) {
+		kinds = append(kinds, policy.TouchID)
+	}
+	p, err := s.newPending(useText(r), kinds, s.cfg.ProofWait)
 	if err != nil {
 		return nil, err
 	}
 	ask := &useAsk{done: make(chan struct{})}
 	u.asking[key] = ask
-	s.notify(p)
+	s.dispatch(p)
 	s.auditUse(audit.Asked, r, "approval on use asked: "+r.Approval.String())
 	go s.finishAsk(key, r, p, ask)
 	return ask, nil
@@ -125,7 +129,7 @@ func (s *Server) finishAsk(key useKey, r proxy.UseRequest, p *pendingOp, ask *us
 	u.mu.Unlock()
 	close(ask.done)
 	if approved {
-		s.auditUse(audit.Approved, r, "approved on the phone for "+r.Approval.String())
+		s.auditUse(audit.Approved, r, "approved for "+r.Approval.String())
 	} else {
 		s.auditUse(audit.Expired, r, "approval on use: no answer from the phone")
 	}

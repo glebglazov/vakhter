@@ -33,7 +33,9 @@ type op struct {
 // prove first, and the text is what the person sees at the prompt.
 type prepared struct {
 	text string // empty: no proof needed
-	run  func(c *call) (any, error)
+	// noTouch leaves Touch ID out of the proofs that the text may ask for.
+	noTouch bool
+	run     func(c *call) (any, error)
 }
 
 // ops is every operation, with its proof rule in its prepare:
@@ -53,6 +55,8 @@ type prepared struct {
 //	vault.handoff, vault.receive   root, no proof: the root process that
 //	             restarts the daemon carries the owner's loaded secrets from
 //	             the old daemon to the new one, through its own memory
+//	touchid.enroll a proof that is not Touch ID: it makes the Mac's key in the
+//	             prompt program and keeps its public key
 //	proof.reset  root (sudo is its proof): removes every passkey, for a lost phone
 //	prove        root, with the nonce of an operation that waits for sudo_password
 var ops = map[string]op{
@@ -69,6 +73,7 @@ var ops = map[string]op{
 	"proof.remove":   {prepare: prepareProofRemove},
 	"proof.list":     {prepare: prepareProofList},
 	"proof.reset":    {prepare: prepareProofReset, rootOnly: true},
+	"touchid.enroll": {prepare: prepareTouchIDEnroll},
 	"audit.read":     {prepare: prepareAuditRead},
 	"secrets.needs":  {prepare: prepareSecretsNeeds},
 	"secrets.load":   {prepare: prepareSecretsLoad},
@@ -104,7 +109,7 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		s.mu.Unlock()
 		usable := len(proof.Approvers(keys))
 		return Status{
-			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: usable, NoAddress: len(keys) - usable, Notices: s.Notices(),
+			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: usable, NoAddress: len(keys) - usable, Notices: s.Notices(), TouchID: s.touchIDStatus(),
 			Waiting: v.waiting(), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha,
 			BinarySHA256: s.cfg.BinarySHA256,
 		}, nil

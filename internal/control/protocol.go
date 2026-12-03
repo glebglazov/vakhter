@@ -154,6 +154,7 @@ type Status struct {
 	Passkeys    int                `json:"passkeys"`             // the ones that can approve
 	NoAddress   int                `json:"no_address,omitempty"` // older passkeys with no address: enroll again
 	Notices     int                `json:"notices"`              // devices that get a notice when a passkey is needed
+	TouchID     TouchIDStatus      `json:"touch_id"`
 	Waiting     []string           `json:"waiting,omitempty"`
 	NotLoaded   []string           `json:"not_loaded,omitempty"` // secrets that did not load
 	CASHA1      string             `json:"ca_sha1"`
@@ -168,6 +169,21 @@ type Status struct {
 	// from, in hex. A build number cannot say this: a dirty build has the
 	// same number as the last clean one.
 	BinarySHA256 string `json:"binary_sha256,omitempty"`
+}
+
+// TouchIDStatus says how far Touch ID is ready, for status and doctor.
+type TouchIDStatus struct {
+	Pinned   bool `json:"pinned"`   // setup pinned a prompt program
+	Attached bool `json:"attached"` // the program is connected, and its code is the pinned code
+	Enrolled bool `json:"enrolled"` // the gateway holds the public key of the Mac
+	// Failure is the last reason the program gave for a key that does not work
+	// ("no_key" or "key_unusable"); empty when it said nothing, or after a proof worked.
+	Failure string `json:"failure,omitempty"`
+}
+
+// TouchIDEnrolled is the result of touchid.enroll.
+type TouchIDEnrolled struct {
+	Added time.Time `json:"added"`
 }
 
 // ResetResult says which passkeys proof.reset removed.

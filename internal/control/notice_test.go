@@ -315,6 +315,7 @@ func TestTheStartNoticeCountsOnlyWhatIsStillNotLoadedAfterTheWait(t *testing.T) 
 	r, svc, phone := startRig(t, sourcesPolicy)
 	r.load(t, LoadArgs{Values: ownerValues[:1]}) // the owner loaded one in the meantime
 	svc.next(t)                                  // the notice of that load's proof comes first
+	svc.next(t)                                  // then the close of that notice, when the load ends
 	clear, err := phone.Decrypt(svc.next(t).body)
 	if err != nil || !strings.Contains(string(clear), "1 secret not loaded. Run vakhter secrets load") {
 		t.Fatalf("%s %v", clear, err)

@@ -23,7 +23,9 @@ import (
 
 	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/audit"
+	"github.com/glebglazov/vakhter/internal/codeid"
 	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/prompt"
 	"github.com/glebglazov/vakhter/internal/proof"
 	"github.com/glebglazov/vakhter/internal/proxy"
 	"github.com/glebglazov/vakhter/internal/secrets"
@@ -57,7 +59,16 @@ type Config struct {
 
 	// Peer reads who is at the other end of a connection. Default: the kernel's
 	// answer (LOCAL_PEERCRED and LOCAL_PEERPID). Tests put their own.
-	Peer       func(*net.UnixConn) (Peer, error)
+	Peer func(*net.UnixConn) (Peer, error)
+	// Code reads the code signature of the process at the other end of a
+	// connection. Default: the kernel's and the Security framework's answer.
+	Code func(*net.UnixConn) (codeid.Identity, error)
+	// PromptBinary and PromptPlist are the installed prompt program and its
+	// LaunchAgent plist. The gateway takes the program's connection only when
+	// it runs from PromptBinary and root owns both files. Empty: no program.
+	PromptBinary, PromptPlist string
+	// RootUID is the uid that must own those files. Default 0; tests put their own.
+	RootUID    int
 	ProofWait  time.Duration // default 60 s
 	UseWait    time.Duration // how long a call holds for an approval on use; default 30 s
 	EnrollWait time.Duration // default 5 min
@@ -74,6 +85,7 @@ type Server struct {
 	owner   int
 	keys    *proof.Keys
 	notices notices
+	touch   *touchID
 
 	mu      sync.Mutex // one change of the policy or the state at a time
 	cur     proxy.State
@@ -101,6 +113,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Peer == nil {
 		cfg.Peer = readPeer
 	}
+	if cfg.Code == nil {
+		cfg.Code = codeid.OfPeer
+	}
 	if cfg.ProofWait == 0 {
 		cfg.ProofWait = proofWait
 	}
@@ -124,7 +139,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("notices: %w", err)
 	}
 	s := &Server{
-		cfg: cfg, owner: owner, keys: proof.OpenKeys(filepath.Join(cfg.State, "proof-keys.json")), notices: n,
+		cfg: cfg, owner: owner, keys: proof.OpenKeys(filepath.Join(cfg.State, "proof-keys.json")), notices: n, touch: newTouchID(cfg.State),
 		pending: map[string]*pendingOp{}, enrolls: map[string]*enrollment{}, waiting: map[string]*registration{},
 		uses: newUseApprovals(),
 	}
@@ -224,6 +239,10 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 		return
 	}
 	entry.Op = req.Op
+	if req.Op == prompt.AttachOp {
+		s.attachPrompt(conn, br, peer, req.Args, &entry)
+		return
+	}
 	spec, ok := ops[req.Op]
 	switch {
 	case !ok:
@@ -252,7 +271,7 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 		return
 	}
 	if prep.text != "" {
-		if err := s.awaitProof(ctx, prep.text+"\n\n"+askedBy(peer), gone, send); err != nil {
+		if err := s.awaitProof(ctx, prep.text+"\n\n"+askedBy(peer), prep.noTouch, gone, send); err != nil {
 			outcome := audit.Error
 			switch {
 			case errors.Is(err, errExpired):
@@ -320,6 +339,8 @@ type pendingOp struct {
 	accepts   []policy.ProofKind
 	proven    chan struct{}
 	isProven  bool
+	// What dispatch started, so that retire ends it.
+	noticed, prompted bool
 }
 
 var (
@@ -330,9 +351,12 @@ var (
 // accepts are the proofs that the approved policy accepts and that can happen
 // now: a passkey needs the approval page. The approved policy decides, never
 // the staged one, so a change of the proofs is approved with the old proofs.
-func (s *Server) accepts() []policy.ProofKind {
+func (s *Server) accepts(without ...policy.ProofKind) []policy.ProofKind {
 	var out []policy.ProofKind
 	for _, k := range s.view.Load().approved.Gateway.Proofs {
+		if slices.Contains(without, k) {
+			continue
+		}
 		if k == policy.Passkey && s.cfg.Party.Origin == "" {
 			continue
 		}
@@ -344,15 +368,37 @@ func (s *Server) accepts() []policy.ProofKind {
 	return out
 }
 
-// touchIDReady says whether a Touch ID dialog can open now.
-func (s *Server) touchIDReady() bool { return false }
+// noProofReason says why none of the policy's proofs can happen now.
+func (s *Server) noProofReason(without []policy.ProofKind) string {
+	var why []string
+	for _, k := range s.view.Load().approved.Gateway.Proofs {
+		switch {
+		case slices.Contains(without, k):
+		case k == policy.Passkey:
+			why = append(why, "the policy accepts a passkey and the approval page does not run")
+		case k == policy.TouchID:
+			why = append(why, "the policy accepts Touch ID and the prompt program is not connected or no key is enrolled (run vakhter doctor)")
+		}
+	}
+	if len(why) == 0 {
+		return "the policy accepts no other proof for this"
+	}
+	return strings.Join(why, "; ")
+}
 
 // awaitProof sends the challenge of an operation and waits until a proof
 // comes, the time is up, or the client leaves.
-func (s *Server) awaitProof(ctx context.Context, text string, gone <-chan struct{}, send func(Reply)) error {
-	accepts := s.accepts()
+//
+// noTouch leaves Touch ID out: an operation that makes a Touch ID key is
+// approved the old way.
+func (s *Server) awaitProof(ctx context.Context, text string, noTouch bool, gone <-chan struct{}, send func(Reply)) error {
+	var without []policy.ProofKind
+	if noTouch {
+		without = append(without, policy.TouchID)
+	}
+	accepts := s.accepts(without...)
 	if len(accepts) == 0 {
-		return errors.New("no proof can be given: the policy accepts only a passkey and the approval page does not run")
+		return errors.New("no proof can be given: " + s.noProofReason(without))
 	}
 	p, err := s.newPending(text, accepts, s.cfg.ProofWait)
 	if err != nil {
@@ -365,9 +411,7 @@ func (s *Server) awaitProof(ctx context.Context, text string, gone <-chan struct
 		ch.Link = s.cfg.Party.Origin + "/op/" + p.nonce
 	}
 	send(Reply{Challenge: &ch})
-	if slices.Contains(accepts, policy.Passkey) {
-		s.notify(p)
-	}
+	s.dispatch(p)
 
 	timer := time.NewTimer(s.cfg.ProofWait)
 	defer timer.Stop()
@@ -405,10 +449,33 @@ func (s *Server) newPending(text string, accepts []policy.ProofKind, ttl time.Du
 	return p, nil
 }
 
+// dropPending ends a pending operation, and takes back what dispatch asked:
+// the notice on each phone and the dialog on the Mac. The one that gave the
+// proof is done already; the other must not stay as a notice or a dialog that
+// asks for nothing.
 func (s *Server) dropPending(p *pendingOp) {
 	s.pmu.Lock()
 	delete(s.pending, p.nonce)
 	s.pmu.Unlock()
+	if p.noticed {
+		s.noticeClose(p)
+	}
+	if p.prompted {
+		s.closeMac(p)
+	}
+}
+
+// dispatch asks every way that the operation accepts, at once: a notice to
+// each phone for a passkey, and the dialog on the Mac for Touch ID. The first
+// proof wins.
+func (s *Server) dispatch(p *pendingOp) {
+	if slices.Contains(p.accepts, policy.Passkey) {
+		s.notify(p)
+		p.noticed = true
+	}
+	if slices.Contains(p.accepts, policy.TouchID) {
+		s.askMac(p)
+	}
 }
 
 // markProven ends the wait of the pending operation, once, when its proof
