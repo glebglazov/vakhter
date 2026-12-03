@@ -940,7 +940,7 @@ func TestASecretThatDoesNotLoadLeavesTheGatewayUpAndSourceSetRetriesIt(t *testin
 		t.Fatal(err)
 	}
 	result[StageResult](t, s)
-	if st := result[Status](t, r.open(r.owner, "status", nil)); len(st.NotLoaded) != 1 {
+	if st := result[Status](t, r.open(r.owner, "status", nil)); len(st.NotLoaded) != 1 || len(st.NotLoadedSources[""]) != 1 {
 		t.Fatalf("%+v", st)
 	}
 	fail.Store(false)
@@ -986,5 +986,43 @@ func TestTheKernelReportsThePeerAndTheClientReadsTheResult(t *testing.T) {
 	peer := last[len(last)-1]["peer"].(map[string]any)
 	if peer["uid"] != float64(os.Getuid()) || peer["pid"] != float64(os.Getpid()) {
 		t.Fatalf("peer %v, want uid %d pid %d", peer, os.Getuid(), os.Getpid())
+	}
+}
+
+func TestStatusSaysWhichProgramFileTheDaemonStartedFrom(t *testing.T) {
+	r := newRig(t, defaultFiles(), func(c *Config) { c.BinarySHA256 = "ab12cd" })
+	if st := result[Status](t, r.open(r.owner, "status", nil)); st.BinarySHA256 != "ab12cd" {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestOnlyRootResetsTheProofsAndTheAuditLogNamesWhatWent(t *testing.T) {
+	r := newRig(t, defaultFiles())
+	if got := r.open(r.owner, "proof.reset", nil).errorText(); !strings.Contains(got, "root") {
+		t.Fatalf("the owner reset the proofs: %q", got)
+	}
+	if list := result[[]PasskeyInfo](t, r.open(r.owner, "proof.list", nil)); len(list) != 1 {
+		t.Fatalf("a refused reset removed a passkey: %+v", list)
+	}
+	res := result[ResetResult](t, r.open(0, "proof.reset", nil))
+	if res.Removed != 1 || len(res.Names) != 1 || res.Names[0] != "phone" {
+		t.Fatalf("%+v", res)
+	}
+	if list := result[[]PasskeyInfo](t, r.open(r.owner, "proof.list", nil)); len(list) != 0 {
+		t.Fatalf("%+v", list)
+	}
+	// No passkey can approve now, so root alone enrolls the next phone.
+	if ch := r.open(0, "proof.enroll", nil).challenge(); ch.Nonce != "" {
+		t.Fatalf("a reset gateway still asks for a proof to enroll: %+v", ch)
+	}
+	lines := auditLines(t, r.state)
+	var reset map[string]any
+	for _, l := range lines {
+		if l["op"] == "proof.reset" && l["outcome"] == "done" {
+			reset = l
+		}
+	}
+	if reset == nil || reset["reason"] != "removed 1 passkey(s): phone" || reset["peer"].(map[string]any)["uid"] != float64(0) {
+		t.Fatalf("audit lines: %v", lines)
 	}
 }

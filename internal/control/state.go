@@ -22,7 +22,8 @@ import (
 type view struct {
 	approvedFiles, stagedFiles map[string][]byte // stagedFiles nil: nothing waits
 	approved, staged           policy.Policy
-	notLoaded                  []string // secrets of the running policy that did not load
+	notLoaded                  []string            // secrets of the running policy that did not load
+	notLoadedSources           map[string][]string // the same lines, by the name of their source
 }
 
 func (v *view) hasStaged() bool { return v.stagedFiles != nil }
@@ -94,6 +95,7 @@ func (s *Server) build(ctx context.Context, v *view) (proxy.State, error) {
 
 	vault := secrets.Vault{}
 	var failed []string
+	bySource := map[string][]string{}
 	oldRefs := map[secrets.ID]secrets.Location{}
 	if s.haveCur {
 		oldRefs = s.cur.Policy.GrantedLocations()
@@ -105,13 +107,16 @@ func (s *Server) build(ctx context.Context, v *view) (proxy.State, error) {
 		}
 		loaded, err := secrets.Load(ctx, map[secrets.ID]secrets.Location{id: loc}, s.cfg.Resolve)
 		if err != nil {
-			failed = append(failed, strings.TrimPrefix(err.Error(), "secrets did not resolve:\n  "))
+			line := strings.TrimPrefix(err.Error(), "secrets did not resolve:\n  ")
+			failed = append(failed, line)
+			bySource[loc.Source.Name] = append(bySource[loc.Source.Name], line)
 			continue
 		}
 		maps.Copy(vault, loaded)
 	}
 	sort.Strings(failed)
 	v.notLoaded = failed
+	v.notLoadedSources = bySource
 	return proxy.State{Policy: running, Vault: vault, CA: ca}, nil
 }
 

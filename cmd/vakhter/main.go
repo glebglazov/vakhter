@@ -34,7 +34,7 @@ const usage = `usage:
   vakhter token issue --as NAME [--ttl 12h] [--sudo] | token list | token revoke (--as NAME | ID...)
   vakhter policy show [--as CALLER] | policy stage [DIR] | policy approve [--sudo]
   vakhter ca renew [--sudo]
-  vakhter proof enroll [--name NAME] [--sudo] | proof remove REF [--sudo] | proof list
+  vakhter proof enroll [--name NAME] [--sudo] | proof remove REF [--sudo] | proof list | proof reset   (root; removes every passkey, for a lost phone)
   vakhter audit [-n N]
   vakhter cert renew                 (root; the daily job runs it)
   vakhter source set NAME            (root; reads the secret zero from stdin)
@@ -75,6 +75,8 @@ func run(ctx context.Context, args []string, c *cli) error {
 		return c.enrollProof(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "proof" && args[1] == "remove":
 		return c.removeProof(ctx, args[2:])
+	case len(args) >= 2 && args[0] == "proof" && args[1] == "reset":
+		return c.resetProofs(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "proof" && args[1] == "list":
 		return c.listProofs(ctx, args[2:])
 	case len(args) >= 1 && args[0] == "audit":

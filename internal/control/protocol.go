@@ -142,4 +142,17 @@ type Status struct {
 	Waiting     []string           `json:"waiting,omitempty"`
 	NotLoaded   []string           `json:"not_loaded,omitempty"` // secrets that did not load
 	CASHA1      string             `json:"ca_sha1"`
+	// NotLoadedSources maps the name of each source with a secret that did
+	// not load ("" is the default source) to the lines for its secrets.
+	NotLoadedSources map[string][]string `json:"not_loaded_sources,omitempty"`
+	// BinarySHA256 is the hash of the program file that the daemon started
+	// from, in hex. A build number cannot say this: a dirty build has the
+	// same number as the last clean one.
+	BinarySHA256 string `json:"binary_sha256,omitempty"`
+}
+
+// ResetResult says which passkeys proof.reset removed.
+type ResetResult struct {
+	Removed int      `json:"removed"`
+	Names   []string `json:"names,omitempty"`
 }

@@ -102,6 +102,16 @@ func (k *Keys) Remove(ref string) (int, error) {
 	return removed, k.write(keep)
 }
 
+// RemoveAll deletes every key, for a lost phone, and returns them so that the
+// caller can say what went. No file left means the same as an empty list.
+func (k *Keys) RemoveAll() ([]Key, error) {
+	keys, err := k.Load()
+	if err != nil || len(keys) == 0 {
+		return nil, err
+	}
+	return keys, k.write([]Key{})
+}
+
 func (k *Keys) write(keys []Key) error {
 	data, err := json.MarshalIndent(keys, "", "  ")
 	if err != nil {

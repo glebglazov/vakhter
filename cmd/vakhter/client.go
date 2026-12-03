@@ -103,6 +103,9 @@ func (c *cli) status(ctx context.Context, args []string) error {
 		proofs[i] = string(p)
 	}
 	fmt.Fprintf(c.out, "gateway CA: SHA-1 %s\naccepted proofs: %s\npasskeys enrolled: %d\n", st.CASHA1, strings.Join(proofs, ", "), st.Passkeys)
+	if st.BinarySHA256 != "" {
+		fmt.Fprintf(c.out, "daemon binary: SHA-256 %.12s\n", st.BinarySHA256)
+	}
 	if st.NoAddress > 0 {
 		fmt.Fprintf(c.out, "warning: %d passkey(s) have no address from an older version and cannot approve: enroll again with vakhter proof enroll\n", st.NoAddress)
 	}
@@ -395,6 +398,38 @@ func (c *cli) listProofs(ctx context.Context, args []string) error {
 		}
 		fmt.Fprintf(c.out, "%s  %s  from %s  added %s\n", k.Name, k.ID, from, k.Added.Local().Format(time.RFC3339))
 	}
+	return nil
+}
+
+// resetProofs removes every passkey, for a lost phone. Root only, and the
+// person confirms the count first: the phone cannot prove this, so sudo is
+// the proof, and the audit log keeps the names.
+func (c *cli) resetProofs(ctx context.Context, args []string) error {
+	fs, f := newFlags("proof reset", false)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if !isRoot() {
+		return errors.New("proof reset needs root: run sudo vakhter proof reset")
+	}
+	keys, err := ask[[]control.PasskeyInfo](ctx, c, f, "proof.list", nil)
+	if err != nil {
+		return err
+	}
+	if len(keys) == 0 {
+		fmt.Fprintln(c.out, "no passkey is enrolled; enroll one with sudo vakhter setup")
+		return nil
+	}
+	fmt.Fprintf(c.errOut, "Remove all %d passkeys? [y/N] ", len(keys))
+	answer, _ := bufio.NewReader(c.in).ReadString('\n')
+	if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+		return errors.New("not removed: the passkeys stay")
+	}
+	res, err := ask[control.ResetResult](ctx, c, f, "proof.reset", nil)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "removed %d passkeys: %s\nNext: run sudo vakhter setup to enroll the new phone\n", res.Removed, strings.Join(res.Names, ", "))
 	return nil
 }
 

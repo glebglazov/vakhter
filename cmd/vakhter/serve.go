@@ -68,8 +68,14 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 	}
 	defer log.Close()
 	gw := &proxy.Gateway{Callers: callers.Open(filepath.Join(*state, "tokens.json")), Audit: log}
+	// The file may be replaced while the daemon runs, so it is hashed now.
+	var binarySHA string
+	if self, err := selfPath(); err == nil {
+		binarySHA, _ = install.FileSHA256(self)
+	}
 	srv, err := control.New(control.Config{
-		State: *state, Public: *public, Socket: *socket, Gateway: gw, Audit: log,
+		BinarySHA256: binarySHA,
+		State:        *state, Public: *public, Socket: *socket, Gateway: gw, Audit: log,
 		Resolve: resolve, Party: approveCfg.party, Log: c.out,
 	})
 	if err != nil {

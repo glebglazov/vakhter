@@ -47,6 +47,7 @@ type prepared struct {
 //	proof.confirm the uid that enrolled, or root, with the one-use token of the
 //	             enrollment: the person has seen the address of the phone
 //	source.set   root (sudo is its proof)
+//	proof.reset  root (sudo is its proof): removes every passkey, for a lost phone
 //	prove        root, with the nonce of an operation that waits for sudo_password
 var ops = map[string]op{
 	"status":         {prepare: prepareStatus},
@@ -61,6 +62,7 @@ var ops = map[string]op{
 	"proof.confirm":  {prepare: prepareProofConfirm},
 	"proof.remove":   {prepare: prepareProofRemove},
 	"proof.list":     {prepare: prepareProofList},
+	"proof.reset":    {prepare: prepareProofReset, rootOnly: true},
 	"audit.read":     {prepare: prepareAuditRead},
 	"source.set":     {prepare: prepareSourceSet, rootOnly: true},
 	"prove":          {prepare: prepareProve, rootOnly: true},
@@ -93,7 +95,8 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		usable := len(proof.Approvers(keys))
 		return Status{
 			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: usable, NoAddress: len(keys) - usable, Notices: s.Notices(),
-			Waiting: v.waiting(), NotLoaded: v.notLoaded, CASHA1: sha,
+			Waiting: v.waiting(), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, CASHA1: sha,
+			BinarySHA256: s.cfg.BinarySHA256,
 		}, nil
 	})
 }
@@ -382,6 +385,24 @@ func prepareProofRemove(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 		}
 		return map[string]int{"removed": n}, nil
 	}}, nil
+}
+
+// proof.reset is the way back from a lost phone, where no passkey can prove.
+// Root is its proof, and the audit entry names each passkey that went. The
+// next root proof.enroll needs no proof, because no passkey can approve.
+func prepareProofReset(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
+	return immediate(func(c *call) (any, error) {
+		removed, err := s.keys.RemoveAll()
+		if err != nil {
+			return nil, err
+		}
+		res := ResetResult{Removed: len(removed)}
+		for _, k := range removed {
+			res.Names = append(res.Names, k.Name)
+		}
+		c.entry.Reason = fmt.Sprintf("removed %d passkey(s): %s", res.Removed, strings.Join(res.Names, ", "))
+		return res, nil
+	})
 }
 
 func prepareProofList(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
