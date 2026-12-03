@@ -250,7 +250,11 @@ func TestDoctorGroupsSecretsThatDidNotLoadBySourceAndGivesEachSourcesFix(t *test
 	if n := strings.Count(lines, "✗ secrets of source work: "); n != 1 {
 		t.Errorf("want one line for the source, got %d:\n%s", n, out)
 	}
-	has(t, lines, "github/agent (", "github/you (")
+	// Both secrets share the reason, so the line counts them and names it once.
+	has(t, lines, "✗ secrets of source work: 2 not loaded: source work has no secret zero")
+	if n := strings.Count(lines, "has no secret zero"); n != 1 {
+		t.Errorf("want the shared reason once, got %d:\n%s", n, out)
+	}
 	has(t, summary, "✗ secrets of source work: sudo vakhter source set work")
 }
 

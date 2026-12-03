@@ -325,7 +325,7 @@ func (d *doctor) checkSecrets() []finding {
 	var out []finding
 	for _, name := range sortedKeys(d.status.NotLoadedSources) {
 		lines := d.status.NotLoadedSources[name]
-		f := finding{name: "secrets of source " + name, verdict: fail, detail: strings.Join(lines, "; "), fix: "sudo vakhter source set " + name}
+		f := finding{name: "secrets of source " + name, verdict: fail, detail: notLoadedSummary(lines), fix: "sudo vakhter source set " + name}
 		if name == "" {
 			f.name = "secrets of the default source"
 			f.fix = "sign the default source in to 1Password, then run sudo vakhter source set NAME for it in your policy"
@@ -333,6 +333,23 @@ func (d *doctor) checkSecrets() []finding {
 		out = append(out, f)
 	}
 	return out
+}
+
+// notLoadedSummary counts the secrets of one source and names each reason
+// once. Each line is "tool/secret (reference in source): reason", and the
+// secrets of one source mostly share the reason; vakhter status lists them all.
+func notLoadedSummary(lines []string) string {
+	var reasons []string
+	for _, line := range lines {
+		reason := line
+		if _, r, ok := strings.Cut(line, "): "); ok {
+			reason = r
+		}
+		if !slices.Contains(reasons, reason) {
+			reasons = append(reasons, reason)
+		}
+	}
+	return fmt.Sprintf("%d not loaded: %s", len(lines), strings.Join(reasons, "; "))
 }
 
 func (d *doctor) checkPasskeys() []finding {
