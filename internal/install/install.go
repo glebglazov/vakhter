@@ -27,6 +27,7 @@ type Layout struct {
 	Public    string // _vakhter 0755
 	SocketDir string // _vakhter 0755; not /var/run, which macOS clears at boot
 	Plist     string // root:wheel 0644
+	CertPlist string // root:wheel 0644; the daily renewal of the approval page's certificate
 }
 
 // DefaultLayout is the production layout.
@@ -37,6 +38,7 @@ func DefaultLayout() Layout {
 		Public:    "/Library/Application Support/vakhter/public",
 		SocketDir: "/Library/Application Support/vakhter/run",
 		Plist:     "/Library/LaunchDaemons/" + Label + ".plist",
+		CertPlist: "/Library/LaunchDaemons/" + CertLabel + ".plist",
 	}
 }
 
@@ -80,11 +82,22 @@ func Install(sys System, l Layout, o Options) ([]string, error) {
 		return nil, fmt.Errorf("install: write the plist: %w", err)
 	}
 
+	certPlist, err := renderCertPlist(l)
+	if err != nil {
+		return nil, fmt.Errorf("install: write the renewal plist: %w", err)
+	}
+
 	// The daemon holds the old binary and plist in memory. Stop it before any
 	// of them changes: if a later step fails, the next run sees it unloaded
-	// and starts it again.
+	// and starts it again. The renewal job loads its binary at each run, so
+	// only its own plist makes it stop.
 	if differs(l.on(l.Binary), binary) || differs(l.on(l.Plist), plist) {
-		if err := stopService(sys); err != nil {
+		if err := stopService(sys, Label); err != nil {
+			return nil, err
+		}
+	}
+	if differs(l.on(l.CertPlist), certPlist) {
+		if err := stopService(sys, CertLabel); err != nil {
 			return nil, err
 		}
 	}
@@ -100,11 +113,17 @@ func Install(sys System, l Layout, o Options) ([]string, error) {
 	if _, err := writeFile(sys, l.on(l.Plist), plist, 0o644, 0, 0); err != nil {
 		return nil, err
 	}
+	if _, err := writeFile(sys, l.on(l.CertPlist), certPlist, 0o644, 0, 0); err != nil {
+		return nil, err
+	}
 	oldServe, err := portHeldByOther(sys)
 	if err != nil {
 		return nil, err
 	}
-	if err := startService(sys, l); err != nil {
+	if err := startService(sys, Label, l.on(l.Plist)); err != nil {
+		return nil, err
+	}
+	if err := startService(sys, CertLabel, l.on(l.CertPlist)); err != nil {
 		return nil, err
 	}
 	var steps []string
@@ -127,10 +146,12 @@ func Install(sys System, l Layout, o Options) ([]string, error) {
 // Uninstall stops the daemon and removes the plist, the binary and the user.
 // It keeps state and public files unless purge is set.
 func Uninstall(sys System, l Layout, purge bool) error {
-	if err := stopService(sys); err != nil {
-		return err
+	for _, label := range []string{Label, CertLabel} {
+		if err := stopService(sys, label); err != nil {
+			return err
+		}
 	}
-	for _, path := range []string{l.Plist, l.Binary} {
+	for _, path := range []string{l.Plist, l.CertPlist, l.Binary} {
 		if err := os.Remove(l.on(path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -175,12 +196,12 @@ func ensureUser(sys System) (int, error) {
 	return id, nil
 }
 
-func stopService(sys System) error {
-	loaded, err := sys.ServiceLoaded(Label)
+func stopService(sys System, label string) error {
+	loaded, err := sys.ServiceLoaded(label)
 	if err != nil || !loaded {
 		return err
 	}
-	return sys.Bootout(Label)
+	return sys.Bootout(label)
 }
 
 // portHeldByOther says whether a process that is not the daemon holds the
@@ -193,12 +214,12 @@ func portHeldByOther(sys System) (bool, error) {
 	return sys.PortBusy(ProxyAddr)
 }
 
-func startService(sys System, l Layout) error {
-	loaded, err := sys.ServiceLoaded(Label)
+func startService(sys System, label, plist string) error {
+	loaded, err := sys.ServiceLoaded(label)
 	if err != nil || loaded {
 		return err
 	}
-	return sys.Bootstrap(l.on(l.Plist))
+	return sys.Bootstrap(plist)
 }
 
 func installBinary(sys System, l Layout, binary []byte) error {

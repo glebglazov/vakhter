@@ -1,0 +1,141 @@
+package install
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// ApprovePort is the port of the approval page on the tailnet address.
+const ApprovePort = 7843
+
+// Tailnet is what the approval page needs to know about this Mac's place on
+// the tailnet: the name that its certificate is for, and the address it
+// listens on.
+type Tailnet struct {
+	Name string     // the MagicDNS name, without the trailing dot
+	IP   netip.Addr // the tailnet IPv4 address
+}
+
+// ApproveAddr is where the approval page listens.
+func (t Tailnet) ApproveAddr() string { return netip.AddrPortFrom(t.IP, ApprovePort).String() }
+
+// Tailscale is the part of Tailscale that setup and the renewal use. The
+// certificate call asks the Tailscale service for a certificate on the
+// network, so tests put a fake here.
+type Tailscale interface {
+	// Tailnet reads the name and the address of this Mac. It fails when HTTPS
+	// certificates are not on for the tailnet.
+	Tailnet() (Tailnet, error)
+	// Cert gets the certificate and the key of the name, and writes both.
+	Cert(name, certFile, keyFile string) error
+}
+
+// statusJSON is the part of `tailscale status --json` that is read.
+type statusJSON struct {
+	BackendState string
+	CertDomains  []string
+	Self         struct {
+		DNSName      string
+		TailscaleIPs []string
+	}
+}
+
+func parseTailnet(data []byte) (Tailnet, error) {
+	var st statusJSON
+	if err := json.Unmarshal(data, &st); err != nil {
+		return Tailnet{}, fmt.Errorf("tailscale status: %w", err)
+	}
+	if st.BackendState != "" && st.BackendState != "Running" {
+		return Tailnet{}, fmt.Errorf("Tailscale is %s on this Mac: start it and sign in", st.BackendState)
+	}
+	name := strings.TrimSuffix(st.Self.DNSName, ".")
+	if name == "" {
+		return Tailnet{}, errors.New("this Mac has no tailnet name: is it on a tailnet with MagicDNS?")
+	}
+	var tn Tailnet
+	for _, s := range st.Self.TailscaleIPs {
+		if ip, err := netip.ParseAddr(s); err == nil && ip.Is4() {
+			tn = Tailnet{Name: name, IP: ip}
+			break
+		}
+	}
+	if !tn.IP.IsValid() {
+		return Tailnet{}, errors.New("this Mac has no tailnet IPv4 address")
+	}
+	for _, d := range st.CertDomains {
+		if d == name {
+			return tn, nil
+		}
+	}
+	return Tailnet{}, fmt.Errorf("HTTPS certificates are off for the tailnet, so %s has no certificate: turn on HTTPS in the Tailscale admin console, on the DNS page", name)
+}
+
+// TailscaleCLI is the real Tailscale, through its command line.
+type TailscaleCLI struct{}
+
+func tailscaleBinary() string {
+	if path, err := exec.LookPath("tailscale"); err == nil {
+		return path
+	}
+	// The Mac app has its command line inside the app.
+	const app = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+	if _, err := os.Stat(app); err == nil {
+		return app
+	}
+	return "tailscale"
+}
+
+func (TailscaleCLI) Tailnet() (Tailnet, error) {
+	out, err := exec.Command(tailscaleBinary(), "status", "--json").Output()
+	if err != nil {
+		return Tailnet{}, fmt.Errorf("tailscale status: %w", err)
+	}
+	return parseTailnet(out)
+}
+
+func (TailscaleCLI) Cert(name, certFile, keyFile string) error {
+	out, err := exec.Command(tailscaleBinary(), "cert", "--cert-file", certFile, "--key-file", keyFile, name).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("tailscale cert %s: %w: %s", name, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// CertFiles are the certificate and the key of the approval page.
+func (l Layout) CertFiles() (cert, key string) {
+	return filepath.Join(l.State, "approve.crt"), filepath.Join(l.State, "approve.key")
+}
+
+// RenewCert gets the certificate of the approval page and gives both files to
+// _vakhter, which serves them. The page loads the pair again when a file's
+// time changes, so the gateway needs no restart. It returns the tailnet it
+// made the certificate for.
+func RenewCert(sys System, ts Tailscale, l Layout) (Tailnet, error) {
+	id, ok, err := sys.UserID(User)
+	if err != nil {
+		return Tailnet{}, err
+	}
+	if !ok {
+		return Tailnet{}, fmt.Errorf("the system user %s does not exist: run sudo vakhter setup first", User)
+	}
+	tn, err := ts.Tailnet()
+	if err != nil {
+		return Tailnet{}, err
+	}
+	cert, key := l.CertFiles()
+	if err := ts.Cert(tn.Name, l.on(cert), l.on(key)); err != nil {
+		return Tailnet{}, err
+	}
+	for _, f := range []string{cert, key} {
+		if err := sys.Chown(l.on(f), id, id); err != nil {
+			return Tailnet{}, err
+		}
+	}
+	return tn, nil
+}

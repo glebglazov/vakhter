@@ -65,3 +65,53 @@ func renderPlist(l Layout, o Options) ([]byte, error) {
 	})
 	return b.Bytes(), err
 }
+
+// CertLabel is the launchd label of the job that renews the certificate.
+const CertLabel = Label + ".cert"
+
+var certPlistTemplate = template.Must(template.New("certplist").Funcs(template.FuncMap{
+	"esc": func(s string) (string, error) {
+		var b bytes.Buffer
+		err := xml.EscapeText(&b, []byte(s))
+		return b.String(), err
+	},
+}).Parse(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>{{esc .Label}}</string>
+	<key>ProgramArguments</key>
+	<array>
+{{- range .Args}}
+		<string>{{esc .}}</string>
+{{- end}}
+	</array>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>4</integer>
+		<key>Minute</key>
+		<integer>17</integer>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>{{esc .Log}}</string>
+	<key>StandardErrorPath</key>
+	<string>{{esc .Log}}</string>
+</dict>
+</plist>
+`))
+
+// renderCertPlist is the LaunchDaemon that runs `vakhter cert renew` as root
+// once a day. It has no UserName: only root may run `tailscale cert`.
+// Tailscale renews a certificate only when it is near its end, so most runs
+// change nothing.
+func renderCertPlist(l Layout) ([]byte, error) {
+	var b bytes.Buffer
+	err := certPlistTemplate.Execute(&b, map[string]any{
+		"Label": CertLabel,
+		"Args":  []string{l.Binary, "cert", "renew"},
+		"Log":   filepath.Join(l.State, "cert.log"),
+	})
+	return b.Bytes(), err
+}

@@ -36,6 +36,7 @@ const usage = `usage:
   vakhter ca renew [--sudo]
   vakhter proof enroll [--name NAME] [--sudo] | proof remove REF [--sudo] | proof list
   vakhter audit [-n N]
+  vakhter cert renew                 (root; the daily job runs it)
   vakhter source set NAME            (root; reads the secret zero from stdin)
   vakhter install [--approve-name NAME --approve-addr ADDR] | uninstall [--purge]   (root)
   vakhter run [--public DIR] [--proxy ADDR] -- CMD [ARGS...]
@@ -82,6 +83,8 @@ func run(ctx context.Context, args []string, c *cli) error {
 		return c.setSource(ctx, args[2:])
 	case len(args) >= 1 && args[0] == "prove":
 		return c.prove(ctx, args[1:])
+	case len(args) >= 2 && args[0] == "cert" && args[1] == "renew":
+		return c.renewCert(args[2:])
 	case len(args) >= 1 && args[0] == "install":
 		return c.install(args[1:])
 	case len(args) >= 1 && args[0] == "uninstall":

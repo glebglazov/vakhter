@@ -1,0 +1,86 @@
+package main
+
+import (
+	"errors"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/glebglazov/vakhter/internal/install"
+)
+
+// fakeSystem is the Mac for the root commands: a user table and the launchd
+// services in memory. Chown only records, so tests run as a normal user.
+type fakeSystem struct {
+	users  map[string]int
+	loaded map[string]bool
+	owners map[string]string
+	chowns []string
+}
+
+func (f *fakeSystem) UserID(name string) (int, bool, error) {
+	uid, ok := f.users[name]
+	return uid, ok, nil
+}
+func (f *fakeSystem) CreateUser(name string, uid, gid int) error {
+	f.users[name] = uid
+	return nil
+}
+func (f *fakeSystem) FreeSystemID() (int, error) { return 301, nil }
+func (f *fakeSystem) DeleteUser(name string) error {
+	delete(f.users, name)
+	return nil
+}
+func (f *fakeSystem) Chown(path string, uid, gid int) error {
+	f.chowns = append(f.chowns, path)
+	return nil
+}
+func (f *fakeSystem) ServiceLoaded(label string) (bool, error) { return f.loaded[label], nil }
+func (f *fakeSystem) Bootstrap(plist string) error {
+	f.loaded[strings.TrimSuffix(filepath.Base(plist), ".plist")] = true
+	return nil
+}
+func (f *fakeSystem) Bootout(label string) error { delete(f.loaded, label); return nil }
+func (f *fakeSystem) PortBusy(addr string) (bool, error) {
+	return false, nil
+}
+
+// fakeTailscale writes the files as `tailscale cert` does.
+type fakeTailscale struct {
+	tn    install.Tailnet
+	err   error
+	certs int
+}
+
+func (f *fakeTailscale) Tailnet() (install.Tailnet, error) { return f.tn, f.err }
+func (f *fakeTailscale) Cert(name, certFile, keyFile string) error {
+	f.certs++
+	os.MkdirAll(filepath.Dir(certFile), 0o700)
+	if err := os.WriteFile(certFile, []byte("CERT "+name), 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(keyFile, []byte("KEY "+name), 0o600)
+}
+
+// useMac puts a fake Mac, a fake Tailscale and a temp layout in place of the
+// real ones, and makes the process root.
+func useMac(t *testing.T) (*fakeSystem, *fakeTailscale, install.Layout) {
+	t.Helper()
+	oldSys, oldTS, oldLayout, oldRoot := system, tailscale, layout, isRoot
+	t.Cleanup(func() { system, tailscale, layout, isRoot = oldSys, oldTS, oldLayout, oldRoot })
+	root, err := os.MkdirTemp("", "vk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	f := &fakeSystem{users: map[string]int{}, loaded: map[string]bool{}, owners: map[string]string{}}
+	ts := &fakeTailscale{tn: install.Tailnet{Name: "mac.tail1234.ts.net", IP: netip.MustParseAddr("100.64.0.1")}}
+	l := install.DefaultLayout()
+	l.Root = root
+	system, tailscale, layout, isRoot = f, ts, l, func() bool { return true }
+	return f, ts, l
+}
+
+var errNoTailnet = errors.New("this Mac has no tailnet name")

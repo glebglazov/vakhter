@@ -16,8 +16,8 @@ import (
 type fakeSystem struct {
 	users    map[string]int
 	owners   map[string]string
-	loaded   bool
-	busy     bool // a process that is not the daemon holds the proxy port
+	loaded   map[string]bool // by launchd label
+	busy     bool            // a process that is not the daemon holds the proxy port
 	calls    []string
 	failAt   int
 	failPost bool
@@ -27,7 +27,7 @@ type fakeSystem struct {
 var errInjected = errors.New("injected failure")
 
 func newFake(root string) *fakeSystem {
-	return &fakeSystem{users: map[string]int{}, owners: map[string]string{}, root: root}
+	return &fakeSystem{users: map[string]int{}, loaded: map[string]bool{}, owners: map[string]string{}, root: root}
 }
 
 // do logs the call and runs effect, with the failure injected around it.
@@ -78,35 +78,36 @@ func (f *fakeSystem) Chown(path string, uid, gid int) error {
 }
 
 func (f *fakeSystem) ServiceLoaded(label string) (loaded bool, err error) {
-	err = f.do("ServiceLoaded", func() error { loaded = f.loaded; return nil })
+	err = f.do("ServiceLoaded", func() error { loaded = f.loaded[label]; return nil })
 	return
 }
 
 func (f *fakeSystem) Bootstrap(plist string) error {
 	return f.do("Bootstrap", func() error {
-		if f.loaded {
+		label := strings.TrimSuffix(filepath.Base(plist), ".plist")
+		if f.loaded[label] {
 			return errors.New("fake: already loaded")
 		}
 		if _, err := os.Stat(plist); err != nil {
 			return err
 		}
-		f.loaded = true
+		f.loaded[label] = true
 		return nil
 	})
 }
 
 func (f *fakeSystem) Bootout(label string) error {
 	return f.do("Bootout", func() error {
-		if !f.loaded {
+		if !f.loaded[label] {
 			return errors.New("fake: not loaded")
 		}
-		f.loaded = false
+		delete(f.loaded, label)
 		return nil
 	})
 }
 
 func (f *fakeSystem) PortBusy(addr string) (busy bool, err error) {
-	err = f.do("PortBusy", func() error { busy = f.busy && !f.loaded; return nil })
+	err = f.do("PortBusy", func() error { busy = f.busy && !f.loaded[Label]; return nil })
 	return
 }
 
@@ -205,7 +206,7 @@ func TestInstallBuildsTheSystem(t *testing.T) {
 		t.Error("no next steps")
 	}
 	l := w.layout
-	if f.users[User] != 301 || !f.loaded {
+	if f.users[User] != 301 || !f.loaded[Label] || !f.loaded[CertLabel] {
 		t.Errorf("users=%v loaded=%v", f.users, f.loaded)
 	}
 	for path, want := range map[string]string{
@@ -237,8 +238,23 @@ func TestInstallBuildsTheSystem(t *testing.T) {
 			t.Errorf("plist lacks %q:\n%s", want, plist)
 		}
 	}
+	certPlist := w.read(t, l.CertPlist)
+	for _, want := range []string{
+		"<string>" + CertLabel + "</string>", "<string>" + l.Binary + "</string>",
+		"<string>cert</string>", "<string>renew</string>",
+		"<key>StartCalendarInterval</key>", "<key>Hour</key>\n\t\t<integer>4</integer>",
+	} {
+		if !strings.Contains(certPlist, want) {
+			t.Errorf("renewal plist lacks %q:\n%s", want, certPlist)
+		}
+	}
+	for _, not := range []string{"UserName", "KeepAlive", "RunAtLoad"} {
+		if strings.Contains(certPlist, not) {
+			t.Errorf("renewal plist has %s: it runs once a day, as root", not)
+		}
+	}
 	for path, want := range map[string]string{
-		l.Binary: "0:0", l.State: "301:301", l.Public: "301:301",
+		l.Binary: "0:0", l.CertPlist: "0:0", l.State: "301:301", l.Public: "301:301",
 		filepath.Join(l.State, "policy.d", "tools.yaml"): "301:301",
 		filepath.Join(l.State, "owner"):                  "301:301",
 		l.Plist:                                          "0:0",
@@ -317,7 +333,7 @@ func TestChangedBinaryIsReplacedAndDaemonRestarted(t *testing.T) {
 	if got := w.read(t, w.layout.Binary); got != "binary v2" {
 		t.Errorf("binary = %q", got)
 	}
-	if !f.called("Bootout") || !f.called("Bootstrap") || !f.loaded {
+	if !f.called("Bootout") || !f.called("Bootstrap") || !f.loaded[Label] {
 		t.Errorf("daemon not restarted: %v", f.calls)
 	}
 	if f.called("CreateUser") {
@@ -378,7 +394,7 @@ func TestFailureDuringBinaryReplaceThenRerun(t *testing.T) {
 		if _, err := Install(f, w.layout, w.options()); err != nil {
 			t.Fatalf("k=%d: %v", k, err)
 		}
-		if got := w.read(t, w.layout.Binary); got != "binary v2" || !f.loaded {
+		if got := w.read(t, w.layout.Binary); got != "binary v2" || !f.loaded[Label] {
 			t.Fatalf("k=%d: binary=%q loaded=%v", k, got, f.loaded)
 		}
 	}
@@ -394,10 +410,10 @@ func TestUninstallKeepsStateWithoutPurge(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := w.layout
-	if len(f.users) != 0 || f.loaded {
+	if len(f.users) != 0 || len(f.loaded) != 0 {
 		t.Errorf("users=%v loaded=%v", f.users, f.loaded)
 	}
-	for _, gone := range []string{l.Plist, l.Binary, l.SocketDir} {
+	for _, gone := range []string{l.Plist, l.CertPlist, l.Binary, l.SocketDir} {
 		if _, err := os.Stat(filepath.Join(w.root, gone)); err == nil {
 			t.Errorf("%s still there", gone)
 		}
