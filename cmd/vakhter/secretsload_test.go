@@ -161,53 +161,77 @@ func TestSecretsLoadWithNothingReadAsksNoProof(t *testing.T) {
 	}
 }
 
-// approveGateway approves a policy and says which secrets wait. Both the
-// approval and the load ask for a proof, in that order.
+// approveGateway says which secrets of the staged policy the owner must read
+// and approves with one proof, whatever values come with it.
 func approveGateway(t *testing.T, needs control.NeedsResult) *fakeGateway {
-	proof := func(text string) control.Reply {
-		return control.Reply{Challenge: &control.Challenge{Nonce: "n", Text: text, Expires: time.Now().Add(time.Minute)}}
-	}
 	return startFakeGateway(t, func(req control.Request) []control.Reply {
 		switch req.Op {
-		case "policy.approve":
-			return []control.Reply{proof("Approve the policy change."), result(control.StageResult{Applied: true})}
 		case "secrets.needs":
 			return []control.Reply{result(needs)}
-		case "secrets.load":
-			return []control.Reply{proof("Load 1 secret: personal 1."), result(control.LoadResult{Loaded: map[string]int{"personal": 1}})}
+		case "policy.approve":
+			var a control.ApproveArgs
+			json.Unmarshal(req.Args, &a)
+			res := control.StageResult{Applied: true}
+			if len(a.Values) > 0 {
+				res.Loaded = map[string]int{"personal": len(a.Values)}
+			}
+			return []control.Reply{
+				{Challenge: &control.Challenge{Nonce: "n", Text: "Approve the policy change.", Expires: time.Now().Add(time.Minute)}},
+				result(res),
+			}
 		}
 		return []control.Reply{{Error: "unexpected " + req.Op}}
 	})
 }
 
-func TestPolicyApproveLoadsTheNewSecretsOfASourceTheOwnerReadsWithASecondProof(t *testing.T) {
+func TestPolicyApproveSendsTheOwnersNewSecretsWithTheApprovalUnderOneProof(t *testing.T) {
 	g := approveGateway(t, control.NeedsResult{Sources: twoSources.Sources[:1]})
 	fakeOwnerSession(t, nil)
 	out, errOut, err := runCLI(g, "policy", "approve")
 	if err != nil {
 		t.Fatalf("%v\n%s\n%s", err, out, errOut)
 	}
-	if ops := g.requests(); len(ops) < 3 || !strings.HasPrefix(ops[0], "policy.approve") || !strings.HasPrefix(ops[len(ops)-1], "secrets.load") {
+	if ops := g.requests(); len(ops) != 2 || !strings.HasPrefix(ops[0], "secrets.needs") || !strings.HasPrefix(ops[1], "policy.approve") {
 		t.Fatalf("requests: %q", ops)
 	}
-	if !strings.Contains(out, "the policy is applied") || !strings.Contains(out, "Loading them needs a second proof") || !strings.Contains(out, "✓ 1 loaded") {
-		t.Errorf("stdout:\n%s", out)
+	var needs control.NeedsArgs
+	json.Unmarshal(g.asked("secrets.needs")[0].Args, &needs)
+	var sent control.ApproveArgs
+	json.Unmarshal(g.asked("policy.approve")[0].Args, &sent)
+	if !needs.Staged || len(sent.Values) != 2 || sent.Values[0].Value != "S3CRET<op://Gateway/gh/token>" {
+		t.Fatalf("needs %+v, sent %+v", needs, sent)
+	}
+	if !strings.Contains(out, "the policy is applied") || !strings.Contains(out, "✓ 2 secrets loaded") || strings.Contains(out+errOut, "second proof") || strings.Contains(out+errOut, "S3CRET") {
+		t.Errorf("stdout:\n%s\nstderr:\n%s", out, errOut)
 	}
 }
 
-func TestPolicyApproveLoadsNothingWhenNoOwnerSecretWaits(t *testing.T) {
-	g := approveGateway(t, control.NeedsResult{Sources: twoSources.Sources[1:]}) // only the gateway's own source lacks a value
-	fakeOwnerSession(t, nil)
-	if _, _, err := runCLI(g, "policy", "approve"); err != nil || len(g.asked("secrets.load")) != 0 {
-		t.Fatalf("err = %v, loads = %d", err, len(g.asked("secrets.load")))
+func TestPolicyApproveReadsNothingWhenNoOwnerSecretWaits(t *testing.T) {
+	g := approveGateway(t, control.NeedsResult{})
+	asked := fakeOwnerSession(t, nil)
+	if _, _, err := runCLI(g, "policy", "approve"); err != nil || len(*asked) != 0 {
+		t.Fatalf("err = %v, reads = %v", err, *asked)
+	}
+	var sent control.ApproveArgs
+	json.Unmarshal(g.asked("policy.approve")[0].Args, &sent)
+	if len(sent.Values) != 0 {
+		t.Fatalf("sent %+v", sent)
 	}
 }
 
-func TestPolicyApproveKeepsItsApprovalAndSaysSoWhenTheLoadFails(t *testing.T) {
+func TestPolicyApproveStillApprovesWhenSomeSecretsCannotBeReadAndNamesThem(t *testing.T) {
 	g := approveGateway(t, control.NeedsResult{Sources: twoSources.Sources[:1]})
-	fakeOwnerSession(t, map[secrets.Reference]bool{"op://Gateway/gh/token": true, "op://Private/jira/token": true})
-	out, _, err := runCLI(g, "policy", "approve")
-	if err == nil || !strings.Contains(err.Error(), "the policy is approved, but the secrets are not loaded") || !strings.Contains(out, "the policy is applied") {
+	fakeOwnerSession(t, map[secrets.Reference]bool{"op://Private/jira/token": true})
+	out, errOut, err := runCLI(g, "policy", "approve")
+	if err == nil || !strings.Contains(err.Error(), "the policy is approved, but 1 secrets are not loaded: run vakhter secrets load") || !strings.Contains(out, "the policy is applied") {
 		t.Fatalf("err = %v\n%s", err, out)
+	}
+	if !strings.Contains(errOut, "not read: jira/you (op://Private/jira/token in personal): 1Password is locked") {
+		t.Errorf("stderr:\n%s", errOut)
+	}
+	var sent control.ApproveArgs
+	json.Unmarshal(g.asked("policy.approve")[0].Args, &sent)
+	if len(sent.Values) != 1 {
+		t.Fatalf("sent %+v", sent)
 	}
 }

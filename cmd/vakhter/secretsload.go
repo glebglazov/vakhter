@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/glebglazov/vakhter/internal/control"
 	"github.com/glebglazov/vakhter/internal/secrets"
@@ -66,11 +65,7 @@ func (c *cli) loadSecrets(ctx context.Context, f socketFlags, names []string, re
 			fmt.Fprintf(c.out, "  source %s: %d, which the gateway reads itself\n", src.Name, len(ns.Needs))
 			continue
 		}
-		fmt.Fprintf(c.out, "  source %s (%s), read by you:\n", src.Name, src.Account)
-		for _, n := range ns.Needs {
-			fmt.Fprintf(c.out, "    %-28s %s\n", n.ID, n.Reference)
-		}
-		read, failed := c.readSource(ctx, ns)
+		read, failed := c.readOwned(ctx, ns)
 		values = append(values, read...)
 		unread = append(unread, failed...)
 	}
@@ -97,6 +92,15 @@ func (c *cli) loadSecrets(ctx context.Context, f socketFlags, names []string, re
 		return fmt.Errorf("%d secrets did not load: see above, then run vakhter secrets load again", n)
 	}
 	return nil
+}
+
+// readOwned lists the secrets of a source that the owner reads and reads them.
+func (c *cli) readOwned(ctx context.Context, ns control.NeedsSource) (values []control.LoadValue, failed []string) {
+	fmt.Fprintf(c.out, "  source %s (%s), read by you:\n", ns.Source.Name, ns.Source.Account)
+	for _, n := range ns.Needs {
+		fmt.Fprintf(c.out, "    %-28s %s\n", n.ID, n.Reference)
+	}
+	return c.readSource(ctx, ns)
 }
 
 // readSource reads each distinct reference of one source that the owner
@@ -139,23 +143,49 @@ func (c *cli) ownerSourcesWaiting(ctx context.Context, f socketFlags) ([]string,
 	return names, nil
 }
 
-// loadNewSecrets runs after policy approve. An approval can add a secret of a
-// source that the owner reads, and only the owner can read it, so the load
-// follows the approval. It is a second proof: the approval cannot hold the
-// values, because the gateway knows which references it needs only after the
-// policy is applied, and the values must be read before the proof.
-func (c *cli) loadNewSecrets(ctx context.Context, f socketFlags) error {
-	names, err := c.ownerSourcesWaiting(ctx, f)
+// approveWithSecrets is `vakhter policy approve`. The staged policy can add
+// secrets of a source that the owner reads, and only the owner can read them,
+// so it asks the gateway which ones, reads them with the owner's own session,
+// and sends them with the approval: one proof covers the policy and its
+// secrets. The owner chose to approve, so a secret that could not be read does
+// not stop the approval. It is named after it, with the command that loads it.
+func (c *cli) approveWithSecrets(ctx context.Context, f socketFlags) error {
+	needs, err := ask[control.NeedsResult](ctx, c, f, "secrets.needs", control.NeedsArgs{Staged: true})
 	if err != nil {
-		fmt.Fprintf(c.errOut, "the policy is approved, but vakhter could not check which secrets need a load: %v\nRun vakhter secrets load.\n", err)
-		return nil
+		return err
 	}
-	if len(names) == 0 {
-		return nil
+	var values []control.LoadValue
+	var unread []string
+	if len(needs.Sources) > 0 {
+		fmt.Fprintln(c.out, "The policy change adds secrets that you read:")
 	}
-	fmt.Fprintf(c.out, "The secrets of %s are read by you and are not loaded. Loading them needs a second proof.\n", strings.Join(names, ", "))
-	if err := c.loadSecrets(ctx, f, names, false); err != nil {
-		return fmt.Errorf("the policy is approved, but the secrets are not loaded: %w", err)
+	for _, ns := range needs.Sources {
+		read, failed := c.readOwned(ctx, ns)
+		values = append(values, read...)
+		unread = append(unread, failed...)
+	}
+	for _, line := range unread {
+		fmt.Fprintf(c.errOut, "not read: %s\n", line)
+	}
+	res, err := ask[control.StageResult](ctx, c, f, "policy.approve", control.ApproveArgs{Values: values})
+	if err != nil {
+		return err
+	}
+	if res.Applied {
+		fmt.Fprintln(c.out, "the policy is applied")
+	}
+	for _, a := range res.Additions {
+		fmt.Fprintf(c.out, "still waiting: %s\n", a)
+	}
+	if len(res.Loaded) > 0 {
+		loaded := 0
+		for _, n := range res.Loaded {
+			loaded += n
+		}
+		fmt.Fprintf(c.out, "✓ %d secrets loaded. They stay loaded until the gateway restarts.\n", loaded)
+	}
+	if len(unread) > 0 {
+		return fmt.Errorf("the policy is approved, but %d secrets are not loaded: run vakhter secrets load", len(unread))
 	}
 	return nil
 }

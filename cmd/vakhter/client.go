@@ -270,17 +270,7 @@ func (c *cli) approvePolicy(ctx context.Context, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	res, err := ask[control.StageResult](ctx, c, f, "policy.approve", nil)
-	if err != nil {
-		return err
-	}
-	if res.Applied {
-		fmt.Fprintln(c.out, "the policy is applied")
-	}
-	for _, a := range res.Additions {
-		fmt.Fprintf(c.out, "still waiting: %s\n", a)
-	}
-	return c.loadNewSecrets(ctx, f)
+	return c.approveWithSecrets(ctx, f)
 }
 
 // showPolicy prints the policy that runs, with the file of each entry, and
