@@ -49,6 +49,7 @@ func newWorld(t *testing.T, o worldOptions) *world {
 	ts.peers = []install.Peer{{Name: "iphone", IPs: []netip.Addr{phone}, Online: true}}
 	w := &world{sys: sys, ts: ts, kc: &fakeKeychain{}}
 	useKeychain(t, w.kc)
+	useOpAccounts(t, []secrets.OPAccount{{URL: "work.1password.com"}})
 	if o.policy == "" {
 		o.policy = testPolicy
 	}
@@ -425,4 +426,42 @@ func shortTempDir(t *testing.T) string {
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	return dir
+}
+
+// useOpAccounts puts a fake op CLI that has these accounts added.
+func useOpAccounts(t *testing.T, accounts []secrets.OPAccount) {
+	t.Helper()
+	old := opAccounts
+	t.Cleanup(func() { opAccounts = old })
+	opAccounts = func(context.Context) ([]secrets.OPAccount, error) { return accounts, nil }
+}
+
+const ownerWork = "sources:\n  work: {kind: 1password, account: work.1password.com, read_by: owner}\n"
+
+func TestDoctorPassesAnOwnerSourceWhoseAccountIsAddedToOp(t *testing.T) {
+	w := newWorld(t, worldOptions{policy: ownerWork + testPolicy})
+	out, _ := w.doctor(t)
+	has(t, out, "✓ op account of source work: work.1password.com")
+}
+
+func TestDoctorWarnsOnlyWhenTheAppServesOpAndTheAccountIsNotAddedToIt(t *testing.T) {
+	w := newWorld(t, worldOptions{policy: ownerWork + testPolicy})
+	useOpAccounts(t, nil)
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "")
+	out, _ := w.doctor(t)
+	has(t, out, "! op account of source work: work.1password.com is not added to the op CLI, and the 1Password app serves op here",
+		"! op account of source work: op account add --address work.1password.com")
+}
+
+func TestDoctorFailsAnOwnerAccountNotAddedToOpOverSSH(t *testing.T) {
+	w := newWorld(t, worldOptions{policy: ownerWork + testPolicy})
+	useOpAccounts(t, nil)
+	t.Setenv("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")
+	out, err := w.doctor(t)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	has(t, out, "✗ op account of source work: work.1password.com is not added to the op CLI",
+		"✗ op account of source work: op account add --address work.1password.com")
 }

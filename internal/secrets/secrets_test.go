@@ -46,6 +46,8 @@ func TestOnePasswordReadsAsTheOwnerFromTheAccountWithNoServiceAccountToken(t *te
 	// A fake op that prints its arguments and the token in place of a secret.
 	fakeOp(t, `printf 'args=%s token=[%s]' "$*" "$OP_SERVICE_ACCOUNT_TOKEN"`)
 	t.Setenv("OP_SERVICE_ACCOUNT_TOKEN", "ops_made-up")
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "")
 	store, ok := StoreOf("1password")
 	if !ok {
 		t.Fatal("no 1password store")

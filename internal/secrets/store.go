@@ -21,12 +21,14 @@ type Store interface {
 	// write its own config to. An error never holds the secret zero.
 	ReadWithZero(ctx context.Context, src Source, zero, home string, ref Reference) (string, error)
 	// ReadAsOwner reads one reference in the owner's own program, with the
-	// owner's own session of the store and no secret zero.
+	// owner's own session of the store and no secret zero. Where the store's
+	// app cannot sign the owner in, for example over SSH, the store signs in
+	// with the owner's password and keeps the session in memory.
 	ReadAsOwner(ctx context.Context, src Source, ref Reference) (string, error)
 }
 
 // stores holds one Store for each kind that the policy may name.
-var stores = map[string]Store{"1password": onePassword{}}
+var stores = map[string]Store{"1password": &onePassword{}}
 
 // StoreOf finds the store of a kind of secret source.
 func StoreOf(kind string) (Store, bool) {

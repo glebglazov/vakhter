@@ -144,7 +144,7 @@ func TestDoctorFixNeverTouchesWhatNeedsAProofAndOnlyPrintsItsCommand(t *testing.
 	if after, _ := os.ReadFile(filepath.Join(w.g.state, "proof-keys.json")); string(after) != string(keysBefore) {
 		t.Fatal("the passkeys changed")
 	}
-	reads := []string{"status", "proof.list", "token.list"}
+	reads := []string{"status", "proof.list", "token.list", "policy.show"}
 	f, err := os.Open(filepath.Join(w.g.state, "audit.log"))
 	if err != nil {
 		t.Fatal(err)

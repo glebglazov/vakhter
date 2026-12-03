@@ -1,0 +1,141 @@
+package secrets
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// fakeOpAccount is an op with one account added. It signs in with a made-up
+// session token, and it reads only with that token in OP_SESSION_<user uuid>,
+// or with the app integration on. Each call is appended to calls.log.
+func fakeOpAccount(t *testing.T, accounts string) (calls func() []string) {
+	t.Helper()
+	log := filepath.Join(t.TempDir(), "calls.log")
+	fakeOp(t, `
+echo "$1 biometric=[$OP_BIOMETRIC_UNLOCK_ENABLED]" >> `+log+`
+case "$1" in
+account) echo '`+accounts+`' ;;
+whoami) [ -n "$OP_SESSION_UU1" ] || { echo "account is not signed in" >&2; exit 1; } ;;
+signin) echo "password:" >&2; printf 'made-up-session\n' ;;
+read)
+  if [ "$OP_BIOMETRIC_UNLOCK_ENABLED" = false ] && [ "$OP_SESSION_UU1" != made-up-session ]; then
+    echo "not currently signed in, session=$OP_SESSION_UU1" >&2; exit 1
+  fi
+  printf 'the-value' ;;
+esac
+`)
+	return func() []string {
+		b, _ := os.ReadFile(log)
+		return strings.Fields(strings.ReplaceAll(string(b), "\n", " "))
+	}
+}
+
+const oneAccount = `[{"url":"my.1password.com","shorthand":"me","account_uuid":"AA1","user_uuid":"UU1"}]`
+
+var personal = Source{Name: "personal", Kind: "1password", Account: "my.1password.com"}
+
+func TestOwnerReadOverSSHSignsInOnceAndKeepsTheSessionInMemory(t *testing.T) {
+	calls := fakeOpAccount(t, oneAccount)
+	t.Setenv("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")
+	o := &onePassword{}
+	for _, ref := range []Reference{"op://V/a/f", "op://V/b/f"} {
+		got, err := o.ReadAsOwner(context.Background(), personal, ref)
+		if err != nil || got != "the-value" {
+			t.Fatalf("%q, %v", got, err)
+		}
+	}
+	signins := 0
+	for _, c := range calls() {
+		if c == "signin" {
+			signins++
+		}
+	}
+	if signins != 1 {
+		t.Errorf("op signin ran %d times: %v", signins, calls())
+	}
+	if !strings.Contains(strings.Join(calls(), " "), "read biometric=[false]") {
+		t.Errorf("op read ran with the app integration on: %v", calls())
+	}
+	if os.Getenv("OP_SESSION_UU1") != "" {
+		t.Error("the session leaked into this process's environment")
+	}
+}
+
+func TestOwnerReadErrorNeverHasTheSession(t *testing.T) {
+	// op signs in, then a read fails and echoes the token it was given.
+	fakeOp(t, `
+case "$1" in
+account) echo '`+oneAccount+`' ;;
+whoami) exit 1 ;;
+signin) printf 'made-up-session' ;;
+read) echo "failed with $OP_SESSION_UU1" >&2; exit 1 ;;
+esac
+`)
+	t.Setenv("SSH_CONNECTION", "x")
+	_, err := (&onePassword{}).ReadAsOwner(context.Background(), personal, "op://V/a/f")
+	if err == nil || strings.Contains(err.Error(), "made-up-session") || !strings.Contains(err.Error(), "failed with [session]") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestOwnerReadWithTheAppNeedsNoSignin(t *testing.T) {
+	calls := fakeOpAccount(t, oneAccount)
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "")
+	got, err := (&onePassword{}).ReadAsOwner(context.Background(), personal, "op://V/a/f")
+	if err != nil || got != "the-value" || strings.Join(calls(), " ") != "read biometric=[]" {
+		t.Fatalf("%q, %v, %v", got, err, calls())
+	}
+}
+
+func TestOwnerReadSignsInWhenTheAppCannotServeOp(t *testing.T) {
+	// The app answers nothing: with the integration on, op reads fail as signed out.
+	log := filepath.Join(t.TempDir(), "log")
+	fakeOp(t, `
+echo "$1 biometric=[$OP_BIOMETRIC_UNLOCK_ENABLED]" >> `+log+`
+case "$1" in
+account) echo '`+oneAccount+`' ;;
+whoami) exit 1 ;;
+signin) printf 'made-up-session' ;;
+read) [ "$OP_SESSION_UU1" = made-up-session ] || { echo "[ERROR] not currently signed in" >&2; exit 1; }; printf 'the-value' ;;
+esac
+`)
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "")
+	got, err := (&onePassword{}).ReadAsOwner(context.Background(), personal, "op://V/a/f")
+	b, _ := os.ReadFile(log)
+	if err != nil || got != "the-value" || !strings.Contains(string(b), "signin biometric=[false]") {
+		t.Fatalf("%q, %v\n%s", got, err, b)
+	}
+}
+
+func TestOwnerReadUsesASessionThatOpAlreadyHas(t *testing.T) {
+	calls := fakeOpAccount(t, oneAccount)
+	t.Setenv("SSH_CONNECTION", "x")
+	t.Setenv("OP_SESSION_UU1", "made-up-session")
+	got, err := (&onePassword{}).ReadAsOwner(context.Background(), personal, "op://V/a/f")
+	if err != nil || got != "the-value" || has(calls(), "signin") {
+		t.Fatalf("%q, %v, %v", got, err, calls())
+	}
+}
+
+func has(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func TestOwnerReadNamesTheCommandThatAddsAnAccountToOp(t *testing.T) {
+	fakeOpAccount(t, `[]`)
+	t.Setenv("SSH_CONNECTION", "x")
+	_, err := (&onePassword{}).ReadAsOwner(context.Background(), personal, "op://V/a/f")
+	if err == nil || !strings.Contains(err.Error(), "op account add --address my.1password.com") {
+		t.Fatalf("err = %v", err)
+	}
+}

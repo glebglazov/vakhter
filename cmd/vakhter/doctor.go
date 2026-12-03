@@ -19,6 +19,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/callers"
 	"github.com/glebglazov/vakhter/internal/control"
 	"github.com/glebglazov/vakhter/internal/install"
+	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
 // The parts of the machine that doctor reads and a test replaces: who owns a
@@ -229,6 +230,7 @@ func (d *doctor) checks() []check {
 		{"socket answers this user", []string{"daemon running"}, (*doctor).checkSocket},
 		{"daemon binary is this CLI", []string{"socket answers this user"}, (*doctor).checkBinary},
 		{"secrets loaded", []string{"socket answers this user"}, (*doctor).checkSecrets},
+		{"owner source accounts added to op", []string{"socket answers this user"}, (*doctor).checkOwnerAccounts},
 		{"a passkey can approve", []string{"socket answers this user"}, (*doctor).checkPasskeys},
 		{"tailnet", nil, (*doctor).checkTailnet},
 		{"approval page answers", []string{"tailnet", "socket answers this user"}, (*doctor).checkPage},
@@ -336,6 +338,53 @@ func (d *doctor) checkSecrets() []finding {
 			f.fix = "sign the default source in to 1Password, then run sudo vakhter source set NAME for it in your policy"
 		}
 		out = append(out, f)
+	}
+	return out
+}
+
+// opAccounts lists the accounts that the op CLI knows. A test puts a fake here.
+var opAccounts = secrets.OPAccounts
+
+// checkOwnerAccounts looks at each account of a source that the owner reads.
+// Without the 1Password app (SSH, or its integration off), secrets load signs
+// in through the op CLI, which must have the account added. With the app, the
+// account may do without it, so a missing account is only a warning.
+func (d *doctor) checkOwnerAccounts() []finding {
+	shown, err := ask[control.PolicyShow](d.ctx, d.c, d.f, "policy.show", nil)
+	if err != nil {
+		return bad(err.Error(), "vakhter policy show")
+	}
+	var owned []secrets.Source
+	for _, src := range shown.Running.Sources {
+		if src.ReadBy == secrets.ByOwner && src.Kind == "1password" {
+			owned = append(owned, src.Source)
+		}
+	}
+	if len(owned) == 0 {
+		return ok("")
+	}
+	if isRoot() {
+		return []finding{{verdict: warn, detail: "not checked: sudo is not your op session", fix: "run vakhter doctor without sudo"}}
+	}
+	missing := warn
+	if !secrets.AppIntegrationInUse() {
+		missing = fail
+	}
+	accounts, err := opAccounts(d.ctx)
+	if err != nil {
+		return []finding{{verdict: missing, detail: err.Error(), fix: "install the 1Password CLI: brew install 1password-cli"}}
+	}
+	var out []finding
+	for _, src := range owned {
+		if slices.ContainsFunc(accounts, func(a secrets.OPAccount) bool { return a.Is(src.Account) }) {
+			out = append(out, finding{name: "op account of source " + src.Name, verdict: pass, detail: src.Account})
+			continue
+		}
+		detail := src.Account + " is not added to the op CLI"
+		if missing == warn {
+			detail += ", and the 1Password app serves op here"
+		}
+		out = append(out, finding{name: "op account of source " + src.Name, verdict: missing, detail: detail, fix: "op account add --address " + src.Account})
 	}
 	return out
 }
