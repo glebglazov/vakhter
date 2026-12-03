@@ -39,6 +39,9 @@ type Gateway struct {
 	Callers  *callers.Store
 	Audit    *audit.Log
 	Upstream http.RoundTripper // nil: a clone of http.DefaultTransport with Proxy = nil
+	// Approver decides a call of a grant that policy marks for approval on
+	// use. With none, such a call is refused.
+	Approver Approver
 	Now      func() time.Time
 
 	state    atomic.Pointer[State]
@@ -254,7 +257,8 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 		http.Error(w, "vakhter: token store failed", http.StatusBadGateway)
 		return
 	}
-	entry.Caller, entry.Token, entry.Session = who.Name, callers.TokenID(word.Token), who.Session
+	tokenID := callers.TokenID(word.Token)
+	entry.Caller, entry.Token, entry.Session = who.Name, tokenID, who.Session
 	caller, ok := state.Policy.Caller(who.Name)
 	if !ok {
 		refuse("caller not in policy")
@@ -276,6 +280,20 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 		entry.Outcome, entry.Reason, entry.Status = audit.Error, "secret not loaded", http.StatusServiceUnavailable
 		http.Error(w, "vakhter: the secret of this grant is not loaded", http.StatusServiceUnavailable)
 		return
+	}
+	if approval := caller.Approvals[id]; approval.Needed() {
+		req := UseRequest{
+			Caller: who.Name, Session: who.Session, Token: who.Key, TokenID: tokenID, TokenEnds: who.Expires,
+			Secret: id, Approval: approval, Method: r.Method, Host: host, Path: r.URL.Path,
+		}
+		if err := g.requireApproval(r.Context(), req); err != nil {
+			entry.Outcome, entry.Status = audit.Refused, http.StatusForbidden
+			var body string
+			entry.Reason, body = approvalRefusal(err, id)
+			http.Error(w, body, http.StatusForbidden)
+			return
+		}
+		entry.Reason = "approval on use"
 	}
 	secret := held.Value()
 	header, encoded := cred.with(secret)
@@ -342,6 +360,27 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 			return
 		}
 	}
+}
+
+func (g *Gateway) requireApproval(ctx context.Context, r UseRequest) error {
+	if g.Approver == nil {
+		return ErrCannotAsk
+	}
+	return g.Approver.Require(ctx, r)
+}
+
+// approvalRefusal gives the audit reason and the body for a call that no
+// approval covers.
+func approvalRefusal(err error, id policy.SecretID) (reason, body string) {
+	switch {
+	case errors.Is(err, ErrWaiting):
+		return "approval pending", "vakhter: " + id.String() + " needs your approval: it waits on your phone; try again after you approve"
+	case errors.Is(err, ErrExpired):
+		return "approval expired", "vakhter: " + id.String() + " needs your approval: the request ended with no answer; try again to send a new one"
+	case errors.Is(err, ErrCannotAsk):
+		return "approval cannot be asked", "vakhter: " + id.String() + " needs your approval: " + err.Error()
+	}
+	return "approval failed", "vakhter: " + id.String() + " needs your approval, and the request failed"
 }
 
 // refusalMessage tells the caller why it got 403. It names secrets, never

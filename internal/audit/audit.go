@@ -27,6 +27,8 @@ const (
 	Done      Outcome = "done"      // a socket operation that ran
 	Expired   Outcome = "expired"   // a socket operation whose proof did not come in time
 	Cancelled Outcome = "cancelled" // a socket operation whose client left before the proof
+	Asked     Outcome = "asked"     // a call waits for an approval on use; the owner's phone got a request
+	Approved  Outcome = "approved"  // the owner approved a token's use of a grant
 )
 
 // Peer is the process at the other end of the control socket.

@@ -32,6 +32,7 @@ import (
 const (
 	proofWait  = 60 * time.Second // how long a prepared operation waits for its proof
 	enrollWait = 5 * time.Minute  // how long a registration waits for the phone
+	useWait    = 30 * time.Second // how long a call holds for an approval on use
 	maxRequest = 4 << 20          // a policy folder, base64 in JSON, fits
 	ioTimeout  = 10 * time.Second
 )
@@ -58,6 +59,7 @@ type Config struct {
 	// answer (LOCAL_PEERCRED and LOCAL_PEERPID). Tests put their own.
 	Peer       func(*net.UnixConn) (Peer, error)
 	ProofWait  time.Duration // default 60 s
+	UseWait    time.Duration // how long a call holds for an approval on use; default 30 s
 	EnrollWait time.Duration // default 5 min
 	Now        func() time.Time
 }
@@ -79,6 +81,8 @@ type Server struct {
 	pending map[string]*pendingOp
 	enrolls map[string]*enrollment
 	waiting map[string]*registration // registered, not yet confirmed
+
+	uses *useApprovals // approvals on use: given, and being asked
 }
 
 // New reads the owner's uid that install wrote into the state folder.
@@ -97,6 +101,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.ProofWait == 0 {
 		cfg.ProofWait = proofWait
 	}
+	if cfg.UseWait == 0 {
+		cfg.UseWait = useWait
+	}
 	if cfg.EnrollWait == 0 {
 		cfg.EnrollWait = enrollWait
 	}
@@ -110,10 +117,13 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("notices: %w", err)
 	}
-	return &Server{
+	s := &Server{
 		cfg: cfg, owner: owner, keys: proof.OpenKeys(filepath.Join(cfg.State, "proof-keys.json")), notices: n,
 		pending: map[string]*pendingOp{}, enrolls: map[string]*enrollment{}, waiting: map[string]*registration{},
-	}, nil
+		uses: newUseApprovals(),
+	}
+	cfg.Gateway.Approver = s
+	return s, nil
 }
 
 func (s *Server) logf(format string, args ...any) { fmt.Fprintf(s.cfg.Log, format+"\n", args...) }
@@ -331,22 +341,11 @@ func (s *Server) awaitProof(ctx context.Context, text string, gone <-chan struct
 	if len(accepts) == 0 {
 		return errors.New("no proof can be given: the policy accepts only a passkey and the approval page does not run")
 	}
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
+	p, err := s.newPending(text, accepts, s.cfg.ProofWait)
+	if err != nil {
 		return err
 	}
-	p := &pendingOp{
-		nonce: base64.RawURLEncoding.EncodeToString(raw), challenge: raw, text: text, accepts: accepts,
-		expires: s.cfg.Now().Add(s.cfg.ProofWait), proven: make(chan struct{}),
-	}
-	s.pmu.Lock()
-	s.pending[p.nonce] = p
-	s.pmu.Unlock()
-	defer func() {
-		s.pmu.Lock()
-		delete(s.pending, p.nonce)
-		s.pmu.Unlock()
-	}()
+	defer s.dropPending(p)
 
 	ch := Challenge{Nonce: p.nonce, Text: text, Accepts: accepts, Expires: p.expires}
 	if slices.Contains(accepts, policy.Passkey) {
@@ -374,6 +373,29 @@ func (s *Server) awaitProof(ctx context.Context, text string, gone <-chan struct
 	default:
 		return nil
 	}
+}
+
+// newPending makes an operation that waits for a proof of one of accepts for
+// ttl, and lists it where the approval page finds it.
+func (s *Server) newPending(text string, accepts []policy.ProofKind, ttl time.Duration) (*pendingOp, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return nil, err
+	}
+	p := &pendingOp{
+		nonce: base64.RawURLEncoding.EncodeToString(raw), challenge: raw, text: text, accepts: accepts,
+		expires: s.cfg.Now().Add(ttl), proven: make(chan struct{}),
+	}
+	s.pmu.Lock()
+	s.pending[p.nonce] = p
+	s.pmu.Unlock()
+	return p, nil
+}
+
+func (s *Server) dropPending(p *pendingOp) {
+	s.pmu.Lock()
+	delete(s.pending, p.nonce)
+	s.pmu.Unlock()
 }
 
 // markProven ends the wait of the pending operation, once, when its proof

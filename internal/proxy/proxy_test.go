@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -56,6 +57,10 @@ callers:
   ops:
     kind: human
     grants: {github: [you, agent]}
+  metered:
+    kind: agent
+    grants: {github: agent}
+    approvals: {github/agent: 15m}
 `
 
 // resolve is the 1Password double. It fails the test when the gateway loads
@@ -610,5 +615,80 @@ func TestASecretThatDidNotLoadGetsNoCallOut(t *testing.T) {
 	resp, _ := r.get(t, r.token)
 	if resp.StatusCode != http.StatusServiceUnavailable || len(r.upstream.all()) != 0 {
 		t.Fatalf("status %d, upstream saw %v", resp.StatusCode, r.upstream.all())
+	}
+}
+
+type fakeApprover struct {
+	err  error
+	seen []UseRequest
+}
+
+func (f *fakeApprover) Require(_ context.Context, r UseRequest) error {
+	f.seen = append(f.seen, r)
+	return f.err
+}
+
+func TestAMarkedGrantGoesOnWhenTheApproverSaysYes(t *testing.T) {
+	r := newRig(t, echoHandler)
+	ap := &fakeApprover{}
+	r.gw.Approver = ap
+	token, err := r.tokens.Issue("metered", "s-9", time.Hour, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, _ := r.get(t, token)
+	if resp.StatusCode != 200 || len(r.upstream.all()) != 1 {
+		t.Fatalf("status %d, upstream %q", resp.StatusCode, r.upstream.all())
+	}
+	if len(ap.seen) != 1 {
+		t.Fatalf("approver saw %+v", ap.seen)
+	}
+	got := ap.seen[0]
+	if got.Caller != "metered" || got.Session != "s-9" || got.Secret != (policy.SecretID{Tool: "github", Name: "agent"}) ||
+		got.Method != "GET" || got.Path != "/issues" || got.Host != "api.github.com" || got.Approval != policy.Approval(15*time.Minute) ||
+		got.TokenID != callers.TokenID(token) || got.Token == token || got.Token == "" {
+		t.Fatalf("approver saw %+v", got)
+	}
+	e := readAudit(t, r.auditLog)[0]
+	if e["outcome"] != "forwarded" || e["reason"] != "approval on use" || e["session"] != "s-9" {
+		t.Fatalf("audit %v", e)
+	}
+}
+
+func TestAMarkedGrantWithNoApprovalGets403AndNothingGoesUpstream(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		approver Approver
+		body     string
+		reason   string
+	}{
+		{"waiting", &fakeApprover{err: ErrWaiting}, "github/agent needs your approval: it waits on your phone; try again after you approve", "approval pending"},
+		{"expired", &fakeApprover{err: ErrExpired}, "github/agent needs your approval: the request ended with no answer", "approval expired"},
+		{"cannot ask", &fakeApprover{err: fmt.Errorf("%w: no passkey is enrolled", ErrCannotAsk)}, "no approval can be asked: no passkey is enrolled", "approval cannot be asked"},
+		{"no approver", nil, "no approval can be asked", "approval cannot be asked"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, echoHandler)
+			r.gw.Approver = c.approver
+			resp, body := r.get(t, r.issue(t, "metered"))
+			if resp.StatusCode != 403 || !strings.Contains(body, c.body) || strings.Contains(body, agentSecret) {
+				t.Fatalf("%d %q", resp.StatusCode, body)
+			}
+			if len(r.upstream.all()) != 0 {
+				t.Fatalf("upstream got %q", r.upstream.all())
+			}
+			if e := readAudit(t, r.auditLog)[0]; e["outcome"] != "refused" || e["reason"] != c.reason || e["status"] != float64(403) {
+				t.Fatalf("audit %v", e)
+			}
+		})
+	}
+}
+
+func TestAnUnmarkedGrantNeverAsksTheApprover(t *testing.T) {
+	r := newRig(t, echoHandler)
+	ap := &fakeApprover{err: ErrWaiting}
+	r.gw.Approver = ap
+	if resp, _ := r.get(t, r.issue(t, "coding")); resp.StatusCode != 200 || len(ap.seen) != 0 {
+		t.Fatalf("status %d, approver saw %+v", resp.StatusCode, ap.seen)
 	}
 }
