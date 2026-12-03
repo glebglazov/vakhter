@@ -145,6 +145,10 @@ type Status struct {
 	// NotLoadedSources maps the name of each source with a secret that did
 	// not load ("" is the default source) to the lines for its secrets.
 	NotLoadedSources map[string][]string `json:"not_loaded_sources,omitempty"`
+	// OwnerSources names the sources of the running policy that the owner
+	// reads. A secret of such a source that is not loaded waits for
+	// vakhter secrets load, and a secret zero does not help.
+	OwnerSources []string `json:"owner_sources,omitempty"`
 	// BinarySHA256 is the hash of the program file that the daemon started
 	// from, in hex. A build number cannot say this: a dirty build has the
 	// same number as the last clean one.

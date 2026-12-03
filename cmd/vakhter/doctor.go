@@ -314,7 +314,8 @@ func (d *doctor) checkBinary() []finding {
 }
 
 // checkSecrets prints a line per source with a secret that did not load, with
-// the command that gives the source its secret zero.
+// the command that fixes it: a secret zero for a source that the gateway
+// reads, vakhter secrets load for one that the owner reads.
 func (d *doctor) checkSecrets() []finding {
 	if len(d.status.NotLoadedSources) == 0 && len(d.status.NotLoaded) == 0 {
 		return ok("")
@@ -326,6 +327,10 @@ func (d *doctor) checkSecrets() []finding {
 	for _, name := range sortedKeys(d.status.NotLoadedSources) {
 		lines := d.status.NotLoadedSources[name]
 		f := finding{name: "secrets of source " + name, verdict: fail, detail: notLoadedSummary(lines), fix: "sudo vakhter source set " + name}
+		if slices.Contains(d.status.OwnerSources, name) {
+			// No secret zero helps: the owner reads this source.
+			f.detail, f.fix = fmt.Sprintf("%d not loaded, read by the owner", len(lines)), "vakhter secrets load"
+		}
 		if name == "" {
 			f.name = "secrets of the default source"
 			f.fix = "sign the default source in to 1Password, then run sudo vakhter source set NAME for it in your policy"

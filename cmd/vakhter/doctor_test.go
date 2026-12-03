@@ -258,6 +258,22 @@ func TestDoctorGroupsSecretsThatDidNotLoadBySourceAndGivesEachSourcesFix(t *test
 	has(t, summary, "✗ secrets of source work: sudo vakhter source set work")
 }
 
+func TestDoctorSaysASourceReadByTheOwnerNeedsSecretsLoadAndNotASecretZero(t *testing.T) {
+	policy := "sources:\n  work: {kind: 1password, account: work.1password.com, read_by: owner}\n" + testPolicy
+	w := newWorld(t, worldOptions{policy: policy, resolve: func(context.Context, secrets.Location) (string, error) {
+		t.Error("the gateway read a source that the owner reads")
+		return "", errors.New("must not be read")
+	}})
+	out, err := w.doctor(t)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	has(t, out, "✗ secrets of source work: 2 not loaded, read by the owner", "✗ secrets of source work: vakhter secrets load")
+	if strings.Contains(out, "source set") {
+		t.Errorf("doctor offers a secret zero for a source that the owner reads:\n%s", out)
+	}
+}
+
 func TestDoctorFailsAnApprovalCertificateWithLessThan14DaysLeft(t *testing.T) {
 	w := newWorld(t, worldOptions{validFor: 5 * 24 * time.Hour})
 	out, err := w.doctor(t)

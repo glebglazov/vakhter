@@ -16,6 +16,10 @@ import (
 	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
+// readByOwnerReason is why a secret of a source that the owner reads is not
+// loaded, and the command that loads it. Doctor and status print it.
+const readByOwnerReason = "read by the owner: run vakhter secrets load"
+
 // view is the policy on disk: the approved folder (state/policy.d), which is
 // the policy that runs, and the staged one (state/staged), whose additions wait
 // for a proof, with the files each was read from.
@@ -75,7 +79,9 @@ func (s *Server) Load(ctx context.Context) error {
 
 // build makes the gateway state for the policy of v. It reads only the
 // references that are new, and keeps each secret that the running state holds,
-// so a change asks 1Password for nothing that is already loaded. The CA is the
+// so a change asks 1Password for nothing that is already loaded. It never
+// reads a source that the owner reads: those values come only from
+// secrets.load, so a secret of such a source that is not held is not loaded. The CA is the
 // one on disk: ca.renew puts a new one there.
 func (s *Server) build(ctx context.Context, v *view) (proxy.State, error) {
 	running := v.approved
@@ -103,6 +109,12 @@ func (s *Server) build(ctx context.Context, v *view) (proxy.State, error) {
 	for id, loc := range running.GrantedLocations() {
 		if held, ok := s.cur.Vault[id]; ok && oldRefs[id] == loc {
 			vault[id] = held
+			continue
+		}
+		if loc.Source.ReadBy == secrets.ByOwner {
+			line := fmt.Sprintf("%s (%s): %s", id, loc, readByOwnerReason)
+			failed = append(failed, line)
+			bySource[loc.Source.Name] = append(bySource[loc.Source.Name], line)
 			continue
 		}
 		loaded, err := secrets.Load(ctx, map[secrets.ID]secrets.Location{id: loc}, s.cfg.Resolve)

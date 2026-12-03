@@ -573,6 +573,17 @@ func (p Policy) GrantedLocations() map[SecretID]secrets.Location {
 	return refs
 }
 
+// OwnerSources names the sources that the owner reads, sorted.
+func (p Policy) OwnerSources() []string {
+	var names []string
+	for _, s := range p.Sources {
+		if s.ReadBy == secrets.ByOwner {
+			names = append(names, s.Name)
+		}
+	}
+	return names
+}
+
 // Hosts lists the hosts of all tools.
 func (p Policy) Hosts() []string {
 	var hs []string
