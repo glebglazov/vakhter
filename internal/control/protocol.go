@@ -49,8 +49,9 @@ type IssueArgs struct {
 }
 
 type IssueResult struct {
-	Token   string    `json:"token"`
-	Expires time.Time `json:"expires,omitzero"`
+	Token   string      `json:"token"`
+	Kind    policy.Kind `json:"kind"` // a human's token goes to a file, an agent's to stdout
+	Expires time.Time   `json:"expires,omitzero"`
 }
 
 type TokenInfo struct {

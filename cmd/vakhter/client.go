@@ -134,11 +134,31 @@ func (c *cli) issueToken(ctx context.Context, args []string) error {
 	if *ttl < 0 {
 		return errors.New("--ttl must not be negative")
 	}
-	res, err := ask[control.IssueResult](ctx, c, f, "token.issue", control.IssueArgs{As: *as, TTL: *ttl})
+	return c.issueTo(ctx, f, *as, *ttl, ownerTokenDir())
+}
+
+// issueTo asks for a token and puts it where its kind says. A human's token
+// goes to a file of the owner, so that it is never in a terminal's scrollback
+// or a shell history, and only its path is printed. An agent's token goes to
+// stdout, for the program that starts the session.
+func (c *cli) issueTo(ctx context.Context, f socketFlags, as string, ttl time.Duration, dir tokenDir) error {
+	res, err := ask[control.IssueResult](ctx, c, f, "token.issue", control.IssueArgs{As: as, TTL: ttl})
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(c.out, res.Token)
+	if res.Kind != policy.Human {
+		fmt.Fprintln(c.out, res.Token)
+		return nil
+	}
+	path, err := dir.write(as, res.Token)
+	if err != nil {
+		return err
+	}
+	expires := "never"
+	if !res.Expires.IsZero() {
+		expires = res.Expires.Local().Format(time.RFC3339)
+	}
+	fmt.Fprintf(c.out, "token file: %s\nexpires: %s\n", path, expires)
 	return nil
 }
 

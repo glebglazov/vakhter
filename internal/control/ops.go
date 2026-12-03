@@ -173,7 +173,7 @@ func prepareTokenIssue(s *Server, _ Peer, args json.RawMessage) (prepared, error
 			return nil, err
 		}
 		c.entry.Outcome, c.entry.Caller, c.entry.CallerKind, c.entry.Token = audit.Issued, caller.Name, caller.Kind, callers.TokenID(token)
-		res := IssueResult{Token: token}
+		res := IssueResult{Token: token, Kind: caller.Kind}
 		if life > 0 {
 			res.Expires = now.Add(life)
 			c.entry.Expires = res.Expires
