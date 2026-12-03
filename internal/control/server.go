@@ -61,7 +61,10 @@ type Config struct {
 	ProofWait  time.Duration // default 60 s
 	UseWait    time.Duration // how long a call holds for an approval on use; default 30 s
 	EnrollWait time.Duration // default 5 min
-	Now        func() time.Time
+	// StartNoticeWait is how long after the start the gateway waits before it
+	// tells the phones about secrets that are not loaded; default 30 s.
+	StartNoticeWait time.Duration
+	Now             func() time.Time
 }
 
 // Server owns the policy on disk, the state of the gateway, the pending
@@ -103,6 +106,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.UseWait == 0 {
 		cfg.UseWait = useWait
+	}
+	if cfg.StartNoticeWait == 0 {
+		cfg.StartNoticeWait = startNoticeWait
 	}
 	if cfg.EnrollWait == 0 {
 		cfg.EnrollWait = enrollWait
@@ -158,6 +164,7 @@ func (s *Server) Serve(ctx context.Context, ln *net.UnixListener) error {
 		ln.Close()
 	}()
 	defer os.Remove(s.cfg.Socket)
+	go s.noticeOnStart(ctx)
 	for {
 		conn, err := ln.AcceptUnix()
 		if err != nil {

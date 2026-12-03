@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,13 @@ import (
 const (
 	noticeBodyLimit = 160 // bytes
 	noticeSendWait  = 10 * time.Second
+	// startNoticeWait is how long a started gateway waits for its secrets to
+	// come back, from a restart's handoff or from the owner, before it tells
+	// the phone what is still not loaded.
+	startNoticeWait = 30 * time.Second
+	// startNoticeTTL is how long a push service keeps a start notice for a
+	// phone that is off.
+	startNoticeTTL = time.Hour
 )
 
 // notices is the push side of the gateway: its key, the phones, and how to
@@ -81,6 +89,48 @@ func (s *Server) Notices() int {
 // notify sends a notice for a pending operation to every phone. It returns at
 // once: each send runs in its own goroutine, and an error only goes to the log.
 func (s *Server) notify(p *pendingOp) {
+	payload, _ := json.Marshal(map[string]string{
+		"nonce": p.nonce,
+		"title": "Approve with your passkey",
+		"body":  cut(firstLine(p.text), noticeBodyLimit),
+	})
+	s.push(payload, (s.cfg.ProofWait + time.Second - 1).Truncate(time.Second))
+}
+
+// noticeOnStart tells the phones, once for each start of the gateway, how many
+// secrets of the sources that the owner reads are not loaded, so that the owner
+// knows to run vakhter secrets load. It waits first: a restart that root does
+// gives the secrets back within seconds, and a gateway that got them all has
+// nothing to tell. The notice has no nonce, and a tap on it opens the root of
+// the approval page. It names a count and a command, never a secret.
+func (s *Server) noticeOnStart(ctx context.Context) {
+	select {
+	case <-time.After(s.cfg.StartNoticeWait):
+	case <-ctx.Done():
+		return
+	}
+	v := s.view.Load()
+	missing := 0
+	for _, name := range v.approved.OwnerSources() {
+		missing += len(v.notLoadedSources[name])
+	}
+	if missing == 0 {
+		return
+	}
+	noun := "secrets"
+	if missing == 1 {
+		noun = "secret"
+	}
+	payload, _ := json.Marshal(map[string]string{
+		"title": "vakhter started",
+		"body":  fmt.Sprintf("%d %s not loaded. Run vakhter secrets load", missing, noun),
+	})
+	s.push(payload, startNoticeTTL)
+}
+
+// push sends one payload to every phone with a subscription. It returns at
+// once: each send runs in its own goroutine, and an error only goes to the log.
+func (s *Server) push(payload []byte, ttl time.Duration) {
 	if s.notices.subs == nil {
 		return
 	}
@@ -89,12 +139,6 @@ func (s *Server) notify(p *pendingOp) {
 		s.logf("notices: %v", err)
 		return
 	}
-	payload, _ := json.Marshal(map[string]string{
-		"nonce": p.nonce,
-		"title": "Approve with your passkey",
-		"body":  cut(firstLine(p.text), noticeBodyLimit),
-	})
-	ttl := (s.cfg.ProofWait + time.Second - 1).Truncate(time.Second)
 	for _, sub := range subs {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), noticeSendWait)

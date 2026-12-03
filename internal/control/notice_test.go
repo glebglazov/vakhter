@@ -253,3 +253,84 @@ func TestStatusCountsTheDevicesWithNoticesAndNamesNoEndpoint(t *testing.T) {
 		t.Fatalf("%+v %v", st, err)
 	}
 }
+
+// startRig is a gateway that has just started with the owner's two secrets not
+// loaded, one phone subscribed, and a short wait before the start notice.
+func startRig(t *testing.T, policy string) (*rig, *pushService, *webpushtest.Phone) {
+	t.Helper()
+	svc := newPushService()
+	r := newRig(t, map[string]string{"all.yaml": policy}, func(c *Config) {
+		c.PushClient = svc.client()
+		c.Resolve = (&readLog{}).resolve
+		c.StartNoticeWait = 400 * time.Millisecond
+	})
+	phone := webpushtest.NewPhone()
+	if err := r.srv.Subscribe(phone.Subscription("https://push.example/phone")); err != nil {
+		t.Fatal(err)
+	}
+	return r, svc, phone
+}
+
+func (f *pushService) noneWithin(t *testing.T, d time.Duration) {
+	t.Helper()
+	select {
+	case p := <-f.got:
+		t.Fatalf("an unexpected push request to %s", p.url)
+	case <-time.After(d):
+	}
+}
+
+func TestAGatewayThatStartsWithOwnerSecretsNotLoadedTellsThePhoneOnceWithCountsOnly(t *testing.T) {
+	r, svc, phone := startRig(t, sourcesPolicy)
+	p := svc.next(t)
+	if p.header.Get("TTL") != "3600" {
+		t.Errorf("TTL %q", p.header.Get("TTL"))
+	}
+	clear, err := phone.Decrypt(p.body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var msg map[string]string
+	if err := json.Unmarshal(clear, &msg); err != nil {
+		t.Fatal(err)
+	}
+	if msg["title"] != "vakhter started" || msg["body"] != "2 secrets not loaded. Run vakhter secrets load" {
+		t.Fatalf("payload %v", msg)
+	}
+	if _, has := msg["nonce"]; has || len(msg) != 2 {
+		t.Fatalf("a start notice names no operation: %v", msg)
+	}
+	for _, leak := range []string{"op://", "github", "personal"} {
+		if strings.Contains(string(clear), leak) {
+			t.Errorf("the notice names %q", leak)
+		}
+	}
+	// A change of the policy later sends no second notice.
+	narrow := strings.Replace(sourcesPolicy, "grants: {github: [agent, you], pagerduty: account}", "grants: {github: you, pagerduty: account}", 1)
+	r.stage(map[string]string{"all.yaml": narrow})
+	svc.noneWithin(t, 700*time.Millisecond)
+}
+
+func TestTheStartNoticeCountsOnlyWhatIsStillNotLoadedAfterTheWait(t *testing.T) {
+	r, svc, phone := startRig(t, sourcesPolicy)
+	r.load(t, LoadArgs{Values: ownerValues[:1]}) // the owner loaded one in the meantime
+	svc.next(t)                                  // the notice of that load's proof comes first
+	clear, err := phone.Decrypt(svc.next(t).body)
+	if err != nil || !strings.Contains(string(clear), "1 secret not loaded. Run vakhter secrets load") {
+		t.Fatalf("%s %v", clear, err)
+	}
+}
+
+func TestNoStartNoticeWhenTheVaultCameBackInFull(t *testing.T) {
+	r, svc, _ := startRig(t, sourcesPolicy)
+	receive(t, r, []HandoffValue{
+		{ID: "github/agent", Source: "personal", Reference: ownerValues[0].Reference, Value: "a"},
+		{ID: "github/you", Source: "personal", Reference: ownerValues[1].Reference, Value: "b"},
+	})
+	svc.noneWithin(t, 900*time.Millisecond)
+}
+
+func TestNoStartNoticeWhenNoSecretWaitsForTheOwner(t *testing.T) {
+	_, svc, _ := startRig(t, basePolicy)
+	svc.noneWithin(t, 900*time.Millisecond)
+}
