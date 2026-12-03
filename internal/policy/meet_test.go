@@ -25,7 +25,7 @@ const newrelic = `  newrelic:
 `
 
 const withSource = `sources:
-  work: {kind: 1password, account: work.1password.com}
+  work: {kind: 1password, read_by: gateway, account: work.1password.com}
 ` + base
 
 // edit returns doc with each (old, new) pair of replacements made.
@@ -109,6 +109,9 @@ func pairs(t *testing.T) []pair {
 				"~tool github: secret agent now reads op://Gateway/github-agent/token in work (other.1password.com)",
 				"~tool github: secret work now reads op://Gateway/github-work/token in work (other.1password.com)",
 			}},
+		{name: "source read by the owner instead of the gateway", old: withSource,
+			next:      edit(t, withSource, "read_by: gateway", "read_by: owner"),
+			additions: []string{"~source work: read_by gateway -> owner"}},
 	}
 }
 

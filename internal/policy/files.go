@@ -32,7 +32,7 @@ func Files(p Policy) (map[string][]byte, error) {
 		if f.Sources == nil {
 			f.Sources = map[string]fileSource{}
 		}
-		f.Sources[s.Name] = fileSource{Kind: "1password", Account: s.Account}
+		f.Sources[s.Name] = fileSource{Kind: s.Kind, Account: s.Account, ReadBy: string(s.ReadBy)}
 	}
 	for _, t := range p.Tools {
 		ft := fileTool{Hosts: t.Hosts, Header: t.Header, Secrets: map[string]fileSecret{}}

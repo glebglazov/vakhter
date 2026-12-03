@@ -242,7 +242,7 @@ func TestToolWithNoHeaderNamesToolAndFile(t *testing.T) {
 }
 
 func TestEachSecretReadsFromItsDeclaredSource(t *testing.T) {
-	const two = "sources:\n  personal: {kind: 1password, account: my.1password.com}\n  work: {kind: 1password, account: work.1password.eu}\n"
+	const two = "sources:\n  personal: {kind: 1password, read_by: gateway, account: my.1password.com}\n  work: {kind: 1password, read_by: gateway, account: work.1password.eu}\n"
 	const pagerduty = `
 tools:
   pagerduty:
@@ -252,8 +252,8 @@ tools:
       account: {source: work, reference: op://Backend/pd/password}
       user: %s
 `
-	personal := secrets.Source{Name: "personal", Kind: "1password", Account: "my.1password.com"}
-	work := secrets.Source{Name: "work", Kind: "1password", Account: "work.1password.eu"}
+	personal := secrets.Source{Name: "personal", Kind: "1password", Account: "my.1password.com", ReadBy: secrets.ByGateway}
+	work := secrets.Source{Name: "work", Kind: "1password", Account: "work.1password.eu", ReadBy: secrets.ByGateway}
 	for name, c := range map[string]struct {
 		files   map[string]string
 		want    map[string]secrets.Source // secret of pagerduty -> its source
@@ -265,7 +265,7 @@ tools:
 		},
 		"one source: a secret that names none reads from it": {
 			files: map[string]string{
-				"sources.yaml": "sources:\n  work: {kind: 1password, account: work.1password.eu}\n",
+				"sources.yaml": "sources:\n  work: {kind: 1password, read_by: gateway, account: work.1password.eu}\n",
 				"t.yaml":       strings.Replace(pagerduty, "%s", "op://Backend/pd/user", 1),
 			},
 			want: map[string]secrets.Source{"account": work, "user": work},
@@ -291,7 +291,7 @@ tools:
 			wantErr: "source aws: kind must be one of 1password",
 		},
 		"no account": {
-			files:   map[string]string{"t.yaml": "sources:\n  work: {kind: 1password}\n" + strings.Replace(pagerduty, "%s", "op://x/y/z", 1)},
+			files:   map[string]string{"t.yaml": "sources:\n  work: {kind: 1password, read_by: gateway}\n" + strings.Replace(pagerduty, "%s", "op://x/y/z", 1)},
 			wantErr: "source work: account: is required",
 		},
 	} {
@@ -380,5 +380,40 @@ func TestLoadFilesReadsOnlyYamlAndMatchesLoad(t *testing.T) {
 	}
 	if !Equal(fromDir, fromMem) {
 		t.Fatalf("Load and LoadFiles differ:\n%+v\n%+v", fromDir, fromMem)
+	}
+}
+
+func TestReadByIsRequiredInAStagedPolicyAndGatewayInAnApprovedOne(t *testing.T) {
+	const tool = "tools:\n  a: {hosts: [x.com], header: Authorization, secrets: {s: op://a/b/c}}\n"
+	files := func(source string) map[string][]byte {
+		return map[string][]byte{"p.yaml": []byte("sources:\n  work: {kind: 1password, account: w.1password.eu" + source + "}\n" + tool)}
+	}
+	if _, err := LoadFiles(files("")); err == nil || !strings.Contains(err.Error(), "source work: read_by: must be owner or gateway") {
+		t.Errorf("a staged source with no read_by: err = %v", err)
+	}
+	if _, err := LoadFiles(files(", read_by: me")); err == nil {
+		t.Error("a staged source with read_by: me was accepted")
+	}
+	p, err := LoadApprovedFiles(files(""))
+	if err != nil || p.Sources[0].ReadBy != secrets.ByGateway {
+		t.Fatalf("an approved source with no read_by: %+v, %v", p.Sources, err)
+	}
+	if p, err = LoadApprovedFiles(files(", read_by: owner")); err != nil || p.Sources[0].ReadBy != secrets.ByOwner {
+		t.Fatalf("an approved source with read_by: owner: %+v, %v", p.Sources, err)
+	}
+	if _, err := LoadApprovedFiles(files(", read_by: me")); err == nil {
+		t.Error("an approved source with read_by: me was accepted")
+	}
+}
+
+func TestAnApprovedPolicyWithNoReadByEqualsTheStagedOneThatNamesGateway(t *testing.T) {
+	const tool = "tools:\n  a: {hosts: [x.com], header: Authorization, secrets: {s: op://a/b/c}}\n"
+	old, err := LoadApprovedFiles(map[string][]byte{"p.yaml": []byte("sources:\n  work: {kind: 1password, account: w.1password.eu}\n" + tool)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := parse(t, "sources:\n  work: {kind: 1password, account: w.1password.eu, read_by: gateway}\n"+tool)
+	if d := Compare(old, next); len(d.Additions)+len(d.Removals) != 0 || !Equal(old, next) {
+		t.Errorf("diff = %+v", d)
 	}
 }

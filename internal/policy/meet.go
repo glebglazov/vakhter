@@ -24,7 +24,7 @@ import (
 //     the shorter session_ttl, and approval when either asks for it. A kind
 //     that differs stays old's, with old's session_ttl. A caller only in old or
 //     only in next is absent.
-//   - A source keeps old's account when the accounts differ. A source only in
+//   - A source keeps old's account and read_by when they differ. A source only in
 //     old stays while a location of the meet uses it.
 //   - The gateway is old's.
 //
@@ -137,6 +137,9 @@ func Compare(old, next Policy) Diff {
 		if os, ok := old.source(ns.Name); ok && os.Account != ns.Account {
 			d.add("~source %s: account %s -> %s", ns.Name, os.Account, ns.Account)
 		}
+		if os, ok := old.source(ns.Name); ok && os.ReadBy != ns.ReadBy {
+			d.add("~source %s: read_by %s -> %s", ns.Name, os.ReadBy, ns.ReadBy)
+		}
 	}
 	d.compareTools(old, next)
 	d.compareCallers(old, next)
@@ -176,7 +179,7 @@ func (d *Diff) compareTools(old, next Policy) {
 		for name, oloc := range ot.Secrets {
 			if nloc, ok := nt.Secrets[name]; !ok {
 				d.remove("-tool %s: secret %s", ot.Name, name)
-			} else if nloc != oloc {
+			} else if place(nloc) != place(oloc) {
 				d.add("~tool %s: secret %s now reads %s", ot.Name, name, where(nloc))
 			}
 		}
@@ -196,6 +199,13 @@ func (d *Diff) compareTools(old, next Policy) {
 			}
 		}
 	}
+}
+
+// place is loc without who reads its source. A change of read_by is its own
+// line, so it is not also a line for each secret of the source.
+func place(loc secrets.Location) secrets.Location {
+	loc.Source.ReadBy = ""
+	return loc
 }
 
 // where names a secret's location with its account, so that the person who

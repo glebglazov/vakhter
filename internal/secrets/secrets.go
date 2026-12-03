@@ -18,12 +18,27 @@ import (
 // It has no account, so it needs its Source to name one place.
 type Reference string
 
+// ReadBy says who reads a secret source.
+type ReadBy string
+
+const (
+	// ByGateway: the gateway reads the store itself, with the secret zero of
+	// the source, so its secrets load again after each restart.
+	ByGateway ReadBy = "gateway"
+	// ByOwner: only the owner reads the store, with the owner's own session,
+	// and sends the values to the gateway. The gateway holds no secret zero.
+	ByOwner ReadBy = "owner"
+)
+
 // Source is one secret source: one account of one kind of store. Kind picks
 // the Store that reads it. Account is how that store names the account; for
 // 1Password it is the sign-in address, email or ID that `op --account` takes.
 // The zero Source is op's default account; a policy that declares no source
-// reads from it.
-type Source struct{ Name, Kind, Account string }
+// reads from it. ReadBy says who reads the store.
+type Source struct {
+	Name, Kind, Account string
+	ReadBy              ReadBy
+}
 
 // Location is where one secret is: a reference in a secret source.
 type Location struct {

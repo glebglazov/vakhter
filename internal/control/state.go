@@ -50,7 +50,7 @@ func (s *Server) Load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	approved, err := policy.LoadFiles(approvedFiles)
+	approved, err := policy.LoadApprovedFiles(approvedFiles)
 	if err != nil {
 		return fmt.Errorf("the approved policy in %s is not valid: %w", s.policyDir(), err)
 	}
@@ -150,7 +150,7 @@ func (s *Server) reload(ctx context.Context) (*view, error) {
 // first and writes the files only when that works; then it swaps the state
 // in. It returns the new view and the changes of the running policy.
 func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[string][]byte) (*view, []string, error) {
-	approved, err := policy.LoadFiles(approvedFiles)
+	approved, err := policy.LoadApprovedFiles(approvedFiles)
 	if err != nil {
 		return nil, nil, err
 	}

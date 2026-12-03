@@ -141,6 +141,7 @@ type fileTool struct {
 type fileSource struct {
 	Kind    string `yaml:"kind"`
 	Account string `yaml:"account"`
+	ReadBy  string `yaml:"read_by"`
 }
 
 type fileCaller struct {
@@ -197,7 +198,16 @@ func Load(dir string) (Policy, error) {
 // order, and no file overrides another: a tool, a caller, a host or the
 // gateway key in two files is an error that names both. Tools and callers come
 // out sorted by name.
-func LoadFiles(files map[string][]byte) (Policy, error) {
+func LoadFiles(files map[string][]byte) (Policy, error) { return loadFiles(files, false) }
+
+// LoadApprovedFiles is LoadFiles for the approved policy that the gateway
+// keeps on disk. A policy that an older version approved has no read_by on its
+// sources, and the gateway was then the only reader, so a source with none
+// reads as read_by: gateway. A staged policy never gets this: it names the
+// reader of each source.
+func LoadApprovedFiles(files map[string][]byte) (Policy, error) { return loadFiles(files, true) }
+
+func loadFiles(files map[string][]byte, legacyReadBy bool) (Policy, error) {
 	paths := sortedNames(files)
 	paths = slices.DeleteFunc(paths, func(path string) bool { return filepath.Ext(path) != ".yaml" })
 	if len(paths) == 0 {
@@ -227,7 +237,7 @@ func LoadFiles(files map[string][]byte) (Policy, error) {
 				return Policy{}, fmt.Errorf("policy: source %s is in %s and %s", name, other, path)
 			}
 			sourceFile[name] = path
-			src, err := checkSource(name, fs, path)
+			src, err := checkSource(name, fs, path, legacyReadBy)
 			if err != nil {
 				return Policy{}, err
 			}
@@ -347,7 +357,7 @@ func checkTool(name string, ft fileTool, path string) (Tool, error) {
 	return Tool{Name: name, Hosts: ft.Hosts, Header: header, Secrets: refs, File: path}, nil
 }
 
-func checkSource(name string, fs fileSource, path string) (Source, error) {
+func checkSource(name string, fs fileSource, path string, legacyReadBy bool) (Source, error) {
 	if !entryName.MatchString(name) {
 		return Source{}, fmt.Errorf("policy %s: %q is not a valid source name", path, name)
 	}
@@ -355,7 +365,14 @@ func checkSource(name string, fs fileSource, path string) (Source, error) {
 	if !ok {
 		return Source{}, fmt.Errorf("policy %s: source %s: kind must be one of %s, got %q", path, name, strings.Join(secrets.Kinds(), ", "), fs.Kind)
 	}
-	src := secrets.Source{Name: name, Kind: fs.Kind, Account: fs.Account}
+	readBy := secrets.ReadBy(fs.ReadBy)
+	switch {
+	case readBy == "" && legacyReadBy:
+		readBy = secrets.ByGateway
+	case readBy != secrets.ByOwner && readBy != secrets.ByGateway:
+		return Source{}, fmt.Errorf("policy %s: source %s: read_by: must be owner or gateway, got %q", path, name, fs.ReadBy)
+	}
+	src := secrets.Source{Name: name, Kind: fs.Kind, Account: fs.Account, ReadBy: readBy}
 	if err := store.CheckSource(src); err != nil {
 		return Source{}, fmt.Errorf("policy %s: source %s: %w", path, name, err)
 	}
