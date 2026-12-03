@@ -362,3 +362,37 @@ func TestSetupSaysTheProgramIsNotConnectedWhenNobodyIsLoggedIn(t *testing.T) {
 		t.Errorf("%s", out)
 	}
 }
+
+func TestSetupOnLinuxStartsSystemdUnitsAndHasNoTouchIDStep(t *testing.T) {
+	f, _, mac := useMac(t)
+	linux := install.DefaultLayoutFor("linux")
+	linux.Root = mac.Root
+	layout = linux
+	promptInstaller = func(context.Context, int) (install.PromptReport, error) {
+		t.Error("setup on Linux built a prompt program")
+		return install.PromptReport{}, nil
+	}
+	useOwner(t)
+	state := &gatewayState{approvePg: true, humans: []string{"gleb"}}
+	g := startFakeGateway(t, state.answer)
+
+	out, errOut, err := runSetup(t, g, "y\n")
+	if err != nil {
+		t.Fatalf("%v\n%s\n%s", err, out, errOut)
+	}
+	for _, want := range []string{"+ system user _vakhter", "+ gateway systemd unit", "+ certificate renewal systemd unit", "+ gateway running", "+ token for gleb"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out+errOut, "Touch ID") {
+		t.Errorf("Touch ID is mentioned:\n%s\n%s", out, errOut)
+	}
+	if !f.loaded[install.SystemdService] || !f.loaded[install.SystemdTimer] {
+		t.Errorf("services: %v", f.loaded)
+	}
+	unit, _ := os.ReadFile(filepath.Join(linux.Root, linux.Daemon.File))
+	if !strings.Contains(string(unit), `"--approve-name" "mac.tail1234.ts.net"`) {
+		t.Errorf("unit:\n%s", unit)
+	}
+}

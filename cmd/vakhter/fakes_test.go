@@ -148,4 +148,4 @@ func useMac(t *testing.T) (*fakeSystem, *fakeTailscale, install.Layout) {
 	return f, ts, l
 }
 
-var errNoTailnet = errors.New("this Mac has no tailnet name")
+var errNoTailnet = errors.New("this machine has no tailnet name")

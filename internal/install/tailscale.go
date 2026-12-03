@@ -18,7 +18,7 @@ import (
 // ApprovePort is the port of the approval page on the tailnet address.
 const ApprovePort = 7843
 
-// Tailnet is what the approval page needs to know about this Mac's place on
+// Tailnet is what the approval page needs to know about this machine's place on
 // the tailnet: the name that its certificate is for, and the address it
 // listens on.
 type Tailnet struct {
@@ -33,7 +33,7 @@ func (t Tailnet) ApproveAddr() string { return netip.AddrPortFrom(t.IP, ApproveP
 // certificate call asks the Tailscale service for a certificate on the
 // network, so tests put a fake here.
 type Tailscale interface {
-	// Tailnet reads the name and the address of this Mac. It fails when HTTPS
+	// Tailnet reads the name and the address of this machine. It fails when HTTPS
 	// certificates are not on for the tailnet.
 	Tailnet() (Tailnet, error)
 	// Peers lists the other devices of the tailnet, with whether each is online.
@@ -94,11 +94,11 @@ func parseTailnet(data []byte) (Tailnet, error) {
 		return Tailnet{}, fmt.Errorf("tailscale status: %w", err)
 	}
 	if st.BackendState != "" && st.BackendState != "Running" {
-		return Tailnet{}, fmt.Errorf("Tailscale is %s on this Mac: start it and sign in", st.BackendState)
+		return Tailnet{}, fmt.Errorf("Tailscale is %s on this machine: start it and sign in", st.BackendState)
 	}
 	name := strings.TrimSuffix(st.Self.DNSName, ".")
 	if name == "" {
-		return Tailnet{}, errors.New("this Mac has no tailnet name: is it on a tailnet with MagicDNS?")
+		return Tailnet{}, errors.New("this machine has no tailnet name: is it on a tailnet with MagicDNS?")
 	}
 	var tn Tailnet
 	for _, s := range st.Self.TailscaleIPs {
@@ -108,7 +108,7 @@ func parseTailnet(data []byte) (Tailnet, error) {
 		}
 	}
 	if !tn.IP.IsValid() {
-		return Tailnet{}, errors.New("this Mac has no tailnet IPv4 address")
+		return Tailnet{}, errors.New("this machine has no tailnet IPv4 address")
 	}
 	for _, d := range st.CertDomains {
 		if d == name {

@@ -229,6 +229,11 @@ func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 	if err != nil {
 		return prepared{}, err
 	}
+	// Staging is where a policy meets this gateway. An ignored proof kind
+	// would make two machines with one policy file differ without a word.
+	if slices.Contains(staged.Gateway.Proofs, policy.TouchID) && s.cfg.PromptBinary == "" {
+		return prepared{}, errors.New("the policy lists touch_id in gateway proofs, but this gateway has no Touch ID prompt program (only a Mac has one): take touch_id out of the proofs for this machine")
+	}
 	return immediate(func(c *call) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()

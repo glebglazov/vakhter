@@ -1,5 +1,7 @@
 package install
 
+import "path/filepath"
+
 // Manager is the service manager of the system: it starts the daemon at boot
 // and keeps it running, and it runs the renewal job.
 type Manager int
@@ -14,6 +16,20 @@ func (m Manager) String() string {
 		return "systemd"
 	}
 	return "launchd"
+}
+
+// makesSocketDir says whether the manager makes the socket folder at each
+// start of the daemon. Then install leaves it alone: it is not there between
+// a boot and the start, so it would be a false fault.
+func (m Manager) makesSocketDir() bool { return m == ManagerSystemd }
+
+// LogHint says where the daemon's output goes, for a message that sends the
+// person to it.
+func (l Layout) LogHint() string {
+	if l.Manager == ManagerSystemd {
+		return "journalctl -u " + l.Daemon.Name
+	}
+	return filepath.Join(l.State, "serve.log")
 }
 
 // unitNoun names the definition file of a job, for the lines of a report.
@@ -40,12 +56,19 @@ type unitFile struct {
 
 // daemonFiles are the files that define the gateway daemon.
 func (l Layout) daemonFiles(o Options) ([]unitFile, error) {
-	data, err := renderPlist(l, o)
+	render := renderPlist
+	if l.Manager == ManagerSystemd {
+		render = renderDaemonUnit
+	}
+	data, err := render(l, o)
 	return []unitFile{{l.Daemon.File, data}}, err
 }
 
 // renewalFiles are the files that define the daily certificate renewal.
 func (l Layout) renewalFiles() ([]unitFile, error) {
+	if l.Manager == ManagerSystemd {
+		return renderRenewalUnits(l)
+	}
 	data, err := renderCertPlist(l)
 	return []unitFile{{l.Renewal.File, data}}, err
 }

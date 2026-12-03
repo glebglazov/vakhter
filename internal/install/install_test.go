@@ -83,16 +83,15 @@ func (f *fakeSystem) ServiceLoaded(label string) (loaded bool, err error) {
 	return
 }
 
-func (f *fakeSystem) LoadService(_, plist string) error {
+func (f *fakeSystem) LoadService(name, file string) error {
 	return f.do("LoadService", func() error {
-		label := strings.TrimSuffix(filepath.Base(plist), ".plist")
-		if f.loaded[label] {
+		if f.loaded[name] {
 			return errors.New("fake: already loaded")
 		}
-		if _, err := os.Stat(plist); err != nil {
+		if _, err := os.Stat(file); err != nil {
 			return err
 		}
-		f.loaded[label] = true
+		f.loaded[name] = true
 		return nil
 	})
 }

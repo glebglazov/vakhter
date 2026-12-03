@@ -23,9 +23,9 @@ var (
 	setupPoll = time.Second
 )
 
-// setup puts the gateway on this Mac, from nothing to the owner's token, with
+// setup puts the gateway on this machine, from nothing to the owner's token, with
 // one command. Each step looks first and does only what is missing, so a rerun
-// repairs a half-done Mac and says "✓" for what was right already. The steps
+// repairs a half-done install and says "✓" for what was right already. The steps
 // that need the owner's phone come last: the passkey, then the proof for the
 // token.
 func (c *cli) setup(ctx context.Context, args []string) error {
@@ -59,7 +59,7 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 		return errors.New("a vakhter serve that runs as you holds " + install.ProxyAddr + ", so the gateway cannot start: stop it, then run sudo vakhter setup again")
 	}
 
-	promptOn := c.installPrompt(ctx, owner.uid)
+	promptOn := layout.HasPromptProgram() && c.installPrompt(ctx, owner.uid)
 
 	renewed, _, err := install.EnsureCert(system, tailscale, layout, time.Now())
 	if err != nil {
@@ -218,7 +218,7 @@ func (c *cli) waitFor(ctx context.Context, what string, ready func() (bool, erro
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s does not answer after %s: see %s", what, setupWait, layout.State+"/serve.log")
+			return fmt.Errorf("%s does not answer after %s: see %s", what, setupWait, layout.LogHint())
 		}
 		select {
 		case <-ctx.Done():

@@ -41,7 +41,11 @@ type folder struct {
 	mode os.FileMode
 }
 
-// folders are the three folders that _vakhter owns, with their modes.
+// folders are the folders that install makes for _vakhter, with their modes.
 func folders(l Layout) []folder {
-	return []folder{{l.State, 0o700}, {l.Public, 0o755}, {l.SocketDir, 0o755}}
+	out := []folder{{l.State, 0o700}, {l.Public, 0o755}}
+	if !l.Manager.makesSocketDir() {
+		out = append(out, folder{l.SocketDir, 0o755})
+	}
+	return out
 }

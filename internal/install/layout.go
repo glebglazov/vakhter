@@ -48,8 +48,21 @@ type Layout struct {
 // DefaultLayout is the production layout of the system that runs now.
 func DefaultLayout() Layout { return DefaultLayoutFor(runtime.GOOS) }
 
-// DefaultLayoutFor is the production layout of a system, by its GOOS name.
+// DefaultLayoutFor is the production layout of a system, by its GOOS name. A
+// system that is not Linux gets the macOS layout.
 func DefaultLayoutFor(goos string) Layout {
+	if goos == "linux" {
+		return Layout{
+			Manager:    ManagerSystemd,
+			Binary:     "/usr/local/libexec/vakhter/vakhter",
+			State:      "/var/lib/vakhter/state",
+			Public:     "/var/lib/vakhter/public",
+			SocketDir:  "/run/vakhter",
+			Daemon:     Service{SystemdService, "/etc/systemd/system/" + SystemdService},
+			Renewal:    Service{SystemdTimer, "/etc/systemd/system/" + SystemdTimer},
+			RenewalRun: "/etc/systemd/system/" + SystemdCertService,
+		}
+	}
 	return Layout{
 		Manager:   ManagerLaunchd,
 		Binary:    "/usr/local/libexec/vakhter/vakhter",

@@ -41,16 +41,17 @@ var plistTemplate = template.Must(template.New("plist").Funcs(template.FuncMap{
 </plist>
 `))
 
-// renderPlist is the LaunchDaemon file. The paths in it are the paths on the
-// running system, so Root is not part of them.
-func renderPlist(l Layout, o Options) ([]byte, error) {
+// serveArgs is the command line of the gateway daemon, program first. The
+// prompt flags are there only where the system has a prompt program.
+func (l Layout) serveArgs(o Options) []string {
 	args := []string{
 		l.Binary, "serve",
 		"--state", l.State,
 		"--public", l.Public,
 		"--socket", filepath.Join(l.SocketDir, SocketName),
-		"--prompt-binary", l.PromptBinary,
-		"--prompt-plist", l.PromptPlist,
+	}
+	if l.HasPromptProgram() {
+		args = append(args, "--prompt-binary", l.PromptBinary, "--prompt-plist", l.PromptPlist)
 	}
 	if o.ApproveName != "" {
 		args = append(args, "--approve-name", o.ApproveName)
@@ -58,6 +59,13 @@ func renderPlist(l Layout, o Options) ([]byte, error) {
 	if o.ApproveAddr != "" {
 		args = append(args, "--approve-addr", o.ApproveAddr)
 	}
+	return args
+}
+
+// renderPlist is the LaunchDaemon file. The paths in it are the paths on the
+// running system, so Root is not part of them.
+func renderPlist(l Layout, o Options) ([]byte, error) {
+	args := l.serveArgs(o)
 	var b bytes.Buffer
 	err := plistTemplate.Execute(&b, map[string]any{
 		"Label": Label,

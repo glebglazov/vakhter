@@ -50,6 +50,10 @@ type fakeKeychain struct {
 	verifyErr        error // what Verify says: nil is trusted
 }
 
+func (k *fakeKeychain) Where() string { return "the login keychain" }
+func (k *fakeKeychain) Fix(p string) string {
+	return "security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db '" + p + "'"
+}
 func (k *fakeKeychain) Trust(p string) error  { k.trusted = append(k.trusted, p); return nil }
 func (k *fakeKeychain) Verify(string) error   { return k.verifyErr }
 func (k *fakeKeychain) Remove(s string) error { k.removed = append(k.removed, s); return k.removeErr }
@@ -293,7 +297,7 @@ func TestRenewedCAIsTrustedAndTheOldOneRemoved(t *testing.T) {
 	var out bytes.Buffer
 	c := &cli{out: &out}
 	res := control.CARenewResult{CertPath: "/p/ca.pem", NewSHA1: "NEW", OldSHA1: "OLD", OldKept: "/k/old-ca"}
-	if err := c.trustRenewed(res); err != nil || !strings.Contains(out.String(), "old CA removed from the keychain") {
+	if err := c.trustRenewed(res); err != nil || !strings.Contains(out.String(), "old CA removed from the login keychain") {
 		t.Fatalf("%q %v", out.String(), err)
 	}
 	if !slices.Equal(k.trusted, []string{"/p/ca.pem"}) || !slices.Equal(k.removed, []string{"OLD"}) {

@@ -400,3 +400,23 @@ func TestTheProgramsReportOfAKeyThatDoesNotWorkReachesStatusAndAProofClearsIt(t 
 	waitFor(t, func() bool { return r.srv.touchIDStatus().Failure == "" })
 	_ = ch
 }
+
+// A gateway with no prompt program, a Linux one, refuses at stage a policy
+// that wants Touch ID, and says why. The same policy stages where a program is installed.
+func TestStageRefusesTouchIDOnAGatewayWithNoPromptProgram(t *testing.T) {
+	wantsTouchID := map[string][]byte{"all.yaml": []byte("gateway: {proofs: [passkey, touch_id]}\n" + basePolicy)}
+
+	r := newRig(t, defaultFiles())
+	got := r.open(r.owner, "policy.stage", StageArgs{Files: wantsTouchID}).errorText()
+	if !strings.Contains(got, "no Touch ID prompt program") {
+		t.Fatalf("error %q", got)
+	}
+	if r.policyFile(t) != basePolicy || len(r.show().Waiting) != 0 {
+		t.Fatal("a refused stage changed the policy")
+	}
+
+	m := macRig(t)
+	if res := m.stage(map[string]string{"all.yaml": "gateway: {proofs: [passkey, touch_id]}\n" + basePolicy}); !res.Applied {
+		t.Fatalf("%+v", res)
+	}
+}

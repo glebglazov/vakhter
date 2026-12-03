@@ -67,8 +67,10 @@ func newWorld(t *testing.T, o worldOptions) *world {
 	os.Chmod(l.SocketDir, 0o755)
 	l.Daemon.File = filepath.Join(t.TempDir(), install.Label+".plist")
 	os.WriteFile(l.Daemon.File, []byte("plist"), 0o644)
+	l.Renewal.File = filepath.Join(t.TempDir(), install.CertLabel+".plist")
+	os.WriteFile(l.Renewal.File, []byte("plist"), 0o644)
 	layout, w.l = l, l
-	sys.users["_vakhter"], sys.loaded[install.Label], sys.proxyBusy = 301, true, true
+	sys.users["_vakhter"], sys.loaded[install.Label], sys.loaded[install.CertLabel], sys.proxyBusy = 301, true, true, true
 	oldOwner := pathOwner
 	pathOwner = func(string) (int, error) { return 301, nil }
 	t.Cleanup(func() { pathOwner = oldOwner })

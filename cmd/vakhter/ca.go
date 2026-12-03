@@ -5,13 +5,20 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 )
 
-// keychain is where the gateway CA is trusted. Go programs on macOS read
-// trust only from the keychain, not from SSL_CERT_FILE.
+// keychain is where the gateway CA is trusted for this user. Go programs on
+// macOS read trust only from the keychain, not from SSL_CERT_FILE. Go on Linux
+// reads SSL_CERT_FILE, which vakhter run sets to a bundle that holds the CA,
+// so there the trust is the bundle.
 type keychain interface {
+	// Where names the place of the trust, for a line that says it was set.
+	Where() string
+	// Fix is the command that makes the user trust the certificate by hand.
+	Fix(certPath string) string
 	Trust(certPath string) error
 	Remove(sha1 string) error
 	// Verify says whether the user's keychain trusts the certificate. The
@@ -22,6 +29,12 @@ type keychain interface {
 // loginKeychain runs security(1) on the login keychain. macOS asks the user
 // for a password or Touch ID before it trusts a root.
 type loginKeychain struct{}
+
+func (loginKeychain) Where() string { return "the login keychain" }
+
+func (k loginKeychain) Fix(certPath string) string {
+	return "security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db '" + certPath + "'"
+}
 
 func (loginKeychain) path() string {
 	home, _ := os.UserHomeDir()
@@ -62,4 +75,11 @@ func runSecurity(args ...string) error {
 	return nil
 }
 
-var userKeychain keychain = loginKeychain{}
+var userKeychain = newKeychain(runtime.GOOS)
+
+func newKeychain(goos string) keychain {
+	if goos == "linux" {
+		return runBundle{}
+	}
+	return loginKeychain{}
+}

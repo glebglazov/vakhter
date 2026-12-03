@@ -311,22 +311,22 @@ func (c *cli) renewCA(ctx context.Context, args []string) error {
 	return c.trustRenewed(res)
 }
 
-// trustRenewed puts the new CA in the login keychain and takes the old one out.
+// trustRenewed makes this user trust the new CA and takes the old one out.
 func (c *cli) trustRenewed(res control.CARenewResult) error {
 	fmt.Fprintf(c.out, "new gateway CA (SHA-1 %s): %s\n", res.NewSHA1, res.CertPath)
 	if err := userKeychain.Trust(res.CertPath); err != nil {
 		return fmt.Errorf("%w; trust %s by hand", err, res.CertPath)
 	}
-	fmt.Fprintln(c.out, "trusted in the login keychain")
+	fmt.Fprintf(c.out, "trusted in %s\n", userKeychain.Where())
 	if res.OldSHA1 == "" {
 		return nil
 	}
 	fmt.Fprintf(c.out, "old CA kept in %s\n", res.OldKept)
 	if err := userKeychain.Remove(res.OldSHA1); err != nil {
-		fmt.Fprintf(c.out, "the old CA is not removed from the keychain (%v); remove it with: security delete-certificate -Z %s\n", err, res.OldSHA1)
+		fmt.Fprintf(c.out, "the old CA is not removed from %s (%v); remove it with: security delete-certificate -Z %s\n", userKeychain.Where(), err, res.OldSHA1)
 		return nil
 	}
-	fmt.Fprintln(c.out, "old CA removed from the keychain")
+	fmt.Fprintf(c.out, "old CA removed from %s\n", userKeychain.Where())
 	return nil
 }
 

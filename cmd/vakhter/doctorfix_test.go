@@ -52,7 +52,7 @@ func TestDoctorFixInstallsThisProgramWhenTheDaemonRunsAnotherOne(t *testing.T) {
 	w.l.Binary = filepath.Join(t.TempDir(), "libexec", "vakhter")
 	os.MkdirAll(filepath.Dir(w.l.Binary), 0o755)
 	os.WriteFile(w.l.Binary, []byte("an older build"), 0o755)
-	w.l.Renewal.File = filepath.Join(t.TempDir(), install.CertLabel+".plist")
+	delete(w.sys.loaded, install.CertLabel)
 	layout = w.l
 
 	out, _ := w.fix(t)

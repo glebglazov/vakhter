@@ -5,17 +5,17 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime"
 
 	"github.com/glebglazov/vakhter/internal/install"
 )
 
 // What the root commands change and ask. A test puts fakes and a temp layout here.
 var (
-	system    install.System       = install.MacOS{}
-	agents    install.PromptAgents = install.MacOS{} // nil where the layout has no prompt program
-	tailscale install.Tailscale    = install.TailscaleCLI{}
-	layout                         = install.DefaultLayout()
-	isRoot                         = func() bool { return os.Geteuid() == 0 }
+	system, agents                   = install.Real(runtime.GOOS) // agents is nil where the layout has no prompt program
+	tailscale      install.Tailscale = install.TailscaleCLI{}
+	layout                           = install.DefaultLayout()
+	isRoot                           = func() bool { return os.Geteuid() == 0 }
 )
 
 func (c *cli) uninstall(args []string) error {

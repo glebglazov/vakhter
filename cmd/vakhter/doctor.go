@@ -78,6 +78,7 @@ const (
 	fixFolders
 	fixInstall
 	fixCert
+	fixRenewal
 	fixRestart
 )
 
@@ -224,9 +225,10 @@ func (c *cli) report(rows []row) error {
 }
 
 func (d *doctor) checks() []check {
-	return []check{
+	checks := []check{
 		{"state, public and socket folders", nil, (*doctor).checkFolders},
 		{"daemon loaded", []string{"state, public and socket folders"}, (*doctor).checkLoaded},
+		{"certificate renewal job loaded", []string{"state, public and socket folders"}, (*doctor).checkRenewalLoaded},
 		{"daemon running", []string{"daemon loaded"}, (*doctor).checkPort},
 		{"socket answers this user", []string{"daemon running"}, (*doctor).checkSocket},
 		{"daemon binary is this CLI", []string{"socket answers this user"}, (*doctor).checkBinary},
@@ -244,6 +246,11 @@ func (d *doctor) checks() []check {
 		{"token known to the gateway", []string{"VAKHTER_TOKEN is set", "socket answers this user"}, (*doctor).checkTokenKnown},
 		{"vakhter-wrap links", nil, (*doctor).checkWrapLinks},
 	}
+	if layout.HasPromptProgram() {
+		return checks
+	}
+	// A system with no prompt program has no Touch ID to check.
+	return slices.DeleteFunc(checks, func(c check) bool { return c.name == "Touch ID can prove" })
 }
 
 func (d *doctor) checkFolders() []finding {
@@ -272,6 +279,21 @@ func (d *doctor) checkLoaded() []finding {
 	return mechanical(layout.Manager.String()+" does not have "+name, fixRestart)
 }
 
+func (d *doctor) checkRenewalLoaded() []finding {
+	name := layout.Renewal.Name
+	loaded, err := system.ServiceLoaded(name)
+	switch {
+	case err != nil:
+		return bad(err.Error(), layout.Manager.StatusCommand(name))
+	case loaded:
+		return ok(name)
+	}
+	if _, err := os.Stat(layout.At(layout.Renewal.File)); err != nil {
+		return bad("the renewal job is not installed", "sudo vakhter setup")
+	}
+	return mechanical(layout.Manager.String()+" does not have "+name+", so the approval certificate is not renewed", fixRenewal)
+}
+
 // checkPort says whether anything listens on the proxy port. The socket check
 // after it says whose it is: the daemon exits when it cannot bind the port, so
 // an answering socket means the daemon holds it.
@@ -281,7 +303,7 @@ func (d *doctor) checkPort() []finding {
 	case err != nil:
 		return bad(err.Error(), "lsof -nP -iTCP:7841")
 	case !busy:
-		return mechanical("the daemon is loaded and nothing listens on "+install.ProxyAddr+" (see "+filepath.Join(layout.State, "serve.log")+")", fixRestart)
+		return mechanical("the daemon is loaded and nothing listens on "+install.ProxyAddr+" (see "+layout.LogHint()+")", fixRestart)
 	}
 	return ok(install.ProxyAddr + " is in use")
 }
@@ -532,7 +554,7 @@ func (d *doctor) checkCA() []finding {
 		return bad("no "+ca, "sudo vakhter doctor --fix, then vakhter ca renew")
 	}
 	if err := userKeychain.Verify(ca); err != nil {
-		return bad(err.Error(), "security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db '"+ca+"'")
+		return bad(err.Error(), userKeychain.Fix(ca))
 	}
 	return ok("")
 }
@@ -612,7 +634,7 @@ func (d *doctor) checkWrapLinks() []finding {
 
 // fixOrder is the order of the mechanical fixes: the folders first, because
 // the daemon needs them, and a restart last.
-var fixOrder = []fixKind{fixFolders, fixInstall, fixCert, fixRestart}
+var fixOrder = []fixKind{fixFolders, fixInstall, fixCert, fixRenewal, fixRestart}
 
 // maxFixRounds bounds the loop of fix and check. A fault hides the checks
 // below it, so a fix can show the next fault.
@@ -633,7 +655,7 @@ func (c *cli) fixAndCheck(ctx context.Context, f socketFlags) error {
 		for _, kind := range todo {
 			applied[kind] = true
 			if kind == fixInstall {
-				applied[fixRestart] = true // an install starts the daemon again
+				applied[fixRestart], applied[fixRenewal] = true, true // an install starts both again
 			}
 			if err := c.applyFix(ctx, f, kind); err != nil {
 				fmt.Fprintf(c.out, "✗ %v\n", err)
@@ -655,8 +677,9 @@ func pendingFixes(rows []row, applied map[fixKind]bool) []fixKind {
 			asked[r.mech] = true
 		}
 	}
-	if asked[fixInstall] {
+	if asked[fixInstall] { // an install starts the daemon and the renewal job again
 		delete(asked, fixRestart)
+		delete(asked, fixRenewal)
 	}
 	var todo []fixKind
 	for _, kind := range fixOrder {
@@ -680,6 +703,11 @@ func (c *cli) applyFix(ctx context.Context, f socketFlags, kind fixKind) error {
 			return fmt.Errorf("certificate: %w", err)
 		}
 		c.done(false, "certificate of the approval page for "+tn.Name)
+	case fixRenewal:
+		if err := install.RestartRenewal(system, layout); err != nil {
+			return fmt.Errorf("renewal job: %w", err)
+		}
+		c.done(false, "certificate renewal job "+layout.Renewal.Name+" loaded")
 	case fixInstall:
 		return c.keepVault(ctx, f, func() error { return c.installOrRestart(ctx, f) })
 	case fixRestart:
