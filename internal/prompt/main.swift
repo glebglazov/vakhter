@@ -96,7 +96,7 @@ final class SoftSigner: Signer {
         #if VK_TEST
         var waited = 0
         while waited < testSignDelayMs {
-            if ask?.isClosed ?? false { throw Failure.cancelled }
+            if ask?.isClosed ?? false { log("test: dialog closed before the fingerprint"); throw Failure.cancelled }
             usleep(10_000); waited += 10
         }
         #endif
@@ -258,7 +258,12 @@ final class Worker {
     private func next() -> Ask {
         cond.lock(); defer { cond.unlock() }
         while queue.isEmpty { cond.wait() }
-        return queue.removeFirst()
+        return queue[0] // stays in the queue while it runs, so that a close can find it
+    }
+
+    private func finish(_ ask: Ask) {
+        ask.close()
+        cond.lock(); queue.removeAll { $0 === ask }; cond.unlock()
     }
 
     func run() {
@@ -266,9 +271,9 @@ final class Worker {
             let ask = next()
             // A locked screen shows no dialog; the phone asks. Look again at once when the screen unlocks.
             while !ask.isClosed && Date() < ask.expires && isLocked() { usleep(300_000) }
-            if ask.isClosed || Date() >= ask.expires { continue }
+            if ask.isClosed || Date() >= ask.expires { finish(ask); continue }
             handle(ask)
-            ask.close()
+            finish(ask)
         }
     }
 

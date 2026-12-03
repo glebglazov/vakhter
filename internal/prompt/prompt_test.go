@@ -33,3 +33,26 @@ func TestBuildRefusesASocketPathThatCouldChangeTheSource(t *testing.T) {
 		}
 	}
 }
+
+// Setup builds the program on every run and replaces the installed one only
+// when the code hash differs, so the same source must give the same hash.
+func TestTwoBuildsOfTheSameSourceHaveTheSameCodeHash(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the Swift program")
+	}
+	var hashes [2]string
+	for i := range hashes {
+		out := filepath.Join(t.TempDir(), "prompt")
+		if err := Build(context.Background(), out, BuildOptions{Socket: "/tmp/s.sock"}); err != nil {
+			t.Fatal(err)
+		}
+		id, err := codeid.Static(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hashes[i] = id.CDHash
+	}
+	if hashes[0] != hashes[1] {
+		t.Fatalf("a rebuild changes the hash, so every setup run would re-pin: %v", hashes)
+	}
+}
