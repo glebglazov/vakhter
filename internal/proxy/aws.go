@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -39,8 +40,8 @@ type stsKeys struct {
 }
 
 // awsCacheKey is who may reuse a set of keys: the same caller and session, for
-// the same secret as the policy now defines it. A policy change of the role or
-// the duration is a different key, so it misses.
+// the same secret as the policy now defines it. A policy change of the role,
+// the duration or the session policy is a different key, so it misses.
 type awsCacheKey struct {
 	caller, session string
 	secret          policy.SecretID
@@ -121,7 +122,7 @@ func (g *Gateway) credentials(w http.ResponseWriter, r *http.Request) {
 		entry.Reason = source("cached")
 	} else {
 		var fail *stsFailure
-		if keys, fail = g.askSTS(r.Context(), key.aws, granted.secret.Value(), roleSessionName(key.caller, key.session), now); fail != nil {
+		if keys, fail = g.askSTS(r.Context(), key.aws, granted.secret.Value(), key.caller, key.session, now); fail != nil {
 			entry.Outcome, entry.Reason, entry.Status = audit.Error, fail.reason, http.StatusBadGateway
 			http.Error(w, fail.body, http.StatusBadGateway)
 			return
@@ -153,38 +154,50 @@ type stsCredentials struct {
 	Expiration      string
 }
 
-// stsAnswer is the XML of an AssumeRole or GetSessionToken answer, or of an
-// STS error. Only the element of the call that was made is filled.
+// stsAnswer is the XML of an AssumeRole, GetFederationToken or
+// GetSessionToken answer, or of an STS error. Only the element of the call
+// that was made is filled.
 type stsAnswer struct {
-	AssumeRole      stsCredentials `xml:"AssumeRoleResult>Credentials"`
-	GetSessionToken stsCredentials `xml:"GetSessionTokenResult>Credentials"`
-	ErrorCode       string         `xml:"Error>Code"`
+	AssumeRole         stsCredentials `xml:"AssumeRoleResult>Credentials"`
+	GetFederationToken stsCredentials `xml:"GetFederationTokenResult>Credentials"`
+	GetSessionToken    stsCredentials `xml:"GetSessionTokenResult>Credentials"`
+	ErrorCode          string         `xml:"Error>Code"`
 }
 
 var errorCode = regexp.MustCompile(`^[A-Za-z0-9.]{1,64}$`)
 
-// askSTS asks STS for keys: AssumeRole of the secret's role, or
-// GetSessionToken of the IAM user when the secret names no role. It signs with
-// the secret access key of the policy's access key ID. The request goes
-// through the gateway's own transport, with no proxy.
-func (g *Gateway) askSTS(ctx context.Context, key policy.AWSKey, secretKey, sessionName string, now time.Time) (stsKeys, *stsFailure) {
+// askSTS asks STS for keys with the call that the secret names (see
+// policy.AWSKey.Call), and sends its session policy with AssumeRole and
+// GetFederationToken. It signs with the secret access key of the policy's
+// access key ID. The request goes through the gateway's own transport, with
+// no proxy. It is a POST: a session policy in a GET query could make the URL
+// longer than STS takes.
+func (g *Gateway) askSTS(ctx context.Context, key policy.AWSKey, secretKey, caller, session string, now time.Time) (stsKeys, *stsFailure) {
 	call := key.Call()
-	query := url.Values{
+	form := url.Values{
 		"Action":          {call},
 		"Version":         {"2011-06-15"},
 		"DurationSeconds": {strconv.Itoa(int(key.Duration / time.Second))},
 	}
-	if key.RoleARN != "" {
-		query.Set("RoleArn", key.RoleARN)
-		query.Set("RoleSessionName", sessionName)
+	switch call {
+	case "AssumeRole":
+		form.Set("RoleArn", key.RoleARN)
+		form.Set("RoleSessionName", roleSessionName(caller, session))
+	case "GetFederationToken":
+		form.Set("Name", federatedUserName(caller, session))
 	}
+	if key.SessionPolicy != "" {
+		form.Set("Policy", key.SessionPolicy)
+	}
+	body := []byte(form.Encode())
 	ctx, cancel := context.WithTimeout(ctx, stsTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+stsHost+"/?"+query.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+stsHost+"/", bytes.NewReader(body))
 	if err != nil {
 		return stsKeys{}, &stsFailure{"bad sts request", "vakhter: cannot build the STS request"}
 	}
-	signV4(req, nil, key.AccessKeyID, secretKey, stsRegion, "sts", now)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+	signV4(req, body, key.AccessKeyID, secretKey, stsRegion, "sts", now)
 	resp, err := g.transport().RoundTrip(req)
 	if err != nil {
 		return stsKeys{}, &stsFailure{"sts unreachable", "vakhter: cannot reach STS"}
@@ -200,10 +213,11 @@ func (g *Gateway) askSTS(ctx context.Context, key policy.AWSKey, secretKey, sess
 		}
 		return stsKeys{}, &stsFailure{"sts refused: " + code, "vakhter: STS refused " + call + ": " + code}
 	}
-	c := answer.AssumeRole
-	if key.RoleARN == "" {
-		c = answer.GetSessionToken
-	}
+	c := map[string]stsCredentials{
+		"AssumeRole":         answer.AssumeRole,
+		"GetFederationToken": answer.GetFederationToken,
+		"GetSessionToken":    answer.GetSessionToken,
+	}[call]
 	expiry, err := time.Parse(time.RFC3339, c.Expiration)
 	if err != nil || c.AccessKeyID == "" || c.SecretAccessKey == "" || c.SessionToken == "" {
 		return stsKeys{}, &stsFailure{"sts answer unreadable", "vakhter: STS gave an answer that vakhter cannot read"}
@@ -222,4 +236,20 @@ func roleSessionName(caller, session string) string {
 	}
 	name = notSessionNameChar.ReplaceAllString(name, "-")
 	return name[:min(len(name), 64)]
+}
+
+// federatedUserName is the name of a GetFederationToken session, which
+// CloudTrail shows as federated-user/<name>. STS takes 2 to 32 characters, so
+// the caller is cut to 15 and the session to its first 8; with no session the
+// caller keeps 24. The audit log has the full session, so the two join by the
+// prefix and the time.
+func federatedUserName(caller, session string) string {
+	clean := func(s string, n int) string {
+		s = notSessionNameChar.ReplaceAllString(s, "-")
+		return s[:min(len(s), n)]
+	}
+	if session == "" {
+		return "vakhter-" + clean(caller, 24)
+	}
+	return "vakhter-" + clean(caller, 15) + "-" + clean(session, 8)
 }

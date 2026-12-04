@@ -22,7 +22,10 @@ import (
 //     another kind in next, and so is a tool that ends with no secrets, or
 //     with no hosts when it is an http tool, with the grants to it. For an aws
 //     secret, the access key ID and the role are next's when equal, else
-//     old's, and the duration is the shorter.
+//     old's, and the duration is the shorter. The session policy is next's
+//     when old has none, because a session policy only takes rights away;
+//     else it is old's, because vakhter cannot tell whether a changed policy
+//     gives more rights.
 //   - A caller in both keeps the grants of both that the meet can still serve,
 //     the shorter session_ttl, the proof "approval" when either asks for it,
 //     and for each grant the stricter of the two approvals on use. A kind
@@ -79,9 +82,12 @@ func meetTool(old, next Tool) (Tool, bool) {
 			t.Secrets[name] = loc
 		}
 		if t.Kind == ToolAWS {
-			// A key ID or role that differs stays old's, so the equal case is old's too.
+			// A key ID, role or session policy that differs stays old's, so the equal case is old's too.
 			key := old.AWS[name]
 			key.Duration = min(key.Duration, next.AWS[name].Duration)
+			if key.SessionPolicy == "" {
+				key.SessionPolicy = next.AWS[name].SessionPolicy
+			}
 			t.AWS[name] = key
 		}
 	}
@@ -234,7 +240,9 @@ func (d *Diff) compareTools(old, next Policy) {
 
 // compareAWS covers the aws fields of a secret that both policies have. A new
 // key ID or role is an addition, as is a longer duration, because a leaked key
-// then works longer.
+// then works longer. A session policy where none was is a removal; any other
+// change of its text is an addition, because vakhter cannot prove that one IAM
+// policy gives fewer rights than another.
 func (d *Diff) compareAWS(tool, secret string, old, next AWSKey) {
 	if old.AccessKeyID != next.AccessKeyID {
 		d.add("~tool %s: secret %s access_key_id %s -> %s", tool, secret, old.AccessKeyID, next.AccessKeyID)
@@ -250,18 +258,61 @@ func (d *Diff) compareAWS(tool, secret string, old, next AWSKey) {
 			d.Removals = append(d.Removals, line)
 		}
 	}
+	switch {
+	case old.SessionPolicy == next.SessionPolicy:
+	case old.SessionPolicy == "":
+		d.remove("-tool %s: secret %s gets a session policy (%s), so its rights get smaller: %s", tool, secret, countText(next.StatementCount()), statementsText(next.statements()))
+	case next.SessionPolicy == "":
+		d.add("+tool %s: secret %s loses its session policy (%s), so its rights get larger", tool, secret, countText(old.StatementCount()))
+	default:
+		d.add("~tool %s: secret %s session_policy changed: %s", tool, secret, statementChanges(old.statements(), next.statements()))
+	}
 }
 
-// awsNote tells the person who approves which role a new aws secret assumes
-// and for how long. It is empty for the secret of an http tool.
+// statementChanges names the statements that only next has ("+ ") and those
+// that only old has ("- ").
+func statementChanges(old, next []statement) string {
+	has := func(list []statement, s statement) bool {
+		return slices.ContainsFunc(list, func(o statement) bool { return compactJSON(o) == compactJSON(s) })
+	}
+	var changes []string
+	for _, s := range next {
+		if !has(old, s) {
+			changes = append(changes, "+ "+s.String())
+		}
+	}
+	for _, s := range old {
+		if !has(next, s) {
+			changes = append(changes, "- "+s.String())
+		}
+	}
+	if len(changes) == 0 {
+		return "the same statements in another order"
+	}
+	return strings.Join(changes, "; ")
+}
+
+// awsNote tells the person who approves which STS call a new aws secret makes,
+// for how long, and with which session policy. It is empty for the secret of
+// an http tool.
 func awsNote(k AWSKey) string {
-	if k == (AWSKey{}) {
-		return ""
+	var note string
+	switch k.Call() {
+	case "AssumeRole":
+		note = ", assumes " + k.RoleARN
+	case "GetFederationToken":
+		note = ", gets federation keys (GetFederationToken)"
+	default:
+		if k == (AWSKey{}) {
+			return ""
+		}
+		note = ", gets the IAM user's own keys (GetSessionToken)"
 	}
-	if k.RoleARN == "" {
-		return fmt.Sprintf(", gets the IAM user's own keys (GetSessionToken) with access key ID %s for %s", k.AccessKeyID, shortDuration(k.Duration))
+	note += fmt.Sprintf(" with access key ID %s for %s", k.AccessKeyID, shortDuration(k.Duration))
+	if k.SessionPolicy != "" {
+		note += fmt.Sprintf(", session policy (%s): %s", countText(k.StatementCount()), statementsText(k.statements()))
 	}
-	return fmt.Sprintf(", assumes %s with access key ID %s for %s", k.RoleARN, k.AccessKeyID, shortDuration(k.Duration))
+	return note
 }
 
 // roleText names a role_arn in a diff line, where an empty one would read as nothing.

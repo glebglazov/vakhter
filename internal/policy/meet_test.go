@@ -35,7 +35,20 @@ const awsTool = `  aws:
         duration: 1h
 `
 
-var withAWS = strings.Replace(base, "callers:", awsTool+"callers:", 1) + "  agent2: {kind: agent, grants: {aws: tds}}\n"
+var withAWS = strings.Replace(base, "callers:", awsTool+"callers:", 1) + "  agent2: {kind: human, grants: {aws: tds}}\n"
+
+// sessionPolicy is the session_policy of aws/tds in withPolicy.
+const sessionPolicy = `        session_policy:
+          - Effect: Allow
+            Action: s3:GetObject
+            Resource: arn:aws:s3:::state/github/*
+          - Effect: Allow
+            Action: s3:ListBucket
+            Resource: arn:aws:s3:::state
+            Condition: {StringLike: {s3:prefix: [github/*]}}
+`
+
+var withPolicy = strings.Replace(withAWS, "        duration: 1h\n", "        duration: 1h\n"+sessionPolicy, 1)
 
 const withSource = `sources:
   work: {kind: 1password, read_by: gateway, account: work.1password.com}
@@ -85,7 +98,7 @@ func pairs(t *testing.T) []pair {
 		{name: "aws tool same", old: withAWS, next: withAWS},
 		{name: "aws tool added", old: base, next: withAWS,
 			additions: []string{
-				"+caller agent2 (agent)",
+				"+caller agent2 (human)",
 				"+caller agent2: grant aws/tds",
 				"+tool aws: secret tds reads op://TDS/aws/secret_access_key, assumes arn:aws:iam::123456789012:role/agent with access key ID AKIAEXAMPLEKEYID0001 for 1h",
 			}},
@@ -103,6 +116,24 @@ func pairs(t *testing.T) []pair {
 			additions: []string{"~tool aws: secret tds duration 1h -> 12h"}},
 		{name: "aws duration shorter", old: withAWS, next: awsNext("duration: 1h", "duration: 15m"),
 			removals: []string{"~tool aws: secret tds duration 1h -> 15m"}},
+		{name: "aws tool with a session policy added", old: base, next: edit(t, withPolicy, "        role_arn: arn:aws:iam::123456789012:role/agent\n", ""),
+			additions: []string{
+				"+caller agent2 (human)",
+				"+caller agent2: grant aws/tds",
+				"+tool aws: secret tds reads op://TDS/aws/secret_access_key, gets federation keys (GetFederationToken) with access key ID AKIAEXAMPLEKEYID0001 for 1h, session policy (2 statements): " +
+					"Allow s3:GetObject on arn:aws:s3:::state/github/*; Allow s3:ListBucket on arn:aws:s3:::state if {\"StringLike\":{\"s3:prefix\":[\"github/*\"]}}",
+			}},
+		{name: "aws session policy added", old: withAWS, next: withPolicy,
+			removals: []string{"-tool aws: secret tds gets a session policy (2 statements), so its rights get smaller: " +
+				"Allow s3:GetObject on arn:aws:s3:::state/github/*; Allow s3:ListBucket on arn:aws:s3:::state if {\"StringLike\":{\"s3:prefix\":[\"github/*\"]}}"}},
+		{name: "aws session policy removed", old: withPolicy, next: withAWS,
+			additions: []string{"+tool aws: secret tds loses its session policy (2 statements), so its rights get larger"}},
+		{name: "aws session policy statement added", old: withPolicy,
+			next:      edit(t, withPolicy, "            Action: s3:GetObject\n", "            Action: [s3:GetObject, s3:PutObject]\n"),
+			additions: []string{"~tool aws: secret tds session_policy changed: + Allow s3:GetObject, s3:PutObject on arn:aws:s3:::state/github/*; - Allow s3:GetObject on arn:aws:s3:::state/github/*"}},
+		{name: "aws session policy statement removed", old: withPolicy,
+			next:      edit(t, withPolicy, "            Condition: {StringLike: {s3:prefix: [github/*]}}\n", "", "            Action: s3:ListBucket\n            Resource: arn:aws:s3:::state\n", "            Action: s3:GetObject\n            Resource: arn:aws:s3:::state/github/*\n"),
+			additions: []string{"~tool aws: secret tds session_policy changed: - Allow s3:ListBucket on arn:aws:s3:::state if {\"StringLike\":{\"s3:prefix\":[\"github/*\"]}}"}},
 		{name: "aws secret reference changed", old: withAWS, next: awsNext("secret_access_key", "other"),
 			additions: []string{"~tool aws: secret tds now reads op://TDS/aws/other"}},
 		{name: "http tool becomes aws", old: edit(t, base, "callers:", newrelic+"callers:"),
@@ -303,6 +334,21 @@ func TestMeetKeepsTheStricterApprovalOnUse(t *testing.T) {
 		if got.Approvals[id] != c.want {
 			t.Errorf("%s: meet has %v, want %v", c.name, got.Approvals[id], c.want)
 		}
+	}
+}
+
+func TestMeetTakesANewSessionPolicyAndKeepsAChangedOne(t *testing.T) {
+	policyOf := func(p Policy) string { tool, _ := p.Tool("aws"); return tool.AWS["tds"].SessionPolicy }
+	none, some := parse(t, withAWS), parse(t, withPolicy)
+	other := parse(t, edit(t, withPolicy, "s3:GetObject", "s3:PutObject"))
+	if got := policyOf(Meet(none, some)); got != policyOf(some) || got == "" {
+		t.Fatalf("a new session policy waits: %q", got)
+	}
+	if got := policyOf(Meet(some, none)); got != policyOf(some) {
+		t.Fatalf("a removed session policy applies at once: %q", got)
+	}
+	if got := policyOf(Meet(some, other)); got != policyOf(some) {
+		t.Fatalf("a changed session policy applies at once: %q", got)
 	}
 }
 

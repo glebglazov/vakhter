@@ -43,6 +43,11 @@ func Files(p Policy) (map[string][]byte, error) {
 			fs := fileSecret{Source: loc.Source.Name, Reference: string(loc.Reference)}
 			if key, ok := t.AWS[name]; ok {
 				fs.AccessKeyID, fs.RoleARN, fs.Duration = key.AccessKeyID, key.RoleARN, shortDuration(key.Duration)
+				node, err := key.sessionPolicyNode()
+				if err != nil {
+					return nil, fmt.Errorf("write policy %s: tool %s: secret %s: %w", t.File, t.Name, name, err)
+				}
+				fs.SessionPolicy = node
 			}
 			ft.Secrets[name] = fs
 		}

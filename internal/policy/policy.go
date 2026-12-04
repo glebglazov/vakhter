@@ -94,18 +94,26 @@ const (
 // request.
 type AWSKey struct {
 	AccessKeyID string
-	RoleARN     string        // empty: the keys are the IAM user's own, from GetSessionToken
+	RoleARN     string        // empty: the keys are the IAM user's own
 	Duration    time.Duration // of the STS keys, 15m to 12h
+	// SessionPolicy is the IAM policy that STS gets with the call, as compact
+	// JSON, or empty. The keys then have only the rights that both the policy
+	// and the user or role allow. It is a string, so AWSKey stays comparable.
+	SessionPolicy string
 }
 
-// Call is the STS action that gives the keys. With no role, GetSessionToken
-// gives keys with the IAM user's own rights, but they call no IAM API without
-// MFA; a role is for work that needs IAM, or for fewer rights.
+// Call is the STS action that gives the keys. A role gives AssumeRole. With
+// no role, a session policy gives GetFederationToken, and no session policy
+// gives GetSessionToken: the IAM user's own rights, but no IAM API call
+// without MFA.
 func (k AWSKey) Call() string {
-	if k.RoleARN == "" {
-		return "GetSessionToken"
+	switch {
+	case k.RoleARN != "":
+		return "AssumeRole"
+	case k.SessionPolicy != "":
+		return "GetFederationToken"
 	}
-	return "AssumeRole"
+	return "GetSessionToken"
 }
 
 // DurationText prints the duration as 1h, not 1h0m0s.
@@ -165,10 +173,11 @@ func (g *grantNames) UnmarshalYAML(n *yaml.Node) error {
 type fileSecret struct {
 	Source    string `yaml:"source"`
 	Reference string `yaml:"reference"`
-	// The next three are for the secrets of an aws tool.
-	AccessKeyID string `yaml:"access_key_id,omitempty"`
-	RoleARN     string `yaml:"role_arn,omitempty"`
-	Duration    string `yaml:"duration,omitempty"`
+	// The next four are for the secrets of an aws tool.
+	AccessKeyID   string    `yaml:"access_key_id,omitempty"`
+	RoleARN       string    `yaml:"role_arn,omitempty"`
+	Duration      string    `yaml:"duration,omitempty"`
+	SessionPolicy yaml.Node `yaml:"session_policy,omitempty"` // a list of IAM statements
 }
 
 func (s *fileSecret) UnmarshalYAML(n *yaml.Node) error {
@@ -424,8 +433,11 @@ func checkHTTPTool(t *Tool, ft fileTool) error {
 	t.Hosts, t.Header = ft.Hosts, ft.Header
 	var err error
 	t.Secrets, err = checkSecrets(*t, ft, func(sname string, fs fileSecret) error {
-		for _, f := range []struct{ field, value string }{{"access_key_id", fs.AccessKeyID}, {"role_arn", fs.RoleARN}, {"duration", fs.Duration}} {
-			if f.value != "" {
+		for _, f := range []struct {
+			field string
+			set   bool
+		}{{"access_key_id", fs.AccessKeyID != ""}, {"role_arn", fs.RoleARN != ""}, {"duration", fs.Duration != ""}, {"session_policy", !fs.SessionPolicy.IsZero()}} {
+			if f.set {
 				return fmt.Errorf("policy %s: tool %s: secret %s: %s is for tools of kind aws", path, name, sname, f.field)
 			}
 		}
@@ -459,6 +471,13 @@ func checkAWSTool(t *Tool, ft fileTool) error {
 				return fmt.Errorf("%s: duration: must be from 15m to 12h, got %q", at, fs.Duration)
 			}
 			key.Duration = d
+		}
+		if !fs.SessionPolicy.IsZero() {
+			text, err := parseSessionPolicy(&fs.SessionPolicy)
+			if err != nil {
+				return fmt.Errorf("%s: session_policy: %w", at, err)
+			}
+			key.SessionPolicy = text
 		}
 		t.AWS[sname] = key
 		return nil
@@ -643,6 +662,11 @@ func (p Policy) checkGrants(c Caller) error {
 		for _, secret := range names {
 			if _, ok := t.Secrets[secret]; !ok {
 				return fmt.Errorf("policy %s: caller %s: tool %s has no secret %s", c.File, c.Name, tool, secret)
+			}
+			// An agent gets AWS keys only with the rights that its work needs.
+			if c.Kind == Agent && t.Kind == ToolAWS && t.AWS[secret].SessionPolicy == "" {
+				return fmt.Errorf("policy %s: caller %s: grant %s/%s: a caller of kind agent may use an aws secret only with a session_policy, and secret %s of tool %s (%s) has none",
+					c.File, c.Name, tool, secret, secret, tool, t.File)
 			}
 		}
 	}

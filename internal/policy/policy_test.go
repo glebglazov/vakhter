@@ -594,3 +594,114 @@ func TestAnExplicitHTTPKindIsTheDefaultKind(t *testing.T) {
 		t.Fatalf("an http tool is written with no kind:\n%s", files["a.yaml"])
 	}
 }
+
+const awsAgentPolicy = `tools:
+  aws:
+    kind: aws
+    secrets:
+      tds: {reference: op://TDS/aws/key, access_key_id: AKIAEXAMPLEKEYID0001}
+      agent:
+        reference: op://TDS/aws/key
+        access_key_id: AKIAEXAMPLEKEYID0001
+        session_policy:
+          - Effect: Allow
+            Action: s3:GetObject
+            Resource: arn:aws:s3:::state/github/*
+          - Resource: arn:aws:s3:::state
+            Condition: {StringLike: {s3:prefix: [github/*]}, DateLessThan: {aws:CurrentTime: 2027-01-01T00:00:00Z}}
+            Action: [s3:ListBucket]
+            Effect: Allow
+      admin:
+        reference: op://TDS/aws/key
+        access_key_id: AKIAEXAMPLEKEYID0001
+        role_arn: arn:aws:iam::123456789012:role/admin
+        session_policy: [{Effect: Deny, NotAction: "s3:*", NotResource: ["arn:aws:s3:::a", "arn:aws:s3:::b"]}]
+callers:
+  gleb: {kind: human, grants: {aws: [tds, agent, admin]}}
+  coding: {kind: agent, grants: {aws: [agent, admin]}}
+`
+
+func TestASessionPolicyIsKeptAsCompactJSONAndPicksTheSTSCall(t *testing.T) {
+	p, err := LoadFiles(map[string][]byte{"a.yaml": []byte(awsAgentPolicy)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := p.Tools[0].AWS
+	want := `{"Version":"2012-10-17","Statement":[` +
+		`{"Action":"s3:GetObject","Effect":"Allow","Resource":"arn:aws:s3:::state/github/*"},` +
+		`{"Action":["s3:ListBucket"],"Condition":{"DateLessThan":{"aws:CurrentTime":"2027-01-01T00:00:00Z"},"StringLike":{"s3:prefix":["github/*"]}},"Effect":"Allow","Resource":"arn:aws:s3:::state"}]}`
+	if keys["agent"].SessionPolicy != want {
+		t.Fatalf("got  %s\nwant %s", keys["agent"].SessionPolicy, want)
+	}
+	if keys["admin"].SessionPolicy != `{"Version":"2012-10-17","Statement":[{"Effect":"Deny","NotAction":"s3:*","NotResource":["arn:aws:s3:::a","arn:aws:s3:::b"]}]}` {
+		t.Fatalf("admin %s", keys["admin"].SessionPolicy)
+	}
+	for name, call := range map[string]string{"tds": "GetSessionToken", "agent": "GetFederationToken", "admin": "AssumeRole"} {
+		if got := keys[name].Call(); got != call {
+			t.Errorf("%s calls %s, want %s", name, got, call)
+		}
+	}
+	files, err := Files(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back, err := LoadFiles(files); err != nil || !Equal(back, p) {
+		t.Fatalf("written and read back: %v\n%s", err, files["a.yaml"])
+	}
+}
+
+func TestASessionPolicyRejectsEachBadStatement(t *testing.T) {
+	secret := func(policy string) map[string]string {
+		return map[string]string{"a.yaml": "tools:\n aws:\n  kind: aws\n  secrets:\n   tds: {reference: op://a/b/c, access_key_id: AKIAEXAMPLEKEYID0001, session_policy: " + policy + "}\n"}
+	}
+	long := "[" + strings.Repeat(`{Effect: Allow, Action: s3:GetObject, Resource: "arn:aws:s3:::bucket/a/long/path/*"},`, 30) + "]"
+	cases := map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"empty":           {secret("[]"), "session_policy: is empty"},
+		"not a list":      {secret("{Effect: Allow}"), "must be a list of IAM statements"},
+		"not a map":       {secret("[s3:GetObject]"), "statement 1: must be a map"},
+		"no effect":       {secret("[{Action: s3:GetObject, Resource: '*'}]"), "Effect must be Allow or Deny"},
+		"bad effect":      {secret("[{Effect: allow, Action: s3:GetObject, Resource: '*'}]"), "Effect must be Allow or Deny"},
+		"principal":       {secret("[{Effect: Allow, Principal: '*', Action: s3:GetObject, Resource: '*'}]"), `key "Principal" is not one of`},
+		"no action":       {secret("[{Effect: Allow, Resource: '*'}]"), "must have one of Action and NotAction"},
+		"two actions":     {secret("[{Effect: Allow, Action: a, NotAction: b, Resource: '*'}]"), "must have one of Action and NotAction"},
+		"no resource":     {secret("[{Effect: Allow, Action: s3:GetObject}]"), "must have one of Resource and NotResource"},
+		"empty actions":   {secret("[{Effect: Allow, Action: [], Resource: '*'}]"), "Action must be a text or a list of texts"},
+		"number resource": {secret("[{Effect: Allow, Action: a, Resource: 3}]"), "Resource must be a text"},
+		"condition list":  {secret("[{Effect: Allow, Action: a, Resource: '*', Condition: [x]}]"), "Condition must be a map"},
+		"bad sid":         {secret("[{Sid: read state, Effect: Allow, Action: a, Resource: '*'}]"), "Sid must be letters and digits"},
+		"second bad":      {secret("[{Effect: Allow, Action: a, Resource: '*'}, {Effect: Allow}]"), "statement 2:"},
+		"too long":        {secret(long), "characters as JSON, and STS takes at most 2048"},
+		"not a number":    {secret("[{Effect: Allow, Action: a, Resource: '*', Condition: {NumericLessThan: {n: .nan}}}]"), "is not a number that JSON can hold"},
+		"on an http tool": {map[string]string{"a.yaml": "tools:\n a: {hosts: [x.com], header: Authorization, secrets: {s: {reference: op://a/b/c, session_policy: [{Effect: Allow}]}}}\n"}, "session_policy is for tools of kind aws"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(folder(t, c.files))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("want an error with %q, got %v", c.want, err)
+			}
+			if err != nil && name != "on an http tool" && !strings.Contains(err.Error(), "tool aws: secret tds: session_policy") {
+				t.Fatalf("the error does not name the tool and the secret: %v", err)
+			}
+		})
+	}
+}
+
+func TestAnAgentGetsOnlyAWSSecretsWithASessionPolicy(t *testing.T) {
+	for _, grant := range []string{"tds", "[agent, tds]"} {
+		doc := strings.Replace(awsAgentPolicy, "coding: {kind: agent, grants: {aws: [agent, admin]}}", "coding: {kind: agent, grants: {aws: "+grant+"}}", 1)
+		_, err := LoadFiles(map[string][]byte{"a.yaml": []byte(doc)})
+		if err == nil || !strings.Contains(err.Error(), "caller coding: grant aws/tds: a caller of kind agent may use an aws secret only with a session_policy") {
+			t.Fatalf("grant %s: %v", grant, err)
+		}
+	}
+	withRole := strings.Replace(awsAgentPolicy, "tds: {reference: op://TDS/aws/key, access_key_id: AKIAEXAMPLEKEYID0001}",
+		"tds: {reference: op://TDS/aws/key, access_key_id: AKIAEXAMPLEKEYID0001, role_arn: 'arn:aws:iam::123456789012:role/read'}", 1)
+	withRole = strings.Replace(withRole, "grants: {aws: [agent, admin]}", "grants: {aws: tds}", 1)
+	if _, err := LoadFiles(map[string][]byte{"a.yaml": []byte(withRole)}); err == nil || !strings.Contains(err.Error(), "grant aws/tds") {
+		t.Fatalf("an agent grant to a role with no session policy loads: %v", err)
+	}
+}

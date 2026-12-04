@@ -8,10 +8,14 @@ import (
 	"github.com/glebglazov/vakhter/internal/policy"
 )
 
-const awsPolicy = testPolicy + `  awsagent:
-    kind: agent
+const awsPolicy = testPolicy + `  awshuman:
+    kind: human
     grants: {aws: [tds, other, user]}
     approvals: {aws/tds: session}
+  awsagent:
+    kind: agent
+    grants: {aws: [agent, scoped]}
+    approvals: {aws/agent: session}
   none:
     kind: human
 `
@@ -24,6 +28,17 @@ func awsToolPolicy(t *testing.T) policy.Policy {
       tds: {reference: op://TDS/aws/key, access_key_id: AKIAEXAMPLEKEYID0001, role_arn: "arn:aws:iam::123456789012:role/agent"}
       other: {reference: op://TDS/aws/other, access_key_id: AKIAEXAMPLEKEYID0002, role_arn: "arn:aws:iam::123456789012:role/read", duration: 15m}
       user: {reference: op://TDS/aws/user, access_key_id: AKIAEXAMPLEKEYID0003}
+      agent:
+        reference: op://TDS/aws/user
+        access_key_id: AKIAEXAMPLEKEYID0003
+        session_policy:
+          - {Effect: Allow, Action: s3:GetObject, Resource: "arn:aws:s3:::state/github/*"}
+          - {Effect: Allow, Action: s3:ListBucket, Resource: "arn:aws:s3:::state"}
+      scoped:
+        reference: op://TDS/aws/user
+        access_key_id: AKIAEXAMPLEKEYID0003
+        role_arn: "arn:aws:iam::123456789012:role/admin"
+        session_policy: [{Effect: Allow, Action: "s3:*", Resource: "*"}]
 callers:`, 1)
 	p, err := policy.LoadFiles(map[string][]byte{"all.yaml": []byte(doc)})
 	if err != nil {
@@ -41,6 +56,8 @@ func TestPolicyShowPrintsAnAWSToolWithNoHost(t *testing.T) {
 		"      tds: op://TDS/aws/key (access key ID AKIAEXAMPLEKEYID0001, AssumeRole arn:aws:iam::123456789012:role/agent, 1h)\n",
 		"      other: op://TDS/aws/other (access key ID AKIAEXAMPLEKEYID0002, AssumeRole arn:aws:iam::123456789012:role/read, 15m)\n",
 		"      user: op://TDS/aws/user (access key ID AKIAEXAMPLEKEYID0003, GetSessionToken, 1h)\n",
+		"      agent: op://TDS/aws/user (access key ID AKIAEXAMPLEKEYID0003, GetFederationToken with a session policy (2 statements), 1h)\n",
+		"      scoped: op://TDS/aws/user (access key ID AKIAEXAMPLEKEYID0003, AssumeRole arn:aws:iam::123456789012:role/admin with a session policy (1 statement), 1h)\n",
 	} {
 		if !strings.Contains(all.String(), want) {
 			t.Errorf("missing %q in\n%s", want, all.String())
@@ -57,11 +74,20 @@ func TestPolicyShowPrintsAnAWSToolWithNoHost(t *testing.T) {
 		}
 		return out.String()
 	}
-	got := as("awsagent")
+	got := as("awshuman")
 	for _, want := range []string{
 		"aws/tds: credential_process → STS AssumeRole arn:aws:iam::123456789012:role/agent, 1h; approval on use: tds (session)\n",
 		"aws/other: credential_process → STS AssumeRole arn:aws:iam::123456789012:role/read, 15m\n",
 		"aws/user: credential_process → STS GetSessionToken, 1h\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in\n%s", want, got)
+		}
+	}
+	got = as("awsagent")
+	for _, want := range []string{
+		"aws/agent: credential_process → STS GetFederationToken with a session policy (2 statements), 1h; approval on use: agent (session)\n",
+		"aws/scoped: credential_process → STS AssumeRole arn:aws:iam::123456789012:role/admin with a session policy (1 statement), 1h\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in\n%s", want, got)

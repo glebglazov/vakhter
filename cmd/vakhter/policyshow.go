@@ -99,12 +99,21 @@ func showAWSAs(t policy.Tool, caller policy.Caller, granted []string, stdout io.
 	}
 }
 
-// stsCallText names the STS call of an aws secret, and the role it assumes.
+// stsCallText names the STS call of an aws secret, the role it assumes, and
+// the size of its session policy.
 func stsCallText(key policy.AWSKey) string {
-	if key.RoleARN == "" {
-		return key.Call()
+	text := key.Call()
+	if key.RoleARN != "" {
+		text += " " + key.RoleARN
 	}
-	return key.Call() + " " + key.RoleARN
+	switch n := key.StatementCount(); n {
+	case 0:
+	case 1:
+		text += " with a session policy (1 statement)"
+	default:
+		text += fmt.Sprintf(" with a session policy (%d statements)", n)
+	}
+	return text
 }
 
 // needsApproval says which of the picks wait for an approval on the phone.

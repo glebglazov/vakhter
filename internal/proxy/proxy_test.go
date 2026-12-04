@@ -58,14 +58,25 @@ tools:
       user:
         reference: op://TDS/aws/user_secret_access_key
         access_key_id: AKIALONGLIVEDKEYID02
+      agent:
+        reference: op://TDS/aws/secret_access_key
+        access_key_id: AKIALONGLIVEDKEYID01
+        session_policy:
+          - {Effect: Allow, Action: s3:GetObject, Resource: "arn:aws:s3:::state/github/*"}
+      scoped:
+        reference: op://TDS/aws/secret_access_key
+        access_key_id: AKIALONGLIVEDKEYID01
+        role_arn: arn:aws:iam::123456789012:role/admin
+        session_policy:
+          - {Effect: Allow, Action: [s3:GetObject, s3:ListBucket], Resource: "*"}
 callers:
   gleb:
     kind: human
     grants: {github: you, todoist: default, aws: [tds, user]}
   awsagent:
     kind: agent
-    grants: {aws: tds}
-    approvals: {aws/tds: session}
+    grants: {aws: [agent, scoped]}
+    approvals: {aws/agent: session}
   coding:
     kind: agent
     grants: {github: agent}

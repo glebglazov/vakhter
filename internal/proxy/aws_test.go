@@ -29,6 +29,7 @@ type fakeSTS struct {
 }
 
 func (f *fakeSTS) handle(w http.ResponseWriter, r *http.Request, _ *upstreamSeen) {
+	r.ParseForm()
 	f.mu.Lock()
 	f.requests = append(f.requests, r)
 	f.mu.Unlock()
@@ -37,7 +38,7 @@ func (f *fakeSTS) handle(w http.ResponseWriter, r *http.Request, _ *upstreamSeen
 		fmt.Fprintf(w, `<ErrorResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><Error><Type>Sender</Type><Code>%s</Code><Message>User is not authorized, key %s</Message></Error></ErrorResponse>`, f.fail, "SHOULD-NOT-BE-ECHOED")
 		return
 	}
-	action := r.URL.Query().Get("Action") // AssumeRole or GetSessionToken: each answers in its own element
+	action := r.PostForm.Get("Action") // each call answers in its own element
 	fmt.Fprintf(w, `<%[1]sResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><%[1]sResult><Credentials>
 <AccessKeyId>%[2]s</AccessKeyId><SecretAccessKey>%[3]s</SecretAccessKey><SessionToken>%[4]s</SessionToken><Expiration>%[5]s</Expiration>
 </Credentials></%[1]sResult></%[1]sResponse>`, action, stsAccessKeyID, stsSecretKey, stsSessionTok, f.expires().UTC().Format("2006-01-02T15:04:05.000Z"))
@@ -90,7 +91,7 @@ func TestCredentialsAnswerWithSTSKeysAndKeepThemForTheNextCall(t *testing.T) {
 	if len(reqs) != 1 {
 		t.Fatalf("STS saw %d requests", len(reqs))
 	}
-	q := reqs[0].URL.Query()
+	q := reqs[0].PostForm
 	if reqs[0].Host != "sts.amazonaws.com" || q.Get("Action") != "AssumeRole" || q.Get("Version") != "2011-06-15" ||
 		q.Get("RoleArn") != "arn:aws:iam::123456789012:role/agent" || q.Get("DurationSeconds") != "3600" || q.Get("RoleSessionName") != "vakhter-gleb" {
 		t.Fatalf("STS request %s %v", reqs[0].Host, q)
@@ -150,7 +151,7 @@ func TestEachSessionAndCallerAsksSTSForItsOwnKeys(t *testing.T) {
 		r.credentials(t, "/credentials/aws/tds", "Bearer "+token)
 	}
 	reqs := sts.seen()
-	if len(reqs) != 2 || reqs[0].URL.Query().Get("RoleSessionName") != "vakhter-gleb-s-1" || reqs[1].URL.Query().Get("RoleSessionName") != "vakhter-gleb-s-2" {
+	if len(reqs) != 2 || reqs[0].PostForm.Get("RoleSessionName") != "vakhter-gleb-s-1" || reqs[1].PostForm.Get("RoleSessionName") != "vakhter-gleb-s-2" {
 		t.Fatalf("STS saw %d requests", len(reqs))
 	}
 }
@@ -212,21 +213,21 @@ func TestAMarkedAWSGrantAsksTheApproverBeforeSTSOrTheCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, body := r.credentials(t, "/credentials/aws/tds", "Bearer "+token)
-	if resp.StatusCode != 403 || !strings.Contains(body, "aws/tds needs your approval: it waits on your phone") || len(sts.seen()) != 0 {
+	resp, body := r.credentials(t, "/credentials/aws/agent", "Bearer "+token)
+	if resp.StatusCode != 403 || !strings.Contains(body, "aws/agent needs your approval: it waits on your phone") || len(sts.seen()) != 0 {
 		t.Fatalf("%d %q, STS saw %d", resp.StatusCode, body, len(sts.seen()))
 	}
 	if len(ap.seen) != 1 {
 		t.Fatalf("approver saw %+v", ap.seen)
 	}
 	got := ap.seen[0]
-	if got.Caller != "awsagent" || got.Session != "s-9" || got.Secret != (policy.SecretID{Tool: "aws", Name: "tds"}) ||
-		got.Method != "GET" || got.Host != "sts.amazonaws.com" || got.Path != "/credentials/aws/tds" || got.TokenID == "" {
+	if got.Caller != "awsagent" || got.Session != "s-9" || got.Secret != (policy.SecretID{Tool: "aws", Name: "agent"}) ||
+		got.Method != "GET" || got.Host != "sts.amazonaws.com" || got.Path != "/credentials/aws/agent" || got.TokenID == "" {
 		t.Fatalf("approver saw %+v", got)
 	}
 
 	ap.err = nil
-	if resp, _ := r.credentials(t, "/credentials/aws/tds", "Bearer "+token); resp.StatusCode != 200 {
+	if resp, _ := r.credentials(t, "/credentials/aws/agent", "Bearer "+token); resp.StatusCode != 200 {
 		t.Fatalf("approved call: %d", resp.StatusCode)
 	}
 	if e := readAudit(t, r.auditLog)[1]; e["reason"] != "approval on use, sts" {
@@ -234,7 +235,7 @@ func TestAMarkedAWSGrantAsksTheApproverBeforeSTSOrTheCache(t *testing.T) {
 	}
 	// The approval lapses while the keys are still cached: the next call asks again.
 	ap.err = ErrWaiting
-	if resp, _ := r.credentials(t, "/credentials/aws/tds", "Bearer "+token); resp.StatusCode != 403 {
+	if resp, _ := r.credentials(t, "/credentials/aws/agent", "Bearer "+token); resp.StatusCode != 403 {
 		t.Fatalf("cached keys went out with no approval: %d", resp.StatusCode)
 	}
 	if n := len(sts.seen()); n != 1 {
@@ -267,7 +268,7 @@ func TestASecretWithNoRoleGetsTheUsersOwnKeysFromGetSessionToken(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &got); err != nil || got["AccessKeyId"] != stsAccessKeyID || got["SessionToken"] != stsSessionTok {
 		t.Fatalf("answer %v (%v)", got, err)
 	}
-	q := sts.seen()[0].URL.Query()
+	q := sts.seen()[0].PostForm
 	if q.Get("Action") != "GetSessionToken" || q.Get("DurationSeconds") != "3600" || q.Has("RoleArn") || q.Has("RoleSessionName") {
 		t.Fatalf("STS request %v", q)
 	}
@@ -278,5 +279,70 @@ func TestASecretWithNoRoleGetsTheUsersOwnKeysFromGetSessionToken(t *testing.T) {
 	sts.fail = "AccessDenied"
 	if resp, body := r.credentials(t, "/credentials/aws/user", "Bearer "+r.token); resp.StatusCode != 502 || !strings.Contains(body, "STS refused GetSessionToken: AccessDenied") {
 		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+}
+
+func TestASecretWithASessionPolicyGetsFederationKeysNamedForTheCallerAndSession(t *testing.T) {
+	r, sts := newAWSRig(t)
+	const session = "5f1c9a2e-0b7d-4c1e-9a55-3f0f2d8e6b11"
+	token, err := r.tokens.Issue("awsagent", session, time.Hour, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.gw.Approver = &fakeApprover{}
+	resp, body := r.credentials(t, "/credentials/aws/agent", "Bearer "+token)
+	if resp.StatusCode != 200 {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(body), &got); err != nil || got["AccessKeyId"] != stsAccessKeyID || got["SecretAccessKey"] != stsSecretKey || got["SessionToken"] != stsSessionTok {
+		t.Fatalf("answer %v (%v)", got, err)
+	}
+	req := sts.seen()[0]
+	q := req.PostForm
+	wantPolicy := `{"Version":"2012-10-17","Statement":[{"Action":"s3:GetObject","Effect":"Allow","Resource":"arn:aws:s3:::state/github/*"}]}`
+	if req.Method != "POST" || q.Get("Action") != "GetFederationToken" || q.Get("Name") != "vakhter-awsagent-5f1c9a2e" ||
+		q.Get("Policy") != wantPolicy || q.Get("DurationSeconds") != "3600" || q.Has("RoleArn") || q.Has("RoleSessionName") || len(req.URL.RawQuery) != 0 {
+		t.Fatalf("STS request %s %v %q", req.Method, q, req.URL.RawQuery)
+	}
+	if e := readAudit(t, r.auditLog)[0]; e["session"] != session || e["outcome"] != "keys" {
+		t.Fatalf("audit %v", e)
+	}
+
+	sts.fail = "AccessDenied"
+	r.gw.Approver = &fakeApprover{}
+	other, _ := r.tokens.Issue("awsagent", "another", time.Hour, time.Now())
+	if resp, body := r.credentials(t, "/credentials/aws/agent", "Bearer "+other); resp.StatusCode != 502 || body != "vakhter: STS refused GetFederationToken: AccessDenied\n" {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+}
+
+func TestARoleWithASessionPolicySendsItWithAssumeRole(t *testing.T) {
+	r, sts := newAWSRig(t)
+	if resp, body := r.credentials(t, "/credentials/aws/scoped", "Bearer "+r.issue(t, "awsagent")); resp.StatusCode != 200 {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	q := sts.seen()[0].PostForm
+	if q.Get("Action") != "AssumeRole" || q.Get("RoleArn") != "arn:aws:iam::123456789012:role/admin" || q.Has("Name") ||
+		q.Get("Policy") != `{"Version":"2012-10-17","Statement":[{"Action":["s3:GetObject","s3:ListBucket"],"Effect":"Allow","Resource":"*"}]}` {
+		t.Fatalf("STS request %v", q)
+	}
+	if r.credentials(t, "/credentials/aws/tds", "Bearer "+r.token); sts.seen()[1].PostForm.Has("Policy") {
+		t.Fatal("a secret with no session policy sends one")
+	}
+}
+
+func TestAFederatedUserNameFitsIn32Characters(t *testing.T) {
+	for _, c := range []struct{ caller, session, want string }{
+		{"coding", "5f1c9a2e-0b7d-4c1e-9a55-3f0f2d8e6b11", "vakhter-coding-5f1c9a2e"},
+		{"a-very-long-caller-name-of-agents", "5f1c9a2e-0b7d", "vakhter-a-very-long-cal-5f1c9a2e"},
+		{"a-very-long-caller-name-of-agents", "", "vakhter-a-very-long-caller-name-"},
+		{"gleb", "", "vakhter-gleb"},
+		{"gleb", "s p/ü!x", "vakhter-gleb-s-p---x"},
+	} {
+		got := federatedUserName(c.caller, c.session)
+		if got != c.want || len(got) > 32 || len(got) < 2 {
+			t.Errorf("federatedUserName(%q, %q) = %q (%d), want %q", c.caller, c.session, got, len(got), c.want)
+		}
 	}
 }
