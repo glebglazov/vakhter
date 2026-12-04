@@ -110,8 +110,15 @@ func (g *Gateway) credentials(w http.ResponseWriter, r *http.Request) {
 	key := awsCacheKey{caller: granted.who.Name, session: granted.who.Session, secret: id, aws: tool.AWS[id.Name]}
 	now := g.now()
 	keys, cached := g.awsKeys.get(key, now)
+	// A marked grant keeps "approval on use" in front of where the keys came from.
+	source := func(from string) string {
+		if entry.Reason == "" {
+			return from
+		}
+		return entry.Reason + ", " + from
+	}
 	if cached {
-		entry.Reason = "cached"
+		entry.Reason = source("cached")
 	} else {
 		var fail *stsFailure
 		if keys, fail = g.assumeRole(r.Context(), key.aws, granted.secret.Value(), roleSessionName(key.caller, key.session), now); fail != nil {
@@ -120,7 +127,7 @@ func (g *Gateway) credentials(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		g.awsKeys.put(key, keys, now)
-		entry.Reason = "sts"
+		entry.Reason = source("sts")
 	}
 
 	w.Header().Set("Content-Type", "application/json")

@@ -17,9 +17,9 @@ import (
 	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
-// credentialsWait is longer than the 30 s that the gateway holds a call for an
-// approval on use.
-const credentialsWait = 45 * time.Second
+// credentialsWait is longer than one call can take at the gateway: up to 30 s
+// held for an approval on use, then up to 20 s for STS.
+const credentialsWait = 60 * time.Second
 
 // awsCredentials is the credential_process of an AWS profile. The AWS CLI and
 // the SDKs run it, and read STS keys as JSON from its stdout, so stdout gets

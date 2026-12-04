@@ -228,6 +228,9 @@ func TestAMarkedAWSGrantAsksTheApproverBeforeSTSOrTheCache(t *testing.T) {
 	if resp, _ := r.credentials(t, "/credentials/aws/tds", "Bearer "+token); resp.StatusCode != 200 {
 		t.Fatalf("approved call: %d", resp.StatusCode)
 	}
+	if e := readAudit(t, r.auditLog)[1]; e["reason"] != "approval on use, sts" {
+		t.Fatalf("the approved call's audit reason is %v", e["reason"])
+	}
 	// The approval lapses while the keys are still cached: the next call asks again.
 	ap.err = ErrWaiting
 	if resp, _ := r.credentials(t, "/credentials/aws/tds", "Bearer "+token); resp.StatusCode != 403 {
