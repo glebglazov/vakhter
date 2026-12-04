@@ -1,6 +1,8 @@
 // Package proxy is the forward proxy of the tool gateway. A CONNECT to the host
 // of a tool gets the gateway CA's TLS, and each request in it gets the secret in
-// place of the caller's gateway token. Any other host gets a blind tunnel.
+// place of the caller's gateway token. Any other host gets a blind tunnel. An
+// aws tool has no host: a caller asks the gateway itself for STS keys, at
+// /credentials/<tool>/<secret>.
 package proxy
 
 import (
@@ -44,6 +46,7 @@ type Gateway struct {
 	Approver Approver
 	Now      func() time.Time
 
+	awsKeys  awsCache
 	state    atomic.Pointer[State]
 	once     sync.Once
 	upstream http.RoundTripper
@@ -77,6 +80,10 @@ func (g *Gateway) transport() http.RoundTripper {
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodConnect {
+		if r.Method == http.MethodGet && r.URL.Scheme == "" && strings.HasPrefix(r.URL.Path, credentialsPath) {
+			g.credentials(w, r)
+			return
+		}
 		g.plain(w, r)
 		return
 	}
@@ -231,71 +238,22 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 	}
 	entry.Tool = tool.Name
 
-	refuse := func(reason string) {
-		entry.Outcome, entry.Reason, entry.Status = audit.Refused, reason, http.StatusUnauthorized
-		// git sends credentials only after a Basic challenge.
-		w.Header().Set("WWW-Authenticate", `Basic realm="vakhter"`)
-		http.Error(w, "vakhter: a valid gateway token is required", http.StatusUnauthorized)
-	}
-
 	cred, ok := readCredential(r.Header.Get(tool.Header))
 	if !ok {
-		refuse("no gateway token")
+		entry.Outcome, entry.Reason, entry.Status = audit.Refused, "no gateway token", http.StatusUnauthorized
+		refuseToken(w)
 		return
 	}
-	word := cred.word
-	who, err := g.Callers.Identify(word.Token, g.now())
-	switch {
-	case errors.Is(err, callers.ErrUnknownToken):
-		refuse("unknown gateway token")
-		return
-	case errors.Is(err, callers.ErrExpiredToken):
-		refuse("expired gateway token")
-		return
-	case err != nil:
-		entry.Outcome, entry.Reason, entry.Status = audit.Error, "token store failed", http.StatusBadGateway
-		http.Error(w, "vakhter: token store failed", http.StatusBadGateway)
-		return
-	}
-	tokenID := callers.TokenID(word.Token)
-	entry.Caller, entry.Token, entry.Session = who.Name, tokenID, who.Session
-	caller, ok := state.Policy.Caller(who.Name)
-	if !ok {
-		refuse("caller not in policy")
-		return
-	}
-	entry.CallerKind = caller.Kind
-	id, refusal := caller.Secret(tool.Name, word.Pick)
-	if refusal != "" {
-		entry.Outcome, entry.Reason, entry.Status = audit.Refused, string(refusal), http.StatusForbidden
-		http.Error(w, refusalMessage(refusal, caller, tool.Name, word.Pick), http.StatusForbidden)
-		return
-	}
-	entry.Secret = id.Name
-
-	held, ok := state.Vault[id]
-	if !ok {
-		// The gateway starts with a secret that did not load, for example while
-		// its source has no secret zero yet; a call must not go out with no secret.
-		entry.Outcome, entry.Reason, entry.Status = audit.Error, "secret not loaded", http.StatusServiceUnavailable
-		http.Error(w, "vakhter: the secret of this grant is not loaded", http.StatusServiceUnavailable)
-		return
-	}
-	if approval := caller.Approvals[id]; approval.Needed() {
-		req := UseRequest{
-			Caller: who.Name, Session: who.Session, Token: who.Key, TokenID: tokenID, TokenEnds: who.Expires,
-			Secret: id, Approval: approval, Method: r.Method, Host: host, Path: r.URL.Path,
-		}
-		if err := g.requireApproval(r.Context(), req); err != nil {
-			entry.Outcome, entry.Status = audit.Refused, http.StatusForbidden
-			var body string
-			entry.Reason, body = approvalRefusal(err, id)
-			http.Error(w, body, http.StatusForbidden)
+	granted, denied := g.authorize(r, state, tool, cred.word, host, &entry)
+	if denied != nil {
+		if denied.status == http.StatusUnauthorized {
+			refuseToken(w)
 			return
 		}
-		entry.Reason = "approval on use"
+		http.Error(w, denied.body, denied.status)
+		return
 	}
-	secret := held.Value()
+	secret := granted.secret.Value()
 	header, encoded := cred.with(secret)
 	// The answer must not carry the secret, nor the header that holds it in
 	// another encoding.
@@ -360,6 +318,82 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 			return
 		}
 	}
+}
+
+// refuseToken answers 401. git sends credentials only after a Basic challenge.
+func refuseToken(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Basic realm="vakhter"`)
+	http.Error(w, "vakhter: a valid gateway token is required", http.StatusUnauthorized)
+}
+
+// grant is what a call holds once the gateway lets it use a secret.
+type grant struct {
+	who    callers.Identity
+	secret secrets.Secret
+}
+
+// denial is the answer to a call that gets no secret.
+type denial struct {
+	status int
+	body   string
+}
+
+// authorize is the one place that decides whether a call gets a secret:
+// identify the token, find the caller and its grant for the tool, find the
+// loaded secret, and ask for an approval when the grant is marked for one.
+// Both the forward proxy and the AWS credentials endpoint call it, so the two
+// cannot differ. It fills the caller, secret, outcome and reason of entry. The
+// call asks for approval as method, host and the path of r.
+func (g *Gateway) authorize(r *http.Request, state State, tool policy.Tool, word tokenWord, host string, entry *audit.Entry) (grant, *denial) {
+	unauthorized := func(reason string) (grant, *denial) {
+		entry.Outcome, entry.Reason, entry.Status = audit.Refused, reason, http.StatusUnauthorized
+		return grant{}, &denial{http.StatusUnauthorized, "vakhter: a valid gateway token is required"}
+	}
+	who, err := g.Callers.Identify(word.Token, g.now())
+	switch {
+	case errors.Is(err, callers.ErrUnknownToken):
+		return unauthorized("unknown gateway token")
+	case errors.Is(err, callers.ErrExpiredToken):
+		return unauthorized("expired gateway token")
+	case err != nil:
+		entry.Outcome, entry.Reason, entry.Status = audit.Error, "token store failed", http.StatusBadGateway
+		return grant{}, &denial{http.StatusBadGateway, "vakhter: token store failed"}
+	}
+	tokenID := callers.TokenID(word.Token)
+	entry.Caller, entry.Token, entry.Session = who.Name, tokenID, who.Session
+	caller, ok := state.Policy.Caller(who.Name)
+	if !ok {
+		return unauthorized("caller not in policy")
+	}
+	entry.CallerKind = caller.Kind
+	id, refusal := caller.Secret(tool.Name, word.Pick)
+	if refusal != "" {
+		entry.Outcome, entry.Reason, entry.Status = audit.Refused, string(refusal), http.StatusForbidden
+		return grant{}, &denial{http.StatusForbidden, refusalMessage(refusal, caller, tool.Name, word.Pick)}
+	}
+	entry.Secret = id.Name
+
+	held, ok := state.Vault[id]
+	if !ok {
+		// The gateway starts with a secret that did not load, for example while
+		// its source has no secret zero yet; a call must not go out with no secret.
+		entry.Outcome, entry.Reason, entry.Status = audit.Error, "secret not loaded", http.StatusServiceUnavailable
+		return grant{}, &denial{http.StatusServiceUnavailable, "vakhter: the secret of this grant is not loaded"}
+	}
+	if approval := caller.Approvals[id]; approval.Needed() {
+		req := UseRequest{
+			Caller: who.Name, Session: who.Session, Token: who.Key, TokenID: tokenID, TokenEnds: who.Expires,
+			Secret: id, Approval: approval, Method: r.Method, Host: host, Path: r.URL.Path,
+		}
+		if err := g.requireApproval(r.Context(), req); err != nil {
+			entry.Outcome, entry.Status = audit.Refused, http.StatusForbidden
+			var body string
+			entry.Reason, body = approvalRefusal(err, id)
+			return grant{}, &denial{http.StatusForbidden, body}
+		}
+		entry.Reason = "approval on use"
+	}
+	return grant{who: who, secret: held}, nil
 }
 
 func (g *Gateway) requireApproval(ctx context.Context, r UseRequest) error {

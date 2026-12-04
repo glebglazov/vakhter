@@ -20,6 +20,7 @@ const (
 	Refused   Outcome = "refused"
 	Tunnel    Outcome = "tunnel"
 	Plain     Outcome = "plain" // a plain HTTP call to a host of no tool, sent as it is
+	Keys      Outcome = "keys"  // STS keys went to a caller; the keys are never logged
 	Error     Outcome = "error"
 	Reloaded  Outcome = "reloaded" // Changes lists the grants that changed
 	Issued    Outcome = "issued"   // a gateway token; Token is its ID

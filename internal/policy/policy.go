@@ -623,7 +623,7 @@ func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
 
 func (p Policy) checkGrants(c Caller) error {
 	for tool, names := range c.Grants {
-		t, ok := p.tool(tool)
+		t, ok := p.Tool(tool)
 		if !ok {
 			return fmt.Errorf("policy %s: caller %s: grant to unknown tool %s", c.File, c.Name, tool)
 		}
@@ -636,7 +636,8 @@ func (p Policy) checkGrants(c Caller) error {
 	return nil
 }
 
-func (p Policy) tool(name string) (Tool, bool) {
+// Tool finds a tool by its name.
+func (p Policy) Tool(name string) (Tool, bool) {
 	for _, t := range p.Tools {
 		if t.Name == name {
 			return t, true

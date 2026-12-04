@@ -36,7 +36,7 @@ import (
 func Meet(old, next Policy) Policy {
 	m := Policy{Gateway: old.Gateway}
 	for _, ot := range old.Tools {
-		if nt, ok := next.tool(ot.Name); ok {
+		if nt, ok := next.Tool(ot.Name); ok {
 			if t, ok := meetTool(ot, nt); ok {
 				m.Tools = append(m.Tools, t)
 			}
@@ -97,7 +97,7 @@ func meetCaller(m Policy, old, next Caller) Caller {
 		c.Proof = ProofApproval
 	}
 	for tool, names := range old.Grants {
-		mt, ok := m.tool(tool)
+		mt, ok := m.Tool(tool)
 		if !ok {
 			continue
 		}
@@ -182,7 +182,7 @@ func (d *Diff) remove(format string, args ...any) {
 
 func (d *Diff) compareTools(old, next Policy) {
 	for _, ot := range old.Tools {
-		nt, ok := next.tool(ot.Name)
+		nt, ok := next.Tool(ot.Name)
 		if !ok {
 			d.remove("-tool %s", ot.Name)
 			continue
@@ -221,7 +221,7 @@ func (d *Diff) compareTools(old, next Policy) {
 		}
 	}
 	for _, nt := range next.Tools {
-		if _, ok := old.tool(nt.Name); !ok {
+		if _, ok := old.Tool(nt.Name); !ok {
 			for _, h := range nt.Hosts {
 				d.add("+tool %s: host %s", nt.Name, h)
 			}

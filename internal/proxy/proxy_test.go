@@ -31,6 +31,7 @@ const (
 	realSecret    = "ghp_realsecret_0123456789abcdef"  // github/you
 	agentSecret   = "ghp_agentsecret_0123456789abcdef" // github/agent
 	todoistSecret = "td_secret_0123456789abcdef"
+	awsSecret     = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYLONGLIVEKEY" // aws/tds: the long-lived secret access key
 )
 
 const policyFile = `
@@ -47,10 +48,21 @@ tools:
     header: Authorization
     secrets:
       default: op://Gateway/todoist/token
+  aws:
+    kind: aws
+    secrets:
+      tds:
+        reference: op://TDS/aws/secret_access_key
+        access_key_id: AKIALONGLIVEDKEYID01
+        role_arn: arn:aws:iam::123456789012:role/agent
 callers:
   gleb:
     kind: human
-    grants: {github: you, todoist: default}
+    grants: {github: you, todoist: default, aws: tds}
+  awsagent:
+    kind: agent
+    grants: {aws: tds}
+    approvals: {aws/tds: session}
   coding:
     kind: agent
     grants: {github: agent}
@@ -74,6 +86,8 @@ func resolve(t *testing.T) secrets.Resolver {
 			return agentSecret, nil
 		case "op://Gateway/todoist/token":
 			return todoistSecret, nil
+		case "op://TDS/aws/secret_access_key":
+			return awsSecret, nil
 		}
 		t.Errorf("resolver asked for %s, which no grant names", at)
 		return "", io.EOF

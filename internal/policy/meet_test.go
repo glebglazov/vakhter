@@ -225,7 +225,7 @@ func assertGrantsServable(t *testing.T, m Policy) {
 	t.Helper()
 	for _, c := range m.Callers {
 		for tool, names := range c.Grants {
-			mt, ok := m.tool(tool)
+			mt, ok := m.Tool(tool)
 			if !ok {
 				t.Errorf("caller %s has a grant to missing tool %s", c.Name, tool)
 			}
@@ -305,7 +305,7 @@ func TestMeetKeepsTheStricterApprovalOnUse(t *testing.T) {
 func TestMeetKeepsAnAWSToolWithTheShorterDurationAndTheOldRole(t *testing.T) {
 	old := parse(t, withAWS)
 	next := parse(t, edit(t, withAWS, "role/agent", "role/admin", "AKIAEXAMPLEKEYID0001", "AKIAEXAMPLEKEYID0002", "duration: 1h", "duration: 12h"))
-	meetKey := func(p Policy) AWSKey { tool, _ := p.tool("aws"); return tool.AWS["tds"] }
+	meetKey := func(p Policy) AWSKey { tool, _ := p.Tool("aws"); return tool.AWS["tds"] }
 	got, want := meetKey(Meet(old, next)), meetKey(old)
 	if got != want || got.Duration != time.Hour {
 		t.Fatalf("meet took the change: %+v, want %+v", got, want)
