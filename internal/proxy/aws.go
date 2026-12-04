@@ -78,7 +78,7 @@ func (c *awsCache) put(k awsCacheKey, keys stsKeys, now time.Time) {
 
 // credentials answers a request for the STS keys of an aws tool. The call goes
 // through authorize, as a call to a tool host does, and then the cache or STS
-// gives the keys. It never audits or answers with the secret access key.
+// gives the keys. The secret access key never leaves the gateway.
 func (g *Gateway) credentials(w http.ResponseWriter, r *http.Request) {
 	start := g.now()
 	state := g.State()

@@ -20,9 +20,17 @@ func printPolicy(pol policy.Policy, stdout io.Writer) {
 	}
 	fmt.Fprintln(stdout, "tools:")
 	for _, t := range pol.Tools {
-		fmt.Fprintf(stdout, "  %s (%s)\n    hosts: %s\n    header: %s\n    secrets:\n", t.Name, t.File, strings.Join(t.Hosts, ", "), t.Header)
+		if t.Kind == policy.ToolAWS {
+			fmt.Fprintf(stdout, "  %s (%s)\n    kind: aws\n    secrets:\n", t.Name, t.File)
+		} else {
+			fmt.Fprintf(stdout, "  %s (%s)\n    hosts: %s\n    header: %s\n    secrets:\n", t.Name, t.File, strings.Join(t.Hosts, ", "), t.Header)
+		}
 		for _, name := range sortedKeys(t.Secrets) {
-			fmt.Fprintf(stdout, "      %s: %s\n", name, t.Secrets[name])
+			fmt.Fprintf(stdout, "      %s: %s", name, t.Secrets[name])
+			if key, ok := t.AWS[name]; ok {
+				fmt.Fprintf(stdout, " (access key ID %s, assumes %s, %s)", key.AccessKeyID, key.RoleARN, key.DurationText())
+			}
+			fmt.Fprintln(stdout)
 		}
 	}
 	fmt.Fprintln(stdout, "callers:")
@@ -59,8 +67,12 @@ func showPolicyAs(pol policy.Policy, name string, stdout io.Writer) error {
 		return fmt.Errorf("--as: the policy has no caller %q", name)
 	}
 	for _, t := range pol.Tools {
-		hosts := strings.Join(t.Hosts, ", ")
 		names, ok := caller.Grants[t.Name]
+		if t.Kind == policy.ToolAWS {
+			showAWSAs(t, caller, names, stdout)
+			continue
+		}
+		hosts := strings.Join(t.Hosts, ", ")
 		switch {
 		case ok && len(names) == 1:
 			fmt.Fprintf(stdout, "%s: gateway token in %s → %s/%s%s\n", hosts, t.Header, t.Name, names[0], needsApproval(caller, t.Name, names[:1]))
@@ -72,6 +84,19 @@ func showPolicyAs(pol policy.Policy, name string, stdout io.Writer) error {
 	}
 	fmt.Fprintln(stdout, "other hosts: blind tunnel")
 	return nil
+}
+
+// showAWSAs prints what each secret of an aws tool gives the caller: the
+// helper asks the gateway, which calls STS. No host is involved.
+func showAWSAs(t policy.Tool, caller policy.Caller, granted []string, stdout io.Writer) {
+	if len(granted) == 0 {
+		fmt.Fprintf(stdout, "%s: 403, no grant\n", t.Name)
+		return
+	}
+	for _, name := range granted {
+		key := t.AWS[name]
+		fmt.Fprintf(stdout, "%s/%s: credential_process → STS AssumeRole %s, %s%s\n", t.Name, name, key.RoleARN, key.DurationText(), needsApproval(caller, t.Name, []string{name}))
+	}
 }
 
 // needsApproval says which of the picks wait for an approval on the phone.

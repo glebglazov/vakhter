@@ -1,0 +1,70 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/glebglazov/vakhter/internal/policy"
+)
+
+const awsPolicy = testPolicy + `  awsagent:
+    kind: agent
+    grants: {aws: [tds, other]}
+    approvals: {aws/tds: session}
+  none:
+    kind: human
+`
+
+func awsToolPolicy(t *testing.T) policy.Policy {
+	t.Helper()
+	doc := strings.Replace(awsPolicy, "callers:", `  aws:
+    kind: aws
+    secrets:
+      tds: {reference: op://TDS/aws/key, access_key_id: AKIAEXAMPLEKEYID0001, role_arn: "arn:aws:iam::123456789012:role/agent"}
+      other: {reference: op://TDS/aws/other, access_key_id: AKIAEXAMPLEKEYID0002, role_arn: "arn:aws:iam::123456789012:role/read", duration: 15m}
+callers:`, 1)
+	p, err := policy.LoadFiles(map[string][]byte{"all.yaml": []byte(doc)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestPolicyShowPrintsAnAWSToolWithNoHost(t *testing.T) {
+	p := awsToolPolicy(t)
+	var all bytes.Buffer
+	printPolicy(p, &all)
+	for _, want := range []string{
+		"  aws (all.yaml)\n    kind: aws\n    secrets:\n",
+		"      tds: op://TDS/aws/key (access key ID AKIAEXAMPLEKEYID0001, assumes arn:aws:iam::123456789012:role/agent, 1h)\n",
+		"      other: op://TDS/aws/other (access key ID AKIAEXAMPLEKEYID0002, assumes arn:aws:iam::123456789012:role/read, 15m)\n",
+	} {
+		if !strings.Contains(all.String(), want) {
+			t.Errorf("missing %q in\n%s", want, all.String())
+		}
+	}
+	if strings.Contains(all.String(), "hosts: \n") {
+		t.Errorf("an aws tool shows an empty host list:\n%s", all.String())
+	}
+
+	as := func(name string) string {
+		var out bytes.Buffer
+		if err := showPolicyAs(p, name, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	got := as("awsagent")
+	for _, want := range []string{
+		"aws/tds: credential_process → STS AssumeRole arn:aws:iam::123456789012:role/agent, 1h; approval on use: tds (session)\n",
+		"aws/other: credential_process → STS AssumeRole arn:aws:iam::123456789012:role/read, 15m\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in\n%s", want, got)
+		}
+	}
+	if got := as("none"); !strings.Contains(got, "aws: 403, no grant\n") {
+		t.Errorf("no grant:\n%s", got)
+	}
+}

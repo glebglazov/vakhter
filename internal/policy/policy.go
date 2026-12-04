@@ -98,6 +98,9 @@ type AWSKey struct {
 	Duration    time.Duration // of the STS keys, 15m to 12h
 }
 
+// DurationText prints the duration as 1h, not 1h0m0s.
+func (k AWSKey) DurationText() string { return shortDuration(k.Duration) }
+
 // Tool has Hosts and Header only when its Kind is ToolHTTP, and AWS only when
 // it is ToolAWS.
 type Tool struct {
