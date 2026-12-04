@@ -515,6 +515,10 @@ func TestAnAWSToolLoadsWithItsKeyAndDefaultDuration(t *testing.T) {
         access_key_id: ASIAEXAMPLEKEYID0001
         role_arn: arn:aws:iam::123456789012:role/path/agent
         duration: 15m
+      user:
+        source: personal
+        reference: op://TDS/aws/user
+        access_key_id: AKIAEXAMPLEKEYID0003
 sources:
   personal: {kind: 1password, read_by: owner, account: my.1password.com}
 callers:
@@ -530,9 +534,13 @@ callers:
 	want := map[string]AWSKey{
 		"tds":   {AccessKeyID: "AKIAEXAMPLEKEYID0001", RoleARN: "arn:aws:iam::123456789012:role/agent", Duration: time.Hour},
 		"short": {AccessKeyID: "ASIAEXAMPLEKEYID0001", RoleARN: "arn:aws:iam::123456789012:role/path/agent", Duration: 15 * time.Minute},
+		"user":  {AccessKeyID: "AKIAEXAMPLEKEYID0003", Duration: time.Hour},
 	}
 	if !reflect.DeepEqual(tool.AWS, want) {
 		t.Fatalf("got %+v", tool.AWS)
+	}
+	if tool.AWS["tds"].Call() != "AssumeRole" || tool.AWS["user"].Call() != "GetSessionToken" {
+		t.Fatalf("calls %s, %s", tool.AWS["tds"].Call(), tool.AWS["user"].Call())
 	}
 	if got := p.GrantedLocations(); got[SecretID{Tool: "aws", Name: "tds"}].Reference != "op://TDS/aws/secret_access_key" {
 		t.Fatalf("granted %v", got)
@@ -553,7 +561,6 @@ func TestAnAWSToolRejectsEachBadField(t *testing.T) {
 	}{
 		"no access key ID":      {tool(", role_arn: 'arn:aws:iam::123456789012:role/agent'"), "access_key_id"},
 		"lower-case key ID":     {tool(", access_key_id: akiaexamplekeyid0001, role_arn: 'arn:aws:iam::123456789012:role/agent'"), "access_key_id"},
-		"no role":               {tool(", access_key_id: AKIAEXAMPLEKEYID0001"), "role_arn"},
 		"role is a user":        {tool(", access_key_id: AKIAEXAMPLEKEYID0001, role_arn: 'arn:aws:iam::123456789012:user/gleb'"), "role_arn"},
 		"short account":         {tool(", access_key_id: AKIAEXAMPLEKEYID0001, role_arn: 'arn:aws:iam::1234:role/agent'"), "role_arn"},
 		"duration too short":    {tool(", " + good + ", duration: 10m"), "duration"},

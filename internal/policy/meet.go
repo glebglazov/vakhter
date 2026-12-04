@@ -240,7 +240,7 @@ func (d *Diff) compareAWS(tool, secret string, old, next AWSKey) {
 		d.add("~tool %s: secret %s access_key_id %s -> %s", tool, secret, old.AccessKeyID, next.AccessKeyID)
 	}
 	if old.RoleARN != next.RoleARN {
-		d.add("~tool %s: secret %s role_arn %s -> %s", tool, secret, old.RoleARN, next.RoleARN)
+		d.add("~tool %s: secret %s role_arn %s -> %s", tool, secret, roleText(old.RoleARN), roleText(next.RoleARN))
 	}
 	if old.Duration != next.Duration {
 		line := fmt.Sprintf("~tool %s: secret %s duration %s -> %s", tool, secret, shortDuration(old.Duration), shortDuration(next.Duration))
@@ -258,7 +258,18 @@ func awsNote(k AWSKey) string {
 	if k == (AWSKey{}) {
 		return ""
 	}
+	if k.RoleARN == "" {
+		return fmt.Sprintf(", gets the IAM user's own keys (GetSessionToken) with access key ID %s for %s", k.AccessKeyID, shortDuration(k.Duration))
+	}
 	return fmt.Sprintf(", assumes %s with access key ID %s for %s", k.RoleARN, k.AccessKeyID, shortDuration(k.Duration))
+}
+
+// roleText names a role_arn in a diff line, where an empty one would read as nothing.
+func roleText(arn string) string {
+	if arn == "" {
+		return "(none)"
+	}
+	return arn
 }
 
 // place is loc without who reads its source. A change of read_by is its own

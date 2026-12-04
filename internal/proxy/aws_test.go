@@ -37,9 +37,10 @@ func (f *fakeSTS) handle(w http.ResponseWriter, r *http.Request, _ *upstreamSeen
 		fmt.Fprintf(w, `<ErrorResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><Error><Type>Sender</Type><Code>%s</Code><Message>User is not authorized, key %s</Message></Error></ErrorResponse>`, f.fail, "SHOULD-NOT-BE-ECHOED")
 		return
 	}
-	fmt.Fprintf(w, `<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><AssumeRoleResult><Credentials>
-<AccessKeyId>%s</AccessKeyId><SecretAccessKey>%s</SecretAccessKey><SessionToken>%s</SessionToken><Expiration>%s</Expiration>
-</Credentials></AssumeRoleResult></AssumeRoleResponse>`, stsAccessKeyID, stsSecretKey, stsSessionTok, f.expires().UTC().Format("2006-01-02T15:04:05.000Z"))
+	action := r.URL.Query().Get("Action") // AssumeRole or GetSessionToken: each answers in its own element
+	fmt.Fprintf(w, `<%[1]sResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><%[1]sResult><Credentials>
+<AccessKeyId>%[2]s</AccessKeyId><SecretAccessKey>%[3]s</SecretAccessKey><SessionToken>%[4]s</SessionToken><Expiration>%[5]s</Expiration>
+</Credentials></%[1]sResult></%[1]sResponse>`, action, stsAccessKeyID, stsSecretKey, stsSessionTok, f.expires().UTC().Format("2006-01-02T15:04:05.000Z"))
 }
 
 func (f *fakeSTS) seen() []*http.Request {
@@ -251,5 +252,31 @@ func TestACredentialsPathOfAnotherMethodOrPrefixStaysAPlainRequest(t *testing.T)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("POST: %d", resp.StatusCode)
+	}
+}
+
+func TestASecretWithNoRoleGetsTheUsersOwnKeysFromGetSessionToken(t *testing.T) {
+	r, sts := newAWSRig(t)
+	// Keys that end inside the reuse margin are not kept, so the second call asks STS again.
+	sts.expires = func() time.Time { return time.Now().Add(4 * time.Minute) }
+	resp, body := r.credentials(t, "/credentials/aws/user", "Bearer "+r.token)
+	if resp.StatusCode != 200 {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(body), &got); err != nil || got["AccessKeyId"] != stsAccessKeyID || got["SessionToken"] != stsSessionTok {
+		t.Fatalf("answer %v (%v)", got, err)
+	}
+	q := sts.seen()[0].URL.Query()
+	if q.Get("Action") != "GetSessionToken" || q.Get("DurationSeconds") != "3600" || q.Has("RoleArn") || q.Has("RoleSessionName") {
+		t.Fatalf("STS request %v", q)
+	}
+	if auth := sts.seen()[0].Header.Get("Authorization"); !strings.HasPrefix(auth, "AWS4-HMAC-SHA256 Credential=AKIALONGLIVEDKEYID02/") {
+		t.Fatalf("STS authorization %q", auth)
+	}
+
+	sts.fail = "AccessDenied"
+	if resp, body := r.credentials(t, "/credentials/aws/user", "Bearer "+r.token); resp.StatusCode != 502 || !strings.Contains(body, "STS refused GetSessionToken: AccessDenied") {
+		t.Fatalf("%d %q", resp.StatusCode, body)
 	}
 }

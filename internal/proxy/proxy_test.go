@@ -55,10 +55,13 @@ tools:
         reference: op://TDS/aws/secret_access_key
         access_key_id: AKIALONGLIVEDKEYID01
         role_arn: arn:aws:iam::123456789012:role/agent
+      user:
+        reference: op://TDS/aws/user_secret_access_key
+        access_key_id: AKIALONGLIVEDKEYID02
 callers:
   gleb:
     kind: human
-    grants: {github: you, todoist: default, aws: tds}
+    grants: {github: you, todoist: default, aws: [tds, user]}
   awsagent:
     kind: agent
     grants: {aws: tds}
@@ -86,7 +89,7 @@ func resolve(t *testing.T) secrets.Resolver {
 			return agentSecret, nil
 		case "op://Gateway/todoist/token":
 			return todoistSecret, nil
-		case "op://TDS/aws/secret_access_key":
+		case "op://TDS/aws/secret_access_key", "op://TDS/aws/user_secret_access_key":
 			return awsSecret, nil
 		}
 		t.Errorf("resolver asked for %s, which no grant names", at)

@@ -10,7 +10,7 @@ import (
 
 const awsPolicy = testPolicy + `  awsagent:
     kind: agent
-    grants: {aws: [tds, other]}
+    grants: {aws: [tds, other, user]}
     approvals: {aws/tds: session}
   none:
     kind: human
@@ -23,6 +23,7 @@ func awsToolPolicy(t *testing.T) policy.Policy {
     secrets:
       tds: {reference: op://TDS/aws/key, access_key_id: AKIAEXAMPLEKEYID0001, role_arn: "arn:aws:iam::123456789012:role/agent"}
       other: {reference: op://TDS/aws/other, access_key_id: AKIAEXAMPLEKEYID0002, role_arn: "arn:aws:iam::123456789012:role/read", duration: 15m}
+      user: {reference: op://TDS/aws/user, access_key_id: AKIAEXAMPLEKEYID0003}
 callers:`, 1)
 	p, err := policy.LoadFiles(map[string][]byte{"all.yaml": []byte(doc)})
 	if err != nil {
@@ -37,8 +38,9 @@ func TestPolicyShowPrintsAnAWSToolWithNoHost(t *testing.T) {
 	printPolicy(p, &all)
 	for _, want := range []string{
 		"  aws (all.yaml)\n    kind: aws\n    secrets:\n",
-		"      tds: op://TDS/aws/key (access key ID AKIAEXAMPLEKEYID0001, assumes arn:aws:iam::123456789012:role/agent, 1h)\n",
-		"      other: op://TDS/aws/other (access key ID AKIAEXAMPLEKEYID0002, assumes arn:aws:iam::123456789012:role/read, 15m)\n",
+		"      tds: op://TDS/aws/key (access key ID AKIAEXAMPLEKEYID0001, AssumeRole arn:aws:iam::123456789012:role/agent, 1h)\n",
+		"      other: op://TDS/aws/other (access key ID AKIAEXAMPLEKEYID0002, AssumeRole arn:aws:iam::123456789012:role/read, 15m)\n",
+		"      user: op://TDS/aws/user (access key ID AKIAEXAMPLEKEYID0003, GetSessionToken, 1h)\n",
 	} {
 		if !strings.Contains(all.String(), want) {
 			t.Errorf("missing %q in\n%s", want, all.String())
@@ -59,6 +61,7 @@ func TestPolicyShowPrintsAnAWSToolWithNoHost(t *testing.T) {
 	for _, want := range []string{
 		"aws/tds: credential_process → STS AssumeRole arn:aws:iam::123456789012:role/agent, 1h; approval on use: tds (session)\n",
 		"aws/other: credential_process → STS AssumeRole arn:aws:iam::123456789012:role/read, 15m\n",
+		"aws/user: credential_process → STS GetSessionToken, 1h\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in\n%s", want, got)

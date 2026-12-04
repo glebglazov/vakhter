@@ -32,7 +32,7 @@ const (
 	stsTimeout     = 20 * time.Second
 )
 
-// stsKeys are the keys that AssumeRole gave.
+// stsKeys are the keys that STS gave.
 type stsKeys struct {
 	AccessKeyID, SecretAccessKey, SessionToken string
 	Expiration                                 time.Time
@@ -121,7 +121,7 @@ func (g *Gateway) credentials(w http.ResponseWriter, r *http.Request) {
 		entry.Reason = source("cached")
 	} else {
 		var fail *stsFailure
-		if keys, fail = g.assumeRole(r.Context(), key.aws, granted.secret.Value(), roleSessionName(key.caller, key.session), now); fail != nil {
+		if keys, fail = g.askSTS(r.Context(), key.aws, granted.secret.Value(), roleSessionName(key.caller, key.session), now); fail != nil {
 			entry.Outcome, entry.Reason, entry.Status = audit.Error, fail.reason, http.StatusBadGateway
 			http.Error(w, fail.body, http.StatusBadGateway)
 			return
@@ -146,29 +146,37 @@ func (g *Gateway) credentials(w http.ResponseWriter, r *http.Request) {
 // for the caller. Neither holds key material.
 type stsFailure struct{ reason, body string }
 
-// stsAnswer is the XML of an AssumeRole answer or of an STS error.
+type stsCredentials struct {
+	AccessKeyID     string `xml:"AccessKeyId"`
+	SecretAccessKey string
+	SessionToken    string
+	Expiration      string
+}
+
+// stsAnswer is the XML of an AssumeRole or GetSessionToken answer, or of an
+// STS error. Only the element of the call that was made is filled.
 type stsAnswer struct {
-	Credentials struct {
-		AccessKeyID     string `xml:"AccessKeyId"`
-		SecretAccessKey string
-		SessionToken    string
-		Expiration      string
-	} `xml:"AssumeRoleResult>Credentials"`
-	ErrorCode string `xml:"Error>Code"`
+	AssumeRole      stsCredentials `xml:"AssumeRoleResult>Credentials"`
+	GetSessionToken stsCredentials `xml:"GetSessionTokenResult>Credentials"`
+	ErrorCode       string         `xml:"Error>Code"`
 }
 
 var errorCode = regexp.MustCompile(`^[A-Za-z0-9.]{1,64}$`)
 
-// assumeRole asks STS for keys of the role, signed with the secret access key
-// of the policy's access key ID. The request goes through the gateway's own
-// transport, with no proxy.
-func (g *Gateway) assumeRole(ctx context.Context, key policy.AWSKey, secretKey, sessionName string, now time.Time) (stsKeys, *stsFailure) {
+// askSTS asks STS for keys: AssumeRole of the secret's role, or
+// GetSessionToken of the IAM user when the secret names no role. It signs with
+// the secret access key of the policy's access key ID. The request goes
+// through the gateway's own transport, with no proxy.
+func (g *Gateway) askSTS(ctx context.Context, key policy.AWSKey, secretKey, sessionName string, now time.Time) (stsKeys, *stsFailure) {
+	call := key.Call()
 	query := url.Values{
-		"Action":          {"AssumeRole"},
+		"Action":          {call},
 		"Version":         {"2011-06-15"},
-		"RoleArn":         {key.RoleARN},
-		"RoleSessionName": {sessionName},
 		"DurationSeconds": {strconv.Itoa(int(key.Duration / time.Second))},
+	}
+	if key.RoleARN != "" {
+		query.Set("RoleArn", key.RoleARN)
+		query.Set("RoleSessionName", sessionName)
 	}
 	ctx, cancel := context.WithTimeout(ctx, stsTimeout)
 	defer cancel()
@@ -190,9 +198,12 @@ func (g *Gateway) assumeRole(ctx context.Context, key policy.AWSKey, secretKey, 
 		if !errorCode.MatchString(code) {
 			code = "HTTP " + strconv.Itoa(resp.StatusCode)
 		}
-		return stsKeys{}, &stsFailure{"sts refused: " + code, "vakhter: STS refused AssumeRole: " + code}
+		return stsKeys{}, &stsFailure{"sts refused: " + code, "vakhter: STS refused " + call + ": " + code}
 	}
-	c := answer.Credentials
+	c := answer.AssumeRole
+	if key.RoleARN == "" {
+		c = answer.GetSessionToken
+	}
 	expiry, err := time.Parse(time.RFC3339, c.Expiration)
 	if err != nil || c.AccessKeyID == "" || c.SecretAccessKey == "" || c.SessionToken == "" {
 		return stsKeys{}, &stsFailure{"sts answer unreadable", "vakhter: STS gave an answer that vakhter cannot read"}

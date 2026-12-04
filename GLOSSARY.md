@@ -17,11 +17,11 @@ One API that the tool gateway serves, for example GitHub. A tool has its hosts, 
 _Avoid_: vendor, service, integration
 
 **AWS tool**:
-A tool of `kind: aws`. It has no hosts and no header, because AWS signs each request on the client and the tool gateway cannot only change a header. Each secret names an `access_key_id` (not a secret), a `role_arn` and a `duration`, and its `reference` points to the secret access key. The tool gateway gives STS keys for it at `/credentials/<tool>/<secret>`, and `vakhter aws credentials tool/secret` is the credential_process of an AWS profile that asks for them.
+A tool of `kind: aws`. It has no hosts and no header, because AWS signs each request on the client and the tool gateway cannot only change a header. Each secret names an `access_key_id` (not a secret), a `duration`, and a `role_arn` when the keys must be those of a role, and its `reference` points to the secret access key. The tool gateway gives STS keys for it at `/credentials/<tool>/<secret>`, and `vakhter aws credentials tool/secret` is the credential_process of an AWS profile that asks for them.
 _Avoid_: AWS integration, AWS proxy
 
 **STS keys**:
-The access key ID, secret access key and session token that AWS STS gives for AssumeRole of the role of an AWS tool. They end after the `duration` of the secret, 1 h by default. A caller holds them in the memory of its AWS process, and the tool gateway keeps them for each caller, session and secret until 5 minutes before they end. They are not a secret of the tool gateway: the secret access key in its memory is the one secret.
+The access key ID, secret access key and session token that AWS STS gives for a secret of an AWS tool: by AssumeRole of its role, or by GetSessionToken of the IAM user when it names no role. They end after the `duration` of the secret, 1 h by default. A caller holds them in the memory of its AWS process, and the tool gateway keeps them for each caller, session and secret until 5 minutes before they end. They are not a secret of the tool gateway: the secret access key in its memory is the one secret.
 _Avoid_: temporary credentials, session token (for all three values)
 
 **Secret**:

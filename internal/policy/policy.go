@@ -94,8 +94,18 @@ const (
 // request.
 type AWSKey struct {
 	AccessKeyID string
-	RoleARN     string
+	RoleARN     string        // empty: the keys are the IAM user's own, from GetSessionToken
 	Duration    time.Duration // of the STS keys, 15m to 12h
+}
+
+// Call is the STS action that gives the keys. With no role, GetSessionToken
+// gives keys with the IAM user's own rights, but they call no IAM API without
+// MFA; a role is for work that needs IAM, or for fewer rights.
+func (k AWSKey) Call() string {
+	if k.RoleARN == "" {
+		return "GetSessionToken"
+	}
+	return "AssumeRole"
 }
 
 // DurationText prints the duration as 1h, not 1h0m0s.
@@ -440,7 +450,7 @@ func checkAWSTool(t *Tool, ft fileTool) error {
 		switch {
 		case !accessKeyID.MatchString(key.AccessKeyID):
 			return fmt.Errorf("%s: access_key_id: must be the 16 to 128 upper-case letters and digits of an AWS access key ID, got %q", at, key.AccessKeyID)
-		case !roleARN.MatchString(key.RoleARN):
+		case key.RoleARN != "" && !roleARN.MatchString(key.RoleARN):
 			return fmt.Errorf("%s: role_arn: must be an IAM role ARN such as arn:aws:iam::123456789012:role/name, got %q", at, key.RoleARN)
 		}
 		if fs.Duration != "" {

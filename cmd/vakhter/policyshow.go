@@ -28,7 +28,7 @@ func printPolicy(pol policy.Policy, stdout io.Writer) {
 		for _, name := range sortedKeys(t.Secrets) {
 			fmt.Fprintf(stdout, "      %s: %s", name, t.Secrets[name])
 			if key, ok := t.AWS[name]; ok {
-				fmt.Fprintf(stdout, " (access key ID %s, assumes %s, %s)", key.AccessKeyID, key.RoleARN, key.DurationText())
+				fmt.Fprintf(stdout, " (access key ID %s, %s, %s)", key.AccessKeyID, stsCallText(key), key.DurationText())
 			}
 			fmt.Fprintln(stdout)
 		}
@@ -95,8 +95,16 @@ func showAWSAs(t policy.Tool, caller policy.Caller, granted []string, stdout io.
 	}
 	for _, name := range granted {
 		key := t.AWS[name]
-		fmt.Fprintf(stdout, "%s/%s: credential_process → STS AssumeRole %s, %s%s\n", t.Name, name, key.RoleARN, key.DurationText(), needsApproval(caller, t.Name, []string{name}))
+		fmt.Fprintf(stdout, "%s/%s: credential_process → STS %s, %s%s\n", t.Name, name, stsCallText(key), key.DurationText(), needsApproval(caller, t.Name, []string{name}))
 	}
+}
+
+// stsCallText names the STS call of an aws secret, and the role it assumes.
+func stsCallText(key policy.AWSKey) string {
+	if key.RoleARN == "" {
+		return key.Call()
+	}
+	return key.Call() + " " + key.RoleARN
 }
 
 // needsApproval says which of the picks wait for an approval on the phone.
