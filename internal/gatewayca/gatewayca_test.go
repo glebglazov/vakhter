@@ -153,3 +153,15 @@ func TestKeyAndOldCAsStayPrivateWhileTheCertificateIsPublic(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 }
+
+// A policy can have no host at all, for example when its only tool is an aws
+// tool. Its CA must still sign for no host, not for every host.
+func TestACAWithNoPolicyHostSignsForNoHost(t *testing.T) {
+	ca, err := LoadOrCreate(t.TempDir(), t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verify(t, ca, "evil.example.com"); err == nil {
+		t.Fatal("a CA made for no host signed a leaf that verifies for any host")
+	}
+}

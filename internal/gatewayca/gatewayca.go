@@ -106,6 +106,16 @@ func Renew(keyDir, certDir string, hosts []string) (old, renewed *CA, err error)
 	return old, renewed, err
 }
 
+// permitted is the name constraint of a new CA. Go writes no constraint for an
+// empty list, and such a CA could sign for any host, so a policy with no host
+// gets "invalid": a name that RFC 6761 keeps out of DNS.
+func permitted(hosts []string) []string {
+	if len(hosts) == 0 {
+		return []string{"invalid"}
+	}
+	return hosts
+}
+
 func create(keyDir, certDir string, hosts []string) (*CA, error) {
 	certPath, keyPath := filepath.Join(certDir, certFile), filepath.Join(keyDir, keyFile)
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -125,7 +135,7 @@ func create(keyDir, certDir string, hosts []string) (*CA, error) {
 		IsCA:                        true,
 		BasicConstraintsValid:       true,
 		KeyUsage:                    x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		PermittedDNSDomains:         hosts,
+		PermittedDNSDomains:         permitted(hosts),
 		PermittedDNSDomainsCritical: true,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
