@@ -18,8 +18,11 @@ import (
 // Per entity:
 //   - A tool in both keeps the hosts of both, and the secrets of both. Its
 //     header and the location of each secret are next's when equal, else old's.
-//     A tool only in old or only in next is absent, and so is a tool that ends
-//     with no hosts or no secrets, with the grants to it.
+//     A tool only in old or only in next is absent, and so is a tool of
+//     another kind in next, and so is a tool that ends with no secrets, or
+//     with no hosts when it is an http tool, with the grants to it. For an aws
+//     secret, the access key ID and the role are next's when equal, else
+//     old's, and the duration is the shorter.
 //   - A caller in both keeps the grants of both that the meet can still serve,
 //     the shorter session_ttl, the proof "approval" when either asks for it,
 //     and for each grant the stricter of the two approvals on use. A kind
@@ -34,7 +37,7 @@ func Meet(old, next Policy) Policy {
 	m := Policy{Gateway: old.Gateway}
 	for _, ot := range old.Tools {
 		if nt, ok := next.tool(ot.Name); ok {
-			if t := meetTool(ot, nt); len(t.Hosts) > 0 && len(t.Secrets) > 0 {
+			if t, ok := meetTool(ot, nt); ok {
 				m.Tools = append(m.Tools, t)
 			}
 		}
@@ -48,8 +51,12 @@ func Meet(old, next Policy) Policy {
 	return m
 }
 
-func meetTool(old, next Tool) Tool {
-	t := Tool{Name: old.Name, Header: old.Header, File: old.File, Secrets: map[string]secrets.Location{}}
+// meetTool reports false when the tool has nothing left to serve.
+func meetTool(old, next Tool) (Tool, bool) {
+	if old.Kind != next.Kind {
+		return Tool{}, false
+	}
+	t := Tool{Name: old.Name, Kind: old.Kind, Header: old.Header, File: old.File, Secrets: map[string]secrets.Location{}}
 	if next.Header == old.Header {
 		t.Header = next.Header
 	}
@@ -57,6 +64,9 @@ func meetTool(old, next Tool) Tool {
 		if slices.Contains(next.Hosts, h) {
 			t.Hosts = append(t.Hosts, h)
 		}
+	}
+	if t.Kind == ToolAWS {
+		t.AWS = map[string]AWSKey{}
 	}
 	for name, loc := range old.Secrets {
 		nloc, ok := next.Secrets[name]
@@ -68,8 +78,14 @@ func meetTool(old, next Tool) Tool {
 		} else {
 			t.Secrets[name] = loc
 		}
+		if t.Kind == ToolAWS {
+			// A key ID or role that differs stays old's, so the equal case is old's too.
+			key := old.AWS[name]
+			key.Duration = min(key.Duration, next.AWS[name].Duration)
+			t.AWS[name] = key
+		}
 	}
-	return t
+	return t, len(t.Secrets) > 0 && (t.Kind == ToolAWS || len(t.Hosts) > 0)
 }
 
 func meetCaller(m Policy, old, next Caller) Caller {
@@ -171,6 +187,10 @@ func (d *Diff) compareTools(old, next Policy) {
 			d.remove("-tool %s", ot.Name)
 			continue
 		}
+		if ot.Kind != nt.Kind {
+			d.add("~tool %s: kind %s -> %s", ot.Name, ot.Kind, nt.Kind)
+			continue
+		}
 		if ot.Header != nt.Header {
 			d.add("~tool %s: header %s -> %s", ot.Name, ot.Header, nt.Header)
 		}
@@ -187,13 +207,16 @@ func (d *Diff) compareTools(old, next Policy) {
 		for name, oloc := range ot.Secrets {
 			if nloc, ok := nt.Secrets[name]; !ok {
 				d.remove("-tool %s: secret %s", ot.Name, name)
-			} else if place(nloc) != place(oloc) {
-				d.add("~tool %s: secret %s now reads %s", ot.Name, name, where(nloc))
+			} else {
+				if place(nloc) != place(oloc) {
+					d.add("~tool %s: secret %s now reads %s", ot.Name, name, where(nloc))
+				}
+				d.compareAWS(ot.Name, name, ot.AWS[name], nt.AWS[name])
 			}
 		}
 		for name := range nt.Secrets {
 			if _, ok := ot.Secrets[name]; !ok {
-				d.add("+tool %s: secret %s reads %s", ot.Name, name, where(nt.Secrets[name]))
+				d.add("+tool %s: secret %s reads %s%s", ot.Name, name, where(nt.Secrets[name]), awsNote(nt.AWS[name]))
 			}
 		}
 	}
@@ -203,10 +226,39 @@ func (d *Diff) compareTools(old, next Policy) {
 				d.add("+tool %s: host %s", nt.Name, h)
 			}
 			for name, loc := range nt.Secrets {
-				d.add("+tool %s: secret %s reads %s", nt.Name, name, where(loc))
+				d.add("+tool %s: secret %s reads %s%s", nt.Name, name, where(loc), awsNote(nt.AWS[name]))
 			}
 		}
 	}
+}
+
+// compareAWS covers the aws fields of a secret that both policies have. A new
+// key ID or role is an addition, as is a longer duration, because a leaked key
+// then works longer.
+func (d *Diff) compareAWS(tool, secret string, old, next AWSKey) {
+	if old.AccessKeyID != next.AccessKeyID {
+		d.add("~tool %s: secret %s access_key_id %s -> %s", tool, secret, old.AccessKeyID, next.AccessKeyID)
+	}
+	if old.RoleARN != next.RoleARN {
+		d.add("~tool %s: secret %s role_arn %s -> %s", tool, secret, old.RoleARN, next.RoleARN)
+	}
+	if old.Duration != next.Duration {
+		line := fmt.Sprintf("~tool %s: secret %s duration %s -> %s", tool, secret, shortDuration(old.Duration), shortDuration(next.Duration))
+		if next.Duration > old.Duration {
+			d.Additions = append(d.Additions, line)
+		} else {
+			d.Removals = append(d.Removals, line)
+		}
+	}
+}
+
+// awsNote tells the person who approves which role a new aws secret assumes
+// and for how long. It is empty for the secret of an http tool.
+func awsNote(k AWSKey) string {
+	if k == (AWSKey{}) {
+		return ""
+	}
+	return fmt.Sprintf(", assumes %s with access key ID %s for %s", k.RoleARN, k.AccessKeyID, shortDuration(k.Duration))
 }
 
 // place is loc without who reads its source. A change of read_by is its own

@@ -78,11 +78,35 @@ type Source struct {
 	File string
 }
 
+// ToolKind is how the gateway serves a tool. An http tool gets its secret into
+// the header of a proxied call. An aws tool serves no host: AWS signs each
+// request on the client, so the gateway gives STS keys through
+// credential_process instead.
+type ToolKind string
+
+const (
+	ToolHTTP ToolKind = "http"
+	ToolAWS  ToolKind = "aws"
+)
+
+// AWSKey is what the gateway needs next to a secret access key to ask STS for
+// keys. The access key ID is not a secret: AWS sends it in the clear in every
+// request.
+type AWSKey struct {
+	AccessKeyID string
+	RoleARN     string
+	Duration    time.Duration // of the STS keys, 15m to 12h
+}
+
+// Tool has Hosts and Header only when its Kind is ToolHTTP, and AWS only when
+// it is ToolAWS.
 type Tool struct {
 	Name    string
+	Kind    ToolKind
 	Hosts   []string
 	Header  string
-	Secrets map[string]secrets.Location // by secret name
+	Secrets map[string]secrets.Location // by secret name. For an aws tool, Reference is the secret access key.
+	AWS     map[string]AWSKey           // by secret name
 	File    string
 }
 
@@ -128,6 +152,10 @@ func (g *grantNames) UnmarshalYAML(n *yaml.Node) error {
 type fileSecret struct {
 	Source    string `yaml:"source"`
 	Reference string `yaml:"reference"`
+	// The next three are for the secrets of an aws tool.
+	AccessKeyID string `yaml:"access_key_id,omitempty"`
+	RoleARN     string `yaml:"role_arn,omitempty"`
+	Duration    string `yaml:"duration,omitempty"`
 }
 
 func (s *fileSecret) UnmarshalYAML(n *yaml.Node) error {
@@ -140,8 +168,9 @@ func (s *fileSecret) UnmarshalYAML(n *yaml.Node) error {
 }
 
 type fileTool struct {
-	Hosts   []string              `yaml:"hosts"`
-	Header  string                `yaml:"header"`
+	Kind    string                `yaml:"kind,omitempty"`
+	Hosts   []string              `yaml:"hosts,omitempty"`
+	Header  string                `yaml:"header,omitempty"`
 	Secrets map[string]fileSecret `yaml:"secrets"`
 }
 
@@ -174,6 +203,10 @@ var (
 	headerName = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 	hostName   = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
 	entryName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	// accessKeyID is the documented shape of an AWS access key ID: 16 to 128
+	// upper-case letters and digits.
+	accessKeyID = regexp.MustCompile(`^[A-Z0-9]{16,128}$`)
+	roleARN     = regexp.MustCompile(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/[\w+=,.@/-]+$`)
 )
 
 // Load reads every *.yaml file under dir, at any depth, and joins them with
@@ -332,37 +365,113 @@ func checkGateway(fg fileGateway, path string) (Gateway, error) {
 	return g, nil
 }
 
+const (
+	minAWSDuration     = 15 * time.Minute
+	maxAWSDuration     = 12 * time.Hour
+	defaultAWSDuration = time.Hour
+)
+
 func checkTool(name string, ft fileTool, path string) (Tool, error) {
 	if !entryName.MatchString(name) {
 		return Tool{}, fmt.Errorf("policy %s: %q is not a valid tool name", path, name)
 	}
+	t := Tool{Name: name, Kind: ToolKind(ft.Kind), File: path}
+	var err error
+	switch t.Kind {
+	case "", ToolHTTP:
+		t.Kind = ToolHTTP
+		err = checkHTTPTool(&t, ft)
+	case ToolAWS:
+		err = checkAWSTool(&t, ft)
+	default:
+		err = fmt.Errorf("policy %s: tool %s: kind must be one of %s, got %q", path, name, ToolHTTP+", "+ToolAWS, ft.Kind)
+	}
+	if err != nil {
+		return Tool{}, err
+	}
+	return t, nil
+}
+
+func checkHTTPTool(t *Tool, ft fileTool) error {
+	name, path := t.Name, t.File
 	if len(ft.Hosts) == 0 {
-		return Tool{}, fmt.Errorf("policy %s: tool %s has no hosts", path, name)
+		return fmt.Errorf("policy %s: tool %s has no hosts", path, name)
 	}
 	for _, h := range ft.Hosts {
 		if !hostName.MatchString(h) {
-			return Tool{}, fmt.Errorf("policy %s: tool %s: host %q must be lowercase with no port", path, name, h)
+			return fmt.Errorf("policy %s: tool %s: host %q must be lowercase with no port", path, name, h)
 		}
 	}
-	header := ft.Header
-	if header == "" {
-		return Tool{}, fmt.Errorf("tool %s (%s): header: is required, for example header: Authorization", name, path)
+	if ft.Header == "" {
+		return fmt.Errorf("tool %s (%s): header: is required, for example header: Authorization", name, path)
 	}
-	if !headerName.MatchString(header) {
-		return Tool{}, fmt.Errorf("policy %s: tool %s: %q is not a valid header name", path, name, header)
+	if !headerName.MatchString(ft.Header) {
+		return fmt.Errorf("policy %s: tool %s: %q is not a valid header name", path, name, ft.Header)
 	}
+	t.Hosts, t.Header = ft.Hosts, ft.Header
+	var err error
+	t.Secrets, err = checkSecrets(*t, ft, func(sname string, fs fileSecret) error {
+		for _, f := range []struct{ field, value string }{{"access_key_id", fs.AccessKeyID}, {"role_arn", fs.RoleARN}, {"duration", fs.Duration}} {
+			if f.value != "" {
+				return fmt.Errorf("policy %s: tool %s: secret %s: %s is for tools of kind aws", path, name, sname, f.field)
+			}
+		}
+		return nil
+	})
+	return err
+}
+
+func checkAWSTool(t *Tool, ft fileTool) error {
+	name, path := t.Name, t.File
+	switch {
+	case len(ft.Hosts) > 0:
+		return fmt.Errorf("policy %s: tool %s: hosts: a tool of kind aws serves no host", path, name)
+	case ft.Header != "":
+		return fmt.Errorf("policy %s: tool %s: header: a tool of kind aws has no header", path, name)
+	}
+	t.AWS = map[string]AWSKey{}
+	var err error
+	t.Secrets, err = checkSecrets(*t, ft, func(sname string, fs fileSecret) error {
+		at := fmt.Sprintf("policy %s: tool %s: secret %s", path, name, sname)
+		key := AWSKey{AccessKeyID: fs.AccessKeyID, RoleARN: fs.RoleARN, Duration: defaultAWSDuration}
+		switch {
+		case !accessKeyID.MatchString(key.AccessKeyID):
+			return fmt.Errorf("%s: access_key_id: must be the 16 to 128 upper-case letters and digits of an AWS access key ID, got %q", at, key.AccessKeyID)
+		case !roleARN.MatchString(key.RoleARN):
+			return fmt.Errorf("%s: role_arn: must be an IAM role ARN such as arn:aws:iam::123456789012:role/name, got %q", at, key.RoleARN)
+		}
+		if fs.Duration != "" {
+			d, err := time.ParseDuration(fs.Duration)
+			if err != nil || d < minAWSDuration || d > maxAWSDuration {
+				return fmt.Errorf("%s: duration: must be from 15m to 12h, got %q", at, fs.Duration)
+			}
+			key.Duration = d
+		}
+		t.AWS[sname] = key
+		return nil
+	})
+	return err
+}
+
+// checkSecrets parses the secrets of a tool of any kind, and calls checkKind
+// for the fields that depend on the kind.
+func checkSecrets(t Tool, ft fileTool, checkKind func(name string, fs fileSecret) error) (map[string]secrets.Location, error) {
 	if len(ft.Secrets) == 0 {
-		return Tool{}, fmt.Errorf("policy %s: tool %s has no secrets", path, name)
+		return nil, fmt.Errorf("policy %s: tool %s has no secrets", t.File, t.Name)
 	}
 	refs := make(map[string]secrets.Location, len(ft.Secrets))
-	for sname, fs := range ft.Secrets {
+	for _, sname := range sortedNames(ft.Secrets) {
+		fs := ft.Secrets[sname]
 		if !entryName.MatchString(sname) {
-			return Tool{}, fmt.Errorf("policy %s: tool %s: %q is not a valid secret name", path, name, sname)
+			return nil, fmt.Errorf("policy %s: tool %s: %q is not a valid secret name", t.File, t.Name, sname)
+		}
+		if err := checkKind(sname, fs); err != nil {
+			return nil, err
 		}
 		// The source has only its name here: placeSecrets finds it when all files are read.
 		refs[sname] = secrets.Location{Source: secrets.Source{Name: fs.Source}, Reference: secrets.Reference(fs.Reference)}
 	}
-	return Tool{Name: name, Hosts: ft.Hosts, Header: header, Secrets: refs, File: path}, nil
+	return refs, nil
 }
 
 func checkSource(name string, fs fileSource, path string, legacyReadBy bool) (Source, error) {

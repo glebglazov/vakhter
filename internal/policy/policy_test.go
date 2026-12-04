@@ -498,3 +498,92 @@ func TestAnApprovedPolicyOfAnOlderVersionHasNoApprovalsAndStagingThemTakesEffect
 		t.Fatal("marking grants does not apply at once")
 	}
 }
+
+func TestAnAWSToolLoadsWithItsKeyAndDefaultDuration(t *testing.T) {
+	p, err := LoadFiles(map[string][]byte{"a.yaml": []byte(`tools:
+  aws:
+    kind: aws
+    secrets:
+      tds:
+        source: personal
+        reference: op://TDS/aws/secret_access_key
+        access_key_id: AKIAEXAMPLEKEYID0001
+        role_arn: arn:aws:iam::123456789012:role/agent
+      short:
+        source: personal
+        reference: op://TDS/aws/other
+        access_key_id: ASIAEXAMPLEKEYID0001
+        role_arn: arn:aws:iam::123456789012:role/path/agent
+        duration: 15m
+sources:
+  personal: {kind: 1password, read_by: owner, account: my.1password.com}
+callers:
+  gleb: {kind: human, grants: {aws: tds}}
+`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := p.Tools[0]
+	if tool.Kind != ToolAWS || len(tool.Hosts) != 0 || tool.Header != "" {
+		t.Fatalf("%+v", tool)
+	}
+	want := map[string]AWSKey{
+		"tds":   {AccessKeyID: "AKIAEXAMPLEKEYID0001", RoleARN: "arn:aws:iam::123456789012:role/agent", Duration: time.Hour},
+		"short": {AccessKeyID: "ASIAEXAMPLEKEYID0001", RoleARN: "arn:aws:iam::123456789012:role/path/agent", Duration: 15 * time.Minute},
+	}
+	if !reflect.DeepEqual(tool.AWS, want) {
+		t.Fatalf("got %+v", tool.AWS)
+	}
+	if got := p.GrantedLocations(); got[SecretID{Tool: "aws", Name: "tds"}].Reference != "op://TDS/aws/secret_access_key" {
+		t.Fatalf("granted %v", got)
+	}
+	if len(p.Hosts()) != 0 {
+		t.Fatalf("hosts %v", p.Hosts())
+	}
+}
+
+func TestAnAWSToolRejectsEachBadField(t *testing.T) {
+	const good = "access_key_id: AKIAEXAMPLEKEYID0001, role_arn: 'arn:aws:iam::123456789012:role/agent'"
+	tool := func(fields string) map[string]string {
+		return map[string]string{"a.yaml": "tools:\n aws:\n  kind: aws\n  secrets: {tds: {reference: op://a/b/c" + fields + "}}\n"}
+	}
+	cases := map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"no access key ID":      {tool(", role_arn: 'arn:aws:iam::123456789012:role/agent'"), "access_key_id"},
+		"lower-case key ID":     {tool(", access_key_id: akiaexamplekeyid0001, role_arn: 'arn:aws:iam::123456789012:role/agent'"), "access_key_id"},
+		"no role":               {tool(", access_key_id: AKIAEXAMPLEKEYID0001"), "role_arn"},
+		"role is a user":        {tool(", access_key_id: AKIAEXAMPLEKEYID0001, role_arn: 'arn:aws:iam::123456789012:user/gleb'"), "role_arn"},
+		"short account":         {tool(", access_key_id: AKIAEXAMPLEKEYID0001, role_arn: 'arn:aws:iam::1234:role/agent'"), "role_arn"},
+		"duration too short":    {tool(", " + good + ", duration: 10m"), "duration"},
+		"duration too long":     {tool(", " + good + ", duration: 13h"), "duration"},
+		"duration not a time":   {tool(", " + good + ", duration: soon"), "duration"},
+		"hosts":                 {map[string]string{"a.yaml": "tools:\n aws: {kind: aws, hosts: [sts.amazonaws.com], secrets: {tds: {reference: op://a/b/c, " + good + "}}}\n"}, "hosts"},
+		"header":                {map[string]string{"a.yaml": "tools:\n aws: {kind: aws, header: Authorization, secrets: {tds: {reference: op://a/b/c, " + good + "}}}\n"}, "header"},
+		"no secrets":            {map[string]string{"a.yaml": "tools:\n aws: {kind: aws}\n"}, "no secrets"},
+		"unknown kind":          {map[string]string{"a.yaml": "tools:\n a: {kind: ftp, hosts: [x.com], header: Authorization, secrets: {s: op://a/b/c}}\n"}, "http, aws"},
+		"aws field on http":     {map[string]string{"a.yaml": "tools:\n a: {hosts: [x.com], header: Authorization, secrets: {s: {reference: op://a/b/c, role_arn: 'arn:aws:iam::123456789012:role/agent'}}}\n"}, "role_arn is for tools of kind aws"},
+		"duration on http":      {map[string]string{"a.yaml": "tools:\n a: {hosts: [x.com], header: Authorization, secrets: {s: {reference: op://a/b/c, duration: 1h}}}\n"}, "duration is for tools of kind aws"},
+		"explicit http no host": {map[string]string{"a.yaml": "tools:\n a: {kind: http, header: Authorization, secrets: {s: op://a/b/c}}\n"}, "no hosts"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(folder(t, c.files))
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("want an error with %q, got %v", c.want, err)
+			}
+		})
+	}
+}
+
+func TestAnExplicitHTTPKindIsTheDefaultKind(t *testing.T) {
+	p, err := LoadFiles(map[string][]byte{"a.yaml": []byte("tools:\n a: {kind: http, hosts: [x.com], header: Authorization, secrets: {s: op://a/b/c}}\n")})
+	if err != nil || p.Tools[0].Kind != ToolHTTP {
+		t.Fatalf("%v %+v", err, p.Tools)
+	}
+	files, _ := Files(p)
+	if strings.Contains(string(files["a.yaml"]), "kind") {
+		t.Fatalf("an http tool is written with no kind:\n%s", files["a.yaml"])
+	}
+}

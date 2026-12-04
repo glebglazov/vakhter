@@ -36,8 +36,15 @@ func Files(p Policy) (map[string][]byte, error) {
 	}
 	for _, t := range p.Tools {
 		ft := fileTool{Hosts: t.Hosts, Header: t.Header, Secrets: map[string]fileSecret{}}
+		if t.Kind == ToolAWS {
+			ft.Kind = string(t.Kind)
+		}
 		for name, loc := range t.Secrets {
-			ft.Secrets[name] = fileSecret{Source: loc.Source.Name, Reference: string(loc.Reference)}
+			fs := fileSecret{Source: loc.Source.Name, Reference: string(loc.Reference)}
+			if key, ok := t.AWS[name]; ok {
+				fs.AccessKeyID, fs.RoleARN, fs.Duration = key.AccessKeyID, key.RoleARN, shortDuration(key.Duration)
+			}
+			ft.Secrets[name] = fs
 		}
 		f := at(t.File)
 		if f.Tools == nil {

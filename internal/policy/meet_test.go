@@ -25,6 +25,18 @@ const newrelic = `  newrelic:
     secrets: {default: op://Gateway/newrelic/key}
 `
 
+const awsTool = `  aws:
+    kind: aws
+    secrets:
+      tds:
+        reference: op://TDS/aws/secret_access_key
+        access_key_id: AKIAEXAMPLEKEYID0001
+        role_arn: arn:aws:iam::123456789012:role/agent
+        duration: 1h
+`
+
+var withAWS = strings.Replace(base, "callers:", awsTool+"callers:", 1) + "  agent2: {kind: agent, grants: {aws: tds}}\n"
+
 const withSource = `sources:
   work: {kind: 1password, read_by: gateway, account: work.1password.com}
 ` + base
@@ -67,8 +79,31 @@ func pairs(t *testing.T) []pair {
 	markedSession := edit(t, marked, "15m", "session")
 	markedHour := edit(t, marked, "15m", "1h")
 	withMarkedOps := base + "  ops: {kind: human, grants: {github: work}, approvals: {github/work: session}}\n"
+	awsNext := func(pairs ...string) string { return edit(t, withAWS, pairs...) }
 	return []pair{
 		{name: "same", old: base, next: base},
+		{name: "aws tool same", old: withAWS, next: withAWS},
+		{name: "aws tool added", old: base, next: withAWS,
+			additions: []string{
+				"+caller agent2 (agent)",
+				"+caller agent2: grant aws/tds",
+				"+tool aws: secret tds reads op://TDS/aws/secret_access_key, assumes arn:aws:iam::123456789012:role/agent with access key ID AKIAEXAMPLEKEYID0001 for 1h",
+			}},
+		{name: "aws tool removed", old: withAWS, next: base,
+			removals: []string{"-caller agent2", "-tool aws"}},
+		{name: "aws access key ID changed", old: withAWS, next: awsNext("AKIAEXAMPLEKEYID0001", "AKIAEXAMPLEKEYID0002"),
+			additions: []string{"~tool aws: secret tds access_key_id AKIAEXAMPLEKEYID0001 -> AKIAEXAMPLEKEYID0002"}},
+		{name: "aws role changed", old: withAWS, next: awsNext("role/agent", "role/admin"),
+			additions: []string{"~tool aws: secret tds role_arn arn:aws:iam::123456789012:role/agent -> arn:aws:iam::123456789012:role/admin"}},
+		{name: "aws duration longer", old: withAWS, next: awsNext("duration: 1h", "duration: 12h"),
+			additions: []string{"~tool aws: secret tds duration 1h -> 12h"}},
+		{name: "aws duration shorter", old: withAWS, next: awsNext("duration: 1h", "duration: 15m"),
+			removals: []string{"~tool aws: secret tds duration 1h -> 15m"}},
+		{name: "aws secret reference changed", old: withAWS, next: awsNext("secret_access_key", "other"),
+			additions: []string{"~tool aws: secret tds now reads op://TDS/aws/other"}},
+		{name: "http tool becomes aws", old: edit(t, base, "callers:", newrelic+"callers:"),
+			next:      edit(t, base, "callers:", "  newrelic:\n    kind: aws\n    secrets:\n      default:\n        reference: op://Gateway/newrelic/key\n        access_key_id: AKIAEXAMPLEKEYID0001\n        role_arn: arn:aws:iam::123456789012:role/agent\ncallers:"),
+			additions: []string{"~tool newrelic: kind http -> aws"}},
 		{name: "approval on use marked", old: base, next: marked,
 			removals: []string{"~caller gleb: approval of github/work none -> 15m"}},
 		{name: "approval on use unmarked", old: marked, next: base,
@@ -202,7 +237,7 @@ func assertGrantsServable(t *testing.T, m Policy) {
 		}
 	}
 	for _, tool := range m.Tools {
-		if len(tool.Hosts) == 0 || len(tool.Secrets) == 0 {
+		if (tool.Kind == ToolHTTP && len(tool.Hosts) == 0) || len(tool.Secrets) == 0 {
 			t.Errorf("tool %s has no hosts or no secrets", tool.Name)
 		}
 	}
@@ -264,5 +299,19 @@ func TestMeetKeepsTheStricterApprovalOnUse(t *testing.T) {
 		if got.Approvals[id] != c.want {
 			t.Errorf("%s: meet has %v, want %v", c.name, got.Approvals[id], c.want)
 		}
+	}
+}
+
+func TestMeetKeepsAnAWSToolWithTheShorterDurationAndTheOldRole(t *testing.T) {
+	old := parse(t, withAWS)
+	next := parse(t, edit(t, withAWS, "role/agent", "role/admin", "AKIAEXAMPLEKEYID0001", "AKIAEXAMPLEKEYID0002", "duration: 1h", "duration: 12h"))
+	meetKey := func(p Policy) AWSKey { tool, _ := p.tool("aws"); return tool.AWS["tds"] }
+	got, want := meetKey(Meet(old, next)), meetKey(old)
+	if got != want || got.Duration != time.Hour {
+		t.Fatalf("meet took the change: %+v, want %+v", got, want)
+	}
+	shorter := parse(t, edit(t, withAWS, "duration: 1h", "duration: 20m"))
+	if got := meetKey(Meet(old, shorter)).Duration; got != 20*time.Minute {
+		t.Fatalf("duration %v", got)
 	}
 }
