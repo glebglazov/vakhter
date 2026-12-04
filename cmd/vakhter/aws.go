@@ -37,9 +37,17 @@ func (c *cli) awsCredentials(ctx context.Context, args []string) error {
 	if fs.NArg() != 1 {
 		return errors.New(usage)
 	}
-	id, err := secrets.ParseID(fs.Arg(0))
-	if err != nil {
-		return err
+	// A tool with no secret lets the gateway pick the caller's one grant, so
+	// one profile serves the owner and the agents.
+	path := fs.Arg(0)
+	if strings.Contains(path, "/") {
+		id, err := secrets.ParseID(path)
+		if err != nil {
+			return err
+		}
+		path = id.Tool + "/" + id.Name
+	} else if path == "" {
+		return errors.New(usage)
 	}
 	environ, err := useSessionToken(ctx, os.Environ(), *socket, *sessions)
 	if err != nil {
@@ -57,7 +65,7 @@ func (c *cli) awsCredentials(ctx context.Context, args []string) error {
 
 	// No proxy: the gateway is the proxy, and this call is to the gateway itself.
 	client := &http.Client{Timeout: credentialsWait, Transport: &http.Transport{Proxy: nil}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+*gateway+"/credentials/"+id.Tool+"/"+id.Name, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+*gateway+"/credentials/"+path, nil)
 	if err != nil {
 		return err
 	}

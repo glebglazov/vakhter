@@ -77,6 +77,9 @@ callers:
     kind: agent
     grants: {aws: [agent, scoped]}
     approvals: {aws/agent: session}
+  tfagent:
+    kind: agent
+    grants: {aws: agent}
   coding:
     kind: agent
     grants: {github: agent}

@@ -369,7 +369,7 @@ func (g *Gateway) authorize(r *http.Request, state State, tool policy.Tool, word
 	id, refusal := caller.Secret(tool.Name, word.Pick)
 	if refusal != "" {
 		entry.Outcome, entry.Reason, entry.Status = audit.Refused, string(refusal), http.StatusForbidden
-		return grant{}, &denial{http.StatusForbidden, refusalMessage(refusal, caller, tool.Name, word.Pick)}
+		return grant{}, &denial{http.StatusForbidden, refusalMessage(refusal, caller, tool, word.Pick)}
 	}
 	entry.Secret = id.Name
 
@@ -419,12 +419,15 @@ func approvalRefusal(err error, id policy.SecretID) (reason, body string) {
 
 // refusalMessage tells the caller why it got 403. It names secrets, never
 // their values.
-func refusalMessage(r policy.Refusal, caller policy.Caller, tool, pick string) string {
-	switch r {
-	case policy.PickNotGranted:
-		return "vakhter: this caller has no grant for secret " + pick + " of tool " + tool
-	case policy.PickRequired:
-		return "vakhter: this caller may use several secrets of tool " + tool + "; add one to the gateway token: #" + strings.Join(caller.Grants[tool], " or #")
+// An aws caller names its secret in the helper's argument, not in its token.
+func refusalMessage(r policy.Refusal, caller policy.Caller, tool policy.Tool, pick string) string {
+	switch {
+	case r == policy.PickNotGranted:
+		return "vakhter: this caller has no grant for secret " + pick + " of tool " + tool.Name
+	case r == policy.PickRequired && tool.Kind == policy.ToolAWS:
+		return "vakhter: this caller may use several secrets of tool " + tool.Name + "; name one: " + tool.Name + "/" + strings.Join(caller.Grants[tool.Name], " or "+tool.Name+"/")
+	case r == policy.PickRequired:
+		return "vakhter: this caller may use several secrets of tool " + tool.Name + "; add one to the gateway token: #" + strings.Join(caller.Grants[tool.Name], " or #")
 	}
 	return "vakhter: this caller has no grant for this tool"
 }

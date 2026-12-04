@@ -19,9 +19,10 @@ import (
 )
 
 // credentialsPath is where a caller asks for the STS keys of an aws tool:
-// GET /credentials/<tool>/<secret> with its gateway token as a Bearer token.
-// The helper `vakhter aws credentials` is the caller, and the AWS SDK runs it
-// through credential_process.
+// GET /credentials/<tool>/<secret>, or GET /credentials/<tool> for the one
+// secret of the tool that the caller's grant names, with its gateway token as
+// a Bearer token. The helper `vakhter aws credentials` is the caller, and the
+// AWS SDK runs it through credential_process.
 const credentialsPath = "/credentials/"
 
 const (
@@ -86,11 +87,12 @@ func (g *Gateway) credentials(w http.ResponseWriter, r *http.Request) {
 	entry := audit.Entry{Time: start, Host: stsHost, Method: r.Method, Path: r.URL.Path}
 	defer func() { entry.Duration = g.now().Sub(start); g.Audit.Write(entry) }()
 
-	toolName, pick, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, credentialsPath), "/")
+	// With no secret in the path, authorize picks as for a gateway token with no #pick.
+	toolName, pick, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, credentialsPath), "/")
 	tool, found := state.Policy.Tool(toolName)
-	if !ok || !found || tool.Kind != policy.ToolAWS {
+	if !found || tool.Kind != policy.ToolAWS {
 		entry.Outcome, entry.Reason, entry.Status = audit.Refused, "not an aws tool", http.StatusNotFound
-		http.Error(w, "vakhter: no aws tool at this path; use /credentials/<tool>/<secret>", http.StatusNotFound)
+		http.Error(w, "vakhter: no aws tool at this path; use /credentials/<tool> or /credentials/<tool>/<secret>", http.StatusNotFound)
 		return
 	}
 	entry.Tool = tool.Name

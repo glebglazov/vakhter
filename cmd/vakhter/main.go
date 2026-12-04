@@ -43,7 +43,7 @@ const usage = `usage:
   vakhter setup [--as CALLER] [--name PASSKEY]   (root: sudo vakhter setup) | uninstall [--purge]   (root)
   vakhter doctor [--socket PATH]     (names the first thing that is broken, and the command that fixes it)
   vakhter run [--public DIR] [--proxy ADDR] [--socket PATH] -- CMD [ARGS...]
-  vakhter aws credentials [--gateway ADDR] [--socket PATH] TOOL/SECRET   (the credential_process of an AWS profile: prints STS keys as JSON)
+  vakhter aws credentials [--gateway ADDR] [--socket PATH] TOOL[/SECRET]   (the credential_process of an AWS profile: prints STS keys as JSON; with TOOL only, the gateway gives the one secret of TOOL that the caller has a grant for)
 Commands that talk to the gateway take --socket PATH (default $VAKHTER_SOCKET, else the installed socket).`
 
 // cli is what a command writes to and reads from. serve uses resolve for its

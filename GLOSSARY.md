@@ -17,7 +17,7 @@ One API that the tool gateway serves, for example GitHub. A tool has its hosts, 
 _Avoid_: vendor, service, integration
 
 **AWS tool**:
-A tool of `kind: aws`. It has no hosts and no header, because AWS signs each request on the client and the tool gateway cannot only change a header. Each secret names an `access_key_id` (not a secret), a `duration`, a `role_arn` when the keys must be those of a role, and a `session_policy` when the keys must have fewer rights, and its `reference` points to the secret access key. A caller of kind agent may have a grant only to a secret with a session policy. The tool gateway gives STS keys for it at `/credentials/<tool>/<secret>`, and `vakhter aws credentials tool/secret` is the credential_process of an AWS profile that asks for them.
+A tool of `kind: aws`. It has no hosts and no header, because AWS signs each request on the client and the tool gateway cannot only change a header. Each secret names an `access_key_id` (not a secret), a `duration`, a `role_arn` when the keys must be those of a role, and a `session_policy` when the keys must have fewer rights, and its `reference` points to the secret access key. A caller of kind agent may have a grant only to a secret with a session policy. The tool gateway gives STS keys for it at `/credentials/<tool>/<secret>`, or at `/credentials/<tool>` for the one secret of the tool that the caller has a grant for. `vakhter aws credentials tool` or `vakhter aws credentials tool/secret` is the credential_process of an AWS profile that asks for them.
 _Avoid_: AWS integration, AWS proxy
 
 **STS keys**:

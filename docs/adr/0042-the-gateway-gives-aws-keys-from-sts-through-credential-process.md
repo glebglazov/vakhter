@@ -1,6 +1,6 @@
 # The gateway gives AWS keys from STS, through credential_process
 
-This adds details to [ADR 0008](0008-aws-through-credential-process.md), which chose credential_process. A caller holds no `op://` value and no long-lived key. The AWS profile runs `vakhter aws credentials aws/tds`. The helper asks the gateway, and the gateway uses the secret access key that it keeps in memory to get STS keys.
+This adds details to [ADR 0008](0008-aws-through-credential-process.md), which chose credential_process. A caller holds no `op://` value and no long-lived key. The AWS profile runs `vakhter aws credentials aws`. The helper asks the gateway, and the gateway uses the secret access key that it keeps in memory to get STS keys.
 
 ## What is decided
 
@@ -20,7 +20,9 @@ This adds details to [ADR 0008](0008-aws-through-credential-process.md), which c
 
 **The helper reads the gateway address from a flag.** `vakhter aws credentials` takes `--gateway`, and its default is the proxy address that `install` owns. It gets the token as `vakhter run` does, so an agent session uses the token of its own session. It calls the gateway over plain HTTP on `127.0.0.1`, with no proxy: the S3 calls of the SDK go straight to AWS, and the gateway CA has no AWS host. Its stdout is the JSON and nothing else. A refusal is the gateway's own message on stderr, with exit status 1.
 
-**The endpoint is `GET /credentials/<tool>/<secret>`** on the proxy address, with the gateway token as `Authorization: Bearer`. The answer is the credential_process JSON with `Cache-Control: no-store`. The audit entry has the outcome `keys` and the reason `sts` or `cached`, and never a key.
+**The endpoint is `GET /credentials/<tool>`, or `GET /credentials/<tool>/<secret>`,** on the proxy address, with the gateway token as `Authorization: Bearer`. The answer is the credential_process JSON with `Cache-Control: no-store`. The audit entry has the outcome `keys`, the reason `sts` or `cached`, and the secret that the call got, and never a key.
+
+**The gateway picks the secret from the grant when the path names only the tool.** The rule is the same as for a gateway token with no pick ([ADR 0018](0018-a-call-picks-one-granted-secret.md)), and the same code applies it. A caller with one grant on the tool gets that secret. A caller with several gets 403, and the message names each secret as `<tool>/<secret>`, because an AWS caller names its secret in the argument of the helper and not in its token. A caller with no grant gets the 403 of a call with no grant. In `github_terraform`, direnv sets `AWS_PROFILE=tds` for the owner and for the agents. So one profile line, `credential_process = vakhter aws credentials aws`, gives the owner `aws/tds` and the coding agent `aws/tds-agent`. With one tool for each AWS identity and one secret of it for each kind of caller, a profile names only the tool. `vakhter aws credentials aws/tds` names the secret and works as before.
 
 ## Considered Options
 

@@ -166,7 +166,8 @@ func TestCredentialsRefuseACallThatHasNoRightToThem(t *testing.T) {
 		{"secret not granted", "/credentials/aws/other", "Bearer " + r.token, 403},
 		{"an http tool", "/credentials/github/you", "Bearer " + r.token, 404},
 		{"no such tool", "/credentials/nope/tds", "Bearer " + r.token, 404},
-		{"no secret in the path", "/credentials/aws", "Bearer " + r.token, 404},
+		{"no grant, no secret in the path", "/credentials/aws", "Bearer " + r.issue(t, "coding"), 403},
+		{"an http tool with no secret, no token", "/credentials/github", "", 404},
 		{"unknown token", "/credentials/aws/tds", "Bearer vkt_nope", 401},
 		{"no token", "/credentials/aws/tds", "", 401},
 		{"not a bearer token", "/credentials/aws/tds", "token " + r.token, 401},
@@ -180,6 +181,35 @@ func TestCredentialsRefuseACallThatHasNoRightToThem(t *testing.T) {
 	}
 	if n := len(sts.seen()); n != 0 {
 		t.Fatalf("STS saw %d requests", n)
+	}
+}
+
+func TestCredentialsWithNoSecretInThePathGiveTheCallersOneGrant(t *testing.T) {
+	r, sts := newAWSRig(t)
+	resp, body := r.credentials(t, "/credentials/aws", "Bearer "+r.issue(t, "tfagent"))
+	var got map[string]any
+	if resp.StatusCode != 200 || json.Unmarshal([]byte(body), &got) != nil || got["AccessKeyId"] != stsAccessKeyID {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	if reqs := sts.seen(); len(reqs) != 1 || reqs[0].PostForm.Get("Action") != "GetFederationToken" {
+		t.Fatalf("STS saw %d requests", len(reqs))
+	}
+	if e := readAudit(t, r.auditLog)[0]; e["caller"] != "tfagent" || e["tool"] != "aws" || e["secret"] != "agent" || e["outcome"] != "keys" {
+		t.Fatalf("audit %v", e)
+	}
+}
+
+func TestCredentialsWithNoSecretInThePathAskACallerWithSeveralGrantsToNameOne(t *testing.T) {
+	r, sts := newAWSRig(t)
+	resp, body := r.credentials(t, "/credentials/aws", "Bearer "+r.token)
+	if resp.StatusCode != 403 || body != "vakhter: this caller may use several secrets of tool aws; name one: aws/tds or aws/user\n" {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	if n := len(sts.seen()); n != 0 {
+		t.Fatalf("STS saw %d requests", n)
+	}
+	if e := readAudit(t, r.auditLog)[0]; e["caller"] != "gleb" || e["tool"] != "aws" || e["outcome"] != "refused" || e["reason"] != "pick required" || e["status"] != float64(403) {
+		t.Fatalf("audit %v", e)
 	}
 }
 

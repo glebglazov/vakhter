@@ -37,6 +37,16 @@ func TestAWSCredentialsPrintsOnlyTheGatewaysJSON(t *testing.T) {
 	}
 }
 
+func TestAWSCredentialsWithOnlyAToolLetTheGatewayPick(t *testing.T) {
+	t.Setenv("CLAUDECODE", "")
+	t.Setenv("VAKHTER_TOKEN", "vkt_abc")
+	addr, seen := awsGateway(t, 200, credentialsJSON)
+	out, _, err := run0(t, "aws", "credentials", "--gateway", addr, "aws")
+	if err != nil || out != credentialsJSON || seen[1] != "/credentials/aws" {
+		t.Fatalf("out %q err %v, gateway saw %q", out, err, *seen)
+	}
+}
+
 func TestAWSCredentialsFailWithTheGatewaysMessageAndNoStdout(t *testing.T) {
 	t.Setenv("CLAUDECODE", "")
 	t.Setenv("VAKHTER_TOKEN", "vkt_abc")
@@ -76,7 +86,7 @@ func TestAWSCredentialsCheckTheirInput(t *testing.T) {
 	}{
 		"no token":   {[]string{"--gateway", addr, "aws/tds"}, "VAKHTER_TOKEN is not set"},
 		"no secret":  {[]string{"--gateway", addr}, "usage"},
-		"tool only":  {[]string{"--gateway", addr, "aws"}, "write tool/secret"},
+		"no tool":    {[]string{"--gateway", addr, "/tds"}, "write tool/secret"},
 		"no gateway": {[]string{"--gateway", "127.0.0.1:1", "aws/tds"}, "cannot reach the tool gateway at 127.0.0.1:1"},
 	} {
 		t.Run(name, func(t *testing.T) {
