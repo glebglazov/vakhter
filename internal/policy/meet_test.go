@@ -48,6 +48,12 @@ const sessionPolicy = `        session_policy:
             Condition: {StringLike: {s3:prefix: [github/*]}}
 `
 
+// mfa is the MFA device of aws/tds in the pairs that have one.
+const mfa = `        mfa:
+          serial: arn:aws:iam::412041701469:mfa/1Password
+          reference: op://TDS/aws-mfa/one-time password
+`
+
 var withPolicy = strings.Replace(withAWS, "        duration: 1h\n", "        duration: 1h\n"+sessionPolicy, 1)
 
 const withSource = `sources:
@@ -93,7 +99,23 @@ func pairs(t *testing.T) []pair {
 	markedHour := edit(t, marked, "15m", "1h")
 	withMarkedOps := base + "  ops: {kind: human, grants: {github: work}, approvals: {github/work: session}}\n"
 	awsNext := func(pairs ...string) string { return edit(t, withAWS, pairs...) }
+	userKeys := awsNext("        role_arn: arn:aws:iam::123456789012:role/agent\n", "", "grants: {aws: tds}}", "grants: {aws: tds}, approvals: {aws/tds: 15m}}")
+	withMFA := edit(t, userKeys, "        duration: 1h\n", "        duration: 1h\n"+mfa)
 	return []pair{
+		{name: "aws mfa added", old: userKeys, next: withMFA,
+			additions: []string{"+tool aws: secret tds gets MFA arn:aws:iam::412041701469:mfa/1Password (seed op://TDS/aws-mfa/one-time password), so its keys may call IAM"}},
+		{name: "aws mfa removed", old: withMFA, next: userKeys,
+			removals: []string{"-tool aws: secret tds loses MFA arn:aws:iam::412041701469:mfa/1Password, so its keys may not call IAM"}},
+		{name: "aws mfa serial changed", old: withMFA, next: edit(t, withMFA, "mfa/1Password", "mfa/other"),
+			additions: []string{"~tool aws: secret tds mfa arn:aws:iam::412041701469:mfa/1Password (seed op://TDS/aws-mfa/one-time password) -> arn:aws:iam::412041701469:mfa/other (seed op://TDS/aws-mfa/one-time password)"}},
+		{name: "aws mfa seed reference changed", old: withMFA, next: edit(t, withMFA, "aws-mfa", "aws-mfa2"),
+			additions: []string{"~tool aws: secret tds mfa arn:aws:iam::412041701469:mfa/1Password (seed op://TDS/aws-mfa/one-time password) -> arn:aws:iam::412041701469:mfa/1Password (seed op://TDS/aws-mfa2/one-time password)"}},
+		{name: "aws tool with mfa added", old: base, next: withMFA,
+			additions: []string{
+				"+caller agent2 (human)",
+				"+caller agent2: grant aws/tds (approval on use: 15m)",
+				"+tool aws: secret tds reads op://TDS/aws/secret_access_key, gets the IAM user's own keys (GetSessionToken) with access key ID AKIAEXAMPLEKEYID0001 for 1h, with MFA arn:aws:iam::412041701469:mfa/1Password (seed op://TDS/aws-mfa/one-time password), so the keys may call IAM",
+			}},
 		{name: "same", old: base, next: base},
 		{name: "aws tool same", old: withAWS, next: withAWS},
 		{name: "aws tool added", old: base, next: withAWS,

@@ -87,6 +87,7 @@ func TestAWSCredentialsCheckTheirInput(t *testing.T) {
 		"no token":   {[]string{"--gateway", addr, "aws/tds"}, "VAKHTER_TOKEN is not set"},
 		"no secret":  {[]string{"--gateway", addr}, "usage"},
 		"no tool":    {[]string{"--gateway", addr, "/tds"}, "write tool/secret"},
+		"a seed":     {[]string{"--gateway", addr, "aws/tds/mfa"}, "write tool/secret"},
 		"no gateway": {[]string{"--gateway", "127.0.0.1:1", "aws/tds"}, "cannot reach the tool gateway at 127.0.0.1:1"},
 	} {
 		t.Run(name, func(t *testing.T) {

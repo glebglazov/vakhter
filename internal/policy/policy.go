@@ -100,7 +100,21 @@ type AWSKey struct {
 	// JSON, or empty. The keys then have only the rights that both the policy
 	// and the user or role allow. It is a string, so AWSKey stays comparable.
 	SessionPolicy string
+	// MFA is the virtual MFA device whose code goes with GetSessionToken, so
+	// that the keys may call IAM. The zero MFADevice is none.
+	MFA MFADevice
 }
+
+// MFADevice is a virtual MFA device of the IAM user. The gateway holds its
+// TOTP seed as a second value of the secret, read from Seed in the secret's
+// own source, and makes each code itself.
+type MFADevice struct {
+	Serial string            // the device's ARN
+	Seed   secrets.Reference // where its seed is
+}
+
+// HasMFA says whether the keys come from GetSessionToken with an MFA code.
+func (k AWSKey) HasMFA() bool { return k.MFA.Serial != "" }
 
 // Call is the STS action that gives the keys. A role gives AssumeRole. With
 // no role, a session policy gives GetFederationToken, and no session policy
@@ -173,11 +187,17 @@ func (g *grantNames) UnmarshalYAML(n *yaml.Node) error {
 type fileSecret struct {
 	Source    string `yaml:"source"`
 	Reference string `yaml:"reference"`
-	// The next four are for the secrets of an aws tool.
+	// The next five are for the secrets of an aws tool.
 	AccessKeyID   string    `yaml:"access_key_id,omitempty"`
 	RoleARN       string    `yaml:"role_arn,omitempty"`
 	Duration      string    `yaml:"duration,omitempty"`
 	SessionPolicy yaml.Node `yaml:"session_policy,omitempty"` // a list of IAM statements
+	MFA           *fileMFA  `yaml:"mfa,omitempty"`
+}
+
+type fileMFA struct {
+	Serial    string `yaml:"serial"`
+	Reference string `yaml:"reference"`
 }
 
 func (s *fileSecret) UnmarshalYAML(n *yaml.Node) error {
@@ -229,6 +249,7 @@ var (
 	// upper-case letters and digits.
 	accessKeyID = regexp.MustCompile(`^[A-Z0-9]{16,128}$`)
 	roleARN     = regexp.MustCompile(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/[\w+=,.@/-]+$`)
+	mfaSerial   = regexp.MustCompile(`^arn:aws:iam::\d{12}:mfa/[\w+=,.@-]+$`)
 )
 
 // Load reads every *.yaml file under dir, at any depth, and joins them with
@@ -436,7 +457,7 @@ func checkHTTPTool(t *Tool, ft fileTool) error {
 		for _, f := range []struct {
 			field string
 			set   bool
-		}{{"access_key_id", fs.AccessKeyID != ""}, {"role_arn", fs.RoleARN != ""}, {"duration", fs.Duration != ""}, {"session_policy", !fs.SessionPolicy.IsZero()}} {
+		}{{"access_key_id", fs.AccessKeyID != ""}, {"role_arn", fs.RoleARN != ""}, {"duration", fs.Duration != ""}, {"session_policy", !fs.SessionPolicy.IsZero()}, {"mfa", fs.MFA != nil}} {
 			if f.set {
 				return fmt.Errorf("policy %s: tool %s: secret %s: %s is for tools of kind aws", path, name, sname, f.field)
 			}
@@ -478,6 +499,20 @@ func checkAWSTool(t *Tool, ft fileTool) error {
 				return fmt.Errorf("%s: session_policy: %w", at, err)
 			}
 			key.SessionPolicy = text
+		}
+		if fs.MFA != nil {
+			// The code makes only GetSessionToken keys able to call IAM.
+			switch {
+			case key.RoleARN != "":
+				return fmt.Errorf("%s: mfa: is for GetSessionToken, and a secret with a role_arn gets AssumeRole", at)
+			case !fs.SessionPolicy.IsZero():
+				return fmt.Errorf("%s: mfa: is for GetSessionToken, and a secret with a session_policy gets GetFederationToken", at)
+			case !mfaSerial.MatchString(fs.MFA.Serial):
+				return fmt.Errorf("%s: mfa: serial: must be the ARN of an IAM MFA device such as arn:aws:iam::123456789012:mfa/name, got %q", at, fs.MFA.Serial)
+			case fs.MFA.Reference == "":
+				return fmt.Errorf("%s: mfa: reference: is required, the reference of the TOTP seed of the device", at)
+			}
+			key.MFA = MFADevice{Serial: fs.MFA.Serial, Seed: secrets.Reference(fs.MFA.Reference)}
 		}
 		t.AWS[sname] = key
 		return nil
@@ -557,6 +592,11 @@ func (p Policy) placeSecrets(t *Tool) error {
 		if err := secrets.MustStoreOf(kind).CheckReference(loc.Reference); err != nil {
 			return fmt.Errorf("policy %s: tool %s: secret %s: %w", t.File, t.Name, sname, err)
 		}
+		if key := t.AWS[sname]; key.HasMFA() {
+			if err := secrets.MustStoreOf(kind).CheckReference(key.MFA.Seed); err != nil {
+				return fmt.Errorf("policy %s: tool %s: secret %s: mfa: reference: %w", t.File, t.Name, sname, err)
+			}
+		}
 		t.Secrets[sname] = loc
 	}
 	return nil
@@ -619,7 +659,7 @@ func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
 		if err != nil {
 			return Caller{}, fmt.Errorf("policy %s: caller %s: approvals: %w", path, name, err)
 		}
-		if !slices.Contains(c.Grants[id.Tool], id.Name) {
+		if id.Part != "" || !slices.Contains(c.Grants[id.Tool], id.Name) {
 			return Caller{}, fmt.Errorf("policy %s: caller %s: approvals: %s is not a grant of this caller", path, name, id)
 		}
 		a, err := parseApproval(text)
@@ -667,6 +707,11 @@ func (p Policy) checkGrants(c Caller) error {
 			if c.Kind == Agent && t.Kind == ToolAWS && t.AWS[secret].SessionPolicy == "" {
 				return fmt.Errorf("policy %s: caller %s: grant %s/%s: a caller of kind agent may use an aws secret only with a session_policy, and secret %s of tool %s (%s) has none",
 					c.File, c.Name, tool, secret, secret, tool, t.File)
+			}
+			// Keys that may call IAM go out only after a person approves on the phone.
+			if t.AWS[secret].HasMFA() && !c.Approvals[SecretID{Tool: tool, Name: secret}].Needed() {
+				return fmt.Errorf("policy %s: caller %s: grant %s/%s: secret %s of tool %s (%s) has mfa, so the grant needs an approval on use, for example approvals: {%s/%s: 15m}",
+					c.File, c.Name, tool, secret, secret, tool, t.File, tool, secret)
 			}
 		}
 	}
@@ -727,7 +772,9 @@ func (c Caller) Secret(tool, pick string) (SecretID, Refusal) {
 }
 
 // GrantedLocations maps each secret that some grant names to its location,
-// for secrets.Load. A secret that no grant names is not loaded.
+// for secrets.Load. A secret that no grant names is not loaded. An aws secret
+// with mfa also maps the seed of its device, as the part secrets.MFASeed, in
+// the secret's own source.
 func (p Policy) GrantedLocations() map[SecretID]secrets.Location {
 	refs := map[SecretID]secrets.Location{}
 	for _, c := range p.Callers {
@@ -737,7 +784,11 @@ func (p Policy) GrantedLocations() map[SecretID]secrets.Location {
 					continue
 				}
 				for _, secret := range names {
-					refs[SecretID{Tool: tool, Name: secret}] = t.Secrets[secret]
+					id := SecretID{Tool: tool, Name: secret}
+					refs[id] = t.Secrets[secret]
+					if key := t.AWS[secret]; key.HasMFA() {
+						refs[id.With(secrets.MFASeed)] = secrets.Location{Source: t.Secrets[secret].Source, Reference: key.MFA.Seed}
+					}
 				}
 			}
 		}

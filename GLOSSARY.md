@@ -17,12 +17,16 @@ One API that the tool gateway serves, for example GitHub. A tool has its hosts, 
 _Avoid_: vendor, service, integration
 
 **AWS tool**:
-A tool of `kind: aws`. It has no hosts and no header, because AWS signs each request on the client and the tool gateway cannot only change a header. Each secret names an `access_key_id` (not a secret), a `duration`, a `role_arn` when the keys must be those of a role, and a `session_policy` when the keys must have fewer rights, and its `reference` points to the secret access key. A caller of kind agent may have a grant only to a secret with a session policy. The tool gateway gives STS keys for it at `/credentials/<tool>/<secret>`, or at `/credentials/<tool>` for the one secret of the tool that the caller has a grant for. `vakhter aws credentials tool` or `vakhter aws credentials tool/secret` is the credential_process of an AWS profile that asks for them.
+A tool of `kind: aws`. It has no hosts and no header, because AWS signs each request on the client and the tool gateway cannot only change a header. Each secret names an `access_key_id` (not a secret), a `duration`, a `role_arn` when the keys must be those of a role, a `session_policy` when the keys must have fewer rights, and an `mfa` device when the keys must call IAM, and its `reference` points to the secret access key. A caller of kind agent may have a grant only to a secret with a session policy. The tool gateway gives STS keys for it at `/credentials/<tool>/<secret>`, or at `/credentials/<tool>` for the one secret of the tool that the caller has a grant for. `vakhter aws credentials tool` or `vakhter aws credentials tool/secret` is the credential_process of an AWS profile that asks for them.
 _Avoid_: AWS integration, AWS proxy
 
 **STS keys**:
 The access key ID, secret access key and session token that AWS STS gives for a secret of an AWS tool: by AssumeRole of its role, by GetFederationToken when it names no role and has a session policy, or by GetSessionToken of the IAM user when it names neither. They end after the `duration` of the secret, 1 h by default. A caller holds them in the memory of its AWS process, and the tool gateway keeps them for each caller, session and secret until 5 minutes before they end. They are not a secret of the tool gateway: the secret access key in its memory is the one secret.
 _Avoid_: temporary credentials, session token (for all three values)
+
+**MFA keys**:
+STS keys that GetSessionToken gives with the serial of a virtual MFA device and its current code, so they may call IAM. The `mfa` of a secret of an AWS tool names the device and the reference of its TOTP seed. The tool gateway loads the seed as a second value of the secret, `<tool>/<secret>/mfa`, and makes each code itself. A grant to such a secret must have an approval on use: the passkey on the phone is the human step, not a typed code.
+_Avoid_: MFA session, 2FA keys
 
 **Session policy**:
 The IAM statements in the `session_policy` of a secret of an AWS tool. The tool gateway sends them to STS with the call, and the STS keys then have only the rights that both the session policy and the IAM user or role give. A session policy only takes rights away, but vakhter cannot tell whether one session policy gives fewer rights than another, so any change of its text other than a new one waits for a proof.

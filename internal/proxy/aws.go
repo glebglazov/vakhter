@@ -16,6 +16,8 @@ import (
 
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/secrets"
+	"github.com/glebglazov/vakhter/internal/totp"
 )
 
 // credentialsPath is where a caller asks for the STS keys of an aws tool:
@@ -115,6 +117,9 @@ func (g *Gateway) credentials(w http.ResponseWriter, r *http.Request) {
 	keys, cached := g.awsKeys.get(key, now)
 	// A marked grant keeps "approval on use" in front of where the keys came from.
 	source := func(from string) string {
+		if key.aws.HasMFA() {
+			from += " with MFA"
+		}
 		if entry.Reason == "" {
 			return from
 		}
@@ -124,9 +129,16 @@ func (g *Gateway) credentials(w http.ResponseWriter, r *http.Request) {
 		entry.Reason = source("cached")
 	} else {
 		var fail *stsFailure
-		if keys, fail = g.askSTS(r.Context(), key.aws, granted.secret.Value(), key.caller, key.session, now); fail != nil {
-			entry.Outcome, entry.Reason, entry.Status = audit.Error, fail.reason, http.StatusBadGateway
-			http.Error(w, fail.body, http.StatusBadGateway)
+		var code string
+		if key.aws.HasMFA() {
+			code, now, fail = g.mfaCode(r.Context(), state, id, key.aws.MFA.Serial)
+		}
+		if fail == nil {
+			keys, fail = g.askSTS(r.Context(), key.aws, granted.secret.Value(), code, key.caller, key.session, now)
+		}
+		if fail != nil {
+			entry.Outcome, entry.Reason, entry.Status = audit.Error, fail.reason, fail.status
+			http.Error(w, fail.body, fail.status)
 			return
 		}
 		g.awsKeys.put(key, keys, now)
@@ -146,8 +158,75 @@ func (g *Gateway) credentials(w http.ResponseWriter, r *http.Request) {
 }
 
 // stsFailure is why the gateway has no keys: reason is for the audit log, body
-// for the caller. Neither holds key material.
-type stsFailure struct{ reason, body string }
+// for the caller, status for the answer. Neither text holds key material, a
+// seed or a code.
+type stsFailure struct {
+	reason, body string
+	status       int
+}
+
+func stsError(reason, body string) *stsFailure {
+	return &stsFailure{reason, body, http.StatusBadGateway}
+}
+
+// mfaSteps keeps, for each MFA device, the last 30-second step whose code
+// went to STS. AWS refuses a code that it saw already, so two calls never
+// send the code of one step.
+type mfaSteps struct {
+	mu   sync.Mutex
+	last map[string]int64 // by serial
+}
+
+// take reserves the first step from now on that no call used, and says when
+// it starts.
+func (m *mfaSteps) take(serial string, now time.Time) (int64, time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.last == nil {
+		m.last = map[string]int64{}
+	}
+	step := max(totp.Step(now), m.last[serial]+1)
+	m.last[serial] = step
+	return step, totp.StepStart(step)
+}
+
+// mfaCode makes the MFA code of a secret's device for a step that no call
+// used, and gives the time to sign the STS call at. A call in a step that was
+// used waits for the next one while its request lasts; the helper waits 60
+// seconds for an answer.
+func (g *Gateway) mfaCode(ctx context.Context, state State, id policy.SecretID, serial string) (string, time.Time, *stsFailure) {
+	seed, ok := state.Vault[id.With(secrets.MFASeed)]
+	if !ok {
+		return "", time.Time{}, &stsFailure{"mfa seed not loaded", "vakhter: the MFA seed of " + id.String() + " is not loaded", http.StatusServiceUnavailable}
+	}
+	key, err := totp.Parse(seed.Value())
+	if err != nil {
+		return "", time.Time{}, &stsFailure{"mfa seed unreadable", "vakhter: the MFA seed of " + id.String() + " gives no code: " + err.Error(), http.StatusServiceUnavailable}
+	}
+	step, starts := g.mfaSteps.take(serial, g.now())
+	if d := starts.Sub(g.now()); d > 0 {
+		if err := g.wait(ctx, d); err != nil {
+			return "", time.Time{}, &stsFailure{"mfa step used, request ended",
+				"vakhter: other keys used the MFA code of this 30-second step, and the request ended before the next step; try again", http.StatusServiceUnavailable}
+		}
+	}
+	return key.Code(step), g.now(), nil
+}
+
+// wait sleeps for d, or until ctx ends.
+func (g *Gateway) wait(ctx context.Context, d time.Duration) error {
+	if g.sleep != nil {
+		return g.sleep(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
 
 type stsCredentials struct {
 	AccessKeyID     string `xml:"AccessKeyId"`
@@ -170,11 +249,12 @@ var errorCode = regexp.MustCompile(`^[A-Za-z0-9.]{1,64}$`)
 
 // askSTS asks STS for keys with the call that the secret names (see
 // policy.AWSKey.Call), and sends its session policy with AssumeRole and
-// GetFederationToken. It signs with the secret access key of the policy's
-// access key ID. The request goes through the gateway's own transport, with
+// GetFederationToken, and the device and code with GetSessionToken when the
+// secret has mfa. It signs with the secret access key of the policy's access
+// key ID. The request goes through the gateway's own transport, with
 // no proxy. It is a POST: a session policy in a GET query could make the URL
 // longer than STS takes.
-func (g *Gateway) askSTS(ctx context.Context, key policy.AWSKey, secretKey, caller, session string, now time.Time) (stsKeys, *stsFailure) {
+func (g *Gateway) askSTS(ctx context.Context, key policy.AWSKey, secretKey, mfaCode, caller, session string, now time.Time) (stsKeys, *stsFailure) {
 	call := key.Call()
 	form := url.Values{
 		"Action":          {call},
@@ -187,6 +267,11 @@ func (g *Gateway) askSTS(ctx context.Context, key policy.AWSKey, secretKey, call
 		form.Set("RoleSessionName", roleSessionName(caller, session))
 	case "GetFederationToken":
 		form.Set("Name", federatedUserName(caller, session))
+	case "GetSessionToken":
+		if key.HasMFA() {
+			form.Set("SerialNumber", key.MFA.Serial)
+			form.Set("TokenCode", mfaCode)
+		}
 	}
 	if key.SessionPolicy != "" {
 		form.Set("Policy", key.SessionPolicy)
@@ -196,13 +281,13 @@ func (g *Gateway) askSTS(ctx context.Context, key policy.AWSKey, secretKey, call
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+stsHost+"/", bytes.NewReader(body))
 	if err != nil {
-		return stsKeys{}, &stsFailure{"bad sts request", "vakhter: cannot build the STS request"}
+		return stsKeys{}, stsError("bad sts request", "vakhter: cannot build the STS request")
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
 	signV4(req, body, key.AccessKeyID, secretKey, stsRegion, "sts", now)
 	resp, err := g.transport().RoundTrip(req)
 	if err != nil {
-		return stsKeys{}, &stsFailure{"sts unreachable", "vakhter: cannot reach STS"}
+		return stsKeys{}, stsError("sts unreachable", "vakhter: cannot reach STS")
 	}
 	defer resp.Body.Close()
 
@@ -213,7 +298,7 @@ func (g *Gateway) askSTS(ctx context.Context, key policy.AWSKey, secretKey, call
 		if !errorCode.MatchString(code) {
 			code = "HTTP " + strconv.Itoa(resp.StatusCode)
 		}
-		return stsKeys{}, &stsFailure{"sts refused: " + code, "vakhter: STS refused " + call + ": " + code}
+		return stsKeys{}, stsError("sts refused: "+code, "vakhter: STS refused "+call+": "+code)
 	}
 	c := map[string]stsCredentials{
 		"AssumeRole":         answer.AssumeRole,
@@ -222,7 +307,7 @@ func (g *Gateway) askSTS(ctx context.Context, key policy.AWSKey, secretKey, call
 	}[call]
 	expiry, err := time.Parse(time.RFC3339, c.Expiration)
 	if err != nil || c.AccessKeyID == "" || c.SecretAccessKey == "" || c.SessionToken == "" {
-		return stsKeys{}, &stsFailure{"sts answer unreadable", "vakhter: STS gave an answer that vakhter cannot read"}
+		return stsKeys{}, stsError("sts answer unreadable", "vakhter: STS gave an answer that vakhter cannot read")
 	}
 	return stsKeys{AccessKeyID: c.AccessKeyID, SecretAccessKey: c.SecretAccessKey, SessionToken: c.SessionToken, Expiration: expiry}, nil
 }

@@ -97,3 +97,34 @@ func TestPolicyShowPrintsAnAWSToolWithNoHost(t *testing.T) {
 		t.Errorf("no grant:\n%s", got)
 	}
 }
+
+func TestPolicyShowNamesTheMFADeviceAndItsSeedReference(t *testing.T) {
+	p, err := policy.LoadFiles(map[string][]byte{"all.yaml": []byte(`tools:
+  aws-admin:
+    kind: aws
+    secrets:
+      tds:
+        reference: op://TDS/aws/key
+        access_key_id: AKIAEXAMPLEKEYID0001
+        duration: 15m
+        mfa:
+          serial: arn:aws:iam::412041701469:mfa/1Password
+          reference: op://TDS/aws-mfa/one-time password
+callers:
+  gleb: {kind: human, grants: {aws-admin: tds}, approvals: {aws-admin/tds: 15m}}
+`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all, as bytes.Buffer
+	printPolicy(p, &all)
+	if want := "      tds: op://TDS/aws/key (access key ID AKIAEXAMPLEKEYID0001, GetSessionToken with MFA arn:aws:iam::412041701469:mfa/1Password, 15m, MFA seed op://TDS/aws-mfa/one-time password)\n"; !strings.Contains(all.String(), want) {
+		t.Errorf("missing %q in\n%s", want, all.String())
+	}
+	if err := showPolicyAs(p, "gleb", &as); err != nil {
+		t.Fatal(err)
+	}
+	if want := "aws-admin/tds: credential_process → STS GetSessionToken with MFA arn:aws:iam::412041701469:mfa/1Password, 15m; approval on use: tds (15m)\n"; !strings.Contains(as.String(), want) {
+		t.Errorf("missing %q in\n%s", want, as.String())
+	}
+}

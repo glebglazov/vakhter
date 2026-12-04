@@ -25,7 +25,8 @@ import (
 //     old's, and the duration is the shorter. The session policy is next's
 //     when old has none, because a session policy only takes rights away;
 //     else it is old's, because vakhter cannot tell whether a changed policy
-//     gives more rights.
+//     gives more rights. The MFA device is none when next has none, because
+//     without it the keys lose IAM; else it is old's.
 //   - A caller in both keeps the grants of both that the meet can still serve,
 //     the shorter session_ttl, the proof "approval" when either asks for it,
 //     and for each grant the stricter of the two approvals on use. A kind
@@ -87,6 +88,9 @@ func meetTool(old, next Tool) (Tool, bool) {
 			key.Duration = min(key.Duration, next.AWS[name].Duration)
 			if key.SessionPolicy == "" {
 				key.SessionPolicy = next.AWS[name].SessionPolicy
+			}
+			if !next.AWS[name].HasMFA() {
+				key.MFA = MFADevice{}
 			}
 			t.AWS[name] = key
 		}
@@ -242,7 +246,9 @@ func (d *Diff) compareTools(old, next Policy) {
 // key ID or role is an addition, as is a longer duration, because a leaked key
 // then works longer. A session policy where none was is a removal; any other
 // change of its text is an addition, because vakhter cannot prove that one IAM
-// policy gives fewer rights than another.
+// policy gives fewer rights than another. An MFA device where none was is an
+// addition, because the keys then may call IAM, and so is another device or
+// seed. A removed one is a removal.
 func (d *Diff) compareAWS(tool, secret string, old, next AWSKey) {
 	if old.AccessKeyID != next.AccessKeyID {
 		d.add("~tool %s: secret %s access_key_id %s -> %s", tool, secret, old.AccessKeyID, next.AccessKeyID)
@@ -266,6 +272,15 @@ func (d *Diff) compareAWS(tool, secret string, old, next AWSKey) {
 		d.add("+tool %s: secret %s loses its session policy (%s), so its rights get larger", tool, secret, countText(old.StatementCount()))
 	default:
 		d.add("~tool %s: secret %s session_policy changed: %s", tool, secret, statementChanges(old.statements(), next.statements()))
+	}
+	switch {
+	case old.MFA == next.MFA:
+	case !old.HasMFA():
+		d.add("+tool %s: secret %s gets MFA %s (seed %s), so its keys may call IAM", tool, secret, next.MFA.Serial, next.MFA.Seed)
+	case !next.HasMFA():
+		d.remove("-tool %s: secret %s loses MFA %s, so its keys may not call IAM", tool, secret, old.MFA.Serial)
+	default:
+		d.add("~tool %s: secret %s mfa %s (seed %s) -> %s (seed %s)", tool, secret, old.MFA.Serial, old.MFA.Seed, next.MFA.Serial, next.MFA.Seed)
 	}
 }
 
@@ -309,6 +324,9 @@ func awsNote(k AWSKey) string {
 		note = ", gets the IAM user's own keys (GetSessionToken)"
 	}
 	note += fmt.Sprintf(" with access key ID %s for %s", k.AccessKeyID, shortDuration(k.Duration))
+	if k.HasMFA() {
+		note += fmt.Sprintf(", with MFA %s (seed %s), so the keys may call IAM", k.MFA.Serial, k.MFA.Seed)
+	}
 	if k.SessionPolicy != "" {
 		note += fmt.Sprintf(", session policy (%s): %s", countText(k.StatementCount()), statementsText(k.statements()))
 	}

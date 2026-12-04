@@ -14,6 +14,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/proxy"
 	"github.com/glebglazov/vakhter/internal/secrets"
+	"github.com/glebglazov/vakhter/internal/totp"
 )
 
 // readByOwnerReason is why a secret of a source that the owner reads is not
@@ -118,7 +119,8 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 	if s.haveCur {
 		oldRefs = s.cur.Policy.GrantedLocations()
 	}
-	for id, loc := range running.GrantedLocations() {
+	granted := running.GrantedLocations()
+	for id, loc := range granted {
 		if given, ok := l.given[id]; ok {
 			vault[id] = given
 			continue
@@ -147,6 +149,18 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 			continue
 		}
 		maps.Copy(vault, loaded)
+	}
+	// A seed that gives no code would fail each call for keys, so it is named
+	// now, as a secret that did not load. The error never holds the seed.
+	for id, loc := range granted {
+		if held, ok := vault[id]; ok && id.Part == secrets.MFASeed {
+			if _, err := totp.Parse(held.Value()); err != nil {
+				delete(vault, id)
+				line := fmt.Sprintf("%s (%s): %v", id, loc, err)
+				failed = append(failed, line)
+				bySource[loc.Source.Name] = append(bySource[loc.Source.Name], line)
+			}
+		}
 	}
 	sort.Strings(failed)
 	v.notLoaded = failed

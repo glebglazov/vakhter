@@ -47,6 +47,9 @@ type Gateway struct {
 	Now      func() time.Time
 
 	awsKeys  awsCache
+	mfaSteps mfaSteps
+	// sleep replaces the wait for the next MFA step in a test whose clock is Now.
+	sleep    func(ctx context.Context, d time.Duration) error
 	state    atomic.Pointer[State]
 	once     sync.Once
 	upstream http.RoundTripper

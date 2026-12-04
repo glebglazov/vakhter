@@ -45,6 +45,9 @@ func (c *cli) awsCredentials(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		if id.Part != "" {
+			return fmt.Errorf("%q is not a secret: write tool/secret, for example aws/tds", path)
+		}
 		path = id.Tool + "/" + id.Name
 	} else if path == "" {
 		return errors.New(usage)

@@ -134,18 +134,46 @@ func WriteZero(dir, name string, value []byte) error {
 	return os.Rename(tmp.Name(), filepath.Join(dir, name))
 }
 
-// ID names one secret of one tool. It prints as "github/agent".
-type ID struct{ Tool, Name string }
+// ID names one secret of one tool. It prints as "github/agent". With a Part,
+// it names a second value that the gateway keeps for that secret, loaded and
+// held as the secret is, and prints as "aws/tds/mfa".
+type ID struct {
+	Tool, Name string
+	Part       Part
+}
 
-func (id ID) String() string { return id.Tool + "/" + id.Name }
+// Part names a value of a secret other than its main one. The empty Part is
+// the main value: the one that a grant gives.
+type Part string
 
-// ParseID reads "tool/secret", the form that String prints.
+// MFASeed is the TOTP seed of the virtual MFA device of an aws secret.
+const MFASeed Part = "mfa"
+
+func (id ID) String() string {
+	if id.Part != "" {
+		return id.Tool + "/" + id.Name + "/" + string(id.Part)
+	}
+	return id.Tool + "/" + id.Name
+}
+
+// With names the value p of the same secret.
+func (id ID) With(p Part) ID {
+	id.Part = p
+	return id
+}
+
+// ParseID reads "tool/secret" or "tool/secret/mfa", the forms that String
+// prints.
 func ParseID(s string) (ID, error) {
-	tool, name, ok := strings.Cut(s, "/")
-	if !ok || tool == "" || name == "" || strings.Contains(name, "/") {
+	parts := strings.Split(s, "/")
+	if len(parts) < 2 || len(parts) > 3 || parts[0] == "" || parts[1] == "" || len(parts) == 3 && Part(parts[2]) != MFASeed {
 		return ID{}, fmt.Errorf("%q is not a secret: write tool/secret, for example github/work", s)
 	}
-	return ID{Tool: tool, Name: name}, nil
+	id := ID{Tool: parts[0], Name: parts[1]}
+	if len(parts) == 3 {
+		id.Part = MFASeed
+	}
+	return id, nil
 }
 
 // MarshalText and UnmarshalText let an ID be a JSON map key, as in the policy

@@ -28,7 +28,11 @@ func printPolicy(pol policy.Policy, stdout io.Writer) {
 		for _, name := range sortedKeys(t.Secrets) {
 			fmt.Fprintf(stdout, "      %s: %s", name, t.Secrets[name])
 			if key, ok := t.AWS[name]; ok {
-				fmt.Fprintf(stdout, " (access key ID %s, %s, %s)", key.AccessKeyID, stsCallText(key), key.DurationText())
+				fmt.Fprintf(stdout, " (access key ID %s, %s, %s", key.AccessKeyID, stsCallText(key), key.DurationText())
+				if key.HasMFA() {
+					fmt.Fprintf(stdout, ", MFA seed %s", key.MFA.Seed)
+				}
+				fmt.Fprint(stdout, ")")
 			}
 			fmt.Fprintln(stdout)
 		}
@@ -105,6 +109,9 @@ func stsCallText(key policy.AWSKey) string {
 	text := key.Call()
 	if key.RoleARN != "" {
 		text += " " + key.RoleARN
+	}
+	if key.HasMFA() {
+		text += " with MFA " + key.MFA.Serial
 	}
 	switch n := key.StatementCount(); n {
 	case 0:

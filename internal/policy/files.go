@@ -48,6 +48,9 @@ func Files(p Policy) (map[string][]byte, error) {
 					return nil, fmt.Errorf("write policy %s: tool %s: secret %s: %w", t.File, t.Name, name, err)
 				}
 				fs.SessionPolicy = node
+				if key.HasMFA() {
+					fs.MFA = &fileMFA{Serial: key.MFA.Serial, Reference: string(key.MFA.Seed)}
+				}
 			}
 			ft.Secrets[name] = fs
 		}

@@ -69,6 +69,13 @@ tools:
         role_arn: arn:aws:iam::123456789012:role/admin
         session_policy:
           - {Effect: Allow, Action: [s3:GetObject, s3:ListBucket], Resource: "*"}
+      admin:
+        reference: op://TDS/aws/user_secret_access_key
+        access_key_id: AKIALONGLIVEDKEYID02
+        duration: 15m
+        mfa:
+          serial: arn:aws:iam::412041701469:mfa/1Password
+          reference: op://TDS/aws-mfa/one-time password
 callers:
   gleb:
     kind: human
@@ -90,6 +97,10 @@ callers:
     kind: agent
     grants: {github: agent}
     approvals: {github/agent: 15m}
+  owner:
+    kind: human
+    grants: {aws: admin}
+    approvals: {aws/admin: 15m}
 `
 
 // resolve is the 1Password double. It fails the test when the gateway loads
@@ -105,6 +116,8 @@ func resolve(t *testing.T) secrets.Resolver {
 			return todoistSecret, nil
 		case "op://TDS/aws/secret_access_key", "op://TDS/aws/user_secret_access_key":
 			return awsSecret, nil
+		case "op://TDS/aws-mfa/one-time password":
+			return mfaSeedURI, nil
 		}
 		t.Errorf("resolver asked for %s, which no grant names", at)
 		return "", io.EOF

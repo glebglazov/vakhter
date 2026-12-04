@@ -12,7 +12,7 @@ import (
 
 func TestSecretNeverPrints(t *testing.T) {
 	s := Secret{value: "s3cr3t"}
-	for _, out := range []string{fmt.Sprintf("%v", s), fmt.Sprintf("%s", s), fmt.Sprintf("%#v", s), fmt.Sprintf("%+v", s), fmt.Sprintf("%v", []Secret{s}), fmt.Sprintf("%v", Vault{ID{"t", "n"}: s})} {
+	for _, out := range []string{fmt.Sprintf("%v", s), fmt.Sprintf("%s", s), fmt.Sprintf("%#v", s), fmt.Sprintf("%+v", s), fmt.Sprintf("%v", []Secret{s}), fmt.Sprintf("%v", Vault{ID{Tool: "t", Name: "n"}: s})} {
 		if strings.Contains(out, "s3cr3t") {
 			t.Fatalf("leak: %s", out)
 		}
@@ -29,15 +29,15 @@ func TestLoadNamesEachFailedSecretWithItsReasonAndNoValue(t *testing.T) {
 		}
 		return "g00d-secret", nil
 	}
-	_, err := Load(context.Background(), map[ID]Location{{"t", "good"}: {Reference: "op://v/good/f"}, {"t", "bad1"}: {Reference: "op://v/bad/f"}, {"t", "bad2"}: {Source: Source{Name: "work", Account: "work.1password.eu"}, Reference: "op://v/bad2/f"}}, resolve)
+	_, err := Load(context.Background(), map[ID]Location{{Tool: "t", Name: "good"}: {Reference: "op://v/good/f"}, {Tool: "t", Name: "bad1"}: {Reference: "op://v/bad/f"}, {Tool: "t", Name: "bad2"}: {Source: Source{Name: "work", Account: "work.1password.eu"}, Reference: "op://v/bad2/f"}}, resolve)
 	if err == nil ||
 		!strings.Contains(err.Error(), "t/bad1 (op://v/bad/f): authorization prompt dismissed") ||
 		!strings.Contains(err.Error(), "t/bad2 (op://v/bad2/f in work): authorization prompt dismissed") ||
 		strings.Contains(err.Error(), "t/good") {
 		t.Fatalf("err = %v", err)
 	}
-	v, err := Load(context.Background(), map[ID]Location{{"t", "good"}: {Reference: "op://v/good/f"}}, resolve)
-	if err != nil || v[ID{"t", "good"}].Value() != "g00d-secret" {
+	v, err := Load(context.Background(), map[ID]Location{{Tool: "t", Name: "good"}: {Reference: "op://v/good/f"}}, resolve)
+	if err != nil || v[ID{Tool: "t", Name: "good"}].Value() != "g00d-secret" {
 		t.Fatalf("%v %v", v, err)
 	}
 }
@@ -169,5 +169,18 @@ func TestWriteZeroIsPrivateAtomicAndChecksTheName(t *testing.T) {
 	}
 	if WriteZero(dir, "e", []byte("\n")) == nil {
 		t.Error("an empty zero was accepted")
+	}
+}
+
+func TestAnIDWithAPartPrintsAndParsesBack(t *testing.T) {
+	id := ID{Tool: "aws", Name: "tds"}.With(MFASeed)
+	back, err := ParseID(id.String())
+	if id.String() != "aws/tds/mfa" || err != nil || back != id {
+		t.Fatalf("%s -> %v %v", id, back, err)
+	}
+	for _, bad := range []string{"aws/tds/other", "aws/tds/mfa/x", "aws//mfa"} {
+		if _, err := ParseID(bad); err == nil {
+			t.Errorf("%q parses", bad)
+		}
 	}
 }
