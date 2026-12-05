@@ -128,3 +128,23 @@ callers:
 		t.Errorf("missing %q in\n%s", want, as.String())
 	}
 }
+
+func TestPolicyShowNamesTheGatewaysOfASecret(t *testing.T) {
+	p, err := policy.LoadFiles(map[string][]byte{"all.yaml": []byte(`tools:
+  github:
+    hosts: [api.github.com]
+    header: Authorization
+    secrets:
+      you: {reference: op://Gateway/github-you/token, gateways: [macbook-tds-1]}
+callers:
+  gleb: {kind: human, grants: {github: you}}
+`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all bytes.Buffer
+	printPolicy(p, &all)
+	if want := "      you: op://Gateway/github-you/token (only on macbook-tds-1)\n"; !strings.Contains(all.String(), want) {
+		t.Errorf("missing %q in\n%s", want, all.String())
+	}
+}

@@ -41,6 +41,22 @@ func (v *view) waiting() []string {
 	return policy.Compare(v.approved, v.staged).Additions
 }
 
+// loadPolicy reads policy files as the part that this gateway serves. Each
+// policy that the gateway holds comes from here, so a secret for another
+// gateway is never loaded, granted or compared. approved reads a policy that
+// this gateway approved before, which may be of an older version.
+func (s *Server) loadPolicy(files map[string][]byte, approved bool) (policy.Policy, error) {
+	load := policy.LoadFiles
+	if approved {
+		load = policy.LoadApprovedFiles
+	}
+	p, err := load(files)
+	if err != nil {
+		return policy.Policy{}, err
+	}
+	return p.OnGateway(s.cfg.Name), nil
+}
+
 func (s *Server) policyDir() string { return filepath.Join(s.cfg.State, "policy.d") }
 func (s *Server) stagedDir() string { return filepath.Join(s.cfg.State, "staged") }
 
@@ -55,7 +71,7 @@ func (s *Server) Load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	approved, err := policy.LoadApprovedFiles(approvedFiles)
+	approved, err := s.loadPolicy(approvedFiles, true)
 	if err != nil {
 		return fmt.Errorf("the approved policy in %s is not valid: %w", s.policyDir(), err)
 	}
@@ -63,7 +79,7 @@ func (s *Server) Load(ctx context.Context) error {
 	if stagedFiles, err := readFolder(s.stagedDir()); err != nil {
 		return err
 	} else if len(stagedFiles) > 0 {
-		if staged, err := policy.LoadFiles(stagedFiles); err != nil {
+		if staged, err := s.loadPolicy(stagedFiles, false); err != nil {
 			// A staged policy cannot hurt: it only waits. The next stage replaces it.
 			s.logf("the staged policy is not valid and is ignored: %v", err)
 		} else {
@@ -199,13 +215,13 @@ func (s *Server) reload(ctx context.Context) (*view, error) {
 // in. l carries the values that the owner sent, for the build. It returns the
 // new view and the changes of the running policy.
 func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[string][]byte, l *load) (*view, []string, error) {
-	approved, err := policy.LoadApprovedFiles(approvedFiles)
+	approved, err := s.loadPolicy(approvedFiles, true)
 	if err != nil {
 		return nil, nil, err
 	}
 	v := &view{approvedFiles: approvedFiles, approved: approved}
 	if stagedFiles != nil {
-		staged, err := policy.LoadFiles(stagedFiles)
+		staged, err := s.loadPolicy(stagedFiles, false)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -220,7 +236,7 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[stri
 			if err != nil {
 				return nil, nil, err
 			}
-			if v.approved, err = policy.LoadFiles(metFiles); err != nil {
+			if v.approved, err = s.loadPolicy(metFiles, false); err != nil {
 				return nil, nil, fmt.Errorf("the policy after the removals is not valid: %w", err)
 			}
 			v.approvedFiles = metFiles

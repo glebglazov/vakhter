@@ -34,6 +34,9 @@ func printPolicy(pol policy.Policy, stdout io.Writer) {
 				}
 				fmt.Fprint(stdout, ")")
 			}
+			if gateways, ok := t.Gateways[name]; ok {
+				fmt.Fprintf(stdout, " (only on %s)", strings.Join(gateways, ", "))
+			}
 			fmt.Fprintln(stdout)
 		}
 	}

@@ -142,7 +142,11 @@ type Tool struct {
 	Header  string
 	Secrets map[string]secrets.Location // by secret name. For an aws tool, Reference is the secret access key.
 	AWS     map[string]AWSKey           // by secret name
-	File    string
+	// Gateways lists, by secret name, the gateways that load the secret,
+	// sorted. A secret with no entry loads on every gateway. OnGateway drops
+	// the others, so a gateway never holds a secret that is not for it.
+	Gateways map[string][]string
+	File     string
 }
 
 type Caller struct {
@@ -193,6 +197,7 @@ type fileSecret struct {
 	Duration      string    `yaml:"duration,omitempty"`
 	SessionPolicy yaml.Node `yaml:"session_policy,omitempty"` // a list of IAM statements
 	MFA           *fileMFA  `yaml:"mfa,omitempty"`
+	Gateways      []string  `yaml:"gateways,omitempty"`
 }
 
 type fileMFA struct {
@@ -250,6 +255,8 @@ var (
 	accessKeyID = regexp.MustCompile(`^[A-Z0-9]{16,128}$`)
 	roleARN     = regexp.MustCompile(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/[\w+=,.@/-]+$`)
 	mfaSerial   = regexp.MustCompile(`^arn:aws:iam::\d{12}:mfa/[\w+=,.@-]+$`)
+	// gatewayName is one DNS label: the tailnet machine name of a gateway.
+	gatewayName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 )
 
 // Load reads every *.yaml file under dir, at any depth, and joins them with
@@ -452,8 +459,7 @@ func checkHTTPTool(t *Tool, ft fileTool) error {
 		return fmt.Errorf("policy %s: tool %s: %q is not a valid header name", path, name, ft.Header)
 	}
 	t.Hosts, t.Header = ft.Hosts, ft.Header
-	var err error
-	t.Secrets, err = checkSecrets(*t, ft, func(sname string, fs fileSecret) error {
+	return checkSecrets(t, ft, func(sname string, fs fileSecret) error {
 		for _, f := range []struct {
 			field string
 			set   bool
@@ -464,7 +470,6 @@ func checkHTTPTool(t *Tool, ft fileTool) error {
 		}
 		return nil
 	})
-	return err
 }
 
 func checkAWSTool(t *Tool, ft fileTool) error {
@@ -476,8 +481,7 @@ func checkAWSTool(t *Tool, ft fileTool) error {
 		return fmt.Errorf("policy %s: tool %s: header: a tool of kind aws has no header", path, name)
 	}
 	t.AWS = map[string]AWSKey{}
-	var err error
-	t.Secrets, err = checkSecrets(*t, ft, func(sname string, fs fileSecret) error {
+	return checkSecrets(t, ft, func(sname string, fs fileSecret) error {
 		at := fmt.Sprintf("policy %s: tool %s: secret %s", path, name, sname)
 		key := AWSKey{AccessKeyID: fs.AccessKeyID, RoleARN: fs.RoleARN, Duration: defaultAWSDuration}
 		switch {
@@ -517,28 +521,57 @@ func checkAWSTool(t *Tool, ft fileTool) error {
 		t.AWS[sname] = key
 		return nil
 	})
-	return err
 }
 
-// checkSecrets parses the secrets of a tool of any kind, and calls checkKind
-// for the fields that depend on the kind.
-func checkSecrets(t Tool, ft fileTool, checkKind func(name string, fs fileSecret) error) (map[string]secrets.Location, error) {
+// checkSecrets sets the secrets of a tool of any kind, with the gateways of
+// each, and calls checkKind for the fields that depend on the kind.
+func checkSecrets(t *Tool, ft fileTool, checkKind func(name string, fs fileSecret) error) error {
 	if len(ft.Secrets) == 0 {
-		return nil, fmt.Errorf("policy %s: tool %s has no secrets", t.File, t.Name)
+		return fmt.Errorf("policy %s: tool %s has no secrets", t.File, t.Name)
 	}
-	refs := make(map[string]secrets.Location, len(ft.Secrets))
+	t.Secrets = make(map[string]secrets.Location, len(ft.Secrets))
 	for _, sname := range sortedNames(ft.Secrets) {
 		fs := ft.Secrets[sname]
 		if !entryName.MatchString(sname) {
-			return nil, fmt.Errorf("policy %s: tool %s: %q is not a valid secret name", t.File, t.Name, sname)
+			return fmt.Errorf("policy %s: tool %s: %q is not a valid secret name", t.File, t.Name, sname)
 		}
 		if err := checkKind(sname, fs); err != nil {
-			return nil, err
+			return err
+		}
+		if fs.Gateways != nil {
+			names, err := checkGatewayNames(fs.Gateways)
+			if err != nil {
+				return fmt.Errorf("policy %s: tool %s: secret %s: gateways: %w", t.File, t.Name, sname, err)
+			}
+			if t.Gateways == nil {
+				t.Gateways = map[string][]string{}
+			}
+			t.Gateways[sname] = names
 		}
 		// The source has only its name here: placeSecrets finds it when all files are read.
-		refs[sname] = secrets.Location{Source: secrets.Source{Name: fs.Source}, Reference: secrets.Reference(fs.Reference)}
+		t.Secrets[sname] = secrets.Location{Source: secrets.Source{Name: fs.Source}, Reference: secrets.Reference(fs.Reference)}
 	}
-	return refs, nil
+	return nil
+}
+
+// checkGatewayNames returns the names sorted. An empty list is refused: a
+// secret that no gateway loads is a secret to delete.
+func checkGatewayNames(names []string) ([]string, error) {
+	if len(names) == 0 {
+		return nil, errors.New("must list at least one gateway, or be left out so that every gateway loads the secret")
+	}
+	for _, n := range names {
+		if !gatewayName.MatchString(n) {
+			return nil, fmt.Errorf("%q is not a gateway name: give the tailnet machine name, such as macbook-tds-1", n)
+		}
+	}
+	sorted := slices.Sorted(slices.Values(names))
+	for i := 1; i < len(sorted); i++ {
+		if sorted[i] == sorted[i-1] {
+			return nil, fmt.Errorf("gateway %s is listed twice", sorted[i])
+		}
+	}
+	return sorted, nil
 }
 
 func checkSource(name string, fs fileSource, path string, legacyReadBy bool) (Source, error) {

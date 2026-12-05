@@ -48,7 +48,11 @@ type Config struct {
 	Audit   *audit.Log
 	Resolve secrets.Resolver
 	Party   proof.Party // zero Origin: the approval page does not run, and no passkey can prove
-	Log     io.Writer
+	// Name is the gateway name, the tailnet machine name such as
+	// macbook-tds-1. A secret whose gateways do not list it is not loaded
+	// here. Empty: only the secrets with no gateways load.
+	Name string
+	Log  io.Writer
 	// BinarySHA256 is what status says about the daemon's program file. The
 	// caller hashes the file at start, before a later install can replace it.
 	BinarySHA256 string

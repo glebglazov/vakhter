@@ -40,7 +40,7 @@ func Files(p Policy) (map[string][]byte, error) {
 			ft.Kind = string(t.Kind)
 		}
 		for name, loc := range t.Secrets {
-			fs := fileSecret{Source: loc.Source.Name, Reference: string(loc.Reference)}
+			fs := fileSecret{Source: loc.Source.Name, Reference: string(loc.Reference), Gateways: t.Gateways[name]}
 			if key, ok := t.AWS[name]; ok {
 				fs.AccessKeyID, fs.RoleARN, fs.Duration = key.AccessKeyID, key.RoleARN, shortDuration(key.Duration)
 				node, err := key.sessionPolicyNode()

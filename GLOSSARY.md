@@ -135,6 +135,10 @@ _Avoid_: admin API, control port
 **Owner**:
 The one person whose user may ask the control socket. `install` records the owner's uid. An agent that runs as the owner's user can stage a policy, but it cannot approve one.
 
+**Gateway name**:
+The tailnet machine name of a tool gateway, for example `macbook-tds-1`: the first label of the name of its approval page. The `gateways` of a secret lists gateway names, and only those gateways load the secret. A secret with no list loads on every gateway.
+_Avoid_: host name, node, replica
+
 **Grant**:
 A policy entry that lets one caller use one or more named secrets of one tool.
 _Avoid_: permission, scope, role

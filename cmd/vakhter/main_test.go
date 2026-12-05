@@ -398,3 +398,13 @@ func TestRunRefusals(t *testing.T) {
 		t.Errorf("no ca.pem: err = %v", err)
 	}
 }
+
+func TestTheGatewayNameIsTheFirstLabelOfTheApprovalPageName(t *testing.T) {
+	a, err := parseApprove(t.TempDir(), "macbook-tds-1.tail7b22fc.ts.net", "100.64.0.1:7843")
+	if err != nil || a.gateway != "macbook-tds-1" {
+		t.Fatalf("%q %v", a.gateway, err)
+	}
+	if a, _ := parseApprove(t.TempDir(), "", ""); a.gateway != "" {
+		t.Fatalf("a gateway with no approval page has the name %q", a.gateway)
+	}
+}

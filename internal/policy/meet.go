@@ -26,7 +26,9 @@ import (
 //     when old has none, because a session policy only takes rights away;
 //     else it is old's, because vakhter cannot tell whether a changed policy
 //     gives more rights. The MFA device is none when next has none, because
-//     without it the keys lose IAM; else it is old's.
+//     without it the keys lose IAM; else it is old's. The gateways of a
+//     secret are next's: on a gateway that runs OnGateway, a secret in both
+//     is for that gateway in both, so the list gives it no right.
 //   - A caller in both keeps the grants of both that the meet can still serve,
 //     the shorter session_ttl, the proof "approval" when either asks for it,
 //     and for each grant the stricter of the two approvals on use. A kind
@@ -81,6 +83,12 @@ func meetTool(old, next Tool) (Tool, bool) {
 			t.Secrets[name] = nloc
 		} else {
 			t.Secrets[name] = loc
+		}
+		if gateways, ok := next.Gateways[name]; ok {
+			if t.Gateways == nil {
+				t.Gateways = map[string][]string{}
+			}
+			t.Gateways[name] = gateways
 		}
 		if t.Kind == ToolAWS {
 			// A key ID, role or session policy that differs stays old's, so the equal case is old's too.
@@ -466,6 +474,9 @@ func meaning(p Policy) Policy {
 	for i := range p.Tools {
 		p.Tools[i].File = ""
 		p.Tools[i].Hosts = slices.Sorted(slices.Values(p.Tools[i].Hosts))
+		if len(p.Tools[i].Gateways) == 0 {
+			p.Tools[i].Gateways = nil
+		}
 	}
 	p.Callers = slices.Clone(p.Callers)
 	for i := range p.Callers {

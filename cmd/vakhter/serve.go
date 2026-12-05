@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/approve"
@@ -23,6 +24,9 @@ import (
 
 // approveSettings is what the approval page needs from the flags of serve.
 type approveSettings struct {
+	// gateway is the gateway name: the first label of the page's tailnet
+	// name, which is the tailnet machine name.
+	gateway  string
 	party    proof.Party
 	addr     string
 	certFile string
@@ -79,7 +83,7 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 		BinarySHA256: binarySHA,
 		State:        *state, Public: *public, Socket: *socket, Gateway: gw, Audit: log,
 		PromptBinary: *promptBinary, PromptPlist: *promptPlist,
-		Resolve: resolve, Party: approveCfg.party, Log: c.out,
+		Resolve: resolve, Party: approveCfg.party, Name: approveCfg.gateway, Log: c.out,
 	})
 	if err != nil {
 		return err
@@ -168,6 +172,7 @@ func parseApprove(state, name, addr string) (approveSettings, error) {
 		return a, fmt.Errorf("--approve-addr %q: %w", addr, err)
 	}
 	a.addr = addr
+	a.gateway, _, _ = strings.Cut(name, ".")
 	a.party = proof.Party{ID: name, Origin: "https://" + name}
 	if port != "443" {
 		a.party.Origin += ":" + port

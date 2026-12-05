@@ -225,7 +225,7 @@ func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 	if err != nil {
 		return prepared{}, err
 	}
-	staged, err := policy.LoadFiles(files)
+	staged, err := s.loadPolicy(files, false)
 	if err != nil {
 		return prepared{}, err
 	}
