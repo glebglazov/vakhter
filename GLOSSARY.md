@@ -84,8 +84,12 @@ What a person shows one time to approve an operation that adds rights, for examp
 _Avoid_: credentials, authentication (for the proof itself)
 
 **Passkey**:
-The key on the owner's phone that signs a proof. It keeps the tailnet IP that its registration came from, and the approval page takes a proof only from such an IP. A passkey counts only after the person at the CLI confirms that IP. A passkey of an older version has no IP and must be enrolled again. A passkey signs only for the passkey address that it was made for. `vakhter proof export` and `vakhter proof import` give it to another gateway with the same address.
+The key on the owner's phone, or in 1Password, that signs a proof. It signs only from an approver device. A passkey counts only after the person at the CLI confirms the IP of the device that registered it. A passkey signs only for the passkey address that it was made for. `vakhter proof export` and `vakhter proof import` give it to another gateway with the same address.
 _Avoid_: credential, device key
+
+**Approver device**:
+A tailnet IP that the approval page takes a proof from, with a name, kept in `state/approvers.json`. Any passkey of the gateway can sign from it. Enroll adds the device that registers the passkey. `vakhter proof device add` adds another device after it signs with a known passkey and the person confirms its IP.
+_Avoid_: phone (for the address), trusted device
 
 **Passkey address**:
 The rpId of the approval page: the name that a passkey is made for. By default it is the page name. With `--approve-rp-id` it is a suffix of the page name, for example `tail7b22fc.ts.net`, and then one passkey signs on every gateway of the tailnet. The origin stays the page name.
@@ -104,7 +108,7 @@ A Web Push message that the tool gateway sends to the owner's phone when an oper
 _Avoid_: alert, push (for the message itself), approval
 
 **Proof reset**:
-`sudo vakhter proof reset`: root removes every passkey, for a lost phone, and the audit log names each one. The phone cannot prove its own replacement, so the sudo password is the proof. `sudo vakhter setup` then enrolls the new phone.
+`sudo vakhter proof reset`: root removes every passkey and every approver device, for a lost phone, and the audit log names each one. The phone cannot prove its own replacement, so the sudo password is the proof. `sudo vakhter setup` then enrolls the new phone.
 
 **Doctor**:
 `vakhter doctor`: it checks the parts of the tool gateway in the order of their dependencies. The first failed check of a chain is the root cause, and the checks after it do not run. `sudo vakhter doctor --fix` also fixes the faults that root alone can fix and that need no proof.

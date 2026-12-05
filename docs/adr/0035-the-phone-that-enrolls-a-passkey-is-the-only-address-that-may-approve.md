@@ -1,4 +1,9 @@
+---
+status: superseded by ADR-0048
+---
 # The phone that enrolls a passkey is the only address that may approve
+
+> **Superseded by [ADR-0048](0048-approver-devices-are-a-list-apart-from-the-passkeys.md):** the IPs that may approve are a separate list of approver devices, and any passkey signs from each of them. Enroll still adds the device that registers, after the person confirms its IP.
 
 Each enrolled passkey keeps the tailnet IP that its enrollment came from. The approval page accepts a proof only from an IP of an enrolled passkey. While an enrollment waits, its page accepts the registration from any tailnet IP. The CLI then shows that IP, and the passkey counts only after the person at the CLI confirms it. The `--approve-from` flag goes away.
 
