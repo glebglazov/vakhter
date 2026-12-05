@@ -84,8 +84,12 @@ What a person shows one time to approve an operation that adds rights, for examp
 _Avoid_: credentials, authentication (for the proof itself)
 
 **Passkey**:
-The key on the owner's phone that signs a proof. It keeps the tailnet IP that its registration came from, and the approval page takes a proof only from such an IP. A passkey counts only after the person at the CLI confirms that IP. A passkey of an older version has no IP and must be enrolled again.
+The key on the owner's phone that signs a proof. It keeps the tailnet IP that its registration came from, and the approval page takes a proof only from such an IP. A passkey counts only after the person at the CLI confirms that IP. A passkey of an older version has no IP and must be enrolled again. A passkey signs only for the passkey address that it was made for. `vakhter proof export` and `vakhter proof import` give it to another gateway with the same address.
 _Avoid_: credential, device key
+
+**Passkey address**:
+The rpId of the approval page: the name that a passkey is made for. By default it is the page name. With `--approve-rp-id` it is a suffix of the page name, for example `tail7b22fc.ts.net`, and then one passkey signs on every gateway of the tailnet. The origin stays the page name.
+_Avoid_: domain, RP (for the address itself)
 
 **Prompt program**:
 The Swift program `vakhter-prompt` that holds the Touch ID key and shows its dialog. Root owns its binary and its LaunchAgent plist. It runs in the owner's session and keeps a connection to the tool gateway. The gateway takes it only when its code hash is the one that `sudo vakhter setup` pinned. The gateway sends it the text and the nonce of an operation, and no other source gives it text.
