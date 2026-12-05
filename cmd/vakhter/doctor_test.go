@@ -467,3 +467,34 @@ func TestDoctorFailsAnOwnerAccountNotAddedToOpOverSSH(t *testing.T) {
 	has(t, out, "✗ op account of source work: work.1password.com is not added to the op CLI",
 		"✗ op account of source work: op account add --address work.1password.com")
 }
+
+// A CA key in the owner's folder signs certificates that the owner's system
+// trusts, for any process of the owner. Older installs left it there.
+func TestDoctorFailsWhenACAKeyIsInTheOwnersFolder(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	out, err := w.doctor(t)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	has(t, out, "✓ no CA key in your folder")
+
+	dir := install.OwnerDataDir(os.Getenv("HOME"))
+	if err := os.MkdirAll(filepath.Join(dir, "old-ca", "ab12"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "old-ca", "ab12", "ca-key.pem"), []byte("KEY"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err = w.doctor(t)
+	if err == nil {
+		t.Fatalf("doctor passed:\n%s", out)
+	}
+	has(t, out, "✗ no CA key in your folder: "+filepath.Join(dir, "old-ca"),
+		"✗ no CA key in your folder: sudo vakhter setup\n")
+
+	if err := os.WriteFile(filepath.Join(dir, "ca-key.pem"), []byte("KEY"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = w.doctor(t)
+	has(t, out, "✗ no CA key in your folder: sudo vakhter setup, then vakhter ca renew")
+}

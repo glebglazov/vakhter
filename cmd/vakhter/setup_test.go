@@ -396,3 +396,91 @@ func TestSetupOnLinuxStartsSystemdUnitsAndHasNoTouchIDStep(t *testing.T) {
 		t.Errorf("unit:\n%s", unit)
 	}
 }
+
+// An install before the system user kept the CA key in the owner's folder,
+// where any process of the owner reads it. Setup copies it into the state,
+// then removes it there, and says to renew the CA that it signed for.
+func TestSetupRemovesTheOwnersCAKeysAfterTheCopyAndSaysToRenewTheCA(t *testing.T) {
+	_, _, l := useMac(t)
+	owner := useOwner(t)
+	data := owner.dataDir()
+	for path, content := range map[string]string{
+		"ca-key.pem": "CA KEY",
+		"ca.pem":     "CA CERT",
+		filepath.Join("old-ca", "ab12", "ca-key.pem"): "OLD KEY",
+		filepath.Join("policy.d", "tools.yaml"):       "tools",
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(data, path)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(data, path), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := &gatewayState{approvePg: true, humans: []string{"gleb"}}
+	g := startFakeGateway(t, state.answer)
+
+	out, errOut, err := runSetup(t, g, "y\n")
+	if err != nil {
+		t.Fatalf("%v\n%s\n%s", err, out, errOut)
+	}
+	if got, _ := os.ReadFile(filepath.Join(l.Root, l.State, "ca-key.pem")); string(got) != "CA KEY" {
+		t.Errorf("state ca-key.pem = %q", got)
+	}
+	for _, gone := range []string{"ca-key.pem", "old-ca"} {
+		if _, err := os.Lstat(filepath.Join(data, gone)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s is still in the owner's folder: %v", gone, err)
+		}
+	}
+	for _, kept := range []string{"ca.pem", filepath.Join("policy.d", "tools.yaml")} {
+		if _, err := os.Stat(filepath.Join(data, kept)); err != nil {
+			t.Errorf("%s was removed: %v", kept, err)
+		}
+	}
+	for _, want := range []string{"+ your old CA keys removed from your folder", "vakhter ca renew"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, out)
+		}
+	}
+
+	out, _, err = runSetup(t, g, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "✓ your old CA keys removed from your folder") || strings.Contains(out, "ca renew") {
+		t.Errorf("a rerun:\n%s", out)
+	}
+}
+
+// A removal that fails leaves setup to finish, names the error, and still
+// says to renew the CA when the key itself went.
+func TestSetupWhoseKeyRemovalFailsStillFinishes(t *testing.T) {
+	useMac(t)
+	owner := useOwner(t)
+	key := filepath.Join(owner.dataDir(), "ca-key.pem")
+	if err := os.MkdirAll(filepath.Join(owner.dataDir(), "old-ca"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(key, []byte("CA KEY"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := removeAsOwner
+	removeAsOwner = func(account, []string) error {
+		os.Remove(key)
+		return errors.New("rm: old-ca: Operation not permitted")
+	}
+	t.Cleanup(func() { removeAsOwner = old })
+	state := &gatewayState{approvePg: true, humans: []string{"gleb"}}
+	g := startFakeGateway(t, state.answer)
+
+	out, errOut, err := runSetup(t, g, "y\n")
+	if err != nil {
+		t.Fatalf("%v\n%s\n%s", err, out, errOut)
+	}
+	if !strings.Contains(errOut, "the old CA keys are still in your folder: rm: old-ca: Operation not permitted") {
+		t.Errorf("stderr:\n%s", errOut)
+	}
+	if !strings.Contains(out, "vakhter ca renew") || !strings.Contains(out, "+ token for gleb") {
+		t.Errorf("stdout:\n%s", out)
+	}
+}

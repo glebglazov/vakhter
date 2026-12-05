@@ -245,6 +245,7 @@ func (d *doctor) checks() []check {
 		{"VAKHTER_TOKEN is set", nil, (*doctor).checkTokenSet},
 		{"token known to the gateway", []string{"VAKHTER_TOKEN is set", "socket answers this user"}, (*doctor).checkTokenKnown},
 		{"vakhter-wrap links", nil, (*doctor).checkWrapLinks},
+		{"no CA key in your folder", nil, (*doctor).checkOwnerCAKeys},
 	}
 	if layout.HasPromptProgram() {
 		return checks
@@ -557,6 +558,27 @@ func (d *doctor) checkCA() []finding {
 		return bad(err.Error(), userKeychain.Fix(ca))
 	}
 	return ok("")
+}
+
+// checkOwnerCAKeys finds the CA keys that an install before the system user
+// left in the owner's folder. Any process of the owner reads them there, and
+// the key of the CA that runs signs certificates that this system trusts.
+func (d *doctor) checkOwnerCAKeys() []finding {
+	dir := ownerTokenDir().path
+	var found []string
+	for _, name := range []string{"ca-key.pem", "old-ca"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+			found = append(found, filepath.Join(dir, name))
+		}
+	}
+	if len(found) == 0 {
+		return ok("")
+	}
+	fix := "sudo vakhter setup"
+	if found[0] == filepath.Join(dir, "ca-key.pem") { // the CA that runs may be this one
+		fix += ", then vakhter ca renew"
+	}
+	return bad(strings.Join(found, ", ")+": any process of yours can read the keys", fix)
 }
 
 func (d *doctor) checkTokenSet() []finding {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -58,6 +59,7 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 	if rep.OldServe {
 		return errors.New("a vakhter serve that runs as you holds " + install.ProxyAddr + ", so the gateway cannot start: stop it, then run sudo vakhter setup again")
 	}
+	c.removeOwnerCAKeys(owner)
 
 	promptOn := layout.HasPromptProgram() && c.installPrompt(ctx, owner.uid)
 
@@ -132,6 +134,48 @@ func (c *cli) loadOwnerSecrets(ctx context.Context, f socketFlags, owner account
 	fmt.Fprintf(c.out, "+ the secrets of %s are read by you: loading them as your user\n", strings.Join(names, ", "))
 	if err := loadAsOwner(owner, self, *f.socket, c); err != nil {
 		fmt.Fprintf(c.errOut, "the secrets are not loaded: %v\n", err)
+	}
+	return nil
+}
+
+// removeOwnerCAKeys removes the CA keys that an install before the system
+// user kept in the owner's folder, where any process of the owner reads them.
+// Install has copied them into the state by now. The removal runs as the
+// owner, so a symlink in that folder reaches only what the owner may delete.
+func (c *cli) removeOwnerCAKeys(owner account) {
+	key := filepath.Join(owner.dataDir(), "ca-key.pem")
+	var paths []string
+	for _, path := range []string{key, filepath.Join(owner.dataDir(), "old-ca")} {
+		if _, err := os.Lstat(path); err == nil {
+			paths = append(paths, path)
+		}
+	}
+	if len(paths) == 0 {
+		c.done(true, "your old CA keys removed from your folder")
+		return
+	}
+	err := removeAsOwner(owner, paths)
+	if err != nil {
+		fmt.Fprintf(c.errOut, "the old CA keys are still in your folder: %v\n", err)
+	} else {
+		c.done(false, "your old CA keys removed from your folder")
+	}
+	// A rerun finds no key and cannot say this, so say it even when only the
+	// key went.
+	if _, statErr := os.Lstat(key); paths[0] == key && errors.Is(statErr, os.ErrNotExist) {
+		fmt.Fprintln(c.out, "  The key of the CA that runs was readable by any process of yours: run vakhter ca renew.")
+	}
+}
+
+// removeAsOwner runs rm as the owner's user. A test that runs as the owner
+// already needs no change of user.
+var removeAsOwner = func(owner account, paths []string) error {
+	cmd := exec.Command("rm", append([]string{"-rf", "--"}, paths...)...) // root's PATH: NixOS has no /bin/rm
+	if os.Geteuid() != owner.uid {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(owner.uid), Gid: uint32(owner.gid)}}
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("rm as your user: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

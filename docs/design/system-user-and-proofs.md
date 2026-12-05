@@ -426,12 +426,18 @@ step that it did now, so a second run after a failure finishes the work.
    issues a new one.
 6. Write the two LaunchDaemon plists and load them with
    `launchctl bootstrap system`.
-7. Get the certificate of the approval page with `tailscale cert`, unless
+7. After the install, remove `ca-key.pem` and `old-ca/` from your home
+   with `rm` as your user: any process of yours reads that folder, and the
+   key signs certificates that your Mac trusts. As your user, a symlink
+   there reaches only what you may delete. When `ca-key.pem` was there,
+   say to run `vakhter ca renew`. `vakhter doctor` fails while a key is
+   left there.
+8. Get the certificate of the approval page with `tailscale cert`, unless
    the files hold a good one. Wait until the page answers on port 7843.
-8. Enroll your phone when no passkey can approve. Setup prints the link and
+9. Enroll your phone when no passkey can approve. Setup prints the link and
    a QR code. Then it asks "The passkey came from IP. Is this your phone?"
    and keeps the passkey only after you answer `y`.
-9. Issue your token. The policy must have one human caller, or you say
+10. Issue your token. The policy must have one human caller, or you say
    which with `--as`. This needs a proof, so setup prints the challenge, the
    link and a QR code again. The token goes to
    `~/Library/Application Support/vakhter/NAME.token`, and setup prints
