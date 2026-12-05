@@ -81,6 +81,14 @@ type Config struct {
 	// tells the phones about secrets that are not loaded; default 30 s.
 	StartNoticeWait time.Duration
 	Now             func() time.Time
+
+	// RelayClient reaches the approval page of another gateway. Default: a
+	// client with a 30-second timeout that trusts the system's roots, which
+	// sign the tailnet certificates. Tests put their own.
+	RelayClient *http.Client
+	// GatewayURL gives the approval page of another gateway by its name.
+	// Default: the name in the tailnet domain of Party, at Party's port.
+	GatewayURL func(name string) string
 }
 
 // Server owns the policy on disk, the state of the gateway, the pending
@@ -106,6 +114,9 @@ type Server struct {
 	waiting map[string]*registration // registered, not yet confirmed
 
 	uses *useApprovals // approvals on use: given, and being asked
+
+	rmu   sync.Mutex // the relay: sends that wait for a proof, and open asks
+	relay relayState
 }
 
 // New reads the owner's uid that install wrote into the state folder.
@@ -142,6 +153,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Log == nil {
 		cfg.Log = io.Discard
 	}
+	if cfg.RelayClient == nil {
+		cfg.RelayClient = &http.Client{Timeout: relayTimeout}
+	}
 	n, err := newNotices(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("notices: %w", err)
@@ -153,7 +167,8 @@ func New(cfg Config) (*Server, error) {
 	s := &Server{
 		cfg: cfg, owner: owner, key: key, keys: proof.OpenKeys(filepath.Join(cfg.State, "proof-keys.json")), notices: n, touch: newTouchID(cfg.State),
 		pending: map[string]*pendingOp{}, enrolls: map[string]*enrollment{}, waiting: map[string]*registration{},
-		uses: newUseApprovals(),
+		uses:  newUseApprovals(),
+		relay: relayState{sends: map[string]*relaySend{}, asks: map[string]time.Time{}},
 	}
 	cfg.Gateway.Approver = s
 	return s, nil
@@ -192,6 +207,7 @@ func (s *Server) Serve(ctx context.Context, ln *net.UnixListener) error {
 	}()
 	defer os.Remove(s.cfg.Socket)
 	go s.noticeOnStart(ctx)
+	go s.askLoop(ctx)
 	for {
 		conn, err := ln.AcceptUnix()
 		if err != nil {

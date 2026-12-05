@@ -63,6 +63,31 @@ func prepareVaultHandoff(s *Server, _ Peer, _ json.RawMessage) (prepared, error)
 	})
 }
 
+// takeOwnerValues plans the values that a handoff or a relay brings: one for
+// each secret that the running policy grants from a source that the owner
+// reads, from the same source and reference that the sender had it under. A
+// held secret takes a new value only with replace. The rest is refused and
+// counted. The caller holds s.mu.
+func (s *Server) takeOwnerValues(running *view, values []HandoffValue, replace bool) (*load, ReceiveResult) {
+	granted := running.approved.GrantedLocations()
+	plan := &load{given: map[secrets.ID]secrets.Secret{}, reread: map[secrets.ID]bool{}}
+	var res ReceiveResult
+	for _, v := range values {
+		id, err := secrets.ParseID(v.ID)
+		loc, isGranted := granted[id]
+		_, isHeld := s.cur.Vault[id]
+		_, isDuplicate := plan.given[id]
+		if err != nil || !isGranted || (isHeld && !replace) || isDuplicate || v.Value == "" ||
+			loc.Source.ReadBy != secrets.ByOwner || loc.Source.Name != v.Source || loc.Reference != v.Reference {
+			res.Refused++
+			continue
+		}
+		plan.given[id] = secrets.NewSecret(v.Value)
+		res.Accepted++
+	}
+	return plan, res
+}
+
 // vault.receive (root only, no proof): takes a value only for a secret that the
 // running policy grants from a source that the owner reads, from the same
 // source and reference as the old daemon held it, and that this daemon does
@@ -76,22 +101,7 @@ func prepareVaultReceive(s *Server, _ Peer, args json.RawMessage) (prepared, err
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		running := s.view.Load()
-		granted := running.approved.GrantedLocations()
-		plan := &load{given: map[secrets.ID]secrets.Secret{}, reread: map[secrets.ID]bool{}}
-		var res ReceiveResult
-		for _, v := range a.Values {
-			id, err := secrets.ParseID(v.ID)
-			loc, isGranted := granted[id]
-			_, isHeld := s.cur.Vault[id]
-			_, isDuplicate := plan.given[id]
-			if err != nil || !isGranted || isHeld || isDuplicate || v.Value == "" ||
-				loc.Source.ReadBy != secrets.ByOwner || loc.Source.Name != v.Source || loc.Reference != v.Reference {
-				res.Refused++
-				continue
-			}
-			plan.given[id] = secrets.NewSecret(v.Value)
-			res.Accepted++
-		}
+		plan, res := s.takeOwnerValues(running, a.Values, false)
 		c.entry.Reason = fmt.Sprintf("received %d secrets, refused %d", res.Accepted, res.Refused)
 		if res.Accepted == 0 {
 			return res, nil

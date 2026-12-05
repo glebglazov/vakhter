@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/proof"
 	"github.com/glebglazov/vakhter/internal/webpush"
 )
@@ -42,6 +43,8 @@ type fake struct {
 	proveNonces  []string
 	subscribed   []webpush.Subscription
 	subscribeErr error
+	relayed      []string
+	relayErr     error
 }
 
 func (f *fake) Party() proof.Party { return proof.Party{ID: "mac.tail.ts.net"} }
@@ -62,6 +65,14 @@ func (f *fake) Enroll(id string, from netip.Addr, r proof.Registration) error {
 }
 func (f *fake) MayApprove(a netip.Addr) bool { return slices.Contains(f.approvers, a) }
 func (f *fake) VAPIDPublic() []byte          { return []byte{4, 5, 6} }
+func (f *fake) RelayAsk(m gatewaykey.Signed) error {
+	f.relayed = append(f.relayed, "ask "+string(m.Payload))
+	return f.relayErr
+}
+func (f *fake) RelayValues(m gatewaykey.Signed) error {
+	f.relayed = append(f.relayed, "values "+string(m.Payload))
+	return f.relayErr
+}
 func (f *fake) Subscribe(s webpush.Subscription) error {
 	f.subscribed = append(f.subscribed, s)
 	return f.subscribeErr
@@ -454,5 +465,26 @@ func TestASubscriptionThatCouldNotBeSentToIsRefused(t *testing.T) {
 	f.subscribeErr = errors.New("notices are off")
 	if w := do(h, "POST", "/notices", phone, "application/json", subscriptionJSON("https://push.example/a", good, auth)); w.Code != 422 {
 		t.Errorf("backend refusal: got %d", w.Code)
+	}
+}
+
+func TestAnotherGatewayReachesTheRelayRoutesOnlyFromTheTailnet(t *testing.T) {
+	f, h := setup()
+	body := `{"payload":"` + base64.StdEncoding.EncodeToString([]byte("p")) + `","sig":""}`
+	if w := do(h, "POST", "/relay/ask", "203.0.113.9:443", "application/json", body); w.Code != http.StatusForbidden || len(f.relayed) != 0 {
+		t.Fatalf("from the internet: %d %v", w.Code, f.relayed)
+	}
+	if w := do(h, "POST", "/relay/ask", "100.100.1.2:443", "application/json", body); w.Code != http.StatusNoContent {
+		t.Fatalf("ask: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "POST", "/relay/values", "100.100.1.2:443", "application/json", body); w.Code != http.StatusNoContent {
+		t.Fatalf("values: %d %s", w.Code, w.Body)
+	}
+	if !slices.Equal(f.relayed, []string{"ask p", "values p"}) {
+		t.Fatalf("%v", f.relayed)
+	}
+	f.relayErr = errors.New("gateway hetzner-workbench is not in the policy")
+	if w := do(h, "POST", "/relay/values", "100.100.1.2:443", "application/json", body); w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "hetzner") {
+		t.Fatalf("a refusal: %d %q", w.Code, w.Body)
 	}
 }

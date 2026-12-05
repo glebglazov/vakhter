@@ -40,3 +40,22 @@ func TestThePublicKeyReadsBackFromItsText(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyTheKeyThatSignedOpensThePayload(t *testing.T) {
+	a, _ := LoadOrCreate(filepath.Join(t.TempDir(), "a.pem"))
+	b, _ := LoadOrCreate(filepath.Join(t.TempDir(), "b.pem"))
+	signed := a.Sign([]byte("send 2 secrets"))
+	if got, err := signed.Open(a.Public()); err != nil || string(got) != "send 2 secrets" {
+		t.Fatalf("%q %v", got, err)
+	}
+	if _, err := signed.Open(b.Public()); err != ErrSignature {
+		t.Fatalf("another key opened it: %v", err)
+	}
+	signed.Payload = []byte("send 3 secrets")
+	if _, err := signed.Open(a.Public()); err != ErrSignature {
+		t.Fatalf("a changed payload opened: %v", err)
+	}
+	if _, err := signed.Open(PublicKey{}); err != ErrSignature {
+		t.Fatalf("no key opened it: %v", err)
+	}
+}

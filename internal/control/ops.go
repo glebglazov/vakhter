@@ -280,6 +280,9 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 	if !v.hasStaged() {
 		return prepared{}, errors.New("no policy change waits")
 	}
+	if err := s.mayTakeOwnerValues(a.Values); err != nil {
+		return prepared{}, err
+	}
 	plan, covered, err := planValues(ws, a.Values, false)
 	if err != nil {
 		return prepared{}, fmt.Errorf("%w; the staged policy changed since secrets.needs, run policy approve again", err)

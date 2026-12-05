@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/proof"
 	"github.com/glebglazov/vakhter/internal/webpush"
 )
@@ -56,6 +57,13 @@ type Backend interface {
 	// Subscribe keeps a phone's push subscription, replacing one with the
 	// same endpoint.
 	Subscribe(sub webpush.Subscription) error
+	// RelayAsk takes the ask of another gateway for its owner secrets, signed
+	// with its gateway key. It refuses, with no detail for the sender, an ask
+	// that the policy does not allow.
+	RelayAsk(m gatewaykey.Signed) error
+	// RelayValues takes the owner secrets that another gateway sends, signed
+	// with its gateway key, for an ask that this gateway made.
+	RelayValues(m gatewaykey.Signed) error
 }
 
 // Tailnet is the address space of a tailnet: the IPv4 range of Tailscale and
@@ -82,6 +90,9 @@ var pages = template.Must(template.ParseFS(webFS, "web/*.html"))
 // maxBody is far above any real assertion or registration.
 const maxBody = 64 << 10
 
+// maxRelayBody holds the values of every owner secret of a gateway.
+const maxRelayBody = 1 << 20
+
 // worker-src and manifest-src let the page run its service worker and be
 // added to the Home Screen; everything else stays shut.
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; " +
@@ -101,6 +112,10 @@ func Handler(b Backend) http.Handler {
 	mux.HandleFunc("GET /enroll/{id}", s.enroll)
 	mux.HandleFunc("POST /enroll/{id}", s.gate(onTailnet, s.register))
 	mux.HandleFunc("POST /notices", s.gate(s.b.MayApprove, s.subscribe))
+	// Another gateway calls these. The tailnet address only keeps the rest of
+	// the internet out: the Backend checks the gateway key that signed.
+	mux.HandleFunc("POST /relay/ask", s.gate(onTailnet, s.relay(s.b.RelayAsk)))
+	mux.HandleFunc("POST /relay/values", s.gate(onTailnet, s.relay(s.b.RelayValues)))
 	mux.Handle("GET /app.js", asset("web/app.js", "text/javascript; charset=utf-8"))
 	mux.Handle("GET /notices.js", asset("web/notices.js", "text/javascript; charset=utf-8"))
 	// The service worker is at the root so that its scope holds /op/*.
@@ -264,11 +279,15 @@ type body struct {
 
 // readBody parses the request at the boundary: JSON only, size limited.
 func readBody[T any](w http.ResponseWriter, r *http.Request) (T, error) {
+	return readBodyUpTo[T](w, r, maxBody)
+}
+
+func readBodyUpTo[T any](w http.ResponseWriter, r *http.Request, limit int64) (T, error) {
 	var in T
 	if r.Header.Get("Content-Type") != "application/json" {
 		return in, errors.New("content type must be application/json")
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
 		return in, errors.New("body is not valid JSON of the expected shape")
@@ -358,6 +377,23 @@ type subscription struct {
 
 // maxEndpoint is above any real push service endpoint.
 const maxEndpoint = 2048
+
+// relay passes a signed message of another gateway to take. A refusal says
+// nothing more than 403, so a sender learns nothing about the policy.
+func (s *server) relay(take func(gatewaykey.Signed) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		in, err := readBodyUpTo[gatewaykey.Signed](w, r, maxRelayBody)
+		if err != nil {
+			reply(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := take(in); err != nil {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
 
 func (s *server) subscribe(w http.ResponseWriter, r *http.Request) {
 	in, err := readBody[subscription](w, r)

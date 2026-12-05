@@ -36,7 +36,7 @@ func memberPairs(t *testing.T) []pair {
 		{name: "owner load allowed again", old: edit(t, withMembers, "secrets_from: macbook-tds-1", "secrets_from: macbook-tds-1, owner_load: refused"), next: withMembers,
 			additions: []string{"~gateway hetzner-workbench: owner_load refused -> allowed"}},
 		{name: "the source of secrets leaves the gateways", old: withMembers,
-			next: edit(t, withMembers, "  macbook-tds-1: {key: "+key1+"}\n", "  zavod: {key: "+key1+"}\n", "secrets_from: macbook-tds-1", "secrets_from: zavod"),
+			next:      edit(t, withMembers, "  macbook-tds-1: {key: "+key1+"}\n", "  zavod: {key: "+key1+"}\n", "secrets_from: macbook-tds-1", "secrets_from: zavod"),
 			removals:  []string{"-gateway macbook-tds-1"},
 			additions: []string{"+gateway zavod (key " + key1 + ")", "~gateway hetzner-workbench: secrets_from macbook-tds-1 -> zavod"}},
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/webpush"
 )
 
@@ -94,7 +95,7 @@ func (s *Server) notify(p *pendingOp) {
 		"title": "Approve with your passkey",
 		"body":  cut(firstLine(p.text), noticeBodyLimit),
 	})
-	s.push(payload, (s.cfg.ProofWait + time.Second - 1).Truncate(time.Second))
+	s.push(payload, (p.expires.Sub(s.cfg.Now()) + time.Second - 1).Truncate(time.Second))
 }
 
 // noticeClose tells the phones that an operation ended, so that each removes
@@ -129,10 +130,22 @@ func (s *Server) noticeOnStart(ctx context.Context) {
 	if missing == 1 {
 		noun = "secret"
 	}
-	payload, _ := json.Marshal(map[string]string{
-		"title": "vakhter started",
-		"body":  fmt.Sprintf("%d %s not loaded. Run vakhter secrets load", missing, noun),
-	})
+	body := fmt.Sprintf("%d %s not loaded. Run vakhter secrets load", missing, noun)
+	if me, ok := s.self(); ok && me.SecretsFrom != "" {
+		body = fmt.Sprintf("%d %s not loaded. Asked %s for them", missing, noun, me.SecretsFrom)
+	}
+	payload, _ := json.Marshal(map[string]string{"title": "vakhter started", "body": body})
+	s.push(payload, startNoticeTTL)
+}
+
+// noticeQuiet tells the phones that the source of this gateway's owner
+// secrets does not answer, and what the owner may do instead.
+func (s *Server) noticeQuiet(me policy.Member) {
+	body := fmt.Sprintf("%s does not answer. On %s: vakhter secrets load", me.SecretsFrom, me.Name)
+	if me.OwnerLoad == policy.OwnerLoadRefused {
+		body = fmt.Sprintf("%s does not answer. Start it: %s takes its secrets only from it", me.SecretsFrom, me.Name)
+	}
+	payload, _ := json.Marshal(map[string]string{"title": "vakhter waits for its secrets", "body": body})
 	s.push(payload, startNoticeTTL)
 }
 

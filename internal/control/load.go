@@ -128,6 +128,9 @@ func prepareSecretsLoad(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 		return prepared{}, err
 	}
 
+	if err := s.mayTakeOwnerValues(a.Values); err != nil {
+		return prepared{}, err
+	}
 	plan, covered, err := planValues(ws, a.Values, a.Refresh)
 	if err != nil {
 		return prepared{}, err
@@ -184,6 +187,17 @@ func prepareSecretsLoad(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 		}
 		return res, nil
 	}}, nil
+}
+
+// mayTakeOwnerValues refuses values that the owner read, on a gateway whose
+// policy entry says owner_load: refused. Such a gateway takes its owner
+// secrets only from its source, so the owner never types the 1Password
+// password on it.
+func (s *Server) mayTakeOwnerValues(values []LoadValue) error {
+	if me, ok := s.self(); ok && me.OwnerLoad == policy.OwnerLoadRefused && len(values) > 0 {
+		return fmt.Errorf("the policy says owner_load: refused for %s: it takes its owner secrets only from %s", me.Name, me.SecretsFrom)
+	}
+	return nil
 }
 
 // planValues matches the owner's values to the wants. A want of a source that

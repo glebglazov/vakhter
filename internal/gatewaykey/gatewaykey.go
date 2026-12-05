@@ -109,3 +109,28 @@ func (p PublicKey) String() string {
 
 // Equal reports whether p and o are the same key.
 func (p PublicKey) Equal(o PublicKey) bool { return p.pub.Equal(o.pub) }
+
+// Signed is a payload with this gateway's signature over its exact bytes. The
+// receiver checks the bytes as they came, then reads them, so the two sides
+// never need to agree on how to write a message again.
+type Signed struct {
+	Payload []byte `json:"payload"`
+	Sig     []byte `json:"sig"`
+}
+
+// Sign signs payload.
+func (k Key) Sign(payload []byte) Signed {
+	return Signed{Payload: payload, Sig: ed25519.Sign(k.priv, payload)}
+}
+
+// ErrSignature is the one error of Open: the reason a signature fails says
+// nothing that the sender may learn.
+var ErrSignature = errors.New("the signature is not from the gateway key that the policy lists")
+
+// Open returns the payload when pub signed it.
+func (s Signed) Open(pub PublicKey) ([]byte, error) {
+	if len(pub.pub) != ed25519.PublicKeySize || !ed25519.Verify(pub.pub, s.Payload, s.Sig) {
+		return nil, ErrSignature
+	}
+	return s.Payload, nil
+}
