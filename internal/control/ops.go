@@ -35,7 +35,9 @@ type prepared struct {
 	text string // empty: no proof needed
 	// noTouch leaves Touch ID out of the proofs that the text may ask for.
 	noTouch bool
-	run     func(c *call) (any, error)
+	// challenge is what a passkey must sign; nil: a random one.
+	challenge []byte
+	run       func(c *call) (any, error)
 }
 
 // ops is every operation, with its proof rule in its prepare:
@@ -135,7 +137,7 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 			NoticeHub: me.NoticesTo, NoticeHubLast: s.hub.get(me.NoticesTo), NoticesFor: v.approved.NoticesFor(s.cfg.Name),
 			Name: s.cfg.Name, GatewayKey: s.key.Public().String(), PasskeyAddress: s.cfg.Party.ID,
 			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: usable, Devices: len(devices), OtherAddress: otherAddress, Notices: s.Notices(), TouchID: s.touchIDStatus(),
-			Waiting: v.waiting(), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha,
+			Waiting: v.waiting(), PolicyVersion: s.policyVersion(v), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha,
 			BinarySHA256: s.cfg.BinarySHA256,
 		}, nil
 	})
@@ -235,7 +237,7 @@ func prepareTokenIssue(s *Server, _ Peer, args json.RawMessage) (prepared, error
 func preparePolicyShow(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 	return immediate(func(*call) (any, error) {
 		v := s.view.Load()
-		return PolicyShow{Running: v.approved.OnGateway(s.cfg.Name), Waiting: v.waiting()}, nil
+		return PolicyShow{Running: v.approved.OnGateway(s.cfg.Name), Waiting: v.waiting(), Version: s.policyVersion(v)}, nil
 	})
 }
 
@@ -264,7 +266,7 @@ func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 	// Staging is where a policy meets this gateway. An ignored proof kind
 	// would make two machines with one policy file differ without a word.
 	if slices.Contains(staged.Gateway.Proofs, policy.TouchID) && s.cfg.PromptBinary == "" {
-		return prepared{}, errors.New("the policy lists touch_id in gateway proofs, but this gateway has no Touch ID prompt program (only a Mac has one): take touch_id out of the proofs for this machine")
+		return prepared{}, errors.New("the policy lists touch_id in the proofs of this gateway, but this gateway has no Touch ID prompt program (only a Mac has one): list touch_id only in the proofs of the Mac's entry in gateways:")
 	}
 	return immediate(func(c *call) (any, error) {
 		s.mu.Lock()
@@ -274,11 +276,20 @@ func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 		if err != nil {
 			return nil, err
 		}
+		signedChanges, version, err := s.applyWaiting(c.ctx)
+		if err != nil {
+			return nil, fmt.Errorf("a signed policy waits for these files, but it did not apply: %w", err)
+		}
+		if version > 0 {
+			v = s.view.Load()
+			changes = append(changes, signedChanges...)
+			c.entry.Reason = fmt.Sprintf("applied the signed policy version %d", version)
+		}
 		c.entry.Changes = changes
 		if len(changes) > 0 {
 			c.entry.Outcome = audit.Reloaded
 		}
-		res := StageResult{Applied: !v.hasStaged(), Removals: policy.Compare(before.approved, staged).Removals, Additions: v.waiting()}
+		res := StageResult{Applied: !v.hasStaged(), Removals: policy.Compare(before.approved, staged).Removals, Additions: v.waiting(), Version: version}
 		return res, nil
 	})
 }
@@ -300,6 +311,7 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 	if v.hasStaged() {
 		ws = s.stagedWants(v)
 	}
+	version := s.signed.next()
 	s.mu.Unlock()
 	if !v.hasStaged() {
 		return prepared{}, errors.New("no policy change waits")
@@ -312,11 +324,13 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 		return prepared{}, fmt.Errorf("%w; the staged policy changed since secrets.needs, run policy approve again", err)
 	}
 	base, captured := v.approvedFiles, v.stagedFiles
+	hash := policy.HashFiles(captured)
 	text := "Approve the policy change:\n" + strings.Join(v.waiting(), "\n")
 	if len(covered) > 0 {
 		text += "\nand load " + describeCounts(len(covered), countBySource(covered))
 	}
-	return prepared{text: text, run: func(c *call) (any, error) {
+	text += fmt.Sprintf("\nA passkey approves it as policy version %d (files %s) on each gateway that stages the same files.", version, hash.Short())
+	return prepared{text: text, challenge: policyChallenge(version, hash), run: func(c *call) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		now := s.view.Load()
@@ -325,6 +339,12 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 		if !sameFiles(now.approvedFiles, base) {
 			return nil, errors.New("the running policy changed while the proof was pending; run policy approve again")
 		}
+		signed := c.proof.kind == policy.Passkey
+		if signed {
+			if err := s.signed.newer(version); err != nil {
+				return nil, fmt.Errorf("another gateway signed a policy while the proof was pending (%w); run policy approve again", err)
+			}
+		}
 		// What was staged after the prepare step waits as it did before.
 		_, changes, err := s.settle(c.ctx, captured, now.stagedFiles, plan)
 		if err != nil {
@@ -332,6 +352,15 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 		}
 		c.entry.Outcome, c.entry.Changes = audit.Reloaded, changes
 		res := StageResult{Applied: !s.view.Load().hasStaged(), Additions: s.view.Load().waiting()}
+		if signed {
+			// The policy is written first, so a stop here leaves the
+			// version behind it, and no gateway gets a signature for files
+			// that this one did not apply.
+			if err := s.signNew(signedPolicy{Version: version, Hash: hash, Assertion: c.proof.assertion}); err != nil {
+				return nil, fmt.Errorf("the policy is approved here, but its signature was not kept for the other gateways: %w", err)
+			}
+			res.Version = version
+		}
 		if len(covered) > 0 {
 			res.Loaded = countBySource(covered)
 			c.entry.Reason = "loaded " + describeCounts(len(covered), res.Loaded)
@@ -779,4 +808,19 @@ func prepareProve(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
 		}
 		return map[string]bool{"proven": true}, nil
 	})
+}
+
+// policyVersion is the version part of status and policy.show.
+func (s *Server) policyVersion(v *view) PolicyVersion {
+	s.mu.Lock()
+	vs := s.signed
+	s.mu.Unlock()
+	out := PolicyVersion{Runs: vs.Runs}
+	if w := vs.waiting(); w != nil {
+		out.Signed, out.SignedFiles = w.Version, w.Hash.Short()
+	}
+	if v.hasStaged() {
+		out.StagedFiles = policy.HashFiles(v.stagedFiles).Short()
+	}
+	return out
 }

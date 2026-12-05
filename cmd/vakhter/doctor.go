@@ -237,6 +237,7 @@ func (d *doctor) checks() []check {
 		{"a passkey can approve", []string{"socket answers this user"}, (*doctor).checkPasskeys},
 		{"Touch ID can prove", []string{"socket answers this user"}, (*doctor).checkTouchID},
 		{"notice hub", []string{"socket answers this user"}, (*doctor).checkNoticeHub},
+		{"policy version", []string{"socket answers this user"}, (*doctor).checkPolicyVersion},
 		{"tailnet", nil, (*doctor).checkTailnet},
 		{"approval page answers", []string{"tailnet", "socket answers this user"}, (*doctor).checkPage},
 		{"approval certificate name", []string{"approval page answers"}, (*doctor).checkCertName},
@@ -529,6 +530,18 @@ func (d *doctor) checkNoticeHub() []finding {
 		return ok("none: this gateway sends its own notices")
 	}
 	return out
+}
+
+// checkPolicyVersion says which signed policy version runs. A signed policy
+// that waits is a warning: a passkey approved files on another gateway that
+// this gateway has not staged.
+func (d *doctor) checkPolicyVersion() []finding {
+	v := d.status.PolicyVersion
+	if v.Signed > 0 {
+		return []finding{{verdict: warn, detail: policyVersionLine(v),
+			fix: "stage here the same policy files as on the gateway where the passkey signed: vakhter policy stage"}}
+	}
+	return ok(policyVersionLine(v))
 }
 
 func (d *doctor) checkTailnet() []finding {

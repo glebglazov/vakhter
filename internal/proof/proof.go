@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -155,8 +156,8 @@ type clientData struct {
 
 // checkCommon runs the checks that registration and assertion share: the
 // client data (type, challenge, origin) and the flags and rpIdHash of the
-// authenticator data.
-func (p Party) checkCommon(wantType string, challenge, clientDataJSON, authDataRaw []byte) (authData, error) {
+// authenticator data. The origin must be one of origins.
+func (p Party) checkCommon(wantType string, origins []string, challenge, clientDataJSON, authDataRaw []byte) (authData, error) {
 	var cd clientData
 	if err := json.Unmarshal(clientDataJSON, &cd); err != nil {
 		return authData{}, errors.New("client data is not valid JSON")
@@ -168,7 +169,7 @@ func (p Party) checkCommon(wantType string, challenge, clientDataJSON, authDataR
 	if len(challenge) == 0 || subtle.ConstantTimeCompare([]byte(cd.Challenge), []byte(wantChallenge)) != 1 {
 		return authData{}, errors.New("challenge check failed")
 	}
-	if cd.Origin != p.Origin {
+	if !slices.Contains(origins, cd.Origin) {
 		return authData{}, errors.New("origin check failed")
 	}
 	if cd.CrossOrigin {
@@ -213,7 +214,7 @@ func (p Party) CheckRegistration(challenge []byte, r Registration, name string, 
 	if len(r.ID) == 0 {
 		return Key{}, errors.New("credential ID is empty")
 	}
-	ad, err := p.checkCommon("webauthn.create", challenge, r.ClientDataJSON, r.AuthenticatorData)
+	ad, err := p.checkCommon("webauthn.create", []string{p.Origin}, challenge, r.ClientDataJSON, r.AuthenticatorData)
 	if err != nil {
 		return Key{}, err
 	}
@@ -250,6 +251,15 @@ func (p Party) CheckRegistration(challenge []byte, r Registration, name string, 
 // 0. Once a passkey has sent a nonzero count, each new count must be greater,
 // or the passkey may have been copied.
 func (p Party) CheckAssertion(challenge []byte, a Assertion, keys []Key) (Key, error) {
+	return p.CheckAssertionFrom([]string{p.Origin}, challenge, a, keys)
+}
+
+// CheckAssertionFrom is CheckAssertion for a signature that the page of any of
+// origins asked for. The passkey address must still be this party's. Only a
+// challenge that each gateway can make for itself, such as the hash of a
+// signed policy, may take an origin other than the party's own: a random
+// challenge of one gateway means nothing on another.
+func (p Party) CheckAssertionFrom(origins []string, challenge []byte, a Assertion, keys []Key) (Key, error) {
 	var key *Key
 	for i := range keys {
 		if bytes.Equal(keys[i].ID, a.ID) {
@@ -260,7 +270,7 @@ func (p Party) CheckAssertion(challenge []byte, a Assertion, keys []Key) (Key, e
 	if key == nil {
 		return Key{}, errors.New("credential ID check failed: unknown passkey")
 	}
-	ad, err := p.checkCommon("webauthn.get", challenge, a.ClientDataJSON, a.AuthenticatorData)
+	ad, err := p.checkCommon("webauthn.get", origins, challenge, a.ClientDataJSON, a.AuthenticatorData)
 	if err != nil {
 		return Key{}, err
 	}

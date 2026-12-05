@@ -157,3 +157,30 @@ func TestAGatewayHoldsTheOwnerSecretsOfTheGatewaysThatItSendsTo(t *testing.T) {
 		t.Fatal("a gateway that sends to no one holds more than it serves")
 	}
 }
+
+func TestAGatewayTakesItsProofsFromItsOwnEntryAndNoOtherGatewaySeesThem(t *testing.T) {
+	doc := "gateway: {proofs: [passkey]}\n" + edit(t, withMembers, "macbook-tds-1: {key: "+key1+"}", "macbook-tds-1: {key: "+key1+", proofs: [passkey, touch_id]}")
+	p := parse(t, doc)
+	mac := p.Holds("macbook-tds-1")
+	if !slices.Equal(mac.Gateway.Proofs, []ProofKind{Passkey, TouchID}) {
+		t.Fatalf("the Mac runs with %v", mac.Gateway.Proofs)
+	}
+	if hz := p.Holds("hetzner-workbench"); !slices.Equal(hz.Gateway.Proofs, []ProofKind{Passkey}) {
+		t.Fatalf("hetzner-workbench runs with %v", hz.Gateway.Proofs)
+	}
+	other := parse(t, edit(t, doc, "secrets_from: macbook-tds-1}", "secrets_from: macbook-tds-1, proofs: [sudo_password]}"))
+	if d := Compare(mac, other.Holds("macbook-tds-1")); len(d.Additions)+len(d.Removals) != 0 {
+		t.Fatalf("the proofs of another gateway change the Mac: %+v", d)
+	}
+	files, err := Files(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back, err := LoadFiles(files); err != nil || !Equal(back, p) {
+		t.Fatalf("the proofs of an entry do not read back: %v\n%+v", err, back.Members)
+	}
+	_, err = LoadFiles(map[string][]byte{"p.yaml": []byte(edit(t, doc, "touch_id]", "face_id]"))})
+	if err == nil || !strings.Contains(err.Error(), "gateways: macbook-tds-1: proof must be") {
+		t.Fatalf("err = %v", err)
+	}
+}

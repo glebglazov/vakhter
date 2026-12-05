@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/callers"
+	"github.com/glebglazov/vakhter/internal/control"
 	"github.com/glebglazov/vakhter/internal/install"
 	"github.com/glebglazov/vakhter/internal/proof"
 	"github.com/glebglazov/vakhter/internal/secrets"
@@ -170,7 +171,7 @@ func TestDoctorPassesEveryCheckOnAHealthyMacAndPrintsNoToken(t *testing.T) {
 		"✓ socket answers this user", "✓ daemon binary is this CLI: SHA-256 ", "✓ secrets loaded", "✓ a passkey can approve: 1 passkey(s)",
 		"✓ tailnet: mac.tail1234.ts.net, 100.64.0.1", "✓ approval page answers: TLS to 100.64.0.1:7843",
 		"✓ approval certificate name: mac.tail1234.ts.net", "✓ approval certificate days left: 8", // 89 days or 90
-		"✓ approver device phone (100.64.0.31): iphone is online", "✓ notice hub: none: this gateway sends its own notices", "✓ gateway CA trusted by this user", "✓ VAKHTER_TOKEN is set",
+		"✓ approver device phone (100.64.0.31): iphone is online", "✓ notice hub: none: this gateway sends its own notices", "✓ policy version: 0 (no passkey has signed a policy here yet)", "✓ gateway CA trusted by this user", "✓ VAKHTER_TOKEN is set",
 		"✓ token known to the gateway: gleb, 29 days left", "✓ vakhter-wrap link for gh", "✓ vakhter-wrap link for npm", "Every check passed.")
 	if strings.Contains(out, w.token) {
 		t.Fatal("doctor printed the gateway token")
@@ -524,4 +525,12 @@ func TestDoctorDoesNotOfferALoadThatThePolicyRefuses(t *testing.T) {
 	out, _ := w.doctor(t)
 	has(t, out, "✗ secrets of source work: start big and tap its notice: the policy refuses a load here",
 		"✓ owner source accounts added to op: not needed: the owner secrets come only from big")
+}
+
+func TestDoctorWarnsWhileASignedPolicyWaitsForItsFiles(t *testing.T) {
+	d := &doctor{status: control.Status{PolicyVersion: control.PolicyVersion{Runs: 3, Signed: 4, SignedFiles: "0123456789ab", StagedFiles: "ba9876543210"}}}
+	got := d.checkPolicyVersion()
+	if len(got) != 1 || got[0].verdict != warn || got[0].detail != "3; the signed version 4 waits for the files 0123456789ab (the staged files are ba9876543210)" {
+		t.Fatalf("%+v", got)
+	}
 }

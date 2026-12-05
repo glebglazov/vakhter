@@ -94,7 +94,7 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest) (*useAsk, error) {
 	if slices.Contains(s.accepts(), policy.TouchID) {
 		kinds = append(kinds, policy.TouchID)
 	}
-	p, err := s.newPending(useText(r), kinds, s.cfg.ProofWait)
+	p, err := s.newPending(useText(r), kinds, s.cfg.ProofWait, nil)
 	if err != nil {
 		return nil, err
 	}

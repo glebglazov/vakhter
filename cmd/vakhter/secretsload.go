@@ -177,6 +177,9 @@ func (c *cli) approveWithSecrets(ctx context.Context, f socketFlags) error {
 	if err != nil {
 		return err
 	}
+	if res.Version > 0 {
+		fmt.Fprintf(c.out, "signed as policy version %d: each gateway that stages the same files applies it\n", res.Version)
+	}
 	if res.Applied {
 		fmt.Fprintln(c.out, "the policy is applied")
 	}

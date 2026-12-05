@@ -106,6 +106,14 @@ func (s *Server) Load(ctx context.Context) error {
 		return err
 	}
 	s.commit(v, state)
+	if s.signed, err = s.readVersion(); err != nil {
+		return err
+	}
+	if _, version, err := s.applyWaiting(ctx); err != nil {
+		s.logf("the signed policy version %d waits, and it did not apply: %v", s.signed.Newest.Version, err)
+	} else if version > 0 {
+		s.logf("applied the signed policy version %d", version)
+	}
 	return nil
 }
 

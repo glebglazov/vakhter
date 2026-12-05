@@ -9,9 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/audit"
@@ -58,6 +56,7 @@ type relayMessage struct {
 	Time   time.Time      `json:"time"`
 	Values []HandoffValue `json:"values,omitempty"`
 	Notice *notice        `json:"notice,omitempty"`
+	Policy *signedPolicy  `json:"policy,omitempty"`
 }
 
 // relaySend is the one send that waits for a proof on the source, for one
@@ -167,7 +166,7 @@ func (s *Server) RelayAsk(signed gatewaykey.Signed) error {
 		return errors.New("no proof can be given: " + s.noProofReason(nil))
 	}
 	text := fmt.Sprintf("Send %s to %s.\n\nAsked by the gateway %s, signed with its key.", describeCounts(len(values), counts), msg.From, msg.From)
-	p, err := s.newPending(text, accepts, relayWait)
+	p, err := s.newPending(text, accepts, relayWait, nil)
 	if err != nil {
 		s.rmu.Unlock()
 		return err
@@ -263,24 +262,12 @@ func (s *Server) postRelay(ctx context.Context, to, path string, m gatewaykey.Si
 	return nil
 }
 
-// gatewayURL is the approval page of another gateway: its name in the
-// tailnet domain of this gateway's page, at the same port.
+// gatewayURL is the approval page of another gateway.
 func (s *Server) gatewayURL(name string) (string, error) {
 	if s.cfg.GatewayURL != nil {
 		return s.cfg.GatewayURL(name), nil
 	}
-	// The passkey address may be the tailnet itself, so the domain comes
-	// from the page's own name.
-	u, err := url.Parse(s.cfg.Party.Origin)
-	_, domain, ok := strings.Cut(u.Hostname(), ".")
-	if !ok || err != nil || s.cfg.Party.Origin == "" {
-		return "", errors.New("this gateway has no approval page, so it cannot reach another gateway")
-	}
-	host := name + "." + domain
-	if port := u.Port(); port != "" {
-		host += ":" + port
-	}
-	return "https://" + host, nil
+	return s.memberOrigin(name)
 }
 
 // RelayValues is the asker side: it takes the values of a send that answers

@@ -339,6 +339,26 @@ func TestAPasskeyOfTheSharedAddressRegistersAndSignsOnEachGatewayButNotOnAnother
 	wantFail(t, err, "rpIdHash check failed")
 }
 
+func TestASignatureFromTheListedPageOfAnotherGatewayPassesOnlyWhereTheCallerListsIt(t *testing.T) {
+	a := newAuthenticator(t)
+	key := Key{ID: a.id, PublicKey: a.spki(t), Name: "1password", RPID: shared.ID}
+	hetzner := "https://hetzner.tail1234.ts.net:7843"
+	cd := clientDataJSON(t, "webauthn.get", challenge, hetzner)
+	ad := makeAuthData(shared.ID, upuv, 0, nil)
+	signed := Assertion{ID: a.id, ClientDataJSON: cd, AuthenticatorData: ad, Signature: a.sign(t, ad, cd)}
+
+	if _, err := shared.CheckAssertionFrom([]string{shared.Origin, hetzner}, challenge, signed, []Key{key}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := shared.CheckAssertion(challenge, signed, []Key{key})
+	wantFail(t, err, "origin check failed")
+	_, err = shared.CheckAssertionFrom([]string{shared.Origin, "https://zavod.tail1234.ts.net:7843"}, challenge, signed, []Key{key})
+	wantFail(t, err, "origin check failed")
+	// The list widens the origin only: the passkey address stays the party's.
+	_, err = party.CheckAssertionFrom([]string{party.Origin, hetzner}, challenge, signed, []Key{key})
+	wantFail(t, err, "rpIdHash check failed")
+}
+
 func TestAKeyIsForThePasskeyAddressItWasMadeFor(t *testing.T) {
 	own := Party{ID: "mac.tail1234.ts.net", Origin: "https://mac.tail1234.ts.net:7843"}
 	old := Key{Name: "from an older version"} // made for the page name

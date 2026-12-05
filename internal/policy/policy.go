@@ -413,24 +413,34 @@ func parseFile(path string, data []byte) (file, error) {
 }
 
 func checkGateway(fg fileGateway, path string) (Gateway, error) {
-	if len(fg.Proofs) == 0 {
-		return Gateway{}, fmt.Errorf("policy %s: gateway: proofs: must list at least one proof, for example proofs: [passkey]", path)
+	proofs, err := checkProofs(fg.Proofs)
+	if err != nil {
+		return Gateway{}, fmt.Errorf("policy %s: gateway: %w", path, err)
 	}
-	g := Gateway{File: path}
-	for _, name := range fg.Proofs {
+	return Gateway{Proofs: proofs, File: path}, nil
+}
+
+// checkProofs reads the proofs of the gateway: key or of one entry of
+// gateways:, sorted.
+func checkProofs(names []string) ([]ProofKind, error) {
+	if len(names) == 0 {
+		return nil, errors.New("proofs: must list at least one proof, for example proofs: [passkey]")
+	}
+	var out []ProofKind
+	for _, name := range names {
 		kind := ProofKind(name)
 		switch kind {
 		case Passkey, SudoPassword, TouchID:
 		default:
-			return Gateway{}, fmt.Errorf("policy %s: gateway: proof must be passkey, touch_id or sudo_password, got %q", path, name)
+			return nil, fmt.Errorf("proof must be passkey, touch_id or sudo_password, got %q", name)
 		}
-		if slices.Contains(g.Proofs, kind) {
-			return Gateway{}, fmt.Errorf("policy %s: gateway: proof %s is listed twice", path, name)
+		if slices.Contains(out, kind) {
+			return nil, fmt.Errorf("proof %s is listed twice", name)
 		}
-		g.Proofs = append(g.Proofs, kind)
+		out = append(out, kind)
 	}
-	slices.Sort(g.Proofs)
-	return g, nil
+	slices.Sort(out)
+	return out, nil
 }
 
 const (

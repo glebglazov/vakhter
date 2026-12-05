@@ -33,6 +33,9 @@ func Files(p Policy) (map[string][]byte, error) {
 			f.Members = map[string]fileMember{}
 		}
 		fm := fileMember{Key: m.Key.String(), SecretsFrom: m.SecretsFrom, NoticesTo: m.NoticesTo}
+		for _, k := range m.Proofs {
+			fm.Proofs = append(fm.Proofs, string(k))
+		}
 		if m.OwnerLoad == OwnerLoadRefused {
 			fm.OwnerLoad = string(m.OwnerLoad)
 		}

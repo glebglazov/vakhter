@@ -25,7 +25,7 @@ type Request struct {
 // words. The enroll operation sends a second one with the link of the page
 // that registers the passkey; that one has no nonce and accepts nothing.
 type Challenge struct {
-	Nonce   string             `json:"nonce,omitempty"` // base64url, 32 random bytes
+	Nonce   string             `json:"nonce,omitempty"` // base64url of the challenge: 32 random bytes, or the hash of a signed policy
 	Text    string             `json:"text"`
 	Accepts []policy.ProofKind `json:"accepts,omitempty"`
 	Link    string             `json:"link,omitempty"` // the approval page, when it runs
@@ -74,6 +74,17 @@ type RevokeArgs struct {
 type PolicyShow struct {
 	Running policy.Policy `json:"running"`
 	Waiting []string      `json:"waiting,omitempty"` // the additions of the staged policy
+	Version PolicyVersion `json:"version"`
+}
+
+// PolicyVersion is the signed policy version that the gateway runs, and the
+// signed policy that waits for the same staged files. The hashes are short,
+// for a person to compare gateways.
+type PolicyVersion struct {
+	Runs        uint64 `json:"runs"`
+	Signed      uint64 `json:"signed,omitempty"`       // the version of the signed policy that waits; 0: none
+	SignedFiles string `json:"signed_files,omitempty"` // the hash of its files
+	StagedFiles string `json:"staged_files,omitempty"` // the hash of the staged files; empty: nothing staged
 }
 
 type StageArgs struct {
@@ -88,6 +99,10 @@ type StageResult struct {
 	Additions []string `json:"additions,omitempty"` // the ones that wait
 	// Loaded counts, by source, the secrets that policy.approve took values for.
 	Loaded map[string]int `json:"loaded,omitempty"`
+	// Version is the policy version that runs now when a passkey signed it:
+	// with policy.approve, or with a stage whose files a kept signed policy
+	// approved. 0: the version did not change.
+	Version uint64 `json:"version,omitempty"`
 }
 
 // ApproveArgs are the arguments of policy.approve. Values are the owner's
@@ -220,6 +235,7 @@ type Status struct {
 	Notices        int           `json:"notices"` // devices that get a notice when a passkey is needed
 	TouchID        TouchIDStatus `json:"touch_id"`
 	Waiting        []string      `json:"waiting,omitempty"`
+	PolicyVersion  PolicyVersion `json:"policy_version"`
 	NotLoaded      []string      `json:"not_loaded,omitempty"` // secrets that did not load
 	CASHA1         string        `json:"ca_sha1"`
 	// NotLoadedSources maps the name of each source with a secret that did

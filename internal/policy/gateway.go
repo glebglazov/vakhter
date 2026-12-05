@@ -23,17 +23,30 @@ func (p Policy) OnGateway(name string) Policy {
 // checks only this part, so a secret for another gateway is never in its
 // memory, and a secret that it holds only to send on waits for a proof here
 // too. OnGateway(name) of the result is what it serves.
+//
+// The proofs of the result are the ones of its own entry in gateways:, when
+// the entry lists any. No entry of the result keeps its proofs: the proofs of
+// another gateway are not a right of this one, so their change is no change
+// here.
 func (p Policy) Holds(name string) Policy {
 	var relayed []string
 	if name != "" {
 		relayed = p.RelayedTo(name)
 	}
-	return p.keep(func(gateways []string, loc secrets.Location) bool {
+	out := p.keep(func(gateways []string, loc secrets.Location) bool {
 		if slices.Contains(gateways, name) {
 			return true
 		}
 		return loc.Source.ReadBy == secrets.ByOwner && slices.ContainsFunc(gateways, func(g string) bool { return slices.Contains(relayed, g) })
 	})
+	out.Members = slices.Clone(p.Members)
+	for i, m := range out.Members {
+		if m.Name == name && m.Proofs != nil {
+			out.Gateway = Gateway{Proofs: m.Proofs, File: m.File}
+		}
+		out.Members[i].Proofs = nil
+	}
+	return out
 }
 
 // keep is p with only the secrets that a secret with no gateways (which is

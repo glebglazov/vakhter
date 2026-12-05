@@ -138,6 +138,7 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	if len(st.NoticesFor) > 0 {
 		fmt.Fprintf(c.out, "notice hub for: %s\n", strings.Join(st.NoticesFor, ", "))
 	}
+	fmt.Fprintf(c.out, "policy version: %s\n", policyVersionLine(st.PolicyVersion))
 	for _, w := range st.Waiting {
 		fmt.Fprintf(c.out, "waiting for approval: %s\n", w)
 	}
@@ -277,6 +278,9 @@ func (c *cli) stagePolicy(ctx context.Context, args []string) error {
 	for _, r := range res.Removals {
 		fmt.Fprintf(c.out, "applied: %s\n", r)
 	}
+	if res.Version > 0 {
+		fmt.Fprintf(c.out, "the signed policy version %d approved these files\n", res.Version)
+	}
 	if res.Applied {
 		fmt.Fprintln(c.out, "the policy is applied")
 		return nil
@@ -312,10 +316,29 @@ func (c *cli) showPolicy(ctx context.Context, args []string) error {
 		return showPolicyAs(shown.Running, *as, c.out)
 	}
 	printPolicy(shown.Running, c.out)
+	fmt.Fprintf(c.out, "policy version: %s\n", policyVersionLine(shown.Version))
 	for _, w := range shown.Waiting {
 		fmt.Fprintf(c.out, "waiting for approval: %s\n", w)
 	}
 	return nil
+}
+
+// policyVersionLine says which signed policy version runs, and which signed
+// policy waits for its files, with the hashes that a person compares between
+// gateways.
+func policyVersionLine(v control.PolicyVersion) string {
+	line := fmt.Sprint(v.Runs)
+	if v.Runs == 0 {
+		line += " (no passkey has signed a policy here yet)"
+	}
+	if v.Signed > 0 {
+		staged := "nothing is staged"
+		if v.StagedFiles != "" {
+			staged = "the staged files are " + v.StagedFiles
+		}
+		line += fmt.Sprintf("; the signed version %d waits for the files %s (%s)", v.Signed, v.SignedFiles, staged)
+	}
+	return line
 }
 
 func (c *cli) renewCA(ctx context.Context, args []string) error {

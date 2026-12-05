@@ -25,7 +25,12 @@ type Member struct {
 	// notices to the phones that subscribed on its own page. Empty: this
 	// gateway sends its own notices.
 	NoticesTo string
-	File      string
+	// Proofs are the proofs that this gateway accepts, in place of the ones
+	// of the gateway: key. Empty: those. Thus one set of policy files, which
+	// one signed policy can cover, gives the Mac touch_id and a Linux
+	// gateway the passkey only.
+	Proofs []ProofKind
+	File   string
 }
 
 type OwnerLoad string
@@ -38,10 +43,11 @@ const (
 )
 
 type fileMember struct {
-	Key         string `yaml:"key"`
-	SecretsFrom string `yaml:"secrets_from,omitempty"`
-	OwnerLoad   string `yaml:"owner_load,omitempty"`
-	NoticesTo   string `yaml:"notices_to,omitempty"`
+	Key         string   `yaml:"key"`
+	SecretsFrom string   `yaml:"secrets_from,omitempty"`
+	OwnerLoad   string   `yaml:"owner_load,omitempty"`
+	NoticesTo   string   `yaml:"notices_to,omitempty"`
+	Proofs      []string `yaml:"proofs,omitempty"`
 }
 
 func checkMember(name string, fm fileMember, path string) (Member, error) {
@@ -53,6 +59,13 @@ func checkMember(name string, fm fileMember, path string) (Member, error) {
 		return Member{}, fmt.Errorf("policy %s: gateways: %s: key: %w (vakhter status on that gateway prints it)", path, name, err)
 	}
 	m := Member{Name: name, Key: key, SecretsFrom: fm.SecretsFrom, OwnerLoad: OwnerLoadAllowed, NoticesTo: fm.NoticesTo, File: path}
+	if fm.Proofs != nil {
+		proofs, err := checkProofs(fm.Proofs)
+		if err != nil {
+			return Member{}, fmt.Errorf("policy %s: gateways: %s: %w", path, name, err)
+		}
+		m.Proofs = proofs
+	}
 	switch OwnerLoad(fm.OwnerLoad) {
 	case "", OwnerLoadAllowed:
 	case OwnerLoadRefused:

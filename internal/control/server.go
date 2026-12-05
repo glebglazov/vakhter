@@ -89,6 +89,10 @@ type Config struct {
 	// GatewayURL gives the approval page of another gateway by its name.
 	// Default: the name in the tailnet domain of Party, at Party's port.
 	GatewayURL func(name string) string
+	// CarryRetry is the first wait before a signed policy goes again to a
+	// gateway that did not take it; each wait after it is double, up to 10
+	// minutes. Default 30 s.
+	CarryRetry time.Duration
 }
 
 // Server owns the policy on disk, the state of the gateway, the pending
@@ -123,6 +127,12 @@ type Server struct {
 	relay relayState
 
 	hub hubLast // the last answer of the notice hub
+
+	// signed is the policy version that runs and the newest signed policy,
+	// as state/policy-version.json keeps them. mu guards it.
+	signed versionState
+	// carry wakes carryLoop when there is a new signed policy to send.
+	carry chan struct{}
 }
 
 // New reads the owner's uid that install wrote into the state folder.
@@ -162,6 +172,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.RelayClient == nil {
 		cfg.RelayClient = &http.Client{Timeout: relayTimeout}
 	}
+	if cfg.CarryRetry == 0 {
+		cfg.CarryRetry = relayFirstRetry
+	}
 	n, err := newNotices(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("notices: %w", err)
@@ -177,6 +190,7 @@ func New(cfg Config) (*Server, error) {
 		pending:   map[string]*pendingOp{}, enrolls: map[string]*enrollment{}, links: map[string]*deviceLink{}, waiting: map[string]*registration{},
 		uses:  newUseApprovals(),
 		relay: relayState{sends: map[string]*relaySend{}, asks: map[string]time.Time{}, seen: map[string]time.Time{}},
+		carry: make(chan struct{}, 1),
 	}
 	dropped, err := proof.MigrateApprovers(s.keys, s.approvers)
 	if err != nil {
@@ -226,6 +240,7 @@ func (s *Server) Serve(ctx context.Context, ln *net.UnixListener) error {
 	defer os.Remove(s.cfg.Socket)
 	go s.noticeOnStart(ctx)
 	go s.askLoop(ctx)
+	go s.carryLoop(ctx)
 	for {
 		conn, err := ln.AcceptUnix()
 		if err != nil {
@@ -245,6 +260,7 @@ type call struct {
 	gone  <-chan struct{} // closed when the client leaves
 	entry *audit.Entry    // the audit entry of the request; an operation may fill it
 	emit  func(Challenge) // sends one more line to the client
+	proof given           // the proof that came, for an operation that asked one
 }
 
 func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
@@ -316,8 +332,9 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 		fail(audit.Error, err)
 		return
 	}
+	var proven given
 	if prep.text != "" {
-		if err := s.awaitProof(ctx, prep.text+"\n\n"+askedBy(peer), prep.noTouch, gone, send); err != nil {
+		if proven, err = s.awaitProof(ctx, prep.text+"\n\n"+askedBy(peer), prep.challenge, prep.noTouch, gone, send); err != nil {
 			outcome := audit.Error
 			switch {
 			case errors.Is(err, errExpired):
@@ -331,7 +348,7 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 	}
 
 	entry.Outcome = audit.Done
-	c := &call{ctx: ctx, peer: peer, gone: gone, entry: &entry, emit: func(ch Challenge) { send(Reply{Challenge: &ch}) }}
+	c := &call{ctx: ctx, peer: peer, gone: gone, entry: &entry, emit: func(ch Challenge) { send(Reply{Challenge: &ch}) }, proof: proven}
 	result, err := prep.run(c)
 	if err != nil {
 		fail(audit.Error, err)
@@ -389,6 +406,13 @@ type pendingOp struct {
 	// hub that took the notice, or "": nil when no notice went out.
 	noticed  <-chan string
 	prompted bool
+	given    given // set when proven closes
+}
+
+// given is the proof that a pending operation got.
+type given struct {
+	kind      policy.ProofKind
+	assertion proof.Assertion // the passkey's signature, for a passkey
 }
 
 var (
@@ -435,22 +459,23 @@ func (s *Server) noProofReason(without []policy.ProofKind) string {
 }
 
 // awaitProof sends the challenge of an operation and waits until a proof
-// comes, the time is up, or the client leaves.
+// comes, the time is up, or the client leaves. It returns the proof.
 //
-// noTouch leaves Touch ID out: an operation that makes a Touch ID key is
-// approved the old way.
-func (s *Server) awaitProof(ctx context.Context, text string, noTouch bool, gone <-chan struct{}, send func(Reply)) error {
+// challenge is what the passkey must sign; nil gives a random one. noTouch
+// leaves Touch ID out: an operation that makes a Touch ID key is approved the
+// old way.
+func (s *Server) awaitProof(ctx context.Context, text string, challenge []byte, noTouch bool, gone <-chan struct{}, send func(Reply)) (given, error) {
 	var without []policy.ProofKind
 	if noTouch {
 		without = append(without, policy.TouchID)
 	}
 	accepts := s.accepts(without...)
 	if len(accepts) == 0 {
-		return errors.New("no proof can be given: " + s.noProofReason(without))
+		return given{}, errors.New("no proof can be given: " + s.noProofReason(without))
 	}
-	p, err := s.newPending(text, accepts, s.cfg.ProofWait)
+	p, err := s.newPending(text, accepts, s.cfg.ProofWait, challenge)
 	if err != nil {
-		return err
+		return given{}, err
 	}
 	defer s.dropPending(p)
 
@@ -466,34 +491,41 @@ func (s *Server) awaitProof(ctx context.Context, text string, noTouch bool, gone
 	select {
 	case <-p.proven:
 	case <-timer.C:
-		return errExpired
+		return given{}, errExpired
 	case <-gone:
-		return errGone
+		return given{}, errGone
 	case <-ctx.Done():
-		return ctx.Err()
+		return given{}, ctx.Err()
 	}
 	select {
 	case <-gone: // both are ready: the client's leaving wins
-		return errGone
+		return given{}, errGone
 	default:
-		return nil
+		return p.given, nil
 	}
 }
 
 // newPending makes an operation that waits for a proof of one of accepts for
-// ttl, and lists it where the approval page finds it.
-func (s *Server) newPending(text string, accepts []policy.ProofKind, ttl time.Duration) (*pendingOp, error) {
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return nil, err
+// ttl, and lists it where the approval page finds it. The nonce is the
+// challenge: a random one when challenge is nil. A given challenge, such as
+// that of a signed policy, can be asked only once at a time.
+func (s *Server) newPending(text string, accepts []policy.ProofKind, ttl time.Duration, challenge []byte) (*pendingOp, error) {
+	if challenge == nil {
+		challenge = make([]byte, 32)
+		if _, err := rand.Read(challenge); err != nil {
+			return nil, err
+		}
 	}
 	p := &pendingOp{
-		nonce: base64.RawURLEncoding.EncodeToString(raw), challenge: raw, text: text, accepts: accepts,
+		nonce: base64.RawURLEncoding.EncodeToString(challenge), challenge: challenge, text: text, accepts: accepts,
 		expires: s.cfg.Now().Add(ttl), proven: make(chan struct{}),
 	}
 	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	if _, ok := s.pending[p.nonce]; ok {
+		return nil, errors.New("the same operation waits for a proof already")
+	}
 	s.pending[p.nonce] = p
-	s.pmu.Unlock()
 	return p, nil
 }
 
@@ -546,6 +578,7 @@ func (s *Server) markProven(nonce string, kind policy.ProofKind, check func(p *p
 		}
 	}
 	p.isProven = true
+	p.given.kind = kind
 	close(p.proven)
 	return nil
 }
@@ -577,6 +610,7 @@ func (s *Server) Prove(nonce string, a proof.Assertion) error {
 		if err != nil {
 			return err
 		}
+		p.given.assertion = a
 		// The new sign count is kept before the operation runs, so a replay of
 		// this assertion fails even if the gateway stops now.
 		return s.keys.Update(key)
