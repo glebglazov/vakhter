@@ -324,9 +324,12 @@ func (c *cli) trustRenewed(res control.CARenewResult) error {
 	fmt.Fprintf(c.out, "old CA kept in %s\n", res.OldKept)
 	if err := userKeychain.Remove(res.OldSHA1); err != nil {
 		fmt.Fprintf(c.out, "the old CA is not removed from %s (%v); remove it with: security delete-certificate -Z %s\n", userKeychain.Where(), err, res.OldSHA1)
-		return nil
+	} else {
+		fmt.Fprintf(c.out, "old CA removed from %s\n", userKeychain.Where())
 	}
-	fmt.Fprintf(c.out, "old CA removed from %s\n", userKeychain.Where())
+	// The gateway signs with the new CA at once, but a program reads the CA
+	// file only when it starts, and Node keeps it in memory.
+	fmt.Fprintln(c.out, "restart each program that vakhter run started, such as each claude-personal session: it trusts only the old CA, and its calls through the gateway fail TLS")
 	return nil
 }
 

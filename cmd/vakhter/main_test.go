@@ -318,6 +318,28 @@ func TestRenewSaysHowToRemoveTheOldCAWhenTheKeychainFails(t *testing.T) {
 	}
 }
 
+// A program that vakhter run started read the old CA when it started, and Node
+// keeps it in memory, so it fails TLS to the gateway until it restarts.
+func TestRenewSaysToRestartTheProgramsThatHoldTheOldCA(t *testing.T) {
+	for name, k := range map[string]*fakeKeychain{"removed": {}, "keychain fails": {removeErr: errors.New("not found")}} {
+		useKeychain(t, k)
+		var out bytes.Buffer
+		c := &cli{out: &out}
+		if err := c.trustRenewed(control.CARenewResult{CertPath: "/p/ca.pem", NewSHA1: "NEW", OldSHA1: "OLD"}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "restart each program that vakhter run started") || !strings.Contains(out.String(), "claude-personal") {
+			t.Errorf("%s: %q", name, out.String())
+		}
+	}
+	useKeychain(t, &fakeKeychain{})
+	var out bytes.Buffer
+	c := &cli{out: &out}
+	if err := c.trustRenewed(control.CARenewResult{CertPath: "/p/ca.pem", NewSHA1: "NEW"}); err != nil || strings.Contains(out.String(), "restart") {
+		t.Fatalf("first CA: %q %v", out.String(), err)
+	}
+}
+
 func TestRunFillsTheEnvAndExecsTheCommand(t *testing.T) {
 	t.Setenv("CLAUDECODE", "")
 	home, public := t.TempDir(), t.TempDir()

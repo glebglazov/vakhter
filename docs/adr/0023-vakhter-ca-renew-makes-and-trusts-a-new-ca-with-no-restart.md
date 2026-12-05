@@ -2,6 +2,8 @@
 
 A new host in the policy needs a new gateway CA, because the name constraints of a CA cannot change. `vakhter ca renew` does every step of that change: it moves the old CA to `old-ca/<SHA-1>/` in the home, makes a new CA for the hosts of the policy, trusts it in the login keychain, and removes the old one from the keychain. A running `serve` sees the new `ca.pem` and uses it from its next reload, together with the policy that needed it. So adding a host takes one command and no restart.
 
+No restart is for the gateway only. A program that `vakhter run` started read the CA file when it started, and Node keeps it in memory, so it trusts only the old CA and its calls through the gateway fail TLS. The command says to restart those programs, such as each `claude-personal` session.
+
 The person runs the command, not `serve`. macOS asks for a password or Touch ID before it trusts a root, and a gateway that runs in the background cannot ask. When the old CA cannot be removed from the keychain, the command prints the `security delete-certificate` line to run.
 
 ## Considered Options
