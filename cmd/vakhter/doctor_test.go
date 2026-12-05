@@ -76,8 +76,11 @@ func newWorld(t *testing.T, o worldOptions) *world {
 	t.Cleanup(func() { pathOwner = oldOwner })
 
 	w.servePage(t)
-	err := proof.OpenKeys(filepath.Join(w.g.state, "proof-keys.json")).Add(proof.Key{ID: []byte("id1"), PublicKey: []byte("pk"), Name: "phone", Added: time.Now(), From: phone})
+	err := proof.OpenKeys(filepath.Join(w.g.state, "proof-keys.json")).Add(proof.Key{ID: []byte("id1"), PublicKey: []byte("pk"), Name: "phone", Added: time.Now()})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proof.OpenApprovers(filepath.Join(w.g.state, "approvers.json")).Add(proof.Approver{Name: "phone", From: phone, Added: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	w.token = w.issueToken(t, "gleb", 30*24*time.Hour)
@@ -167,7 +170,7 @@ func TestDoctorPassesEveryCheckOnAHealthyMacAndPrintsNoToken(t *testing.T) {
 		"✓ socket answers this user", "✓ daemon binary is this CLI: SHA-256 ", "✓ secrets loaded", "✓ a passkey can approve: 1 passkey(s)",
 		"✓ tailnet: mac.tail1234.ts.net, 100.64.0.1", "✓ approval page answers: TLS to 100.64.0.1:7843",
 		"✓ approval certificate name: mac.tail1234.ts.net", "✓ approval certificate days left: 8", // 89 days or 90
-		"✓ phone phone (100.64.0.31): iphone is online", "✓ gateway CA trusted by this user", "✓ VAKHTER_TOKEN is set",
+		"✓ approver device phone (100.64.0.31): iphone is online", "✓ gateway CA trusted by this user", "✓ VAKHTER_TOKEN is set",
 		"✓ token known to the gateway: gleb, 29 days left", "✓ vakhter-wrap link for gh", "✓ vakhter-wrap link for npm", "Every check passed.")
 	if strings.Contains(out, w.token) {
 		t.Fatal("doctor printed the gateway token")
@@ -185,7 +188,7 @@ func TestDoctorStopsAChainAtItsFirstFailureAndStillRunsTheOtherChains(t *testing
 		"✗ daemon loaded: launchd does not have "+install.Label,
 		"– daemon running (skipped: daemon loaded failed)", "– socket answers this user (skipped: daemon loaded failed)",
 		"– daemon binary is this CLI (skipped: daemon loaded failed)", "– secrets loaded (skipped: daemon loaded failed)",
-		"– approval page answers (skipped: daemon loaded failed)", "– approving phones (skipped: daemon loaded failed)",
+		"– approval page answers (skipped: daemon loaded failed)", "– approver devices (skipped: daemon loaded failed)",
 		"– token known to the gateway (skipped: daemon loaded failed)",
 		// Independent chains still run.
 		"✓ tailnet", "✓ VAKHTER_TOKEN is set", "✓ vakhter-wrap link for gh",
@@ -313,7 +316,7 @@ func TestDoctorWarnsForAnOfflinePhoneAndFailsForAnAddressOffTheTailnet(t *testin
 	if err != nil {
 		t.Fatalf("a warning must not fail doctor: %v\n%s", err, out)
 	}
-	has(t, out, "! phone phone (100.64.0.31): iphone is offline", "switch on the phone", "Fixes:")
+	has(t, out, "! approver device phone (100.64.0.31): iphone is offline", "switch on the device", "Fixes:")
 	if strings.Contains(out, "Root cause") {
 		t.Errorf("a warning is no root cause:\n%s", out)
 	}
@@ -323,7 +326,7 @@ func TestDoctorWarnsForAnOfflinePhoneAndFailsForAnAddressOffTheTailnet(t *testin
 	if err == nil {
 		t.Fatal("no error")
 	}
-	has(t, out, "✗ phone phone (100.64.0.31): its address is not a device of this tailnet", "sudo vakhter proof reset")
+	has(t, out, "✗ approver device phone (100.64.0.31): its address is not a device of this tailnet", "vakhter proof device remove phone")
 }
 
 func TestDoctorFailsWithNoPasskeyThatMayApproveAndSkipsThePhones(t *testing.T) {
@@ -333,7 +336,7 @@ func TestDoctorFailsWithNoPasskeyThatMayApproveAndSkipsThePhones(t *testing.T) {
 	if err == nil {
 		t.Fatal("no error")
 	}
-	has(t, out, "✗ a passkey can approve: no passkey can approve", "– approving phones (skipped: a passkey can approve failed)", "sudo vakhter setup")
+	has(t, out, "✗ a passkey can approve: no passkey can approve", "– approver devices (skipped: a passkey can approve failed)", "sudo vakhter setup")
 }
 
 func TestDoctorFailsWhenTheUsersKeychainDoesNotTrustTheGatewayCA(t *testing.T) {

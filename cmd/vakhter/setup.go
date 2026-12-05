@@ -85,15 +85,18 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 	if !st.ApprovePage {
 		return errors.New("the gateway runs without its approval page: a passkey cannot prove")
 	}
-	if st.NoAddress > 0 {
-		fmt.Fprintf(c.out, "%d passkey(s) from an older version have no address and cannot approve; they are replaced when you enroll again.\n", st.NoAddress)
-	}
 	if st.OtherAddress > 0 {
 		fmt.Fprintf(c.out, "%d passkey(s) were made for another passkey address and cannot sign here; remove them with vakhter proof remove.\n", st.OtherAddress)
 	}
 	if st.Passkeys > 0 {
 		c.done(true, fmt.Sprintf("%d passkey(s) enrolled", st.Passkeys))
+		if st.Devices == 0 {
+			fmt.Fprintln(c.out, "No approver device yet, so no passkey can approve: run vakhter proof device add --name NAME on each device that approves.")
+		}
 	} else {
+		if st.PasskeyAddress != st.Name {
+			fmt.Fprintf(c.out, "No passkey can sign here. If another gateway of %s has one, stop here and run vakhter proof export there and sudo vakhter proof import here: then one passkey signs on both.\n", st.PasskeyAddress)
+		}
 		if err := c.enrollPasskey(ctx, f, *passkey); err != nil {
 			return err
 		}

@@ -93,7 +93,10 @@ func newRig(t *testing.T, files map[string]string, tweak ...func(*Config)) *rig 
 	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	r.phone = authenticator{priv: priv, id: []byte("phone-credential")}
 	spki, _ := x509.MarshalPKIXPublicKey(&priv.PublicKey)
-	if err := proof.OpenKeys(filepath.Join(r.state, "proof-keys.json")).Add(proof.Key{ID: r.phone.id, PublicKey: spki, Name: "phone", Added: time.Now(), From: phoneIP}); err != nil {
+	if err := proof.OpenKeys(filepath.Join(r.state, "proof-keys.json")).Add(proof.Key{ID: r.phone.id, PublicKey: spki, Name: "phone", Added: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := proof.OpenApprovers(filepath.Join(r.state, "approvers.json")).Add(proof.Approver{Name: "phone", From: phoneIP, Added: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -337,7 +340,7 @@ var importable = func() ExportedKey {
 	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	spki, _ := x509.MarshalPKIXPublicKey(&priv.PublicKey)
 	b64 := base64.RawURLEncoding.EncodeToString
-	return ExportedKey{Name: "ipad", ID: b64([]byte("ipad-credential")), PublicKey: b64(spki), RPID: party.ID, From: "100.64.0.8"}
+	return ExportedKey{Name: "ipad", ID: b64([]byte("ipad-credential")), PublicKey: b64(spki), RPID: party.ID}
 }()
 
 func provedOps() []provedOp {
@@ -360,6 +363,10 @@ func provedOps() []provedOp {
 			}},
 		{name: "proof.enroll with a passkey enrolled", op: "proof.enroll", uid: func(*rig) int { return 0 },
 			undone: func(t *testing.T, r *rig) bool { return len(r.srv.enrolls) == 0 }},
+		{name: "device.add with an approver device", op: "device.add", args: DeviceArgs{Name: "ipad"}, uid: func(*rig) int { return 0 },
+			undone: func(t *testing.T, r *rig) bool { return len(r.srv.links) == 0 }},
+		{name: "device.remove", op: "device.remove", args: DeviceArgs{Name: "phone"}, uid: ownerUID,
+			undone: func(t *testing.T, r *rig) bool { return r.srv.MayApprove(phoneIP) }},
 		{name: "proof.import with a passkey enrolled", op: "proof.import", uid: func(*rig) int { return 0 },
 			args: ImportArgs{Keys: []ExportedKey{importable}},
 			undone: func(t *testing.T, r *rig) bool {
@@ -721,6 +728,7 @@ func TestAChangeToTheProofsIsApprovedWithTheOldProofs(t *testing.T) {
 func TestEnrollingWithRootWhenNoPasskeyIsEnrolled(t *testing.T) {
 	r := newRig(t, defaultFiles())
 	os.Remove(filepath.Join(r.state, "proof-keys.json"))
+	os.Remove(filepath.Join(r.state, "approvers.json"))
 	s := r.open(0, "proof.enroll", EnrollArgs{Name: "iphone"})
 	ch := s.challenge() // the link of the registration, not a proof challenge
 	if ch.Nonce != "" || !strings.HasPrefix(ch.Link, party.Origin+"/enroll/") {
@@ -762,10 +770,10 @@ func TestEnrollingWithRootWhenNoPasskeyIsEnrolled(t *testing.T) {
 	if got := r.open(0, "proof.confirm", ConfirmArgs{Confirm: "nope"}).errorText(); !strings.Contains(got, "no registration waits") {
 		t.Fatalf("%q", got)
 	}
-	if got := result[PasskeyInfo](t, r.open(0, "proof.confirm", ConfirmArgs{Confirm: res.Confirm})); got.Name != "iphone" || got.From != phoneIP.String() {
+	if got := result[ConfirmResult](t, r.open(0, "proof.confirm", ConfirmArgs{Confirm: res.Confirm})); got.Passkey != "iphone" || got.Device != "iphone" || got.From != phoneIP.String() {
 		t.Fatalf("%+v", got)
 	}
-	if list := result[[]PasskeyInfo](t, r.open(r.owner, "proof.list", nil)); len(list) != 1 || list[0].From != phoneIP.String() {
+	if list := result[[]PasskeyInfo](t, r.open(r.owner, "proof.list", nil)); len(list) != 1 {
 		t.Fatalf("%+v", list)
 	}
 	if !r.srv.MayApprove(phoneIP) || r.srv.MayApprove(netip.MustParseAddr("100.64.0.8")) {
@@ -786,6 +794,7 @@ func TestARegistrationNobodyConfirmsExpiresWithTheEnrollment(t *testing.T) {
 	clock := func() time.Time { return time.Unix(0, now.Load()) }
 	r := newRig(t, defaultFiles(), func(c *Config) { c.Now = clock })
 	os.Remove(filepath.Join(r.state, "proof-keys.json"))
+	os.Remove(filepath.Join(r.state, "approvers.json"))
 	s := r.open(0, "proof.enroll", EnrollArgs{Name: "iphone"})
 	id := strings.TrimPrefix(s.challenge().Link, party.Origin+"/enroll/")
 	e, _ := r.srv.Enrollment(id)
@@ -798,45 +807,6 @@ func TestARegistrationNobodyConfirmsExpiresWithTheEnrollment(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 	if list := result[[]PasskeyInfo](t, r.open(r.owner, "proof.list", nil)); len(list) != 0 {
-		t.Fatalf("%+v", list)
-	}
-}
-
-// A key that an older version kept has no address: it cannot approve, status
-// says to enroll again, root may enroll without a proof, and the new
-// registration of the same credential takes its place.
-func TestAKeyWithNoAddressCannotApproveAndIsReplacedByAnEnrollment(t *testing.T) {
-	r := newRig(t, defaultFiles())
-	spki, _ := x509.MarshalPKIXPublicKey(&r.phone.priv.PublicKey)
-	old := []proof.Key{{ID: r.phone.id, PublicKey: spki, Name: "phone", Added: time.Now()}}
-	data, _ := json.Marshal(old)
-	os.WriteFile(filepath.Join(r.state, "proof-keys.json"), data, 0o600)
-
-	st := result[Status](t, r.open(r.owner, "status", nil))
-	if st.Passkeys != 0 || st.NoAddress != 1 {
-		t.Fatalf("%+v", st)
-	}
-	if r.srv.MayApprove(phoneIP) || len(r.srv.Credentials()) != 0 {
-		t.Fatal("a key with no address can approve")
-	}
-	if ch := r.open(r.owner, "token.issue", IssueArgs{As: "gleb"}).challenge(); len(ch.Nonce) == 0 {
-		t.Fatal("no challenge")
-	} else if a := r.assertion(ch.Nonce); r.srv.Prove(ch.Nonce, a) == nil {
-		t.Fatal("the old key proved")
-	}
-
-	s := r.open(0, "proof.enroll", EnrollArgs{Name: "phone"})
-	id := strings.TrimPrefix(s.challenge().Link, party.Origin+"/enroll/")
-	e, _ := r.srv.Enrollment(id)
-	if len(e.Exclude) != 0 {
-		t.Fatal("the phone may not register again: the old key is excluded")
-	}
-	if err := r.srv.Enroll(id, phoneIP, r.registration(e.Challenge)); err != nil {
-		t.Fatal(err)
-	}
-	res := result[EnrollResult](t, s)
-	result[PasskeyInfo](t, r.open(0, "proof.confirm", ConfirmArgs{Confirm: res.Confirm}))
-	if list := result[[]PasskeyInfo](t, r.open(r.owner, "proof.list", nil)); len(list) != 1 || list[0].From == "" {
 		t.Fatalf("%+v", list)
 	}
 }
@@ -1035,7 +1005,7 @@ func TestOnlyRootResetsTheProofsAndTheAuditLogNamesWhatWent(t *testing.T) {
 			reset = l
 		}
 	}
-	if reset == nil || reset["reason"] != "removed 1 passkey(s): phone" || reset["peer"].(map[string]any)["uid"] != float64(0) {
+	if reset == nil || reset["reason"] != "removed 1 passkey(s): phone; approver devices: phone" || reset["peer"].(map[string]any)["uid"] != float64(0) {
 		t.Fatalf("audit lines: %v", lines)
 	}
 }

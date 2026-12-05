@@ -39,6 +39,14 @@ type Enrollment struct {
 	Expires   time.Time
 }
 
+// DeviceLink is an open invitation to add an approver device: the device signs
+// the challenge with a passkey that the gateway knows.
+type DeviceLink struct {
+	ID        string // random, base64url, in the /device/<id> link
+	Challenge []byte
+	Expires   time.Time
+}
+
 // Backend is the gateway side of the page. The control server implements it.
 type Backend interface {
 	Party() proof.Party
@@ -49,7 +57,11 @@ type Backend interface {
 	// Enroll checks the registration and holds the key until the person at
 	// the CLI confirms the address it came from.
 	Enroll(id string, from netip.Addr, r proof.Registration) error
-	// MayApprove says whether the address belongs to an enrolled passkey.
+	DeviceLink(id string) (DeviceLink, bool)
+	// AddDevice checks the signature and holds the address until the person
+	// at the CLI confirms it.
+	AddDevice(id string, from netip.Addr, a proof.Assertion) error
+	// MayApprove says whether the address is an approver device.
 	MayApprove(from netip.Addr) bool
 	// VAPIDPublic is the key a phone subscribes to notices with; nil when
 	// notices are off.
@@ -100,9 +112,9 @@ const csp = "default-src 'none'; script-src 'self'; style-src 'self'; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // Handler serves the pages. A POST that a remote address may not make is
-// refused with 403 and no detail: a proof only from the address of an enrolled
-// passkey (so is a subscription to notices), a registration from any address
-// of the tailnet.
+// refused with 403 and no detail: a proof only from an approver device (so is
+// a subscription to notices), a registration or the signature of a new device
+// from any address of the tailnet.
 func Handler(b Backend) http.Handler {
 	s := &server{b: b}
 	mux := http.NewServeMux()
@@ -111,6 +123,8 @@ func Handler(b Backend) http.Handler {
 	mux.HandleFunc("POST /op/{nonce}", s.gate(s.b.MayApprove, s.prove))
 	mux.HandleFunc("GET /enroll/{id}", s.enroll)
 	mux.HandleFunc("POST /enroll/{id}", s.gate(onTailnet, s.register))
+	mux.HandleFunc("GET /device/{id}", s.device)
+	mux.HandleFunc("POST /device/{id}", s.gate(onTailnet, s.addDevice))
 	mux.HandleFunc("POST /notices", s.gate(s.b.MayApprove, s.subscribe))
 	// Another gateway calls these. The tailnet address only keeps the rest of
 	// the internet out: the Backend checks the gateway key that signed.
@@ -267,6 +281,18 @@ func (s *server) enroll(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *server) device(w http.ResponseWriter, r *http.Request) {
+	l, ok := s.b.DeviceLink(r.PathValue("id"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	s.render(w, "device.html", view{
+		Party: s.b.Party().ID, Challenge: b64(l.Challenge), Timeout: timeoutMs(l.Expires),
+		Credentials: b64All(s.b.Credentials()),
+	})
+}
+
 // body is what both pages post. Each byte field is base64url without padding.
 type body struct {
 	ID                string `json:"id"`
@@ -359,6 +385,31 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	reg := proof.Registration{ID: f[0], ClientDataJSON: f[1], AuthenticatorData: f[2], PublicKey: f[3], Algorithm: in.Algorithm}
 	from, _ := netip.ParseAddrPort(r.RemoteAddr) // the gate parsed it
 	if err := s.b.Enroll(id, from.Addr().Unmap(), reg); err != nil {
+		reply(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	reply(w, http.StatusOK, "")
+}
+
+func (s *server) addDevice(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, ok := s.b.DeviceLink(id); !ok {
+		http.NotFound(w, r)
+		return
+	}
+	in, err := readBody[body](w, r)
+	if err != nil {
+		reply(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	f, err := decode(in.ID, in.ClientDataJSON, in.AuthenticatorData, in.Signature)
+	if err != nil {
+		reply(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	a := proof.Assertion{ID: f[0], ClientDataJSON: f[1], AuthenticatorData: f[2], Signature: f[3]}
+	from, _ := netip.ParseAddrPort(r.RemoteAddr) // the gate parsed it
+	if err := s.b.AddDevice(id, from.Addr().Unmap(), a); err != nil {
 		reply(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}

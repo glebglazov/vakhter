@@ -33,35 +33,18 @@ func (k *Keys) Load() ([]Key, error) {
 	return keys, nil
 }
 
-// Add keeps a new key. A credential ID that is already enrolled is an error,
-// unless the old key has no From: it is an older version's key that cannot
-// approve, and the new key takes its place.
+// Add keeps a new key. A credential ID that is already enrolled is an error.
 func (k *Keys) Add(key Key) error {
 	keys, err := k.Load()
 	if err != nil {
 		return err
 	}
-	for i, have := range keys {
+	for _, have := range keys {
 		if bytes.Equal(have.ID, key.ID) {
-			if have.From.IsValid() {
-				return errors.New("passkey is already enrolled")
-			}
-			keys[i] = key
-			return k.write(keys)
+			return errors.New("passkey is already enrolled")
 		}
 	}
 	return k.write(append(keys, key))
-}
-
-// Approvers returns the keys that can approve: those with a From.
-func Approvers(keys []Key) []Key {
-	var out []Key
-	for _, key := range keys {
-		if key.From.IsValid() {
-			out = append(out, key)
-		}
-	}
-	return out
 }
 
 // Update replaces the enrolled key that has the same credential ID. The
@@ -112,16 +95,20 @@ func (k *Keys) RemoveAll() ([]Key, error) {
 	return keys, k.write([]Key{})
 }
 
-func (k *Keys) write(keys []Key) error {
-	data, err := json.MarshalIndent(keys, "", "  ")
+func (k *Keys) write(keys []Key) error { return writeJSON(k.path, keys) }
+
+// writeJSON replaces the file at path in one rename, with mode 0600, so a
+// reader never sees half of it.
+func writeJSON(path string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(k.path)
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".proof-keys-*") // mode 0600
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+"-*") // mode 0600
 	if err != nil {
 		return err
 	}
@@ -133,5 +120,5 @@ func (k *Keys) write(keys []Key) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), k.path)
+	return os.Rename(tmp.Name(), path)
 }

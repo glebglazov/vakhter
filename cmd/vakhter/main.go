@@ -35,7 +35,8 @@ const usage = `usage:
   vakhter token issue --as NAME [--ttl 12h] [--sudo] | token list | token revoke (--as NAME | ID...)
   vakhter policy show [--as CALLER] | policy stage [DIR] | policy approve [--sudo]
   vakhter ca renew [--sudo]
-  vakhter proof enroll [--name NAME | --touch-id] [--sudo] | proof remove REF [--sudo] | proof list | proof reset   (root; removes every passkey, for a lost phone)
+  vakhter proof enroll [--name NAME | --touch-id] [--sudo] | proof remove REF [--sudo] | proof list | proof reset   (root; removes every passkey and approver device, for a lost phone)
+  vakhter proof device add --name NAME [--sudo] | proof device remove NAME [--sudo] | proof device list   (the addresses that a passkey may approve from)
   vakhter proof export [--name NAME] | proof import [FILE] [--sudo]   (export prints the public half of each passkey; import on another gateway of the same passkey address reads it)
   vakhter secrets load [SOURCE...] [--refresh] [--sudo]   (reads the secrets of the sources that you read, with your own session, and sends them with one proof)
   vakhter audit [-n N]
@@ -88,6 +89,12 @@ func run(ctx context.Context, args []string, c *cli) error {
 		return c.exportProofs(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "proof" && args[1] == "import":
 		return c.importProofs(ctx, args[2:])
+	case len(args) >= 3 && args[0] == "proof" && args[1] == "device" && args[2] == "add":
+		return c.addDevice(ctx, args[3:])
+	case len(args) >= 3 && args[0] == "proof" && args[1] == "device" && args[2] == "remove":
+		return c.removeDevice(ctx, args[3:])
+	case len(args) >= 3 && args[0] == "proof" && args[1] == "device" && args[2] == "list":
+		return c.listDevices(ctx, args[3:])
 	case len(args) >= 1 && args[0] == "audit":
 		return c.readAudit(ctx, args[1:])
 	case len(args) >= 2 && args[0] == "secrets" && args[1] == "load":

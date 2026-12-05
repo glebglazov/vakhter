@@ -240,7 +240,7 @@ func (d *doctor) checks() []check {
 		{"approval page answers", []string{"tailnet", "socket answers this user"}, (*doctor).checkPage},
 		{"approval certificate name", []string{"approval page answers"}, (*doctor).checkCertName},
 		{"approval certificate days left", []string{"approval certificate name"}, (*doctor).checkCertDays},
-		{"approving phones", []string{"a passkey can approve", "tailnet"}, (*doctor).checkPhones},
+		{"approver devices", []string{"a passkey can approve", "tailnet"}, (*doctor).checkDevices},
 		{"gateway CA trusted by this user", []string{"socket answers this user"}, (*doctor).checkCA},
 		{"VAKHTER_TOKEN is set", nil, (*doctor).checkTokenSet},
 		{"token known to the gateway", []string{"VAKHTER_TOKEN is set", "socket answers this user"}, (*doctor).checkTokenKnown},
@@ -478,9 +478,6 @@ func (d *doctor) checkTouchID() []finding {
 
 func (d *doctor) checkPasskeys() []finding {
 	var unusable []string
-	if d.status.NoAddress > 0 {
-		unusable = append(unusable, fmt.Sprintf("%d older passkey(s) have no address", d.status.NoAddress))
-	}
 	if d.status.OtherAddress > 0 {
 		unusable = append(unusable, fmt.Sprintf("%d passkey(s) are for another passkey address than %s", d.status.OtherAddress, d.status.PasskeyAddress))
 	}
@@ -491,10 +488,13 @@ func (d *doctor) checkPasskeys() []finding {
 		}
 		return bad(msg, "sudo vakhter setup, or vakhter proof import of a passkey that another gateway exported")
 	}
+	if d.status.Devices == 0 {
+		return bad("no approver device, so no passkey can approve", "vakhter proof device add --name NAME")
+	}
 	if len(unusable) > 0 {
 		return []finding{{verdict: warn, detail: fmt.Sprintf("%d passkey(s) can approve; %s", d.status.Passkeys, strings.Join(unusable, "; ")), fix: "vakhter proof list, then vakhter proof remove for each one that cannot approve"}}
 	}
-	return ok(fmt.Sprintf("%d passkey(s) for %s", d.status.Passkeys, d.status.PasskeyAddress))
+	return ok(fmt.Sprintf("%d passkey(s) for %s, %d approver device(s)", d.status.Passkeys, d.status.PasskeyAddress, d.status.Devices))
 }
 
 func (d *doctor) checkTailnet() []finding {
@@ -534,31 +534,31 @@ func (d *doctor) checkCertDays() []finding {
 	return ok(fmt.Sprintf("%d days left", days))
 }
 
-// checkPhones looks at each passkey that may approve: its address must be a
-// device of this tailnet. An offline phone is a warning: it fixes itself when
-// the phone comes back.
-func (d *doctor) checkPhones() []finding {
-	keys, err := ask[[]control.PasskeyInfo](d.ctx, d.c, d.f, "proof.list", nil)
+// checkDevices looks at each approver device: its address must be a device of
+// this tailnet. An offline device is a warning: it fixes itself when the
+// device comes back.
+func (d *doctor) checkDevices() []finding {
+	devices, err := ask[[]control.DeviceInfo](d.ctx, d.c, d.f, "device.list", nil)
 	if err != nil {
-		return bad(err.Error(), "vakhter proof list")
+		return bad(err.Error(), "vakhter proof device list")
 	}
 	peers, err := tailscale.Peers()
 	if err != nil {
 		return bad(err.Error(), "tailscale status")
 	}
 	var out []finding
-	for _, k := range keys {
-		ip, err := netip.ParseAddr(k.From)
+	for _, dev := range devices {
+		ip, err := netip.ParseAddr(dev.From)
 		if err != nil {
-			continue // no address: checkPasskeys counted it
+			return bad(err.Error(), "vakhter proof device list")
 		}
-		name := "phone " + k.Name + " (" + k.From + ")"
+		name := "approver device " + dev.Name + " (" + dev.From + ")"
 		i := slices.IndexFunc(peers, func(p install.Peer) bool { return slices.Contains(p.IPs, ip) })
 		switch {
 		case i < 0:
-			out = append(out, finding{name: name, verdict: fail, detail: "its address is not a device of this tailnet", fix: "sudo vakhter proof reset"})
+			out = append(out, finding{name: name, verdict: fail, detail: "its address is not a device of this tailnet", fix: "vakhter proof device remove " + dev.Name})
 		case !peers[i].Online:
-			out = append(out, finding{name: name, verdict: warn, detail: peers[i].Name + " is offline", fix: "switch on the phone and open the Tailscale app"})
+			out = append(out, finding{name: name, verdict: warn, detail: peers[i].Name + " is offline", fix: "switch on the device and open the Tailscale app"})
 		default:
 			out = append(out, finding{name: name, verdict: pass, detail: peers[i].Name + " is online"})
 		}

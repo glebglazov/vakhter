@@ -20,13 +20,13 @@ func otherKey(t *testing.T, name string) ExportedKey {
 	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	spki, _ := x509.MarshalPKIXPublicKey(&priv.PublicKey)
 	b64 := base64.RawURLEncoding.EncodeToString
-	return ExportedKey{Name: name, ID: b64([]byte("id-of-" + name)), PublicKey: b64(spki), RPID: party.ID, From: "100.64.0.8"}
+	return ExportedKey{Name: name, ID: b64([]byte("id-of-" + name)), PublicKey: b64(spki), RPID: party.ID}
 }
 
 func TestAPasskeyExportedOnOneGatewayApprovesOnAnotherAfterRootImportsIt(t *testing.T) {
 	mac := newRig(t, defaultFiles())
 	exported := result[[]ExportedKey](t, mac.open(mac.owner, "proof.export", ExportArgs{Name: "phone"}))
-	if len(exported) != 1 || exported[0].RPID != party.ID || exported[0].From != phoneIP.String() {
+	if len(exported) != 1 || exported[0].RPID != party.ID {
 		t.Fatalf("%+v", exported)
 	}
 	if got := mac.open(mac.owner, "proof.export", ExportArgs{Name: "ipad"}).errorText(); !strings.Contains(got, "no passkey named") {
@@ -36,14 +36,18 @@ func TestAPasskeyExportedOnOneGatewayApprovesOnAnotherAfterRootImportsIt(t *test
 	// A new gateway with no passkey: root is the proof, as for proof.enroll.
 	hetzner := newRig(t, defaultFiles())
 	os.Remove(filepath.Join(hetzner.state, "proof-keys.json"))
+	os.Remove(filepath.Join(hetzner.state, "approvers.json"))
 	hetzner.phone = mac.phone // one passkey, in 1Password
 	res := result[ImportResult](t, hetzner.open(0, "proof.import", ImportArgs{Keys: exported}))
 	if len(res.Added) != 1 || res.Added[0] != "phone" {
 		t.Fatalf("%+v", res)
 	}
-	if !hetzner.srv.MayApprove(phoneIP) {
-		t.Fatal("the address of the imported passkey may not approve")
+	if hetzner.srv.MayApprove(phoneIP) {
+		t.Fatal("an import made an approver device")
 	}
+	// The phone signs a device link, and root needs no proof: no device can
+	// approve yet.
+	hetzner.addDevice(0, "phone", phoneIP)
 	s := hetzner.open(hetzner.owner, "token.issue", IssueArgs{As: "gleb"})
 	ch := s.challenge()
 	if err := hetzner.srv.Prove(ch.Nonce, hetzner.assertion(ch.Nonce)); err != nil {
@@ -79,8 +83,8 @@ func TestStatusCountsTheKeysOfAnotherPasskeyAddressAsUnableToSign(t *testing.T) 
 	if st.PasskeyAddress != "test.ts.net" || st.Passkeys != 0 || st.OtherAddress != 1 {
 		t.Fatalf("%+v", st)
 	}
-	if r.srv.MayApprove(phoneIP) {
-		t.Fatal("a passkey of the old address may approve")
+	if len(r.srv.Credentials()) != 0 {
+		t.Fatal("a passkey of the old address may sign")
 	}
 	// No passkey can sign, so root enrolls the new one with no proof.
 	if ch := r.open(0, "proof.enroll", nil).challenge(); ch.Nonce != "" {

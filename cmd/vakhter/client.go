@@ -114,8 +114,8 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	if st.BinarySHA256 != "" {
 		fmt.Fprintf(c.out, "daemon binary: SHA-256 %.12s\n", st.BinarySHA256)
 	}
-	if st.NoAddress > 0 {
-		fmt.Fprintf(c.out, "warning: %d passkey(s) have no address from an older version and cannot approve: enroll again with vakhter proof enroll\n", st.NoAddress)
+	if st.Passkeys > 0 && st.Devices == 0 {
+		fmt.Fprintln(c.out, "warning: no approver device, so no passkey can approve: add one with vakhter proof device add --name NAME")
 	}
 	if st.OtherAddress > 0 {
 		fmt.Fprintf(c.out, "warning: %d passkey(s) were made for another passkey address and cannot sign here: remove them with vakhter proof remove\n", st.OtherAddress)
@@ -124,7 +124,7 @@ func (c *cli) status(ctx context.Context, args []string) error {
 		fmt.Fprintln(c.out, "approval page: not running (serve has no --approve-name and --approve-addr), so a passkey cannot prove")
 	}
 	if st.ApprovePage {
-		fmt.Fprintf(c.out, "passkey address: %s\ndevices with notices: %d\n", st.PasskeyAddress, st.Notices)
+		fmt.Fprintf(c.out, "passkey address: %s\napprover devices: %d\ndevices with notices: %d\n", st.PasskeyAddress, st.Devices, st.Notices)
 	}
 	for _, w := range st.Waiting {
 		fmt.Fprintf(c.out, "waiting for approval: %s\n", w)
@@ -354,23 +354,88 @@ func (c *cli) enrollProof(ctx context.Context, args []string) error {
 }
 
 // enrollPasskey registers a passkey on the phone and keeps it only when the
-// person says that the address it came from is the phone in their hand. The
-// tailnet names do not tell the phone from another device, the address does.
+// person says that the address it came from is the device in their hand. That
+// device becomes an approver device.
 func (c *cli) enrollPasskey(ctx context.Context, f socketFlags, name string) error {
 	res, err := ask[control.EnrollResult](ctx, c, f, "proof.enroll", control.EnrollArgs{Name: name})
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(c.errOut, "The passkey came from %s. Is this your phone? [y/N] ", res.From)
-	answer, _ := bufio.NewReader(c.in).ReadString('\n')
-	if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
-		fmt.Fprintln(c.out, "not kept: the passkey is not enrolled")
-		return errors.New("the address of the passkey was not confirmed")
-	}
-	if _, err := ask[control.PasskeyInfo](ctx, c, f, "proof.confirm", control.ConfirmArgs{Confirm: res.Confirm}); err != nil {
+	kept, err := c.confirmAddress(ctx, f, res, "The passkey came from %s. Is this your device? [y/N] ", "not kept: the passkey is not enrolled")
+	if err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "enrolled the passkey %s from %s\n", res.Name, res.From)
+	fmt.Fprintf(c.out, "enrolled the passkey %s from %s\n", kept.Passkey, kept.From)
+	if kept.Device != "" {
+		fmt.Fprintf(c.out, "%s is the approver device %s\n", kept.From, kept.Device)
+	}
+	return nil
+}
+
+// confirmAddress asks the person whether the address that registered or
+// signed is the device in their hand, and keeps it only on yes. The tailnet
+// names do not tell one device from another, the address does.
+func (c *cli) confirmAddress(ctx context.Context, f socketFlags, res control.EnrollResult, question, refused string) (control.ConfirmResult, error) {
+	fmt.Fprintf(c.errOut, question, res.From)
+	answer, _ := bufio.NewReader(c.in).ReadString('\n')
+	if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+		fmt.Fprintln(c.out, refused)
+		return control.ConfirmResult{}, errors.New("the address was not confirmed")
+	}
+	return ask[control.ConfirmResult](ctx, c, f, "proof.confirm", control.ConfirmArgs{Confirm: res.Confirm})
+}
+
+// addDevice makes a new device an approver device: it signs a link with a
+// passkey that the gateway knows, and the person confirms its address.
+func (c *cli) addDevice(ctx context.Context, args []string) error {
+	fs, f := newFlags("proof device add", true)
+	name := fs.String("name", "", "a name for the device, such as ipad")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *name == "" {
+		return errors.New("give the device a name with --name")
+	}
+	res, err := ask[control.EnrollResult](ctx, c, f, "device.add", control.DeviceArgs{Name: *name})
+	if err != nil {
+		return err
+	}
+	kept, err := c.confirmAddress(ctx, f, res, "The passkey signed from %s. Is this the device "+*name+"? [y/N] ", "not kept: the device is not added")
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "added the approver device %s from %s\n", kept.Device, kept.From)
+	return nil
+}
+
+func (c *cli) removeDevice(ctx context.Context, args []string) error {
+	fs, f := newFlags("proof device remove", true)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New("give the name of one approver device")
+	}
+	gone, err := ask[control.DeviceInfo](ctx, c, f, "device.remove", control.DeviceArgs{Name: fs.Arg(0)})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "removed the approver device %s (%s)\n", gone.Name, gone.From)
+	return nil
+}
+
+func (c *cli) listDevices(ctx context.Context, args []string) error {
+	fs, f := newFlags("proof device list", false)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	devices, err := ask[[]control.DeviceInfo](ctx, c, f, "device.list", nil)
+	if err != nil {
+		return err
+	}
+	for _, d := range devices {
+		fmt.Fprintf(c.out, "%s  from %s  added %s\n", d.Name, d.From, d.Added.Local().Format(time.RFC3339))
+	}
 	return nil
 }
 
@@ -399,15 +464,11 @@ func (c *cli) listProofs(ctx context.Context, args []string) error {
 		return err
 	}
 	for _, k := range keys {
-		from := k.From
-		if from == "" {
-			from = "no address: enroll again"
-		}
 		note := ""
 		if k.OtherAddress {
 			note = "  (for another passkey address: cannot sign here)"
 		}
-		fmt.Fprintf(c.out, "%s  %s  from %s  added %s%s\n", k.Name, k.ID, from, k.Added.Local().Format(time.RFC3339), note)
+		fmt.Fprintf(c.out, "%s  %s  added %s%s\n", k.Name, k.ID, k.Added.Local().Format(time.RFC3339), note)
 	}
 	return nil
 }
@@ -484,7 +545,7 @@ func (c *cli) importProofs(ctx context.Context, args []string) error {
 	return nil
 }
 
-// resetProofs removes every passkey, for a lost phone. Root only, and the
+// resetProofs removes every passkey and every approver device, for a lost phone. Root only, and the
 // person confirms the count first: the phone cannot prove this, so sudo is
 // the proof, and the audit log keeps the names.
 func (c *cli) resetProofs(ctx context.Context, args []string) error {
@@ -512,7 +573,11 @@ func (c *cli) resetProofs(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "removed %d passkeys: %s\nNext: run sudo vakhter setup to enroll the new phone\n", res.Removed, strings.Join(res.Names, ", "))
+	fmt.Fprintf(c.out, "removed %d passkeys: %s\n", res.Removed, strings.Join(res.Names, ", "))
+	if len(res.Devices) > 0 {
+		fmt.Fprintf(c.out, "removed the approver devices: %s\n", strings.Join(res.Devices, ", "))
+	}
+	fmt.Fprintln(c.out, "Next: run sudo vakhter setup to enroll the new phone")
 	return nil
 }
 

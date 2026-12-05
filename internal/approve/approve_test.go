@@ -45,6 +45,8 @@ type fake struct {
 	subscribeErr error
 	relayed      []string
 	relayErr     error
+	link         DeviceLink
+	deviceFrom   []netip.Addr
 }
 
 func (f *fake) Party() proof.Party { return proof.Party{ID: "mac.tail.ts.net"} }
@@ -61,6 +63,11 @@ func (f *fake) Enrollment(id string) (Enrollment, bool) {
 func (f *fake) Enroll(id string, from netip.Addr, r proof.Registration) error {
 	f.enrolled = append(f.enrolled, r)
 	f.enrolledFrom = append(f.enrolledFrom, from)
+	return nil
+}
+func (f *fake) DeviceLink(id string) (DeviceLink, bool) { return f.link, id == f.link.ID }
+func (f *fake) AddDevice(id string, from netip.Addr, a proof.Assertion) error {
+	f.deviceFrom = append(f.deviceFrom, from)
 	return nil
 }
 func (f *fake) MayApprove(a netip.Addr) bool { return slices.Contains(f.approvers, a) }
@@ -86,6 +93,7 @@ func setup() (*fake, http.Handler) {
 	f := &fake{
 		pending:    []Pending{{Nonce: enc([]byte("nonce-bytes")), Text: "add <script>alert(1)</script>", Expires: time.Now().Add(time.Minute)}},
 		enrollment: Enrollment{ID: "e1", Challenge: []byte("c"), UserID: []byte("u"), Expires: time.Now().Add(time.Minute)},
+		link:       DeviceLink{ID: "d1", Challenge: []byte("dc"), Expires: time.Now().Add(time.Minute)},
 	}
 	f.approvers = []netip.Addr{netip.MustParseAddr("100.64.0.7")}
 	return f, Handler(f)
@@ -486,5 +494,27 @@ func TestAnotherGatewayReachesTheRelayRoutesOnlyFromTheTailnet(t *testing.T) {
 	f.relayErr = errors.New("gateway hetzner-workbench is not in the policy")
 	if w := do(h, "POST", "/relay/values", "100.100.1.2:443", "application/json", body); w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "hetzner") {
 		t.Fatalf("a refusal: %d %q", w.Code, w.Body)
+	}
+}
+
+// A new device is not an approver device yet, so its signature is taken from
+// any address of the tailnet, and the backend gets that address.
+func TestANewDeviceSignsFromAnyTailnetAddress(t *testing.T) {
+	f, h := setup()
+	page := do(h, "GET", "/device/d1", "100.64.0.9:1", "", "")
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), `data-challenge="`+enc([]byte("dc"))+`"`) {
+		t.Fatalf("device page: %d %s", page.Code, page.Body)
+	}
+	if w := do(h, "GET", "/device/nope", "100.64.0.9:1", "", ""); w.Code != http.StatusNotFound {
+		t.Fatalf("unknown link: %d", w.Code)
+	}
+	if w := do(h, "POST", "/device/d1", "203.0.113.5:1", "application/json", assertionJSON()); w.Code != http.StatusForbidden {
+		t.Fatalf("off the tailnet: %d", w.Code)
+	}
+	if w := do(h, "POST", "/device/d1", "100.64.0.9:1", "application/json", assertionJSON()); w.Code != http.StatusOK {
+		t.Fatalf("from the tailnet: %d %s", w.Code, w.Body)
+	}
+	if !slices.Equal(f.deviceFrom, []netip.Addr{netip.MustParseAddr("100.64.0.9")}) {
+		t.Fatalf("backend got %v", f.deviceFrom)
 	}
 }

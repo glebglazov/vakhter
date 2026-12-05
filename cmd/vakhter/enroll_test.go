@@ -86,7 +86,7 @@ func enrollAnswers(req control.Request) []control.Reply {
 			result(control.EnrollResult{Name: "iphone", From: "100.64.0.31", Confirm: "tok"}),
 		}
 	case "proof.confirm":
-		return []control.Reply{result(control.PasskeyInfo{Name: "iphone", From: "100.64.0.31"})}
+		return []control.Reply{result(control.ConfirmResult{Passkey: "iphone", Device: "iphone", From: "100.64.0.31"})}
 	}
 	return []control.Reply{{Error: "unexpected " + req.Op}}
 }
@@ -98,7 +98,7 @@ func TestEnrollShowsTheLinkAndACodeThenAsksIfThePhoneIsYours(t *testing.T) {
 	if err := run(context.Background(), []string{"proof", "enroll", "--name", "iphone", "--socket", g.socket}, c); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"https://mac.ts.net:7843/enroll/abc", "▀", "The passkey came from 100.64.0.31. Is this your phone? [y/N]"} {
+	for _, want := range []string{"https://mac.ts.net:7843/enroll/abc", "▀", "The passkey came from 100.64.0.31. Is this your device? [y/N]"} {
 		if !strings.Contains(errOut.String(), want) {
 			t.Errorf("stderr lacks %q:\n%s", want, errOut.String())
 		}
@@ -127,7 +127,7 @@ func TestEnrollSendsNoConfirmationUnlessTheAnswerIsYes(t *testing.T) {
 }
 
 func TestProofImportReadsWhatProofExportPrinted(t *testing.T) {
-	key := control.ExportedKey{Name: "1password", ID: "aWQ", PublicKey: "c3BraQ", RPID: "tail1234.ts.net", From: "100.64.0.31"}
+	key := control.ExportedKey{Name: "1password", ID: "aWQ", PublicKey: "c3BraQ", RPID: "tail1234.ts.net"}
 	var imported []control.ExportedKey
 	g := startFakeGateway(t, func(req control.Request) []control.Reply {
 		switch req.Op {
@@ -159,5 +159,37 @@ func TestProofImportReadsWhatProofExportPrinted(t *testing.T) {
 	c = &cli{out: io.Discard, errOut: io.Discard, in: strings.NewReader("not json")}
 	if err := run(context.Background(), []string{"proof", "import", "--socket", g.socket}, c); err == nil || !strings.Contains(err.Error(), "proof export printed") {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestDeviceAddShowsTheLinkAndKeepsTheDeviceOnlyAfterYes(t *testing.T) {
+	answers := func(req control.Request) []control.Reply {
+		switch req.Op {
+		case "device.add":
+			return []control.Reply{
+				{Challenge: &control.Challenge{Text: "Open this link on the device ipad.", Link: "https://mac.ts.net:7843/device/abc", Expires: time.Now().Add(time.Minute)}},
+				result(control.EnrollResult{Name: "ipad", From: "100.64.0.9", Confirm: "tok"}),
+			}
+		case "proof.confirm":
+			return []control.Reply{result(control.ConfirmResult{Device: "ipad", From: "100.64.0.9"})}
+		}
+		return []control.Reply{{Error: "unexpected " + req.Op}}
+	}
+	for answer, kept := range map[string]bool{"y\n": true, "n\n": false} {
+		g := startFakeGateway(t, answers)
+		var out, errOut strings.Builder
+		c := &cli{out: &out, errOut: &errOut, in: strings.NewReader(answer)}
+		err := run(context.Background(), []string{"proof", "device", "add", "--name", "ipad", "--socket", g.socket}, c)
+		if !strings.Contains(errOut.String(), "https://mac.ts.net:7843/device/abc") ||
+			!strings.Contains(errOut.String(), "The passkey signed from 100.64.0.9. Is this the device ipad? [y/N]") {
+			t.Errorf("stderr:\n%s", errOut.String())
+		}
+		ops := g.requests()
+		if kept && (err != nil || len(ops) != 2 || !strings.Contains(out.String(), "added the approver device ipad from 100.64.0.9")) {
+			t.Errorf("yes: %v %q %q", err, ops, out.String())
+		}
+		if !kept && (err == nil || len(ops) != 1) {
+			t.Errorf("no: %v %q", err, ops)
+		}
 	}
 }

@@ -54,7 +54,7 @@ func (g *gatewayState) answer(req control.Request) []control.Reply {
 	defer g.mu.Unlock()
 	switch req.Op {
 	case "status":
-		return []control.Reply{result(control.Status{ApprovePage: g.approvePg, Passkeys: g.passkeys, NotLoadedSources: g.notLoaded, OwnerSources: g.owner, TouchID: g.touchID})}
+		return []control.Reply{result(control.Status{ApprovePage: g.approvePg, Passkeys: g.passkeys, Devices: g.passkeys, NotLoadedSources: g.notLoaded, OwnerSources: g.owner, TouchID: g.touchID})}
 	case "touchid.enroll":
 		g.enrolls++
 		g.touchID.Enrolled = true
@@ -71,7 +71,7 @@ func (g *gatewayState) answer(req control.Request) []control.Reply {
 		}
 	case "proof.confirm":
 		g.passkeys++
-		return []control.Reply{result(control.PasskeyInfo{Name: "phone", From: "100.64.0.31"})}
+		return []control.Reply{result(control.ConfirmResult{Passkey: "phone", Device: "phone", From: "100.64.0.31"})}
 	case "policy.show":
 		var show control.PolicyShow
 		for _, h := range g.humans {

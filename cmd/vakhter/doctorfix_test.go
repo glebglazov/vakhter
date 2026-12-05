@@ -137,14 +137,14 @@ func TestDoctorFixNeverTouchesWhatNeedsAProofAndOnlyPrintsItsCommand(t *testing.
 	if err == nil {
 		t.Fatal("two faults remain, so doctor fails")
 	}
-	has(t, out, "security add-trusted-cert", "sudo vakhter proof reset")
+	has(t, out, "security add-trusted-cert", "vakhter proof device remove phone")
 	if strings.Contains(out, "Checking again") || len(w.sys.calls) != 0 || len(w.kc.trusted) != 0 {
 		t.Fatalf("it fixed something it must not: %v %v\n%s", w.sys.calls, w.kc.trusted, out)
 	}
 	if after, _ := os.ReadFile(filepath.Join(w.g.state, "proof-keys.json")); string(after) != string(keysBefore) {
 		t.Fatal("the passkeys changed")
 	}
-	reads := []string{"status", "proof.list", "token.list", "policy.show"}
+	reads := []string{"status", "device.list", "token.list", "policy.show"}
 	f, err := os.Open(filepath.Join(w.g.state, "audit.log"))
 	if err != nil {
 		t.Fatal(err)

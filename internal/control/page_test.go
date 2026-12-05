@@ -111,6 +111,7 @@ func TestAProofFromAnAddressThatEnrolledNothingProvesNothing(t *testing.T) {
 func TestThePhoneEnrollsItsFirstPasskeyThroughThePage(t *testing.T) {
 	r := newRig(t, defaultFiles())
 	os.Remove(filepath.Join(r.state, "proof-keys.json"))
+	os.Remove(filepath.Join(r.state, "approvers.json"))
 	// Any tailnet device may register while the enrollment is live.
 	page := httptest.NewServer(tailnetPeer(approve.Handler(r.srv), "100.64.0.31"))
 	defer page.Close()
@@ -141,7 +142,7 @@ func TestThePhoneEnrollsItsFirstPasskeyThroughThePage(t *testing.T) {
 	if err != nil || len(keys) != 0 {
 		t.Fatalf("the key is kept before the confirmation: %v %+v", err, keys)
 	}
-	result[PasskeyInfo](t, r.open(0, "proof.confirm", ConfirmArgs{Confirm: res.Confirm}))
+	result[ConfirmResult](t, r.open(0, "proof.confirm", ConfirmArgs{Confirm: res.Confirm}))
 
 	// The phone's address now approves; another tailnet device does not.
 	approver := httptest.NewServer(tailnetPeer(approve.Handler(r.srv), "100.64.0.31"))

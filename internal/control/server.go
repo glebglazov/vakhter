@@ -94,11 +94,14 @@ type Config struct {
 // Server owns the policy on disk, the state of the gateway, the pending
 // proofs and the socket. It is also what the approval page talks to.
 type Server struct {
-	cfg     Config
-	owner   int
-	keys    *proof.Keys
-	notices notices
-	touch   *touchID
+	cfg   Config
+	owner int
+	keys  *proof.Keys
+	// approvers are the approver devices: the addresses that the approval
+	// page takes a proof from.
+	approvers *proof.Approvers
+	notices   notices
+	touch     *touchID
 	// key signs what this gateway sends to another gateway, and the policy of
 	// the other gateway lists its public half.
 	key gatewaykey.Key
@@ -111,6 +114,7 @@ type Server struct {
 	pmu     sync.Mutex // the pending proofs and registrations
 	pending map[string]*pendingOp
 	enrolls map[string]*enrollment
+	links   map[string]*deviceLink   // device links that wait for a signature
 	waiting map[string]*registration // registered, not yet confirmed
 
 	uses *useApprovals // approvals on use: given, and being asked
@@ -165,10 +169,22 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("gateway key: %w", err)
 	}
 	s := &Server{
-		cfg: cfg, owner: owner, key: key, keys: proof.OpenKeys(filepath.Join(cfg.State, "proof-keys.json")), notices: n, touch: newTouchID(cfg.State),
-		pending: map[string]*pendingOp{}, enrolls: map[string]*enrollment{}, waiting: map[string]*registration{},
+		cfg: cfg, owner: owner, key: key, notices: n, touch: newTouchID(cfg.State),
+		keys:      proof.OpenKeys(filepath.Join(cfg.State, "proof-keys.json")),
+		approvers: proof.OpenApprovers(filepath.Join(cfg.State, "approvers.json")),
+		pending:   map[string]*pendingOp{}, enrolls: map[string]*enrollment{}, links: map[string]*deviceLink{}, waiting: map[string]*registration{},
 		uses:  newUseApprovals(),
 		relay: relayState{sends: map[string]*relaySend{}, asks: map[string]time.Time{}},
+	}
+	dropped, err := proof.MigrateApprovers(s.keys, s.approvers)
+	if err != nil {
+		return nil, fmt.Errorf("approver devices: %w", err)
+	}
+	for _, k := range dropped {
+		cfg.Audit.Write(audit.Entry{
+			Time: cfg.Now(), Op: "proof.migrate", Outcome: audit.Done,
+			Reason: "removed the passkey " + k.Name + ", which had no address and could not approve",
+		})
 	}
 	cfg.Gateway.Approver = s
 	return s, nil
@@ -550,7 +566,7 @@ func (s *Server) Pending() []approve.Pending {
 // gateway's own name, from an enrolled key. A nonce is proven once.
 func (s *Server) Prove(nonce string, a proof.Assertion) error {
 	return s.markProven(nonce, policy.Passkey, func(p *pendingOp) error {
-		keys, err := s.approvers()
+		keys, err := s.usableKeys()
 		if err != nil {
 			return err
 		}
@@ -573,15 +589,15 @@ func (s *Server) proveAsRoot(nonce string) error {
 // Party is the relying party that the passkeys are for.
 func (s *Server) Party() proof.Party { return s.cfg.Party }
 
-// approvers are the enrolled keys that can approve here: each was made for
-// this gateway's passkey address, and has the address of a device.
-func (s *Server) approvers() ([]proof.Key, error) {
+// usableKeys are the enrolled keys that can sign here: each was made for this
+// gateway's passkey address.
+func (s *Server) usableKeys() ([]proof.Key, error) {
 	keys, err := s.keys.Load()
 	if err != nil {
 		return nil, err
 	}
 	var out []proof.Key
-	for _, k := range proof.Approvers(keys) {
+	for _, k := range keys {
 		if s.cfg.Party.For(k) {
 			out = append(out, k)
 		}
@@ -589,17 +605,22 @@ func (s *Server) approvers() ([]proof.Key, error) {
 	return out, nil
 }
 
-// canApprove says whether a passkey can approve here. While none can, root
-// is the proof of the operations that add one.
+// canApprove says whether a passkey can approve here: a key can sign, and an
+// approver device can post. While none can, root is the proof of the
+// operations that add one.
 func (s *Server) canApprove() bool {
-	keys, err := s.approvers()
-	return err == nil && len(keys) > 0
+	keys, err := s.usableKeys()
+	if err != nil || len(keys) == 0 {
+		return false
+	}
+	devices, err := s.approvers.Load()
+	return err == nil && len(devices) > 0
 }
 
-// Credentials lists the IDs of the passkeys that can approve, for the page's
+// Credentials lists the IDs of the passkeys that can sign, for the page's
 // allowCredentials.
 func (s *Server) Credentials() [][]byte {
-	keys, err := s.approvers()
+	keys, err := s.usableKeys()
 	if err != nil {
 		return nil
 	}
@@ -610,19 +631,11 @@ func (s *Server) Credentials() [][]byte {
 	return out
 }
 
-// MayApprove says whether a passkey was enrolled from this address. The
-// approval page asks before it takes a proof.
+// MayApprove says whether this address is an approver device. The approval
+// page asks before it takes a proof.
 func (s *Server) MayApprove(from netip.Addr) bool {
-	keys, err := s.approvers()
-	if err != nil {
-		return false
-	}
-	for _, k := range keys {
-		if k.From == from {
-			return true
-		}
-	}
-	return false
+	ok, err := s.approvers.Has(from)
+	return err == nil && ok
 }
 
 type enrollment struct {
@@ -630,23 +643,38 @@ type enrollment struct {
 	name string
 	uid  int // the peer that asked; only it may confirm
 	done chan struct{}
-	// Set before done closes: the checked key, with the address it came from,
-	// and the token that confirms it.
+	// Set before done closes: the checked key, the address it came from, and
+	// the token that confirms both.
 	key     proof.Key
+	from    netip.Addr
 	confirm string
 }
 
-// registration is a passkey that the phone registered and nobody confirmed.
-// It is not in the keys file, so it cannot approve anything.
+// registration is what a device registered or signed and nobody confirmed:
+// a new passkey with the device that registered it, or only a device. Neither
+// is kept yet, so it cannot approve anything.
 type registration struct {
-	key     proof.Key
+	key     *proof.Key // nil for a device link
+	device  proof.Approver
 	uid     int
 	expires time.Time
 }
 
+// deviceLink is an open device add: a passkey that the gateway knows must sign
+// its challenge on the new device.
+type deviceLink struct {
+	approve.DeviceLink
+	name string
+	uid  int
+	done chan struct{}
+	// Set before done closes.
+	from    netip.Addr
+	confirm string
+}
+
 // newEnrollment starts a registration for a passkey with this name.
 func (s *Server) newEnrollment(name string, uid int) (*enrollment, error) {
-	keys, err := s.approvers()
+	keys, err := s.usableKeys()
 	if err != nil {
 		return nil, err
 	}
@@ -707,38 +735,140 @@ func (s *Server) Enroll(id string, from netip.Addr, r proof.Registration) error 
 	if err != nil {
 		return err
 	}
-	key.From = from
-	token := make([]byte, 32)
-	if _, err := rand.Read(token); err != nil {
+	token, err := s.wait(&registration{key: &key, device: proof.Approver{Name: e.name, From: from, Added: now}, uid: e.uid, expires: e.Expires})
+	if err != nil {
 		return err
 	}
-	e.key, e.confirm = key, base64.RawURLEncoding.EncodeToString(token)
-	for t, w := range s.waiting {
-		if !now.Before(w.expires) {
-			delete(s.waiting, t)
-		}
-	}
-	s.waiting[e.confirm] = &registration{key: key, uid: e.uid, expires: e.Expires}
+	e.key, e.from, e.confirm = key, from, token
 	delete(s.enrolls, id)
 	close(e.done)
 	return nil
 }
 
-// confirm keeps the registration that the token names. The peer must be the
-// uid that enrolled, or root, and the enrollment's time must not be over.
-func (s *Server) confirm(token string, p Peer) (proof.Key, error) {
+// newDeviceLink starts a device add for an approver device with this name.
+func (s *Server) newDeviceLink(name string, uid int) (*deviceLink, error) {
+	random := make([]byte, 16+32)
+	if _, err := rand.Read(random); err != nil {
+		return nil, err
+	}
+	l := &deviceLink{
+		DeviceLink: approve.DeviceLink{
+			ID:        base64.RawURLEncoding.EncodeToString(random[:16]),
+			Challenge: random[16:],
+			Expires:   s.cfg.Now().Add(s.cfg.EnrollWait),
+		},
+		name: name, uid: uid, done: make(chan struct{}),
+	}
+	s.pmu.Lock()
+	s.links[l.ID] = l
+	s.pmu.Unlock()
+	return l, nil
+}
+
+func (s *Server) dropDeviceLink(id string) {
+	s.pmu.Lock()
+	delete(s.links, id)
+	s.pmu.Unlock()
+}
+
+// DeviceLink gives the device add that the page /device/<id> shows.
+func (s *Server) DeviceLink(id string) (approve.DeviceLink, bool) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	l, ok := s.links[id]
+	if !ok || !s.cfg.Now().Before(l.Expires) {
+		return approve.DeviceLink{}, false
+	}
+	return l.DeviceLink, true
+}
+
+// AddDevice checks the signature that the new device posted, by a passkey
+// that can sign here, and holds its address until the person at the CLI
+// confirms it. An address that is an approver device already is refused.
+func (s *Server) AddDevice(id string, from netip.Addr, a proof.Assertion) error {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	now := s.cfg.Now()
+	l, ok := s.links[id]
+	if !ok || !now.Before(l.Expires) {
+		return errors.New("no device add waits for this link: it is unknown or expired")
+	}
+	if s.MayApprove(from) {
+		return errors.New("this device is an approver device already")
+	}
+	keys, err := s.usableKeys()
+	if err != nil {
+		return err
+	}
+	key, err := s.cfg.Party.CheckAssertion(l.Challenge, a, keys)
+	if err != nil {
+		return err
+	}
+	if err := s.keys.Update(key); err != nil {
+		return err
+	}
+	token, err := s.wait(&registration{device: proof.Approver{Name: l.name, From: from, Added: now}, uid: l.uid, expires: l.Expires})
+	if err != nil {
+		return err
+	}
+	l.from, l.confirm = from, token
+	delete(s.links, id)
+	close(l.done)
+	return nil
+}
+
+// wait holds a registration until confirm, under the token that it returns.
+// The caller holds pmu.
+func (s *Server) wait(r *registration) (string, error) {
+	token := make([]byte, 32)
+	if _, err := rand.Read(token); err != nil {
+		return "", err
+	}
+	now := s.cfg.Now()
+	for t, w := range s.waiting {
+		if !now.Before(w.expires) {
+			delete(s.waiting, t)
+		}
+	}
+	confirm := base64.RawURLEncoding.EncodeToString(token)
+	s.waiting[confirm] = r
+	return confirm, nil
+}
+
+// confirm keeps the registration that the token names: the passkey, if there
+// is one, and the device as an approver device, unless its address is one
+// already. The peer must be the uid that started it, or root, and its time
+// must not be over.
+func (s *Server) confirm(token string, p Peer) (registration, error) {
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
 	w, ok := s.waiting[token]
 	if !ok || !s.cfg.Now().Before(w.expires) {
-		return proof.Key{}, errors.New("no registration waits for this confirmation: it is unknown or expired")
+		return registration{}, errors.New("no registration waits for this confirmation: it is unknown or expired")
 	}
 	if p.UID != w.uid && p.UID != 0 {
-		return proof.Key{}, errors.New("the user that started the enrollment must confirm it")
+		return registration{}, errors.New("the user that started the enrollment must confirm it")
 	}
-	if err := s.keys.Add(w.key); err != nil {
-		return proof.Key{}, err
+	devices, err := s.approvers.Load()
+	if err != nil {
+		return registration{}, err
+	}
+	if w.key != nil {
+		if err := s.keys.Add(*w.key); err != nil {
+			return registration{}, err
+		}
+	}
+	if !slices.ContainsFunc(devices, func(d proof.Approver) bool { return d.From == w.device.From }) {
+		if slices.ContainsFunc(devices, func(d proof.Approver) bool { return d.Name == w.device.Name }) {
+			if w.key == nil {
+				return registration{}, fmt.Errorf("an approver device named %s exists already", w.device.Name)
+			}
+			w.device.Name = w.device.From.String()
+		}
+		if err := s.approvers.Add(w.device); err != nil {
+			return registration{}, err
+		}
 	}
 	delete(s.waiting, token)
-	return w.key, nil
+	return *w, nil
 }

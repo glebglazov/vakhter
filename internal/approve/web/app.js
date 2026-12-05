@@ -50,7 +50,7 @@
       authenticatorData: toB64(cred.response.authenticatorData),
       signature: toB64(cred.response.signature),
     });
-    show(true, "Approved. You can close this page.");
+    show(true, page.dataset.done || "Approved. You can close this page.");
   }
 
   async function enroll() {

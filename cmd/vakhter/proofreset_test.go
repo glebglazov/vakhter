@@ -29,7 +29,7 @@ func resetAnswers(keys int, removed *bool) func(control.Request) []control.Reply
 		case "proof.list":
 			list := make([]control.PasskeyInfo, keys)
 			for i := range list {
-				list[i] = control.PasskeyInfo{Name: "phone", From: "100.64.0.31", Added: time.Now()}
+				list[i] = control.PasskeyInfo{Name: "phone", Added: time.Now()}
 			}
 			return []control.Reply{result(list)}
 		case "proof.reset":

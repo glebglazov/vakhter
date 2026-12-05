@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Add device</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body><main>
+<h1>Add this device as an approver</h1>
+<p>Sign with your vakhter passkey. Then confirm the address of this device at the CLI.</p>
+<div id="page" data-mode="approve" data-done="Signed. Confirm this device at the CLI, then close this page." data-party="{{.Party}}" data-challenge="{{.Challenge}}" data-timeout="{{.Timeout}}" data-credentials="{{range $i, $c := .Credentials}}{{if $i}},{{end}}{{$c}}{{end}}"></div>
+<button id="go" type="button">Sign with passkey</button>
+<div id="result" role="status"></div>
+</main><script src="/app.js"></script></body>
+</html>

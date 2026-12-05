@@ -114,7 +114,6 @@ type PasskeyInfo struct {
 	ID        string    `json:"id"` // base64url
 	Added     time.Time `json:"added"`
 	SignCount uint32    `json:"sign_count"`
-	From      string    `json:"from,omitempty"` // the IP of the registration; empty: enroll it again
 	// OtherAddress: the passkey was made for another passkey address, and it
 	// cannot sign here.
 	OtherAddress bool `json:"other_address,omitempty"`
@@ -127,7 +126,6 @@ type ExportedKey struct {
 	ID        string `json:"id"`         // base64url of the credential ID
 	PublicKey string `json:"public_key"` // base64url of the SPKI DER
 	RPID      string `json:"rp_id"`      // the passkey address that the key was made for
-	From      string `json:"from"`       // the IP of the device that approves with it
 }
 
 type ExportArgs struct {
@@ -145,9 +143,10 @@ type ImportResult struct {
 	Already []string `json:"already,omitempty"`
 }
 
-// EnrollResult is what proof.enroll returns once the phone has registered. The
-// passkey does not count yet: the person at the CLI must see From and send
-// proof.confirm with Confirm, within the 5 minutes of the enrollment.
+// EnrollResult is what proof.enroll returns once the phone has registered, and
+// what device.add returns once the new device has signed. Neither counts yet:
+// the person at the CLI must see From and send proof.confirm with Confirm,
+// within the 5 minutes of the link.
 type EnrollResult struct {
 	Name    string `json:"name"`
 	From    string `json:"from"`
@@ -156,6 +155,26 @@ type EnrollResult struct {
 
 type ConfirmArgs struct {
 	Confirm string `json:"confirm"`
+}
+
+// ConfirmResult names what proof.confirm kept: the passkey, for an enroll, and
+// the approver device, unless its address was one already.
+type ConfirmResult struct {
+	Passkey string `json:"passkey,omitempty"`
+	Device  string `json:"device,omitempty"`
+	From    string `json:"from"`
+}
+
+type DeviceArgs struct {
+	Name string `json:"name"`
+}
+
+// DeviceInfo is an approver device: an address that the approval page takes
+// a proof from.
+type DeviceInfo struct {
+	Name  string    `json:"name"`
+	From  string    `json:"from"`
+	Added time.Time `json:"added"`
 }
 
 type RemoveArgs struct {
@@ -184,9 +203,9 @@ type Status struct {
 	SecretsFrom      string             `json:"secrets_from,omitempty"`
 	OwnerLoadRefused bool               `json:"owner_load_refused,omitempty"`
 	Proofs           []policy.ProofKind `json:"proofs"`
-	ApprovePage      bool               `json:"approve_page"`         // false: a passkey cannot be used
-	Passkeys         int                `json:"passkeys"`             // the ones that can approve
-	NoAddress        int                `json:"no_address,omitempty"` // older passkeys with no address: enroll again
+	ApprovePage      bool               `json:"approve_page"`     // false: a passkey cannot be used
+	Passkeys         int                `json:"passkeys"`         // the ones that can sign here
+	Devices          int                `json:"approver_devices"` // the addresses that may post a proof
 	// PasskeyAddress is the rpId of the approval page; empty with no page.
 	// OtherAddress counts the passkeys that were made for another passkey
 	// address, which cannot sign here: enroll again, or import one.
@@ -225,10 +244,11 @@ type TouchIDEnrolled struct {
 	Added time.Time `json:"added"`
 }
 
-// ResetResult says which passkeys proof.reset removed.
+// ResetResult says which passkeys and approver devices proof.reset removed.
 type ResetResult struct {
 	Removed int      `json:"removed"`
 	Names   []string `json:"names,omitempty"`
+	Devices []string `json:"devices,omitempty"` // the approver devices that went
 }
 
 // NeedsArgs asks which granted secrets the gateway wants a value for. No

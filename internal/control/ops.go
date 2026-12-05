@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -49,8 +48,12 @@ type prepared struct {
 //	             the owner's values for the staged policy's owner secrets)
 //	proof.enroll, proof.import a proof, or root when no passkey can approve
 //	proof.export no proof: a public key is not a secret
-//	proof.confirm the uid that enrolled, or root, with the one-use token of the
-//	             enrollment: the person has seen the address of the phone
+//	device.add   a proof, or root when no passkey can approve; it needs a
+//	             passkey that can sign, and proof.confirm keeps the device
+//	device.remove a proof
+//	device.list  no proof
+//	proof.confirm the uid that enrolled or added a device, or root, with the
+//	             one-use token of the link: the person has seen the address
 //	secrets.needs no proof: it lists references, which are pointers
 //	secrets.load a proof: it takes the values of the secrets that the owner reads
 //	source.set   root (sudo is its proof)
@@ -77,6 +80,9 @@ var ops = map[string]op{
 	"proof.export":   {prepare: prepareProofExport},
 	"proof.import":   {prepare: prepareProofImport},
 	"proof.reset":    {prepare: prepareProofReset, rootOnly: true},
+	"device.add":     {prepare: prepareDeviceAdd},
+	"device.remove":  {prepare: prepareDeviceRemove},
+	"device.list":    {prepare: prepareDeviceList},
 	"touchid.enroll": {prepare: prepareTouchIDEnroll},
 	"audit.read":     {prepare: prepareAuditRead},
 	"secrets.needs":  {prepare: prepareSecretsNeeds},
@@ -111,22 +117,23 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		s.mu.Lock()
 		sha := s.cur.CA.SHA1()
 		s.mu.Unlock()
-		var usable, noAddress, otherAddress int
+		devices, err := s.approvers.Load()
+		if err != nil {
+			return nil, err
+		}
+		var usable, otherAddress int
 		for _, k := range keys {
-			switch {
-			case !s.cfg.Party.For(k):
-				otherAddress++
-			case !k.From.IsValid():
-				noAddress++
-			default:
+			if s.cfg.Party.For(k) {
 				usable++
+			} else {
+				otherAddress++
 			}
 		}
 		me, _ := s.self()
 		return Status{
 			SecretsFrom: me.SecretsFrom, OwnerLoadRefused: me.OwnerLoad == policy.OwnerLoadRefused,
 			Name: s.cfg.Name, GatewayKey: s.key.Public().String(), PasskeyAddress: s.cfg.Party.ID,
-			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: usable, NoAddress: noAddress, OtherAddress: otherAddress, Notices: s.Notices(), TouchID: s.touchIDStatus(),
+			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: usable, Devices: len(devices), OtherAddress: otherAddress, Notices: s.Notices(), TouchID: s.touchIDStatus(),
 			Waiting: v.waiting(), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha,
 			BinarySHA256: s.cfg.BinarySHA256,
 		}, nil
@@ -392,8 +399,8 @@ func prepareProofEnroll(s *Server, p Peer, args json.RawMessage) (prepared, erro
 		defer timer.Stop()
 		select {
 		case <-e.done:
-			c.entry.Reason = "passkey " + a.Name + " from " + e.key.From.String() + ", not confirmed"
-			return EnrollResult{Name: a.Name, From: e.key.From.String(), Confirm: e.confirm}, nil
+			c.entry.Reason = "passkey " + a.Name + " from " + e.from.String() + ", not confirmed"
+			return EnrollResult{Name: a.Name, From: e.from.String(), Confirm: e.confirm}, nil
 		case <-timer.C:
 			return nil, errors.New("the phone did not register in time")
 		case <-c.gone:
@@ -403,26 +410,31 @@ func prepareProofEnroll(s *Server, p Peer, args json.RawMessage) (prepared, erro
 		}
 	}}
 	if s.canApprove() || p.UID != 0 {
-		out.text = "Enroll a new passkey named " + a.Name + "."
+		out.text = "Enroll a new passkey named " + a.Name + ". The device that registers it becomes an approver device."
 	}
 	return out, nil
 }
 
-// proof.confirm keeps the passkey that the phone registered. It needs no proof:
-// the one-use token went to the peer that enrolled, and only that uid or root
-// may send it.
+// proof.confirm keeps the passkey that the phone registered, or the device
+// that signed a device link, with its address as an approver device. It needs
+// no proof: the one-use token went to the peer that started the link, and only
+// that uid or root may send it.
 func prepareProofConfirm(s *Server, p Peer, args json.RawMessage) (prepared, error) {
 	a, err := decode[ConfirmArgs](args)
 	if err != nil {
 		return prepared{}, err
 	}
 	return immediate(func(c *call) (any, error) {
-		key, err := s.confirm(a.Confirm, p)
+		r, err := s.confirm(a.Confirm, p)
 		if err != nil {
 			return nil, err
 		}
-		c.entry.Reason = "passkey " + key.Name + " from " + key.From.String()
-		return PasskeyInfo{Name: key.Name, From: key.From.String()}, nil
+		res := ConfirmResult{Device: r.device.Name, From: r.device.From.String()}
+		if r.key != nil {
+			res.Passkey = r.key.Name
+		}
+		c.entry.Reason = fmt.Sprintf("passkey %q, approver device %s from %s", res.Passkey, res.Device, res.From)
+		return res, nil
 	})
 }
 
@@ -472,11 +484,18 @@ func prepareProofReset(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		if err != nil {
 			return nil, err
 		}
+		devices, err := s.approvers.RemoveAll()
+		if err != nil {
+			return nil, err
+		}
 		res := ResetResult{Removed: len(removed)}
 		for _, k := range removed {
 			res.Names = append(res.Names, k.Name)
 		}
-		c.entry.Reason = fmt.Sprintf("removed %d passkey(s): %s", res.Removed, strings.Join(res.Names, ", "))
+		for _, d := range devices {
+			res.Devices = append(res.Devices, d.Name)
+		}
+		c.entry.Reason = fmt.Sprintf("removed %d passkey(s): %s; approver devices: %s", res.Removed, strings.Join(res.Names, ", "), strings.Join(res.Devices, ", "))
 		return res, nil
 	})
 }
@@ -487,15 +506,12 @@ func prepareProofList(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		out := make([]PasskeyInfo, len(keys))
 		for i, k := range keys {
 			out[i] = PasskeyInfo{Name: k.Name, ID: base64.RawURLEncoding.EncodeToString(k.ID), Added: k.Added, SignCount: k.SignCount, OtherAddress: !s.cfg.Party.For(k)}
-			if k.From.IsValid() {
-				out[i].From = k.From.String()
-			}
 		}
 		return out, err
 	})
 }
 
-// proof.export gives the public half of each passkey that can approve here,
+// proof.export gives the public half of each passkey that can sign here,
 // or of the ones with this name, for proof.import on another gateway of the
 // same passkey address.
 func prepareProofExport(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
@@ -504,7 +520,7 @@ func prepareProofExport(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 		return prepared{}, err
 	}
 	return immediate(func(*call) (any, error) {
-		keys, err := s.approvers()
+		keys, err := s.usableKeys()
 		if err != nil {
 			return nil, err
 		}
@@ -515,16 +531,16 @@ func prepareProofExport(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 			}
 			out = append(out, ExportedKey{
 				Name: k.Name, ID: base64.RawURLEncoding.EncodeToString(k.ID), PublicKey: base64.RawURLEncoding.EncodeToString(k.PublicKey),
-				RPID: s.cfg.Party.ID, From: k.From.String(),
+				RPID: s.cfg.Party.ID,
 			})
 		}
 		switch {
 		case len(out) > 0:
 			return out, nil
 		case a.Name != "":
-			return nil, fmt.Errorf("no passkey named %q can approve here", a.Name)
+			return nil, fmt.Errorf("no passkey named %q can sign here", a.Name)
 		default:
-			return nil, errors.New("no passkey can approve here, so there is none to export")
+			return nil, errors.New("no passkey can sign here, so there is none to export")
 		}
 	})
 }
@@ -532,7 +548,8 @@ func prepareProofExport(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 // proof.import adds passkeys that another gateway of the same passkey address
 // exported. A new passkey gives the power to approve, so it needs a proof, or
 // a root peer while no passkey can approve, as proof.enroll does. A passkey
-// that is here already with the same public key and address is left as it is.
+// that is here already with the same public key is left as it is. The import
+// adds no approver device: device.add does.
 func prepareProofImport(s *Server, p Peer, args json.RawMessage) (prepared, error) {
 	a, err := decode[ImportArgs](args)
 	if err != nil {
@@ -563,22 +580,19 @@ func prepareProofImport(s *Server, p Peer, args json.RawMessage) (prepared, erro
 		if err != nil {
 			return prepared{}, fmt.Errorf("passkey %s: %w", e.Name, err)
 		}
-		if key.From, err = netip.ParseAddr(e.From); err != nil {
-			return prepared{}, fmt.Errorf("passkey %s: the address of the device that approves with it is not an IP", e.Name)
-		}
 		same := func(k proof.Key) bool { return bytes.Equal(k.ID, key.ID) }
 		if slices.ContainsFunc(add, same) {
 			return prepared{}, fmt.Errorf("passkey %s: the credential ID is given twice", e.Name)
 		}
-		if i := slices.IndexFunc(have, same); i >= 0 && have[i].From.IsValid() {
-			if !bytes.Equal(have[i].PublicKey, key.PublicKey) || have[i].From != key.From {
-				return prepared{}, fmt.Errorf("passkey %s: this gateway has the credential ID already, with another key or address", e.Name)
+		if i := slices.IndexFunc(have, same); i >= 0 {
+			if !bytes.Equal(have[i].PublicKey, key.PublicKey) {
+				return prepared{}, fmt.Errorf("passkey %s: this gateway has the credential ID already, with another key", e.Name)
 			}
 			already = append(already, e.Name)
 			continue
 		}
 		add = append(add, key)
-		lines = append(lines, fmt.Sprintf("%s, ID %.12s..., from %s", e.Name, e.ID, key.From))
+		lines = append(lines, fmt.Sprintf("%s, ID %.12s...", e.Name, e.ID))
 	}
 	out := prepared{run: func(c *call) (any, error) {
 		res := ImportResult{Already: already}
@@ -595,6 +609,103 @@ func prepareProofImport(s *Server, p Peer, args json.RawMessage) (prepared, erro
 		out.text = "Add the passkeys that another gateway exported, so they can approve here:\n" + strings.Join(lines, "\n")
 	}
 	return out, nil
+}
+
+// device.add makes the address of a new device an approver device. The run
+// sends a link; the device must sign its challenge with a passkey that can sign
+// here, and the person at the CLI then confirms the address it signed from.
+// It adds the power to approve, so it needs a proof, or root while no passkey
+// can approve.
+func prepareDeviceAdd(s *Server, p Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[DeviceArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	if !passkeyRef.MatchString(a.Name) {
+		return prepared{}, errors.New("a device name is 1 to 40 letters, digits, spaces, dots, dashes or underscores")
+	}
+	if s.cfg.Party.Origin == "" {
+		return prepared{}, errors.New("the approval page does not run: start serve with --approve-name and --approve-addr")
+	}
+	keys, err := s.usableKeys()
+	if err != nil {
+		return prepared{}, err
+	}
+	if len(keys) == 0 {
+		return prepared{}, errors.New("no passkey can sign here: enroll one with vakhter proof enroll, or import one")
+	}
+	devices, err := s.approvers.Load()
+	if err != nil {
+		return prepared{}, err
+	}
+	if slices.ContainsFunc(devices, func(d proof.Approver) bool { return d.Name == a.Name }) {
+		return prepared{}, fmt.Errorf("an approver device named %s exists already", a.Name)
+	}
+	out := prepared{run: func(c *call) (any, error) {
+		l, err := s.newDeviceLink(a.Name, p.UID)
+		if err != nil {
+			return nil, err
+		}
+		defer s.dropDeviceLink(l.ID)
+		c.emit(Challenge{Text: "Open this link on the device " + a.Name + " and sign with your passkey.", Link: s.cfg.Party.Origin + "/device/" + l.ID, Expires: l.Expires})
+		timer := time.NewTimer(time.Until(l.Expires))
+		defer timer.Stop()
+		select {
+		case <-l.done:
+			c.entry.Reason = "approver device " + a.Name + " from " + l.from.String() + ", not confirmed"
+			return EnrollResult{Name: a.Name, From: l.from.String(), Confirm: l.confirm}, nil
+		case <-timer.C:
+			return nil, errors.New("the device did not sign in time")
+		case <-c.gone:
+			return nil, errors.New("the client left before the device signed")
+		case <-c.ctx.Done():
+			return nil, c.ctx.Err()
+		}
+	}}
+	if s.canApprove() || p.UID != 0 {
+		out.text = "Add an approver device named " + a.Name + ". A passkey can then approve from it."
+	}
+	return out, nil
+}
+
+// device.remove takes the power to approve from an address, so the person
+// that holds a passkey must agree: it needs a proof.
+func prepareDeviceRemove(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[DeviceArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	if !passkeyRef.MatchString(a.Name) {
+		return prepared{}, errors.New("give the name of the approver device")
+	}
+	devices, err := s.approvers.Load()
+	if err != nil {
+		return prepared{}, err
+	}
+	i := slices.IndexFunc(devices, func(d proof.Approver) bool { return d.Name == a.Name })
+	if i < 0 {
+		return prepared{}, fmt.Errorf("no approver device is named %s", a.Name)
+	}
+	text := "Remove the approver device " + a.Name + " (" + devices[i].From.String() + ")."
+	return prepared{text: text, run: func(c *call) (any, error) {
+		gone, err := s.approvers.Remove(a.Name)
+		if err != nil {
+			return nil, err
+		}
+		c.entry.Reason = "approver device " + gone.Name + " from " + gone.From.String()
+		return DeviceInfo{Name: gone.Name, From: gone.From.String(), Added: gone.Added}, nil
+	}}, nil
+}
+
+func prepareDeviceList(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
+	return immediate(func(*call) (any, error) {
+		devices, err := s.approvers.Load()
+		out := make([]DeviceInfo, len(devices))
+		for i, d := range devices {
+			out[i] = DeviceInfo{Name: d.Name, From: d.From.String(), Added: d.Added}
+		}
+		return out, err
+	})
 }
 
 // audit.read gives the last lines of the audit log, which the owner cannot

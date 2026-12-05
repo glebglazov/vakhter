@@ -16,7 +16,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -103,10 +102,6 @@ type Key struct {
 	// RPID is the passkey address that the key was made for. Empty: a key
 	// from an older version, made for the page name (see Party.For).
 	RPID string `json:"rp_id,omitempty"`
-	// From is the tailnet IP that the registration came from. The approval
-	// page accepts a proof only from this address. A key that an older
-	// version enrolled has none, and cannot approve: enroll it again.
-	From netip.Addr `json:"from,omitzero"`
 }
 
 // Registration is what the enroll page posts. The browser's getPublicKey()
