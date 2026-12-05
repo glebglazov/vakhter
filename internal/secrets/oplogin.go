@@ -193,6 +193,18 @@ func (o *onePassword) signIn(ctx context.Context, account string) error {
 	return nil
 }
 
+// EndOwnerSessions signs out of each account that signIn opened a session
+// for. A session that op had before, from the owner, stays.
+func (o *onePassword) EndOwnerSessions(ctx context.Context) {
+	for account := range o.tokens {
+		cmd := exec.CommandContext(ctx, "op", "signout", "--account", account)
+		cmd.Env = o.env(account)
+		cmd.Run() // a session that does not end still expires after 30 idle minutes
+		delete(o.tokens, account)
+		delete(o.ready, account)
+	}
+}
+
 func (o *onePassword) markReady(account, token string) {
 	if o.ready == nil {
 		o.ready, o.tokens, o.userUUID = map[string]bool{}, map[string]string{}, map[string]string{}

@@ -25,10 +25,21 @@ type Store interface {
 	// app cannot sign the owner in, for example over SSH, the store signs in
 	// with the owner's password and keeps the session in memory.
 	ReadAsOwner(ctx context.Context, src Source, ref Reference) (string, error)
+	// EndOwnerSessions ends each session that ReadAsOwner opened in this
+	// process, so a session that the owner typed a password for does not
+	// outlive the load on a machine that the owner trusts less.
+	EndOwnerSessions(ctx context.Context)
 }
 
 // stores holds one Store for each kind that the policy may name.
 var stores = map[string]Store{"1password": &onePassword{}}
+
+// EndOwnerSessions ends the owner's sessions of every store.
+func EndOwnerSessions(ctx context.Context) {
+	for _, s := range stores {
+		s.EndOwnerSessions(ctx)
+	}
+}
 
 // StoreOf finds the store of a kind of secret source.
 func StoreOf(kind string) (Store, bool) {

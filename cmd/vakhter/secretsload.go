@@ -20,6 +20,10 @@ var readAsOwner = func(ctx context.Context, src secrets.Source, ref secrets.Refe
 	return store.ReadAsOwner(ctx, src, ref)
 }
 
+// endOwnerSessions ends the sessions that readAsOwner opened. A test puts a
+// fake here.
+var endOwnerSessions = secrets.EndOwnerSessions
+
 // secretsLoad is `vakhter secrets load [SOURCE...] [--refresh]`. It asks the
 // gateway what it needs, reads the secrets of each source that the owner reads
 // with the owner's own session, and sends them with one proof. The gateway
@@ -43,6 +47,7 @@ func (c *cli) secretsLoad(ctx context.Context, args []string) error {
 
 // loadSecrets loads the secrets of the named sources (none named: all of them).
 func (c *cli) loadSecrets(ctx context.Context, f socketFlags, names []string, refresh bool) error {
+	defer endOwnerSessions(context.WithoutCancel(ctx))
 	needs, err := ask[control.NeedsResult](ctx, c, f, "secrets.needs", control.NeedsArgs{Sources: names, Refresh: refresh})
 	if err != nil {
 		return err
@@ -150,6 +155,7 @@ func (c *cli) ownerSourcesWaiting(ctx context.Context, f socketFlags) ([]string,
 // secrets. The owner chose to approve, so a secret that could not be read does
 // not stop the approval. It is named after it, with the command that loads it.
 func (c *cli) approveWithSecrets(ctx context.Context, f socketFlags) error {
+	defer endOwnerSessions(context.WithoutCancel(ctx))
 	needs, err := ask[control.NeedsResult](ctx, c, f, "secrets.needs", control.NeedsArgs{Staged: true})
 	if err != nil {
 		return err

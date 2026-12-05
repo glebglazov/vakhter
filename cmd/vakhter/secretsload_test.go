@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -66,7 +67,9 @@ func fakeOwnerSession(t *testing.T, fail map[secrets.Reference]bool) *[]string {
 		}
 		return "S3CRET<" + string(ref) + ">", nil
 	}
-	t.Cleanup(func() { readAsOwner = old })
+	oldEnd := endOwnerSessions
+	endOwnerSessions = func(context.Context) { asked = append(asked, "end") }
+	t.Cleanup(func() { readAsOwner, endOwnerSessions = old, oldEnd })
 	return &asked
 }
 
@@ -83,8 +86,8 @@ func TestSecretsLoadReadsOnlyTheOwnerSourcesOnceEachAndSendsThemWithOneProof(t *
 	if err != nil {
 		t.Fatalf("%v\n%s\n%s", err, out, errOut)
 	}
-	if len(*asked) != 2 || (*asked)[0] != "personal op://Gateway/gh/token" || (*asked)[1] != "personal op://Private/jira/token" {
-		t.Fatalf("the owner session read %v, want the 2 distinct references of personal", *asked)
+	if len(*asked) != 3 || (*asked)[0] != "personal op://Gateway/gh/token" || (*asked)[1] != "personal op://Private/jira/token" || (*asked)[2] != "end" {
+		t.Fatalf("the owner session read %v, want the 2 distinct references of personal, then its end", *asked)
 	}
 	loads := g.asked("secrets.load")
 	if len(loads) != 1 {
@@ -209,7 +212,7 @@ func TestPolicyApproveSendsTheOwnersNewSecretsWithTheApprovalUnderOneProof(t *te
 func TestPolicyApproveReadsNothingWhenNoOwnerSecretWaits(t *testing.T) {
 	g := approveGateway(t, control.NeedsResult{})
 	asked := fakeOwnerSession(t, nil)
-	if _, _, err := runCLI(g, "policy", "approve"); err != nil || len(*asked) != 0 {
+	if _, _, err := runCLI(g, "policy", "approve"); err != nil || slices.ContainsFunc(*asked, func(a string) bool { return a != "end" }) {
 		t.Fatalf("err = %v, reads = %v", err, *asked)
 	}
 	var sent control.ApproveArgs

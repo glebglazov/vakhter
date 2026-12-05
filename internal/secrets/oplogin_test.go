@@ -18,6 +18,7 @@ func fakeOpAccount(t *testing.T, accounts string) (calls func() []string) {
 echo "$1 biometric=[$OP_BIOMETRIC_UNLOCK_ENABLED]" >> `+log+`
 case "$1" in
 account) echo '`+accounts+`' ;;
+signout) echo "signout session=[$OP_SESSION_UU1]" >> `+log+` ;;
 whoami) [ -n "$OP_SESSION_UU1" ] || { echo "account is not signed in" >&2; exit 1; } ;;
 signin) echo "password:" >&2; printf 'made-up-session\n' ;;
 read)
@@ -137,5 +138,36 @@ func TestOwnerReadNamesTheCommandThatAddsAnAccountToOp(t *testing.T) {
 	_, err := (&onePassword{}).ReadAsOwner(context.Background(), personal, "op://V/a/f")
 	if err == nil || !strings.Contains(err.Error(), "op account add --address my.1password.com") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTheSessionThatALoadOpenedEndsWithTheLoad(t *testing.T) {
+	calls := fakeOpAccount(t, oneAccount)
+	t.Setenv("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")
+	o := &onePassword{}
+	if _, err := o.ReadAsOwner(context.Background(), personal, "op://V/a/f"); err != nil {
+		t.Fatal(err)
+	}
+	o.EndOwnerSessions(context.Background())
+	if got := strings.Join(calls(), " "); !strings.Contains(got, "signout session=[made-up-session]") {
+		t.Fatalf("op signout did not run with the session: %v", got)
+	}
+	o.EndOwnerSessions(context.Background())
+	if n := strings.Count(strings.Join(calls(), " "), "session=[made-up-session]"); n != 1 {
+		t.Fatalf("op signout ran %d times", n)
+	}
+}
+
+func TestASessionThatTheOwnerHadBeforeStays(t *testing.T) {
+	calls := fakeOpAccount(t, oneAccount)
+	t.Setenv("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")
+	t.Setenv("OP_SESSION_UU1", "made-up-session")
+	o := &onePassword{}
+	if _, err := o.ReadAsOwner(context.Background(), personal, "op://V/a/f"); err != nil {
+		t.Fatal(err)
+	}
+	o.EndOwnerSessions(context.Background())
+	if got := strings.Join(calls(), " "); strings.Contains(got, "signout") {
+		t.Fatalf("the owner's own session was ended: %v", got)
 	}
 }
