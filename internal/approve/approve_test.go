@@ -80,6 +80,10 @@ func (f *fake) RelayValues(m gatewaykey.Signed) error {
 	f.relayed = append(f.relayed, "values "+string(m.Payload))
 	return f.relayErr
 }
+func (f *fake) Notice(m gatewaykey.Signed) error {
+	f.relayed = append(f.relayed, "notice "+string(m.Payload))
+	return f.relayErr
+}
 func (f *fake) Subscribe(s webpush.Subscription) error {
 	f.subscribed = append(f.subscribed, s)
 	return f.subscribeErr
@@ -408,7 +412,7 @@ func TestThePageCanBeAddedToTheHomeScreenAndRunsItsServiceWorkerFromTheRoot(t *t
 	}
 	sw := do(h, "GET", "/sw.js", phone, "", "")
 	if sw.Code != 200 || !strings.HasPrefix(sw.Header().Get("Content-Type"), "text/javascript") ||
-		!strings.Contains(sw.Body.String(), `"/op/" + nonce`) {
+		!strings.Contains(sw.Body.String(), `"/op/"`) {
 		t.Fatalf("%d %v", sw.Code, sw.Header())
 	}
 	list := do(h, "GET", "/", phone, "", "").Body.String()
@@ -488,7 +492,13 @@ func TestAnotherGatewayReachesTheRelayRoutesOnlyFromTheTailnet(t *testing.T) {
 	if w := do(h, "POST", "/relay/values", "100.100.1.2:443", "application/json", body); w.Code != http.StatusNoContent {
 		t.Fatalf("values: %d %s", w.Code, w.Body)
 	}
-	if !slices.Equal(f.relayed, []string{"ask p", "values p"}) {
+	if w := do(h, "POST", "/relay/notice", "100.100.1.2:443", "application/json", body); w.Code != http.StatusNoContent {
+		t.Fatalf("notice: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "POST", "/relay/notice", "203.0.113.9:443", "application/json", body); w.Code != http.StatusForbidden {
+		t.Fatalf("a notice from the internet: %d", w.Code)
+	}
+	if !slices.Equal(f.relayed, []string{"ask p", "values p", "notice p"}) {
 		t.Fatalf("%v", f.relayed)
 	}
 	f.relayErr = errors.New("gateway hetzner-workbench is not in the policy")

@@ -57,6 +57,7 @@ type relayMessage struct {
 	Nonce  string         `json:"nonce"` // the asker's, so a send answers one ask
 	Time   time.Time      `json:"time"`
 	Values []HandoffValue `json:"values,omitempty"`
+	Notice *notice        `json:"notice,omitempty"`
 }
 
 // relaySend is the one send that waits for a proof on the source, for one
@@ -70,6 +71,7 @@ type relaySend struct {
 type relayState struct {
 	sends map[string]*relaySend // on the source, by asker
 	asks  map[string]time.Time  // on the asker: open nonces, until when
+	seen  map[string]time.Time  // on a notice hub: used nonces, until when a message with them is too old
 }
 
 // self is this gateway's entry in the running policy.
@@ -112,6 +114,24 @@ func (s *Server) openRelay(signed gatewaykey.Signed, kind string, allowed func(f
 		return relayMessage{}, fmt.Errorf("the policy does not let %s send %s to %s", from.Name, kind, me.Name)
 	}
 	return claim, nil
+}
+
+// firstUse refuses a message whose nonce this gateway saw before. A nonce
+// stays in the list until the time of its message is too old for openRelay.
+func (s *Server) firstUse(msg relayMessage) error {
+	s.rmu.Lock()
+	defer s.rmu.Unlock()
+	now := s.cfg.Now()
+	for nonce, until := range s.relay.seen {
+		if !now.Before(until) {
+			delete(s.relay.seen, nonce)
+		}
+	}
+	if _, ok := s.relay.seen[msg.Nonce]; ok || msg.Nonce == "" {
+		return fmt.Errorf("a message from %s with a nonce that was used already", msg.From)
+	}
+	s.relay.seen[msg.Nonce] = msg.Time.Add(relaySkew)
+	return nil
 }
 
 // RelayAsk is the source side of an ask: after the checks it makes one

@@ -121,6 +121,8 @@ type Server struct {
 
 	rmu   sync.Mutex // the relay: sends that wait for a proof, and open asks
 	relay relayState
+
+	hub hubLast // the last answer of the notice hub
 }
 
 // New reads the owner's uid that install wrote into the state folder.
@@ -174,7 +176,7 @@ func New(cfg Config) (*Server, error) {
 		approvers: proof.OpenApprovers(filepath.Join(cfg.State, "approvers.json")),
 		pending:   map[string]*pendingOp{}, enrolls: map[string]*enrollment{}, links: map[string]*deviceLink{}, waiting: map[string]*registration{},
 		uses:  newUseApprovals(),
-		relay: relayState{sends: map[string]*relaySend{}, asks: map[string]time.Time{}},
+		relay: relayState{sends: map[string]*relaySend{}, asks: map[string]time.Time{}, seen: map[string]time.Time{}},
 	}
 	dropped, err := proof.MigrateApprovers(s.keys, s.approvers)
 	if err != nil {
@@ -383,8 +385,10 @@ type pendingOp struct {
 	accepts   []policy.ProofKind
 	proven    chan struct{}
 	isProven  bool
-	// What dispatch started, so that retire ends it.
-	noticed, prompted bool
+	// What dispatch started, so that dropPending ends it. noticed gives the
+	// hub that took the notice, or "": nil when no notice went out.
+	noticed  <-chan string
+	prompted bool
 }
 
 var (
@@ -501,8 +505,8 @@ func (s *Server) dropPending(p *pendingOp) {
 	s.pmu.Lock()
 	delete(s.pending, p.nonce)
 	s.pmu.Unlock()
-	if p.noticed {
-		s.noticeClose(p)
+	if p.noticed != nil {
+		go func() { s.noticeClose(p, <-p.noticed) }()
 	}
 	if p.prompted {
 		s.closeMac(p)
@@ -514,8 +518,7 @@ func (s *Server) dropPending(p *pendingOp) {
 // proof wins.
 func (s *Server) dispatch(p *pendingOp) {
 	if slices.Contains(p.accepts, policy.Passkey) {
-		s.notify(p)
-		p.noticed = true
+		p.noticed = s.notify(p)
 	}
 	if slices.Contains(p.accepts, policy.TouchID) {
 		s.askMac(p)

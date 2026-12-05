@@ -32,7 +32,7 @@ func Files(p Policy) (map[string][]byte, error) {
 		if f.Members == nil {
 			f.Members = map[string]fileMember{}
 		}
-		fm := fileMember{Key: m.Key.String(), SecretsFrom: m.SecretsFrom}
+		fm := fileMember{Key: m.Key.String(), SecretsFrom: m.SecretsFrom, NoticesTo: m.NoticesTo}
 		if m.OwnerLoad == OwnerLoadRefused {
 			fm.OwnerLoad = string(m.OwnerLoad)
 		}

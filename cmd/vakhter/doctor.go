@@ -236,6 +236,7 @@ func (d *doctor) checks() []check {
 		{"owner source accounts added to op", []string{"socket answers this user"}, (*doctor).checkOwnerAccounts},
 		{"a passkey can approve", []string{"socket answers this user"}, (*doctor).checkPasskeys},
 		{"Touch ID can prove", []string{"socket answers this user"}, (*doctor).checkTouchID},
+		{"notice hub", []string{"socket answers this user"}, (*doctor).checkNoticeHub},
 		{"tailnet", nil, (*doctor).checkTailnet},
 		{"approval page answers", []string{"tailnet", "socket answers this user"}, (*doctor).checkPage},
 		{"approval certificate name", []string{"approval page answers"}, (*doctor).checkCertName},
@@ -495,6 +496,39 @@ func (d *doctor) checkPasskeys() []finding {
 		return []finding{{verdict: warn, detail: fmt.Sprintf("%d passkey(s) can approve; %s", d.status.Passkeys, strings.Join(unusable, "; ")), fix: "vakhter proof list, then vakhter proof remove for each one that cannot approve"}}
 	}
 	return ok(fmt.Sprintf("%d passkey(s) for %s, %d approver device(s)", d.status.Passkeys, d.status.PasskeyAddress, d.status.Devices))
+}
+
+// checkNoticeHub says how this gateway's notices reach the phone: through the
+// notice hub of the policy, with its last answer, or from its own page. A hub
+// that did not take the last notice is a warning, because this gateway then
+// sent its own. On the hub itself, at least one device must get its notices.
+func (d *doctor) checkNoticeHub() []finding {
+	var out []finding
+	if hub := d.status.NoticeHub; hub != "" {
+		switch last := d.status.NoticeHubLast; {
+		case last == nil:
+			out = append(out, finding{name: "notice hub " + hub, verdict: pass, detail: "no notice sent to it since the start"})
+		case last.OK:
+			out = append(out, finding{name: "notice hub " + hub, verdict: pass, detail: "it took the last notice, at " + last.Time.Local().Format(time.DateTime)})
+		default:
+			out = append(out, finding{name: "notice hub " + hub, verdict: warn,
+				detail: fmt.Sprintf("it did not take the last notice, at %s (%s), so this gateway sent its own", last.Time.Local().Format(time.DateTime), last.Error),
+				fix:    "vakhter doctor on " + hub})
+		}
+	}
+	if senders := d.status.NoticesFor; len(senders) > 0 {
+		name := "notice hub for " + strings.Join(senders, ", ")
+		if d.status.Notices == 0 {
+			out = append(out, finding{name: name, verdict: fail, detail: "no device gets notices from this gateway, so the others send their own",
+				fix: "on the phone, open the root of this gateway's approval page from the Home Screen and turn on notices"})
+		} else {
+			out = append(out, finding{name: name, verdict: pass, detail: fmt.Sprintf("%d device(s) get its notices", d.status.Notices)})
+		}
+	}
+	if len(out) == 0 {
+		return ok("none: this gateway sends its own notices")
+	}
+	return out
 }
 
 func (d *doctor) checkTailnet() []finding {

@@ -19,6 +19,9 @@ func printPolicy(pol policy.Policy, stdout io.Writer) {
 			if m.SecretsFrom != "" {
 				fmt.Fprintf(stdout, "    secrets from: %s\n    owner load: %s\n", m.SecretsFrom, m.OwnerLoad)
 			}
+			if m.NoticesTo != "" {
+				fmt.Fprintf(stdout, "    notices to: %s\n", m.NoticesTo)
+			}
 		}
 	}
 	if len(pol.Sources) > 0 {

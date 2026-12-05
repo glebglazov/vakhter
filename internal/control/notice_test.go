@@ -53,7 +53,7 @@ func (f *pushService) next(t *testing.T) *pushed {
 	select {
 	case p := <-f.got:
 		return p
-	case <-time.After(3 * time.Second):
+	case <-time.After(noticeHubWait + 2*time.Second): // a stuck notice hub holds the own notice this long
 		t.Fatal("no push request came")
 		return nil
 	}

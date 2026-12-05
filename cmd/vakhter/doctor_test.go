@@ -170,7 +170,7 @@ func TestDoctorPassesEveryCheckOnAHealthyMacAndPrintsNoToken(t *testing.T) {
 		"✓ socket answers this user", "✓ daemon binary is this CLI: SHA-256 ", "✓ secrets loaded", "✓ a passkey can approve: 1 passkey(s)",
 		"✓ tailnet: mac.tail1234.ts.net, 100.64.0.1", "✓ approval page answers: TLS to 100.64.0.1:7843",
 		"✓ approval certificate name: mac.tail1234.ts.net", "✓ approval certificate days left: 8", // 89 days or 90
-		"✓ approver device phone (100.64.0.31): iphone is online", "✓ gateway CA trusted by this user", "✓ VAKHTER_TOKEN is set",
+		"✓ approver device phone (100.64.0.31): iphone is online", "✓ notice hub: none: this gateway sends its own notices", "✓ gateway CA trusted by this user", "✓ VAKHTER_TOKEN is set",
 		"✓ token known to the gateway: gleb, 29 days left", "✓ vakhter-wrap link for gh", "✓ vakhter-wrap link for npm", "Every check passed.")
 	if strings.Contains(out, w.token) {
 		t.Fatal("doctor printed the gateway token")

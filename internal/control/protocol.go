@@ -200,12 +200,18 @@ type Status struct {
 	GatewayKey string `json:"gateway_key"`    // the public half, as the gateways: key of the policy lists it
 	// SecretsFrom is the gateway that sends this one its owner secrets, as
 	// the policy says. OwnerLoadRefused: only it does.
-	SecretsFrom      string             `json:"secrets_from,omitempty"`
-	OwnerLoadRefused bool               `json:"owner_load_refused,omitempty"`
-	Proofs           []policy.ProofKind `json:"proofs"`
-	ApprovePage      bool               `json:"approve_page"`     // false: a passkey cannot be used
-	Passkeys         int                `json:"passkeys"`         // the ones that can sign here
-	Devices          int                `json:"approver_devices"` // the addresses that may post a proof
+	SecretsFrom      string `json:"secrets_from,omitempty"`
+	OwnerLoadRefused bool   `json:"owner_load_refused,omitempty"`
+	// NoticeHub is the gateway that sends this one's notices, as the policy
+	// says, and NoticeHubLast its answer to the last notice; nil: none sent
+	// since the start. NoticesFor names the gateways whose hub this one is.
+	NoticeHub     string             `json:"notice_hub,omitempty"`
+	NoticeHubLast *HubAnswer         `json:"notice_hub_last,omitempty"`
+	NoticesFor    []string           `json:"notices_for,omitempty"`
+	Proofs        []policy.ProofKind `json:"proofs"`
+	ApprovePage   bool               `json:"approve_page"`     // false: a passkey cannot be used
+	Passkeys      int                `json:"passkeys"`         // the ones that can sign here
+	Devices       int                `json:"approver_devices"` // the addresses that may post a proof
 	// PasskeyAddress is the rpId of the approval page; empty with no page.
 	// OtherAddress counts the passkeys that were made for another passkey
 	// address, which cannot sign here: enroll again, or import one.

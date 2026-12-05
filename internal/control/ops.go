@@ -132,6 +132,7 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		me, _ := s.self()
 		return Status{
 			SecretsFrom: me.SecretsFrom, OwnerLoadRefused: me.OwnerLoad == policy.OwnerLoadRefused,
+			NoticeHub: me.NoticesTo, NoticeHubLast: s.hub.get(me.NoticesTo), NoticesFor: v.approved.NoticesFor(s.cfg.Name),
 			Name: s.cfg.Name, GatewayKey: s.key.Public().String(), PasskeyAddress: s.cfg.Party.ID,
 			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: usable, Devices: len(devices), OtherAddress: otherAddress, Notices: s.Notices(), TouchID: s.touchIDStatus(),
 			Waiting: v.waiting(), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha,

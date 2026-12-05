@@ -35,10 +35,42 @@ func memberPairs(t *testing.T) []pair {
 			removals: []string{"~gateway hetzner-workbench: owner_load allowed -> refused"}},
 		{name: "owner load allowed again", old: edit(t, withMembers, "secrets_from: macbook-tds-1", "secrets_from: macbook-tds-1, owner_load: refused"), next: withMembers,
 			additions: []string{"~gateway hetzner-workbench: owner_load refused -> allowed"}},
+		{name: "a notice hub given", old: withMembers, next: withHub(t),
+			additions: []string{"~gateway macbook-tds-1: notices_to none -> hetzner-workbench"}},
+		{name: "a notice hub taken away", old: withHub(t), next: withMembers,
+			removals: []string{"~gateway macbook-tds-1: notices_to hetzner-workbench -> none"}},
 		{name: "the source of secrets leaves the gateways", old: withMembers,
 			next:      edit(t, withMembers, "  macbook-tds-1: {key: "+key1+"}\n", "  zavod: {key: "+key1+"}\n", "secrets_from: macbook-tds-1", "secrets_from: zavod"),
 			removals:  []string{"-gateway macbook-tds-1"},
 			additions: []string{"+gateway zavod (key " + key1 + ")", "~gateway hetzner-workbench: secrets_from macbook-tds-1 -> zavod"}},
+	}
+}
+
+// withHub is withMembers where the Mac sends its notices through
+// hetzner-workbench.
+func withHub(t *testing.T) string {
+	return edit(t, withMembers, "macbook-tds-1: {key: "+key1+"}", "macbook-tds-1: {key: "+key1+", notices_to: hetzner-workbench}")
+}
+
+func TestTheNoticeHubReadsBackAndAMeetDropsAHubThatNextTakesAway(t *testing.T) {
+	p := parse(t, withHub(t))
+	if mac, _ := p.Member("macbook-tds-1"); mac.NoticesTo != "hetzner-workbench" {
+		t.Fatalf("%+v", mac)
+	}
+	files, err := Files(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back, err := LoadFiles(files); err != nil || !Equal(back, p) {
+		t.Fatalf("%v\n%+v", err, back.Members)
+	}
+	gone := Meet(p, parse(t, edit(t, withHub(t), "notices_to: hetzner-workbench", "notices_to: zavod", "  hetzner-workbench: {key: "+key2+", secrets_from: macbook-tds-1}\n", "  zavod: {key: "+key3+"}\n")))
+	if mac, _ := gone.Member("macbook-tds-1"); mac.NoticesTo != "" {
+		t.Fatalf("the meet keeps a hub that is not in gateways: %+v", mac)
+	}
+	changed := Meet(p, parse(t, edit(t, withHub(t), "notices_to: hetzner-workbench", "notices_to: zavod}\n  zavod: {key: "+key3)))
+	if mac, _ := changed.Member("macbook-tds-1"); mac.NoticesTo != "hetzner-workbench" {
+		t.Fatalf("a changed hub applied before its approval: %+v", mac)
 	}
 }
 
@@ -72,6 +104,9 @@ func TestAWrongGatewayEntryIsRefused(t *testing.T) {
 		{"itself", edit(t, withMembers, "secrets_from: macbook-tds-1", "secrets_from: hetzner-workbench"), "names the gateway itself"},
 		{"chain", edit(t, withMembers, "{key: "+key1+"}", "{key: "+key1+", secrets_from: zavod}\n  zavod: {key: "+key3+"}"), "a chain is not allowed"},
 		{"refused with no source", edit(t, withMembers, "{key: "+key1+"}", "{key: "+key1+", owner_load: refused}"), "needs secrets_from"},
+		{"hub not listed", edit(t, withHub(t), "notices_to: hetzner-workbench", "notices_to: zavod"), "notices_to: zavod is not in gateways"},
+		{"hub is itself", edit(t, withHub(t), "notices_to: hetzner-workbench", "notices_to: macbook-tds-1"), "notices_to names the gateway itself"},
+		{"hub chain", edit(t, withHub(t), "secrets_from: macbook-tds-1}", "secrets_from: macbook-tds-1, notices_to: zavod}\n  zavod: {key: "+key3+"}"), "notices_to: hetzner-workbench sends its own notices to zavod, and a chain is not allowed"},
 		{"bad owner_load", edit(t, withMembers, "secrets_from: macbook-tds-1", "secrets_from: macbook-tds-1, owner_load: sometimes"), "allowed or refused"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

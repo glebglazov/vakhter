@@ -126,6 +126,18 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	if st.ApprovePage {
 		fmt.Fprintf(c.out, "passkey address: %s\napprover devices: %d\ndevices with notices: %d\n", st.PasskeyAddress, st.Devices, st.Notices)
 	}
+	if st.NoticeHub != "" {
+		last := "no notice sent to it since the start"
+		if a := st.NoticeHubLast; a != nil && a.OK {
+			last = "took the last notice at " + a.Time.Local().Format(time.DateTime)
+		} else if a != nil {
+			last = "did not take the last notice at " + a.Time.Local().Format(time.DateTime) + ", so this gateway sent its own: " + a.Error
+		}
+		fmt.Fprintf(c.out, "notice hub: %s (%s)\n", st.NoticeHub, last)
+	}
+	if len(st.NoticesFor) > 0 {
+		fmt.Fprintf(c.out, "notice hub for: %s\n", strings.Join(st.NoticesFor, ", "))
+	}
 	for _, w := range st.Waiting {
 		fmt.Fprintf(c.out, "waiting for approval: %s\n", w)
 	}

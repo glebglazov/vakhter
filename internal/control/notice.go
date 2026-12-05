@@ -2,15 +2,21 @@ package control
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/glebglazov/vakhter/internal/audit"
+	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/webpush"
 )
@@ -29,7 +35,16 @@ const (
 	startNoticeWait = 30 * time.Second
 	// startNoticeTTL is how long a push service keeps a start notice for a
 	// phone that is off.
-	startNoticeTTL = time.Hour
+	startNoticeTTL   = time.Hour
+	noticeTitleLimit = 80 // bytes
+	// noticeHubWait is how long a gateway waits for its notice hub to take a
+	// notice before it sends its own. A call that waits for an approval on
+	// use holds 30 seconds, so the notice must leave in a small part of
+	// them. A POST over the tailnet takes far less than one second, also
+	// through a relay server, so a hub that takes longer is down or stuck,
+	// and the gateway's own notice still leaves the owner 27 seconds.
+	noticeHubWait = 3 * time.Second
+	noticeKind    = "vakhter/notice/1"
 )
 
 // notices is the push side of the gateway: its key, the phones, and how to
@@ -38,6 +53,71 @@ const (
 type notices struct {
 	sender *webpush.Sender
 	subs   *webpush.Subscriptions
+}
+
+// notice is what the phones show, or take away. A gateway with a notice hub
+// sends exactly this to the hub, so this is all that the hub gets: never the
+// full text of an operation, and never a value.
+type notice struct {
+	Op    string `json:"op,omitempty"` // the nonce of the operation; empty: the root of the page
+	Title string `json:"title,omitempty"`
+	Body  string `json:"body,omitempty"`
+	Close bool   `json:"close,omitempty"` // take away the notice of Op
+	TTL   int    `json:"ttl"`             // seconds that a push service keeps it
+}
+
+// payload is what the service worker reads. url is the page that a tap
+// opens; empty: the page of this gateway.
+func (n notice) payload(url string) []byte {
+	if n.Close {
+		b, _ := json.Marshal(map[string]string{"close": n.Op})
+		return b
+	}
+	m := map[string]string{"title": n.Title, "body": n.Body}
+	if n.Op != "" {
+		m["nonce"] = n.Op
+	}
+	if url != "" {
+		m["url"] = url
+	}
+	b, _ := json.Marshal(m)
+	return b
+}
+
+func ttlSeconds(d time.Duration) int { return int((d + time.Second - 1) / time.Second) }
+
+// HubAnswer is how the notice hub answered the last notice of this gateway.
+type HubAnswer struct {
+	Time  time.Time `json:"time"`
+	OK    bool      `json:"ok"`
+	Error string    `json:"error,omitempty"`
+}
+
+// hubLast keeps the last answer of the notice hub, for status and doctor.
+type hubLast struct {
+	mu     sync.Mutex
+	hub    string
+	answer HubAnswer
+}
+
+func (h *hubLast) record(hub string, at time.Time, err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.hub, h.answer = hub, HubAnswer{Time: at, OK: err == nil}
+	if err != nil {
+		h.answer.Error = err.Error()
+	}
+}
+
+// get is the last answer of hub, if this gateway sent it a notice.
+func (h *hubLast) get(hub string) *HubAnswer {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.hub != hub || hub == "" {
+		return nil
+	}
+	a := h.answer
+	return &a
 }
 
 func newNotices(cfg Config) (notices, error) {
@@ -87,23 +167,128 @@ func (s *Server) Notices() int {
 	return len(subs)
 }
 
-// notify sends a notice for a pending operation to every phone. It returns at
-// once: each send runs in its own goroutine, and an error only goes to the log.
-func (s *Server) notify(p *pendingOp) {
-	payload, _ := json.Marshal(map[string]string{
-		"nonce": p.nonce,
-		"title": "Approve with your passkey",
-		"body":  cut(firstLine(p.text), noticeBodyLimit),
-	})
-	s.push(payload, (p.expires.Sub(s.cfg.Now()) + time.Second - 1).Truncate(time.Second))
+// notify sends a notice for a pending operation. It returns at once, and the
+// channel gives the hub that took the notice, or "" when this gateway sent
+// it itself, so that the close goes the same way.
+func (s *Server) notify(p *pendingOp) <-chan string {
+	n := notice{
+		Op:    p.nonce,
+		Title: "Approve with your passkey",
+		Body:  cut(firstLine(p.text), noticeBodyLimit),
+		TTL:   ttlSeconds(p.expires.Sub(s.cfg.Now())),
+	}
+	via := make(chan string, 1)
+	go func() { via <- s.tell(n) }()
+	return via
 }
 
 // noticeClose tells the phones that an operation ended, so that each removes
-// its notice. The worker finds the notice by the nonce that tags it. Like a
-// notice, it proves nothing.
-func (s *Server) noticeClose(p *pendingOp) {
-	payload, _ := json.Marshal(map[string]string{"close": p.nonce})
-	s.push(payload, (s.cfg.ProofWait + time.Second - 1).Truncate(time.Second))
+// its notice. The worker finds the notice by the nonce that tags it. The
+// close goes the way of the notice: a close from another page cannot find it.
+// Like a notice, it proves nothing.
+func (s *Server) noticeClose(p *pendingOp, hub string) {
+	n := notice{Op: p.nonce, Close: true, TTL: ttlSeconds(s.cfg.ProofWait)}
+	if hub == "" {
+		s.push(n.payload(""), time.Duration(n.TTL)*time.Second)
+		return
+	}
+	if err := s.toHub(hub, n); err != nil {
+		s.logf("notices: the notice hub %s did not take a close: %v", hub, err)
+	}
+}
+
+// tell sends a notice through the notice hub of the running policy, and, when
+// there is none or it does not take the notice in noticeHubWait, to this
+// gateway's own phones. No approval may wait for another gateway, so a hub
+// that is down costs nothing more than the notice of its own page. It gives
+// the hub that took the notice, or "".
+func (s *Server) tell(n notice) string {
+	if me, ok := s.self(); ok && me.NoticesTo != "" {
+		err := s.toHub(me.NoticesTo, n)
+		if err == nil {
+			return me.NoticesTo
+		}
+		s.logf("notices: the notice hub %s did not take a notice, so this gateway sends its own: %v", me.NoticesTo, err)
+	}
+	s.push(n.payload(""), time.Duration(n.TTL)*time.Second)
+	return ""
+}
+
+// toHub sends one notice, signed with the gateway key, to the hub, and keeps
+// its answer for status.
+func (s *Server) toHub(hub string, n notice) error {
+	err := func() error {
+		raw := make([]byte, 32)
+		if _, err := rand.Read(raw); err != nil {
+			return err
+		}
+		payload, err := json.Marshal(relayMessage{
+			Kind: noticeKind, From: s.cfg.Name, To: hub,
+			Nonce: base64.RawURLEncoding.EncodeToString(raw), Time: s.cfg.Now(), Notice: &n,
+		})
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), noticeHubWait)
+		defer cancel()
+		return s.postRelay(ctx, hub, "/relay/notice", s.key.Sign(payload))
+	}()
+	s.hub.record(hub, s.cfg.Now(), err)
+	return err
+}
+
+// opNonce is the form of an operation's nonce: base64url. The hub puts it in
+// a link, so it takes nothing else.
+var opNonce = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+// Notice is the hub side: after the checks of a relay message, and a nonce
+// that it did not see before, it sends the notice of another gateway to its
+// own phones. It makes the link itself, to the approval page of the sender,
+// so a sender cannot point the phone at another page. A tap opens that page,
+// which shows the sender's own text and takes the proof from the phone.
+func (s *Server) Notice(signed gatewaykey.Signed) error {
+	n, url, err := s.takeNotice(signed)
+	if err != nil {
+		s.cfg.Audit.Write(audit.Entry{Time: s.cfg.Now(), Op: "notice.take", Outcome: audit.Refused, Reason: err.Error()})
+		s.logf("notices: %v", err)
+		return err
+	}
+	s.push(n.payload(url), time.Duration(n.TTL)*time.Second)
+	return nil
+}
+
+// takeNotice checks a notice of another gateway, and gives it with the
+// limits of this hub and the link that a tap opens.
+func (s *Server) takeNotice(signed gatewaykey.Signed) (notice, string, error) {
+	msg, err := s.openRelay(signed, noticeKind, func(from, me policy.Member) bool { return from.NoticesTo == me.Name })
+	if err != nil {
+		return notice{}, "", err
+	}
+	if err := s.firstUse(msg); err != nil {
+		return notice{}, "", err
+	}
+	switch n := msg.Notice; {
+	case n == nil:
+		return notice{}, "", fmt.Errorf("a notice message from %s with no notice", msg.From)
+	case n.Op != "" && !opNonce.MatchString(n.Op):
+		return notice{}, "", fmt.Errorf("a notice from %s for an operation that is not a nonce", msg.From)
+	case n.Close && n.Op == "":
+		return notice{}, "", fmt.Errorf("a close from %s with no operation", msg.From)
+	case s.Notices() == 0:
+		return notice{}, "", errors.New("no phone gets notices from this hub: turn them on at the root of its approval page")
+	}
+	base, err := s.gatewayURL(msg.From)
+	if err != nil {
+		return notice{}, "", err
+	}
+	n := *msg.Notice
+	n.Title = cut(firstLine(msg.From+": "+n.Title), noticeTitleLimit)
+	n.Body = cut(firstLine(n.Body), noticeBodyLimit)
+	n.TTL = min(max(n.TTL, 0), ttlSeconds(startNoticeTTL))
+	if n.Op == "" {
+		return n, base + "/", nil
+	}
+	return n, base + "/op/" + n.Op, nil
 }
 
 // noticeOnStart tells the phones, once for each start of the gateway, how many
@@ -134,8 +319,7 @@ func (s *Server) noticeOnStart(ctx context.Context) {
 	if me, ok := s.self(); ok && me.SecretsFrom != "" {
 		body = fmt.Sprintf("%d %s not loaded. Asked %s for them", missing, noun, me.SecretsFrom)
 	}
-	payload, _ := json.Marshal(map[string]string{"title": "vakhter started", "body": body})
-	s.push(payload, startNoticeTTL)
+	s.tell(notice{Title: "vakhter started", Body: body, TTL: ttlSeconds(startNoticeTTL)})
 }
 
 // noticeQuiet tells the phones that the source of this gateway's owner
@@ -145,8 +329,7 @@ func (s *Server) noticeQuiet(me policy.Member) {
 	if me.OwnerLoad == policy.OwnerLoadRefused {
 		body = fmt.Sprintf("%s does not answer. Start it: %s takes its secrets only from it", me.SecretsFrom, me.Name)
 	}
-	payload, _ := json.Marshal(map[string]string{"title": "vakhter waits for its secrets", "body": body})
-	s.push(payload, startNoticeTTL)
+	s.tell(notice{Title: "vakhter waits for its secrets", Body: body, TTL: ttlSeconds(startNoticeTTL)})
 }
 
 // push sends one payload to every phone with a subscription. It returns at

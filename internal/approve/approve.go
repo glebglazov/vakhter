@@ -76,6 +76,10 @@ type Backend interface {
 	// RelayValues takes the owner secrets that another gateway sends, signed
 	// with its gateway key, for an ask that this gateway made.
 	RelayValues(m gatewaykey.Signed) error
+	// Notice takes a notice of another gateway, signed with its gateway key,
+	// and sends it to the phones of this page, when the policy names this
+	// gateway as its notice hub.
+	Notice(m gatewaykey.Signed) error
 }
 
 // Tailnet is the address space of a tailnet: the IPv4 range of Tailscale and
@@ -130,6 +134,7 @@ func Handler(b Backend) http.Handler {
 	// the internet out: the Backend checks the gateway key that signed.
 	mux.HandleFunc("POST /relay/ask", s.gate(onTailnet, s.relay(s.b.RelayAsk)))
 	mux.HandleFunc("POST /relay/values", s.gate(onTailnet, s.relay(s.b.RelayValues)))
+	mux.HandleFunc("POST /relay/notice", s.gate(onTailnet, s.relay(s.b.Notice)))
 	mux.Handle("GET /app.js", asset("web/app.js", "text/javascript; charset=utf-8"))
 	mux.Handle("GET /notices.js", asset("web/notices.js", "text/javascript; charset=utf-8"))
 	// The service worker is at the root so that its scope holds /op/*.
