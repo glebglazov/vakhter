@@ -2,6 +2,7 @@ package install
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"strings"
 	"text/template"
@@ -50,6 +51,44 @@ func (Systemd) UnloadService(name string) error {
 // backslash inside quotes, so a value that holds one still stays one word.
 func unitArg(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%", "$", "$$", "\n", `\n`).Replace(s) + `"`
+}
+
+// unitExecStart reads the words of the ExecStart line of a unit that
+// renderDaemonUnit wrote, each quoted by unitArg.
+func unitExecStart(data []byte) ([]string, error) {
+	for line := range strings.Lines(string(data)) {
+		rest, ok := strings.CutPrefix(strings.TrimRight(line, "\n"), "ExecStart=")
+		if !ok {
+			continue
+		}
+		var args []string
+		for rest != "" {
+			if rest[0] != '"' {
+				return nil, errors.New("an ExecStart word is not quoted")
+			}
+			var word strings.Builder
+			i := 1
+			for ; i < len(rest) && rest[i] != '"'; i++ {
+				c := rest[i]
+				if (c == '\\' || c == '%' || c == '$') && i+1 < len(rest) {
+					i++
+					if c == '\\' && rest[i] == 'n' {
+						c = '\n'
+					} else {
+						c = rest[i]
+					}
+				}
+				word.WriteByte(c)
+			}
+			if i == len(rest) {
+				return nil, errors.New("an ExecStart word has no closing quote")
+			}
+			args = append(args, word.String())
+			rest = strings.TrimLeft(rest[i+1:], " ")
+		}
+		return args, nil
+	}
+	return nil, errors.New("the unit has no ExecStart line")
 }
 
 func unitLine(args []string) string {

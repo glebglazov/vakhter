@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -584,5 +585,44 @@ func TestARerunReportsEveryStepDoneAndARepairDoesOnlyWhatIsMissing(t *testing.T)
 	}
 	if len(did) != 1 || did[0] != "certificate renewal LaunchDaemon" {
 		t.Errorf("a repair did %q", did)
+	}
+}
+
+func TestThePasskeyAddressGoesIntoTheDaemonDefinitionAndAnInstallReadsItBack(t *testing.T) {
+	for _, w := range map[string]*world{"launchd": newWorld(t), "systemd": newLinuxWorld(t)} {
+		f := newFake(w.root)
+		if got, err := InstalledRPID(w.layout); err != nil || got != "" {
+			t.Fatalf("%v: nothing installed: %q %v", w.layout.Manager, got, err)
+		}
+		if _, err := Install(f, w.layout, w.options()); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := InstalledRPID(w.layout); err != nil || got != "" {
+			t.Fatalf("%v: no flag: %q %v", w.layout.Manager, got, err)
+		}
+		o := w.options()
+		o.ApproveRPID = "tail1234.ts.net"
+		if _, err := Install(f, w.layout, o); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(w.read(t, w.layout.Daemon.File), "--approve-rp-id") {
+			t.Fatalf("%v: the definition has no --approve-rp-id", w.layout.Manager)
+		}
+		if got, err := InstalledRPID(w.layout); err != nil || got != "tail1234.ts.net" {
+			t.Fatalf("%v: %q %v", w.layout.Manager, got, err)
+		}
+	}
+}
+
+func TestTheWordsOfAUnitLineAreReadBackAsTheyWereGiven(t *testing.T) {
+	args := []string{"/bin/vakhter", "serve", `a b"c%d$e\f`, "line\nbreak", ""}
+	unit, err := renderDaemonUnit(DefaultLayoutFor("linux"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit = []byte(strings.Replace(string(unit), "ExecStart=", "ExecStart="+unitLine(args)+"\nOld=", 1))
+	got, err := unitExecStart(unit)
+	if err != nil || !slices.Equal(got, args) {
+		t.Fatalf("%q %v", got, err)
 	}
 }

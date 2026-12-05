@@ -249,8 +249,10 @@ func (s *Server) gatewayURL(name string) (string, error) {
 	if s.cfg.GatewayURL != nil {
 		return s.cfg.GatewayURL(name), nil
 	}
-	_, domain, ok := strings.Cut(s.cfg.Party.ID, ".")
+	// The passkey address may be the tailnet itself, so the domain comes
+	// from the page's own name.
 	u, err := url.Parse(s.cfg.Party.Origin)
+	_, domain, ok := strings.Cut(u.Hostname(), ".")
 	if !ok || err != nil || s.cfg.Party.Origin == "" {
 		return "", errors.New("this gateway has no approval page, so it cannot reach another gateway")
 	}

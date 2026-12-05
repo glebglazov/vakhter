@@ -117,11 +117,14 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	if st.NoAddress > 0 {
 		fmt.Fprintf(c.out, "warning: %d passkey(s) have no address from an older version and cannot approve: enroll again with vakhter proof enroll\n", st.NoAddress)
 	}
+	if st.OtherAddress > 0 {
+		fmt.Fprintf(c.out, "warning: %d passkey(s) were made for another passkey address and cannot sign here: remove them with vakhter proof remove\n", st.OtherAddress)
+	}
 	if !st.ApprovePage {
 		fmt.Fprintln(c.out, "approval page: not running (serve has no --approve-name and --approve-addr), so a passkey cannot prove")
 	}
 	if st.ApprovePage {
-		fmt.Fprintf(c.out, "devices with notices: %d\n", st.Notices)
+		fmt.Fprintf(c.out, "passkey address: %s\ndevices with notices: %d\n", st.PasskeyAddress, st.Notices)
 	}
 	for _, w := range st.Waiting {
 		fmt.Fprintf(c.out, "waiting for approval: %s\n", w)
@@ -400,7 +403,83 @@ func (c *cli) listProofs(ctx context.Context, args []string) error {
 		if from == "" {
 			from = "no address: enroll again"
 		}
-		fmt.Fprintf(c.out, "%s  %s  from %s  added %s\n", k.Name, k.ID, from, k.Added.Local().Format(time.RFC3339))
+		note := ""
+		if k.OtherAddress {
+			note = "  (for another passkey address: cannot sign here)"
+		}
+		fmt.Fprintf(c.out, "%s  %s  from %s  added %s%s\n", k.Name, k.ID, from, k.Added.Local().Format(time.RFC3339), note)
+	}
+	return nil
+}
+
+// exportProofs prints the public half of each passkey that can approve, one
+// JSON line each, for proof import on another gateway of the same passkey
+// address. Nothing in it is a secret.
+func (c *cli) exportProofs(ctx context.Context, args []string) error {
+	fs, f := newFlags("proof export", false)
+	name := fs.String("name", "", "export only the passkey with this name")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	keys, err := ask[[]control.ExportedKey](ctx, c, f, "proof.export", control.ExportArgs{Name: *name})
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(c.out)
+	for _, k := range keys {
+		if err := enc.Encode(k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// importProofs reads what proof export printed, from a file or stdin, and
+// adds those passkeys with one proof.
+func (c *cli) importProofs(ctx context.Context, args []string) error {
+	fs, f := newFlags("proof import", true)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	in := c.in
+	switch fs.NArg() {
+	case 0:
+	case 1:
+		file, err := os.Open(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		in = file
+	default:
+		return errors.New("proof import reads one file, or stdin")
+	}
+	var keys []control.ExportedKey
+	dec := json.NewDecoder(in)
+	dec.DisallowUnknownFields()
+	for {
+		var k control.ExportedKey
+		err := dec.Decode(&k)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("read the passkeys: give the lines that vakhter proof export printed: %w", err)
+		}
+		keys = append(keys, k)
+	}
+	if len(keys) == 0 {
+		return errors.New("no passkey to import: give the lines that vakhter proof export printed")
+	}
+	res, err := ask[control.ImportResult](ctx, c, f, "proof.import", control.ImportArgs{Keys: keys})
+	if err != nil {
+		return err
+	}
+	for _, n := range res.Added {
+		fmt.Fprintf(c.out, "imported the passkey %s\n", n)
+	}
+	for _, n := range res.Already {
+		fmt.Fprintf(c.out, "the passkey %s is here already\n", n)
 	}
 	return nil
 }

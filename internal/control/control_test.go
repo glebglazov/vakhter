@@ -332,6 +332,14 @@ type provedOp struct {
 
 func ownerUID(r *rig) int { return r.owner }
 
+// importable is the export line of a passkey that no rig has.
+var importable = func() ExportedKey {
+	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	spki, _ := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	b64 := base64.RawURLEncoding.EncodeToString
+	return ExportedKey{Name: "ipad", ID: b64([]byte("ipad-credential")), PublicKey: b64(spki), RPID: party.ID, From: "100.64.0.8"}
+}()
+
 func provedOps() []provedOp {
 	withStaged := func(t *testing.T, r *rig) {
 		r.stage(map[string]string{"all.yaml": strings.Replace(basePolicy, "grants: {github: agent}", "grants: {github: [agent, you]}", 1)})
@@ -352,6 +360,11 @@ func provedOps() []provedOp {
 			}},
 		{name: "proof.enroll with a passkey enrolled", op: "proof.enroll", uid: func(*rig) int { return 0 },
 			undone: func(t *testing.T, r *rig) bool { return len(r.srv.enrolls) == 0 }},
+		{name: "proof.import with a passkey enrolled", op: "proof.import", uid: func(*rig) int { return 0 },
+			args: ImportArgs{Keys: []ExportedKey{importable}},
+			undone: func(t *testing.T, r *rig) bool {
+				return len(result[[]PasskeyInfo](t, r.open(r.owner, "proof.list", nil))) == 1
+			}},
 	}
 }
 

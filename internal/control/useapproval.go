@@ -10,7 +10,6 @@ import (
 
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/policy"
-	"github.com/glebglazov/vakhter/internal/proof"
 	"github.com/glebglazov/vakhter/internal/proxy"
 )
 
@@ -88,7 +87,7 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest) (*useAsk, error) {
 	if !slices.Contains(s.accepts(), policy.Passkey) {
 		return nil, fmt.Errorf("%w: the policy accepts no passkey or the approval page does not run", proxy.ErrCannotAsk)
 	}
-	if keys, err := s.keys.Load(); err != nil || len(proof.Approvers(keys)) == 0 {
+	if !s.canApprove() {
 		return nil, fmt.Errorf("%w: no passkey is enrolled (vakhter proof enroll)", proxy.ErrCannotAsk)
 	}
 	kinds := []policy.ProofKind{policy.Passkey}

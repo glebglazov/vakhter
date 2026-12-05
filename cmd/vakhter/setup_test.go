@@ -484,3 +484,34 @@ func TestSetupWhoseKeyRemovalFailsStillFinishes(t *testing.T) {
 		t.Errorf("stdout:\n%s", out)
 	}
 }
+
+func TestSetupWritesTheSharedPasskeyAddressAndARerunWithoutTheFlagKeepsIt(t *testing.T) {
+	_, _, l := useMac(t)
+	useOwner(t)
+	state := &gatewayState{approvePg: true, humans: []string{"gleb"}}
+	g := startFakeGateway(t, state.answer)
+	if _, _, err := runSetup(t, g, "y\n", "--approve-rp-id", "other.ts.net"); err == nil || !strings.Contains(err.Error(), "passkey address") {
+		t.Fatalf("a passkey address that does not fit the name: %v", err)
+	}
+	out, errOut, err := runSetup(t, g, "y\n", "--approve-rp-id", "tail1234.ts.net")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, errOut)
+	}
+	if !strings.Contains(out, "passkey address tail1234.ts.net") {
+		t.Errorf("stdout:\n%s", out)
+	}
+	plist := func() string {
+		b, _ := os.ReadFile(filepath.Join(l.Root, l.Daemon.File))
+		return string(b)
+	}
+	if !strings.Contains(plist(), "<string>--approve-rp-id</string>\n\t\t<string>tail1234.ts.net</string>") {
+		t.Fatalf("plist:\n%s", plist())
+	}
+	if _, _, err := runSetup(t, g, ""); err != nil || !strings.Contains(plist(), "<string>tail1234.ts.net</string>") {
+		t.Fatalf("a rerun lost the passkey address: %v\n%s", err, plist())
+	}
+	// The machine's own name is the way back to the default.
+	if _, _, err := runSetup(t, g, "", "--approve-rp-id", "mac.tail1234.ts.net"); err != nil || strings.Contains(plist(), "--approve-rp-id") {
+		t.Fatalf("%v\n%s", err, plist())
+	}
+}

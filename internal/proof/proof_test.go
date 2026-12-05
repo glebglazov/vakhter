@@ -294,3 +294,85 @@ func TestErrorsHoldNoKeyOrSignatureBytes(t *testing.T) {
 		}
 	}
 }
+
+// shared is a gateway whose passkey address is the tailnet, so that one
+// passkey works on the pages of every gateway of the tailnet.
+var shared = Party{ID: "tail1234.ts.net", Origin: "https://mac.tail1234.ts.net:7843"}
+
+func TestAPasskeyOfTheSharedAddressRegistersAndSignsOnEachGatewayButNotOnAnotherPage(t *testing.T) {
+	a := newAuthenticator(t)
+	reg := Registration{
+		ID:                a.id,
+		ClientDataJSON:    clientDataJSON(t, "webauthn.create", challenge, shared.Origin),
+		AuthenticatorData: makeAuthData(shared.ID, upuv|flagAT, 0, attestedData(a.id)),
+		PublicKey:         a.spki(t),
+		Algorithm:         -7,
+	}
+	key, err := shared.CheckRegistration(challenge, reg, "1password", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key.RPID != shared.ID {
+		t.Fatalf("the key keeps the passkey address %q", key.RPID)
+	}
+
+	// The same passkey signs on the page of another gateway of the tailnet,
+	// which checks its own origin.
+	hetzner := Party{ID: shared.ID, Origin: "https://hetzner.tail1234.ts.net:7843"}
+	sign := func(origin string) Assertion {
+		cd := clientDataJSON(t, "webauthn.get", challenge, origin)
+		ad := makeAuthData(shared.ID, upuv, 0, nil)
+		return Assertion{ID: a.id, ClientDataJSON: cd, AuthenticatorData: ad, Signature: a.sign(t, ad, cd)}
+	}
+	for _, p := range []Party{shared, hetzner} {
+		if _, err := p.CheckAssertion(challenge, sign(p.Origin), []Key{key}); err != nil {
+			t.Fatalf("%s: %v", p.Origin, err)
+		}
+	}
+
+	// Another page of the tailnet can ask for the passkey, but its origin is
+	// in the signature, and no gateway takes it.
+	_, err = shared.CheckAssertion(challenge, sign("https://evil.tail1234.ts.net:7843"), []Key{key})
+	wantFail(t, err, "origin check failed")
+	// A gateway that keeps its own name as the passkey address refuses it too.
+	_, err = party.CheckAssertion(challenge, sign(party.Origin), []Key{key})
+	wantFail(t, err, "rpIdHash check failed")
+}
+
+func TestAKeyIsForThePasskeyAddressItWasMadeFor(t *testing.T) {
+	own := Party{ID: "mac.tail1234.ts.net", Origin: "https://mac.tail1234.ts.net:7843"}
+	old := Key{Name: "from an older version"} // made for the page name
+	for _, tc := range []struct {
+		p    Party
+		k    Key
+		want bool
+	}{
+		{own, old, true},
+		{shared, old, false},
+		{shared, Key{RPID: shared.ID}, true},
+		{own, Key{RPID: shared.ID}, false},
+	} {
+		if got := tc.p.For(tc.k); got != tc.want {
+			t.Errorf("party %s, key for %q: %v", tc.p.ID, tc.k.RPID, got)
+		}
+	}
+}
+
+func TestAnImportedKeyMustBeForThisPasskeyAddressAndP256(t *testing.T) {
+	a := newAuthenticator(t)
+	key, err := shared.Import("1password", a.id, a.spki(t), shared.ID, time.Now())
+	if err != nil || key.RPID != shared.ID || key.Name != "1password" {
+		t.Fatalf("%+v %v", key, err)
+	}
+	if _, err := shared.Import("x", a.id, a.spki(t), "mac.tail1234.ts.net", time.Now()); err == nil {
+		t.Error("a key for another passkey address was imported")
+	}
+	ed, _, _ := ed25519.GenerateKey(rand.Reader)
+	edDER, _ := x509.MarshalPKIXPublicKey(ed)
+	if _, err := shared.Import("x", a.id, edDER, shared.ID, time.Now()); err == nil {
+		t.Error("an Ed25519 key was imported")
+	}
+	if _, err := shared.Import("x", nil, a.spki(t), shared.ID, time.Now()); err == nil {
+		t.Error("a key with no credential ID was imported")
+	}
+}

@@ -3,7 +3,13 @@ package install
 import (
 	"bytes"
 	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"slices"
 	"text/template"
 )
 
@@ -59,7 +65,73 @@ func (l Layout) serveArgs(o Options) []string {
 	if o.ApproveAddr != "" {
 		args = append(args, "--approve-addr", o.ApproveAddr)
 	}
+	if o.ApproveRPID != "" {
+		args = append(args, rpIDFlag, o.ApproveRPID)
+	}
 	return args
+}
+
+const rpIDFlag = "--approve-rp-id"
+
+// InstalledRPID is the passkey address that the installed daemon definition
+// gives serve, or "" when it gives none. Setup and doctor --fix write the
+// definition again from their own options, so they keep this value when the
+// person does not give a new one.
+func InstalledRPID(l Layout) (string, error) {
+	data, err := os.ReadFile(l.on(l.Daemon.File))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var args []string
+	if l.Manager == ManagerSystemd {
+		args, err = unitExecStart(data)
+	} else {
+		args, err = plistArgs(data)
+	}
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", l.Daemon.File, err)
+	}
+	if i := slices.Index(args, rpIDFlag); i >= 0 && i+1 < len(args) {
+		return args[i+1], nil
+	}
+	return "", nil
+}
+
+// plistArgs reads the ProgramArguments of a plist that renderPlist wrote: the
+// strings of its one array.
+func plistArgs(data []byte) ([]string, error) {
+	dec := xml.NewDecoder(bytes.NewReader(data))
+	var args []string
+	inArray := false
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			return args, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			switch {
+			case t.Name.Local == "array":
+				inArray = true
+			case t.Name.Local == "string" && inArray:
+				var v string
+				if err := dec.DecodeElement(&v, &t); err != nil {
+					return nil, err
+				}
+				args = append(args, v)
+			}
+		case xml.EndElement:
+			if t.Name.Local == "array" {
+				return args, nil
+			}
+		}
+	}
 }
 
 // renderPlist is the LaunchDaemon file. The paths in it are the paths on the

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/control"
 	"github.com/glebglazov/vakhter/internal/install"
 	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/proof"
 )
 
 // How long setup waits for the gateway and the approval page to come up after
@@ -33,17 +35,19 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 	fs, f := newFlags("setup", false)
 	as := fs.String("as", "", "the human caller of the policy that gets your token; needed when the policy has more than one")
 	passkey := fs.String("name", "phone", "a name for the passkey")
+	rpID := fs.String("approve-rp-id", "", "the passkey address: the tailnet name of this machine or a suffix of it, such as the tailnet, which every gateway can share; default: what the installed gateway has, else the machine's own name")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if !isRoot() {
 		return errors.New("setup needs root: run sudo vakhter setup")
 	}
-	opts, owner, tn, err := installOptions()
+	opts, owner, tn, err := installOptions(*rpID)
 	if err != nil {
 		return err
 	}
 	c.done(true, fmt.Sprintf("tailnet name %s, address %s", tn.Name, tn.IP))
+	c.done(true, "passkey address "+cmp.Or(opts.ApproveRPID, tn.Name))
 
 	var rep install.Report
 	err = c.keepVault(ctx, f, func() (err error) {
@@ -83,6 +87,9 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 	}
 	if st.NoAddress > 0 {
 		fmt.Fprintf(c.out, "%d passkey(s) from an older version have no address and cannot approve; they are replaced when you enroll again.\n", st.NoAddress)
+	}
+	if st.OtherAddress > 0 {
+		fmt.Fprintf(c.out, "%d passkey(s) were made for another passkey address and cannot sign here; remove them with vakhter proof remove.\n", st.OtherAddress)
 	}
 	if st.Passkeys > 0 {
 		c.done(true, fmt.Sprintf("%d passkey(s) enrolled", st.Passkeys))
@@ -221,7 +228,10 @@ func withoutSudoEnv(env []string) []string {
 
 // installOptions is what install needs to know about the owner who ran sudo,
 // this program file and the tailnet. Setup and doctor --fix both install.
-func installOptions() (install.Options, account, install.Tailnet, error) {
+// rpID is the passkey address that the person gives; empty keeps the one of
+// the installed gateway, so that a rerun does not change it. The machine's
+// own name is the default, and the definition does not name it.
+func installOptions(rpID string) (install.Options, account, install.Tailnet, error) {
 	owner, err := sudoOwner()
 	if err != nil {
 		return install.Options{}, account{}, install.Tailnet{}, err
@@ -234,9 +244,20 @@ func installOptions() (install.Options, account, install.Tailnet, error) {
 	if err != nil {
 		return install.Options{}, account{}, install.Tailnet{}, err
 	}
+	if rpID == "" {
+		if rpID, err = install.InstalledRPID(layout); err != nil {
+			return install.Options{}, account{}, install.Tailnet{}, err
+		}
+	}
+	if rpID == tn.Name {
+		rpID = ""
+	}
+	if _, err := proof.NewParty(tn.Name, rpID, ""); err != nil {
+		return install.Options{}, account{}, install.Tailnet{}, fmt.Errorf("%w: give --approve-rp-id", err)
+	}
 	return install.Options{
 		Owner: owner.uid, OwnerHome: owner.home, SelfBinary: self,
-		ApproveName: tn.Name, ApproveAddr: tn.ApproveAddr(),
+		ApproveName: tn.Name, ApproveAddr: tn.ApproveAddr(), ApproveRPID: rpID,
 	}, owner, tn, nil
 }
 

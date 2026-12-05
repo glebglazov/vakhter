@@ -400,11 +400,29 @@ func TestRunRefusals(t *testing.T) {
 }
 
 func TestTheGatewayNameIsTheFirstLabelOfTheApprovalPageName(t *testing.T) {
-	a, err := parseApprove(t.TempDir(), "macbook-tds-1.tail7b22fc.ts.net", "100.64.0.1:7843")
+	a, err := parseApprove(t.TempDir(), "macbook-tds-1.tail7b22fc.ts.net", "100.64.0.1:7843", "")
 	if err != nil || a.gateway != "macbook-tds-1" {
 		t.Fatalf("%q %v", a.gateway, err)
 	}
-	if a, _ := parseApprove(t.TempDir(), "", ""); a.gateway != "" {
+	if a, _ := parseApprove(t.TempDir(), "", "", ""); a.gateway != "" {
 		t.Fatalf("a gateway with no approval page has the name %q", a.gateway)
+	}
+}
+
+func TestThePasskeyAddressIsTheNameOrASuffixOfItAndTheOriginStaysThePage(t *testing.T) {
+	const name, addr = "macbook-tds-1.tail7b22fc.ts.net", "100.64.0.1:7843"
+	for rpID, want := range map[string]string{"": name, name: name, "tail7b22fc.ts.net": "tail7b22fc.ts.net"} {
+		a, err := parseApprove(t.TempDir(), name, addr, rpID)
+		if err != nil || a.party.ID != want || a.party.Origin != "https://"+name+":7843" {
+			t.Errorf("--approve-rp-id %q: %+v %v", rpID, a.party, err)
+		}
+	}
+	for _, rpID := range []string{"ail7b22fc.ts.net", "other.tail7b22fc.ts.net", "example.com", "TAIL7B22FC.TS.NET", ".ts.net", "ts.net."} {
+		if _, err := parseApprove(t.TempDir(), name, addr, rpID); err == nil {
+			t.Errorf("--approve-rp-id %q was accepted", rpID)
+		}
+	}
+	if _, err := parseApprove(t.TempDir(), "", "", "tail7b22fc.ts.net"); err == nil {
+		t.Error("--approve-rp-id with no approval page was accepted")
 	}
 }

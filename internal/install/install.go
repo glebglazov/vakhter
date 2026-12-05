@@ -17,6 +17,9 @@ type Options struct {
 	SelfBinary  string // os.Executable()
 	ApproveName string // tailnet name for the approval page, may be empty
 	ApproveAddr string // tailnet ip:port, may be empty
+	// ApproveRPID is the passkey address when it is not ApproveName: a suffix
+	// of the name that several gateways share. Empty: the name itself.
+	ApproveRPID string
 }
 
 // ownerData is the folder in the owner's home that the gateway used before.

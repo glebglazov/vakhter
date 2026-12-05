@@ -15,14 +15,82 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
+	"net/url"
+	"regexp"
+	"strings"
 	"time"
 )
 
-// Party is the relying party: the gateway's tailnet name.
+// Party is the relying party: the passkey address and the origin of the
+// gateway's approval page.
 type Party struct {
-	ID     string // rpId, for example "mac.tail1234.ts.net"
-	Origin string // for example "https://mac.tail1234.ts.net:7843"
+	// ID is the rpId, the passkey address: the page name, for example
+	// "mac.tail1234.ts.net", or a suffix of it that several gateways share,
+	// for example "tail1234.ts.net". A password manager offers a passkey on
+	// each page at its address or below it.
+	ID     string
+	Origin string // the page itself, for example "https://mac.tail1234.ts.net:7843"
+}
+
+// dnsName is a host name in lower case: labels of letters, digits and dashes.
+var dnsName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
+
+// NewParty is the relying party of the approval page at name and port, with
+// the passkey address id. An empty id is the name itself. The id must be the
+// name or a suffix of it after a dot, as WebAuthn allows: the browser refuses
+// any other rpId, so a gateway that accepted one could never take a proof.
+func NewParty(name, id, port string) (Party, error) {
+	if id == "" {
+		id = name
+	}
+	if !dnsName.MatchString(name) {
+		return Party{}, fmt.Errorf("the page name %q is not a host name in lower case", name)
+	}
+	if !dnsName.MatchString(id) || (id != name && !strings.HasSuffix(name, "."+id)) {
+		return Party{}, fmt.Errorf("the passkey address %q must be %s or a suffix of it after a dot", id, name)
+	}
+	p := Party{ID: id, Origin: "https://" + name}
+	if port != "" && port != "443" {
+		p.Origin += ":" + port
+	}
+	return p, nil
+}
+
+// pageName is the host of the origin: the name of the approval page.
+func (p Party) pageName() string {
+	u, err := url.Parse(p.Origin)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
+
+// For says whether the passkey was made for this party's passkey address, so
+// that it can sign here. A key from before the passkey address could differ
+// from the page name has no RPID: it was made for the page name.
+func (p Party) For(k Key) bool {
+	if k.RPID == "" {
+		return p.ID == p.pageName()
+	}
+	return k.RPID == p.ID
+}
+
+// Import checks a key that another gateway exported and returns it to keep.
+// The key must be for this party's passkey address, or it could never sign
+// here, and its public key must be one that CheckAssertion can use.
+func (p Party) Import(name string, id, spki []byte, rpID string, now time.Time) (Key, error) {
+	if rpID != p.ID {
+		return Key{}, fmt.Errorf("the passkey is for the passkey address %q, and this gateway's is %q", rpID, p.ID)
+	}
+	if len(id) == 0 || len(id) > 1023 {
+		return Key{}, errors.New("credential ID check failed: it must be 1 to 1023 bytes")
+	}
+	if _, err := parseP256(spki); err != nil {
+		return Key{}, err
+	}
+	return Key{ID: bytes.Clone(id), PublicKey: bytes.Clone(spki), Added: now, Name: name, RPID: rpID}, nil
 }
 
 // Key is one enrolled passkey, as the keys file keeps it.
@@ -32,6 +100,9 @@ type Key struct {
 	SignCount uint32    `json:"sign_count"`
 	Added     time.Time `json:"added"`
 	Name      string    `json:"name"`
+	// RPID is the passkey address that the key was made for. Empty: a key
+	// from an older version, made for the page name (see Party.For).
+	RPID string `json:"rp_id,omitempty"`
 	// From is the tailnet IP that the registration came from. The approval
 	// page accepts a proof only from this address. A key that an older
 	// version enrolled has none, and cannot approve: enroll it again.
@@ -173,6 +244,7 @@ func (p Party) CheckRegistration(challenge []byte, r Registration, name string, 
 		SignCount: ad.signCount,
 		Added:     now,
 		Name:      name,
+		RPID:      p.ID,
 	}, nil
 }
 

@@ -550,11 +550,11 @@ func (s *Server) Pending() []approve.Pending {
 // gateway's own name, from an enrolled key. A nonce is proven once.
 func (s *Server) Prove(nonce string, a proof.Assertion) error {
 	return s.markProven(nonce, policy.Passkey, func(p *pendingOp) error {
-		keys, err := s.keys.Load()
+		keys, err := s.approvers()
 		if err != nil {
 			return err
 		}
-		key, err := s.cfg.Party.CheckAssertion(p.challenge, a, proof.Approvers(keys))
+		key, err := s.cfg.Party.CheckAssertion(p.challenge, a, keys)
 		if err != nil {
 			return err
 		}
@@ -573,15 +573,38 @@ func (s *Server) proveAsRoot(nonce string) error {
 // Party is the relying party that the passkeys are for.
 func (s *Server) Party() proof.Party { return s.cfg.Party }
 
+// approvers are the enrolled keys that can approve here: each was made for
+// this gateway's passkey address, and has the address of a device.
+func (s *Server) approvers() ([]proof.Key, error) {
+	keys, err := s.keys.Load()
+	if err != nil {
+		return nil, err
+	}
+	var out []proof.Key
+	for _, k := range proof.Approvers(keys) {
+		if s.cfg.Party.For(k) {
+			out = append(out, k)
+		}
+	}
+	return out, nil
+}
+
+// canApprove says whether a passkey can approve here. While none can, root
+// is the proof of the operations that add one.
+func (s *Server) canApprove() bool {
+	keys, err := s.approvers()
+	return err == nil && len(keys) > 0
+}
+
 // Credentials lists the IDs of the passkeys that can approve, for the page's
 // allowCredentials.
 func (s *Server) Credentials() [][]byte {
-	keys, err := s.keys.Load()
+	keys, err := s.approvers()
 	if err != nil {
 		return nil
 	}
 	var out [][]byte
-	for _, k := range proof.Approvers(keys) {
+	for _, k := range keys {
 		out = append(out, k.ID)
 	}
 	return out
@@ -590,11 +613,11 @@ func (s *Server) Credentials() [][]byte {
 // MayApprove says whether a passkey was enrolled from this address. The
 // approval page asks before it takes a proof.
 func (s *Server) MayApprove(from netip.Addr) bool {
-	keys, err := s.keys.Load()
+	keys, err := s.approvers()
 	if err != nil {
 		return false
 	}
-	for _, k := range proof.Approvers(keys) {
+	for _, k := range keys {
 		if k.From == from {
 			return true
 		}
@@ -623,7 +646,7 @@ type registration struct {
 
 // newEnrollment starts a registration for a passkey with this name.
 func (s *Server) newEnrollment(name string, uid int) (*enrollment, error) {
-	keys, err := s.keys.Load()
+	keys, err := s.approvers()
 	if err != nil {
 		return nil, err
 	}
@@ -642,7 +665,7 @@ func (s *Server) newEnrollment(name string, uid int) (*enrollment, error) {
 		uid:  uid,
 		done: make(chan struct{}),
 	}
-	for _, k := range proof.Approvers(keys) {
+	for _, k := range keys {
 		e.Exclude = append(e.Exclude, k.ID)
 	}
 	s.pmu.Lock()

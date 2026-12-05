@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -46,7 +47,8 @@ type prepared struct {
 //	token.issue  a proof for a human caller, none for an agent
 //	policy.approve, ca.renew, proof.remove   a proof (policy.approve also takes
 //	             the owner's values for the staged policy's owner secrets)
-//	proof.enroll a proof, or root when no passkey can approve
+//	proof.enroll, proof.import a proof, or root when no passkey can approve
+//	proof.export no proof: a public key is not a secret
 //	proof.confirm the uid that enrolled, or root, with the one-use token of the
 //	             enrollment: the person has seen the address of the phone
 //	secrets.needs no proof: it lists references, which are pointers
@@ -72,6 +74,8 @@ var ops = map[string]op{
 	"proof.confirm":  {prepare: prepareProofConfirm},
 	"proof.remove":   {prepare: prepareProofRemove},
 	"proof.list":     {prepare: prepareProofList},
+	"proof.export":   {prepare: prepareProofExport},
+	"proof.import":   {prepare: prepareProofImport},
 	"proof.reset":    {prepare: prepareProofReset, rootOnly: true},
 	"touchid.enroll": {prepare: prepareTouchIDEnroll},
 	"audit.read":     {prepare: prepareAuditRead},
@@ -107,12 +111,22 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		s.mu.Lock()
 		sha := s.cur.CA.SHA1()
 		s.mu.Unlock()
-		usable := len(proof.Approvers(keys))
+		var usable, noAddress, otherAddress int
+		for _, k := range keys {
+			switch {
+			case !s.cfg.Party.For(k):
+				otherAddress++
+			case !k.From.IsValid():
+				noAddress++
+			default:
+				usable++
+			}
+		}
 		me, _ := s.self()
 		return Status{
 			SecretsFrom: me.SecretsFrom, OwnerLoadRefused: me.OwnerLoad == policy.OwnerLoadRefused,
-			Name: s.cfg.Name, GatewayKey: s.key.Public().String(),
-			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: usable, NoAddress: len(keys) - usable, Notices: s.Notices(), TouchID: s.touchIDStatus(),
+			Name: s.cfg.Name, GatewayKey: s.key.Public().String(), PasskeyAddress: s.cfg.Party.ID,
+			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: usable, NoAddress: noAddress, OtherAddress: otherAddress, Notices: s.Notices(), TouchID: s.touchIDStatus(),
 			Waiting: v.waiting(), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha,
 			BinarySHA256: s.cfg.BinarySHA256,
 		}, nil
@@ -367,10 +381,6 @@ func prepareProofEnroll(s *Server, p Peer, args json.RawMessage) (prepared, erro
 	if s.cfg.Party.Origin == "" {
 		return prepared{}, errors.New("the approval page does not run: start serve with --approve-name and --approve-addr")
 	}
-	keys, err := s.keys.Load()
-	if err != nil {
-		return prepared{}, err
-	}
 	out := prepared{run: func(c *call) (any, error) {
 		e, err := s.newEnrollment(a.Name, p.UID)
 		if err != nil {
@@ -392,7 +402,7 @@ func prepareProofEnroll(s *Server, p Peer, args json.RawMessage) (prepared, erro
 			return nil, c.ctx.Err()
 		}
 	}}
-	if len(proof.Approvers(keys)) > 0 || p.UID != 0 {
+	if s.canApprove() || p.UID != 0 {
 		out.text = "Enroll a new passkey named " + a.Name + "."
 	}
 	return out, nil
@@ -476,13 +486,115 @@ func prepareProofList(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		keys, err := s.keys.Load()
 		out := make([]PasskeyInfo, len(keys))
 		for i, k := range keys {
-			out[i] = PasskeyInfo{Name: k.Name, ID: base64.RawURLEncoding.EncodeToString(k.ID), Added: k.Added, SignCount: k.SignCount}
+			out[i] = PasskeyInfo{Name: k.Name, ID: base64.RawURLEncoding.EncodeToString(k.ID), Added: k.Added, SignCount: k.SignCount, OtherAddress: !s.cfg.Party.For(k)}
 			if k.From.IsValid() {
 				out[i].From = k.From.String()
 			}
 		}
 		return out, err
 	})
+}
+
+// proof.export gives the public half of each passkey that can approve here,
+// or of the ones with this name, for proof.import on another gateway of the
+// same passkey address.
+func prepareProofExport(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[ExportArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	return immediate(func(*call) (any, error) {
+		keys, err := s.approvers()
+		if err != nil {
+			return nil, err
+		}
+		out := []ExportedKey{}
+		for _, k := range keys {
+			if a.Name != "" && k.Name != a.Name {
+				continue
+			}
+			out = append(out, ExportedKey{
+				Name: k.Name, ID: base64.RawURLEncoding.EncodeToString(k.ID), PublicKey: base64.RawURLEncoding.EncodeToString(k.PublicKey),
+				RPID: s.cfg.Party.ID, From: k.From.String(),
+			})
+		}
+		switch {
+		case len(out) > 0:
+			return out, nil
+		case a.Name != "":
+			return nil, fmt.Errorf("no passkey named %q can approve here", a.Name)
+		default:
+			return nil, errors.New("no passkey can approve here, so there is none to export")
+		}
+	})
+}
+
+// proof.import adds passkeys that another gateway of the same passkey address
+// exported. A new passkey gives the power to approve, so it needs a proof, or
+// a root peer while no passkey can approve, as proof.enroll does. A passkey
+// that is here already with the same public key and address is left as it is.
+func prepareProofImport(s *Server, p Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[ImportArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	if len(a.Keys) == 0 {
+		return prepared{}, errors.New("give at least one passkey that proof export printed")
+	}
+	if s.cfg.Party.Origin == "" {
+		return prepared{}, errors.New("the approval page does not run: start serve with --approve-name and --approve-addr")
+	}
+	have, err := s.keys.Load()
+	if err != nil {
+		return prepared{}, err
+	}
+	var add []proof.Key
+	var already, lines []string
+	for _, e := range a.Keys {
+		if !passkeyRef.MatchString(e.Name) {
+			return prepared{}, errors.New("a passkey name is 1 to 40 letters, digits, spaces, dots, dashes or underscores")
+		}
+		id, idErr := base64.RawURLEncoding.DecodeString(e.ID)
+		spki, keyErr := base64.RawURLEncoding.DecodeString(e.PublicKey)
+		if idErr != nil || keyErr != nil {
+			return prepared{}, fmt.Errorf("passkey %s: the id and the public key must be base64url", e.Name)
+		}
+		key, err := s.cfg.Party.Import(e.Name, id, spki, e.RPID, s.cfg.Now())
+		if err != nil {
+			return prepared{}, fmt.Errorf("passkey %s: %w", e.Name, err)
+		}
+		if key.From, err = netip.ParseAddr(e.From); err != nil {
+			return prepared{}, fmt.Errorf("passkey %s: the address of the device that approves with it is not an IP", e.Name)
+		}
+		same := func(k proof.Key) bool { return bytes.Equal(k.ID, key.ID) }
+		if slices.ContainsFunc(add, same) {
+			return prepared{}, fmt.Errorf("passkey %s: the credential ID is given twice", e.Name)
+		}
+		if i := slices.IndexFunc(have, same); i >= 0 && have[i].From.IsValid() {
+			if !bytes.Equal(have[i].PublicKey, key.PublicKey) || have[i].From != key.From {
+				return prepared{}, fmt.Errorf("passkey %s: this gateway has the credential ID already, with another key or address", e.Name)
+			}
+			already = append(already, e.Name)
+			continue
+		}
+		add = append(add, key)
+		lines = append(lines, fmt.Sprintf("%s, ID %.12s..., from %s", e.Name, e.ID, key.From))
+	}
+	out := prepared{run: func(c *call) (any, error) {
+		res := ImportResult{Already: already}
+		for _, k := range add {
+			if err := s.keys.Add(k); err != nil {
+				return nil, fmt.Errorf("passkey %s: %w", k.Name, err)
+			}
+			res.Added = append(res.Added, k.Name)
+		}
+		c.entry.Reason = "imported passkey(s): " + strings.Join(lines, "; ")
+		return res, nil
+	}}
+	if len(add) > 0 && (s.canApprove() || p.UID != 0) {
+		out.text = "Add the passkeys that another gateway exported, so they can approve here:\n" + strings.Join(lines, "\n")
+	}
+	return out, nil
 }
 
 // audit.read gives the last lines of the audit log, which the owner cannot

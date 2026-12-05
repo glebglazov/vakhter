@@ -42,6 +42,7 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 	socket := fs.String("socket", filepath.Join(install.DefaultLayout().SocketDir, install.SocketName), "the control socket")
 	listen := fs.String("listen", install.ProxyAddr, "address of the proxy; must be a loopback address")
 	approveName := fs.String("approve-name", "", "tailnet name of the approval page")
+	approveRPID := fs.String("approve-rp-id", "", "the passkey address: the approval page's name or a suffix of it after a dot, which several gateways can share; default: the name")
 	promptBinary := fs.String("prompt-binary", "", "the installed Touch ID prompt program; empty: no Touch ID")
 	promptPlist := fs.String("prompt-plist", "", "the LaunchAgent plist of the prompt program")
 	approveAddr := fs.String("approve-addr", "", "tailnet ip:port of the approval page")
@@ -54,7 +55,7 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 	if err := checkLoopback(*listen); err != nil {
 		return err
 	}
-	approveCfg, err := parseApprove(*state, *approveName, *approveAddr)
+	approveCfg, err := parseApprove(*state, *approveName, *approveAddr, *approveRPID)
 	if err != nil {
 		return err
 	}
@@ -158,10 +159,13 @@ func (c *cli) keepApprove(ctx context.Context, srv *control.Server, a approveSet
 }
 
 // parseApprove checks the flags of the approval page: a name and an address
-// go together.
-func parseApprove(state, name, addr string) (approveSettings, error) {
+// go together, and the passkey address must fit the name.
+func parseApprove(state, name, addr, rpID string) (approveSettings, error) {
 	a := approveSettings{certFile: filepath.Join(state, "approve.crt"), keyFile: filepath.Join(state, "approve.key")}
 	if name == "" && addr == "" {
+		if rpID != "" {
+			return a, errors.New("--approve-rp-id needs --approve-name and --approve-addr")
+		}
 		return a, nil
 	}
 	if name == "" || addr == "" {
@@ -171,12 +175,12 @@ func parseApprove(state, name, addr string) (approveSettings, error) {
 	if err != nil {
 		return a, fmt.Errorf("--approve-addr %q: %w", addr, err)
 	}
+	a.party, err = proof.NewParty(name, rpID, port)
+	if err != nil {
+		return a, fmt.Errorf("--approve-rp-id: %w", err)
+	}
 	a.addr = addr
 	a.gateway, _, _ = strings.Cut(name, ".")
-	a.party = proof.Party{ID: name, Origin: "https://" + name}
-	if port != "443" {
-		a.party.Origin += ":" + port
-	}
 	return a, nil
 }
 

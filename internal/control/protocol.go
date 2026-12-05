@@ -115,6 +115,34 @@ type PasskeyInfo struct {
 	Added     time.Time `json:"added"`
 	SignCount uint32    `json:"sign_count"`
 	From      string    `json:"from,omitempty"` // the IP of the registration; empty: enroll it again
+	// OtherAddress: the passkey was made for another passkey address, and it
+	// cannot sign here.
+	OtherAddress bool `json:"other_address,omitempty"`
+}
+
+// ExportedKey is an enrolled passkey as proof export prints it and proof
+// import reads it. It holds the public half of the key and no secret.
+type ExportedKey struct {
+	Name      string `json:"name"`
+	ID        string `json:"id"`         // base64url of the credential ID
+	PublicKey string `json:"public_key"` // base64url of the SPKI DER
+	RPID      string `json:"rp_id"`      // the passkey address that the key was made for
+	From      string `json:"from"`       // the IP of the device that approves with it
+}
+
+type ExportArgs struct {
+	Name string `json:"name,omitempty"` // empty: every passkey that can approve
+}
+
+type ImportArgs struct {
+	Keys []ExportedKey `json:"keys"`
+}
+
+// ImportResult names the passkeys that proof.import added, and the ones that
+// the gateway had already.
+type ImportResult struct {
+	Added   []string `json:"added,omitempty"`
+	Already []string `json:"already,omitempty"`
 }
 
 // EnrollResult is what proof.enroll returns once the phone has registered. The
@@ -159,11 +187,16 @@ type Status struct {
 	ApprovePage      bool               `json:"approve_page"`         // false: a passkey cannot be used
 	Passkeys         int                `json:"passkeys"`             // the ones that can approve
 	NoAddress        int                `json:"no_address,omitempty"` // older passkeys with no address: enroll again
-	Notices          int                `json:"notices"`              // devices that get a notice when a passkey is needed
-	TouchID          TouchIDStatus      `json:"touch_id"`
-	Waiting          []string           `json:"waiting,omitempty"`
-	NotLoaded        []string           `json:"not_loaded,omitempty"` // secrets that did not load
-	CASHA1           string             `json:"ca_sha1"`
+	// PasskeyAddress is the rpId of the approval page; empty with no page.
+	// OtherAddress counts the passkeys that were made for another passkey
+	// address, which cannot sign here: enroll again, or import one.
+	PasskeyAddress string        `json:"passkey_address,omitempty"`
+	OtherAddress   int           `json:"other_address,omitempty"`
+	Notices        int           `json:"notices"` // devices that get a notice when a passkey is needed
+	TouchID        TouchIDStatus `json:"touch_id"`
+	Waiting        []string      `json:"waiting,omitempty"`
+	NotLoaded      []string      `json:"not_loaded,omitempty"` // secrets that did not load
+	CASHA1         string        `json:"ca_sha1"`
 	// NotLoadedSources maps the name of each source with a secret that did
 	// not load ("" is the default source) to the lines for its secrets.
 	NotLoadedSources map[string][]string `json:"not_loaded_sources,omitempty"`

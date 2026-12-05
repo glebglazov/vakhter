@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -122,5 +123,41 @@ func TestEnrollSendsNoConfirmationUnlessTheAnswerIsYes(t *testing.T) {
 		if ops := g.requests(); len(ops) != 1 {
 			t.Errorf("answer %q: requests %q", answer, ops)
 		}
+	}
+}
+
+func TestProofImportReadsWhatProofExportPrinted(t *testing.T) {
+	key := control.ExportedKey{Name: "1password", ID: "aWQ", PublicKey: "c3BraQ", RPID: "tail1234.ts.net", From: "100.64.0.31"}
+	var imported []control.ExportedKey
+	g := startFakeGateway(t, func(req control.Request) []control.Reply {
+		switch req.Op {
+		case "proof.export":
+			return []control.Reply{result([]control.ExportedKey{key, key})}
+		case "proof.import":
+			var a control.ImportArgs
+			json.Unmarshal(req.Args, &a)
+			imported = a.Keys
+			return []control.Reply{result(control.ImportResult{Added: []string{"1password"}, Already: []string{"1password"}})}
+		}
+		return []control.Reply{{Error: "unexpected " + req.Op}}
+	})
+	var exported strings.Builder
+	if err := run(context.Background(), []string{"proof", "export", "--socket", g.socket}, &cli{out: &exported, errOut: io.Discard}); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	c := &cli{out: &out, errOut: io.Discard, in: strings.NewReader(exported.String())}
+	if err := run(context.Background(), []string{"proof", "import", "--socket", g.socket}, c); err != nil {
+		t.Fatal(err)
+	}
+	if len(imported) != 2 || imported[0] != key {
+		t.Fatalf("%+v", imported)
+	}
+	if !strings.Contains(out.String(), "imported the passkey 1password") || !strings.Contains(out.String(), "the passkey 1password is here already") {
+		t.Fatalf("%s", out.String())
+	}
+	c = &cli{out: io.Discard, errOut: io.Discard, in: strings.NewReader("not json")}
+	if err := run(context.Background(), []string{"proof", "import", "--socket", g.socket}, c); err == nil || !strings.Contains(err.Error(), "proof export printed") {
+		t.Fatalf("%v", err)
 	}
 }

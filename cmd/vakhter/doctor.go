@@ -477,17 +477,24 @@ func (d *doctor) checkTouchID() []finding {
 }
 
 func (d *doctor) checkPasskeys() []finding {
+	var unusable []string
+	if d.status.NoAddress > 0 {
+		unusable = append(unusable, fmt.Sprintf("%d older passkey(s) have no address", d.status.NoAddress))
+	}
+	if d.status.OtherAddress > 0 {
+		unusable = append(unusable, fmt.Sprintf("%d passkey(s) are for another passkey address than %s", d.status.OtherAddress, d.status.PasskeyAddress))
+	}
 	if d.status.Passkeys == 0 {
 		msg := "no passkey can approve"
-		if d.status.NoAddress > 0 {
-			msg += fmt.Sprintf(" (%d older passkey(s) have no address)", d.status.NoAddress)
+		if len(unusable) > 0 {
+			msg += " (" + strings.Join(unusable, "; ") + ")"
 		}
-		return bad(msg, "sudo vakhter setup")
+		return bad(msg, "sudo vakhter setup, or vakhter proof import of a passkey that another gateway exported")
 	}
-	if d.status.NoAddress > 0 {
-		return []finding{{verdict: warn, detail: fmt.Sprintf("%d passkey(s) can approve, %d older ones have no address", d.status.Passkeys, d.status.NoAddress), fix: "sudo vakhter setup"}}
+	if len(unusable) > 0 {
+		return []finding{{verdict: warn, detail: fmt.Sprintf("%d passkey(s) can approve; %s", d.status.Passkeys, strings.Join(unusable, "; ")), fix: "vakhter proof list, then vakhter proof remove for each one that cannot approve"}}
 	}
-	return ok(fmt.Sprintf("%d passkey(s)", d.status.Passkeys))
+	return ok(fmt.Sprintf("%d passkey(s) for %s", d.status.Passkeys, d.status.PasskeyAddress))
 }
 
 func (d *doctor) checkTailnet() []finding {
@@ -752,7 +759,7 @@ func (c *cli) applyFix(ctx context.Context, f socketFlags, kind fixKind) error {
 // differs. When the installed file is already this one, the daemon only holds
 // the old copy in memory, and a restart is enough.
 func (c *cli) installOrRestart(ctx context.Context, f socketFlags) error {
-	opts, _, _, err := installOptions()
+	opts, _, _, err := installOptions("")
 	if err != nil {
 		return err
 	}
