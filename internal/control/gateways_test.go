@@ -75,3 +75,50 @@ func TestStatusNamesTheGatewayAndItsKeyAcrossARestart(t *testing.T) {
 		t.Fatal("a restart made a new gateway key")
 	}
 }
+
+// relayPolicy is sourcesPolicy with github/you only on hetzner-workbench,
+// which gets its owner secrets from the Mac.
+func relayPolicy(t *testing.T, macKey, hzKey string) string {
+	t.Helper()
+	return "gateways:\n  macbook-tds-1: {key: " + macKey + "}\n  hetzner-workbench: {key: " + hzKey + ", secrets_from: macbook-tds-1}\n" +
+		strings.Replace(sourcesPolicy, "you: {source: personal, reference: op://Private/github-you/token}",
+			"you: {source: personal, reference: op://Private/github-you/token, gateways: [hetzner-workbench]}", 1)
+}
+
+const (
+	testKey1 = "ed25519:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+	testKey2 = "ed25519:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="
+)
+
+func TestTheMacLoadsTheOwnerSecretsOfHetznerButNeverServesThem(t *testing.T) {
+	r := newRig(t, map[string]string{"all.yaml": relayPolicy(t, testKey1, testKey2)}, func(c *Config) {
+		c.Name = "macbook-tds-1"
+		c.Resolve = (&readLog{}).resolve
+	})
+	var refs []secrets.Reference
+	for _, src := range r.needs(NeedsArgs{}).Sources {
+		for _, n := range src.Needs {
+			refs = append(refs, n.Reference)
+		}
+	}
+	if !slices.Contains(refs, "op://Private/github-you/token") {
+		t.Fatalf("the Mac does not want hetzner-workbench's github/you: %v", refs)
+	}
+	if res, _ := r.load(t, LoadArgs{Values: ownerValues}); res.Loaded["personal"] != 2 {
+		t.Fatalf("%+v", res)
+	}
+	you := secrets.ID{Tool: "github", Name: "you"}
+	if _, ok := r.held(you); !ok {
+		t.Fatal("the Mac does not hold github/you to send on")
+	}
+	served := r.srv.cfg.Gateway.State()
+	if _, ok := served.Vault[you]; ok {
+		t.Fatal("the proxy on the Mac has the value of github/you")
+	}
+	if gleb, _ := served.Policy.Caller("gleb"); slices.Contains(gleb.Grants["github"], "you") {
+		t.Fatal("the proxy on the Mac grants github/you")
+	}
+	if gleb, _ := r.show().Running.Caller("gleb"); slices.Contains(gleb.Grants["github"], "you") {
+		t.Fatal("policy show on the Mac says that it serves github/you")
+	}
+}

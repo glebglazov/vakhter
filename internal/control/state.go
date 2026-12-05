@@ -41,10 +41,11 @@ func (v *view) waiting() []string {
 	return policy.Compare(v.approved, v.staged).Additions
 }
 
-// loadPolicy reads policy files as the part that this gateway serves. Each
-// policy that the gateway holds comes from here, so a secret for another
-// gateway is never loaded, granted or compared. approved reads a policy that
-// this gateway approved before, which may be of an older version.
+// loadPolicy reads policy files as the part that this gateway holds: what it
+// serves, and the owner secrets that it sends to other gateways. Each policy
+// that the gateway holds comes from here, so a secret for another gateway is
+// never loaded or compared. approved reads a policy that this gateway approved
+// before, which may be of an older version.
 func (s *Server) loadPolicy(files map[string][]byte, approved bool) (policy.Policy, error) {
 	load := policy.LoadFiles
 	if approved {
@@ -54,7 +55,21 @@ func (s *Server) loadPolicy(files map[string][]byte, approved bool) (policy.Poli
 	if err != nil {
 		return policy.Policy{}, err
 	}
-	return p.OnGateway(s.cfg.Name), nil
+	return p.Holds(s.cfg.Name), nil
+}
+
+// served is the part of state that the proxy gets: the policy that this
+// gateway serves, and only its values. A secret that the gateway holds only to
+// send on is then never in a call.
+func (s *Server) served(state proxy.State) proxy.State {
+	p := state.Policy.OnGateway(s.cfg.Name)
+	vault := secrets.Vault{}
+	for id := range p.GrantedLocations() {
+		if v, ok := state.Vault[id]; ok {
+			vault[id] = v
+		}
+	}
+	return proxy.State{Policy: p, Vault: vault, CA: state.CA}
 }
 
 func (s *Server) policyDir() string { return filepath.Join(s.cfg.State, "policy.d") }
@@ -114,15 +129,16 @@ type load struct {
 // one on disk: ca.renew puts a new one there.
 func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, error) {
 	running := v.approved
+	hosts := running.OnGateway(s.cfg.Name).Hosts()
 	var ca *gatewayca.CA
 	var err error
 	if !s.haveCur {
-		ca, err = gatewayca.LoadOrCreate(s.cfg.State, s.cfg.Public, running.Hosts())
+		ca, err = gatewayca.LoadOrCreate(s.cfg.State, s.cfg.Public, hosts)
 	} else if ca, err = gatewayca.Open(s.cfg.State, s.cfg.Public); err == nil {
 		if ca.SHA1() == s.cur.CA.SHA1() {
 			ca = s.cur.CA // keeps its cache of leaves
 		}
-		err = ca.Covers(running.Hosts())
+		err = ca.Covers(hosts)
 	}
 	if err != nil {
 		return proxy.State{}, err
@@ -190,7 +206,7 @@ func (s *Server) commit(v *view, state proxy.State) {
 		s.logf("secret not loaded: %s", line)
 	}
 	s.cur, s.haveCur = state, true
-	s.cfg.Gateway.Use(state)
+	s.cfg.Gateway.Use(s.served(state))
 	s.view.Store(v)
 }
 

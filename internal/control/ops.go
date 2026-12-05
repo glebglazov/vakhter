@@ -211,7 +211,7 @@ func prepareTokenIssue(s *Server, _ Peer, args json.RawMessage) (prepared, error
 func preparePolicyShow(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 	return immediate(func(*call) (any, error) {
 		v := s.view.Load()
-		return PolicyShow{Running: v.approved, Waiting: v.waiting()}, nil
+		return PolicyShow{Running: v.approved.OnGateway(s.cfg.Name), Waiting: v.waiting()}, nil
 	})
 }
 
@@ -317,9 +317,9 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 // too, so that approving it later does not need a second renew.
 func prepareCARenew(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 	v := s.view.Load()
-	hosts := v.approved.Hosts()
+	hosts := v.approved.OnGateway(s.cfg.Name).Hosts()
 	if v.hasStaged() {
-		hosts = append(hosts, v.staged.Hosts()...)
+		hosts = append(hosts, v.staged.OnGateway(s.cfg.Name).Hosts()...)
 	}
 	slices.Sort(hosts)
 	hosts = slices.Compact(hosts)

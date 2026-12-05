@@ -101,14 +101,24 @@ func TestASecretMayNameOnlyAListedGateway(t *testing.T) {
 	}
 }
 
-func TestAGatewayHoldsTheSecretsOfTheGatewaysThatItSendsTo(t *testing.T) {
-	doc := edit(t, withMembers, "      work: op://Gateway/github-work/token\n", "      work: {reference: op://Gateway/github-work/token, gateways: [hetzner-workbench]}\n")
+func TestAGatewayHoldsTheOwnerSecretsOfTheGatewaysThatItSendsTo(t *testing.T) {
+	doc := edit(t, strings.Replace(withMembers, "tools:", "sources:\n  personal: {kind: 1password, read_by: owner, account: my.1password.com}\n  work: {kind: 1password, read_by: gateway, account: work.1password.com}\ntools:", 1),
+		"      work: op://Gateway/github-work/token\n", "      work: {reference: op://Gateway/github-work/token, source: personal, gateways: [hetzner-workbench]}\n",
+		"      agent: op://Gateway/github-agent/token\n", "      agent: {reference: op://Gateway/github-agent/token, source: work, gateways: [hetzner-workbench]}\n",
+	)
 	p := parse(t, doc)
-	mac := p.OnGateway(append([]string{"macbook-tds-1"}, p.RelayedTo("macbook-tds-1")...)...)
-	if gh, _ := mac.Tool("github"); gh.Secrets["work"].Reference == "" {
-		t.Fatal("the Mac does not hold github/work, which only hetzner-workbench serves")
+	mac := p.Holds("macbook-tds-1")
+	gh, _ := mac.Tool("github")
+	if _, ok := gh.Secrets["work"]; !ok {
+		t.Fatal("the Mac does not hold github/work, an owner secret that only hetzner-workbench serves")
 	}
-	if gh, _ := mac.OnGateway("macbook-tds-1").Tool("github"); gh.Secrets["work"].Reference != "" {
-		t.Fatal("the part that the Mac serves has github/work")
+	if _, ok := gh.Secrets["agent"]; ok {
+		t.Fatal("the Mac holds github/agent, which hetzner-workbench reads itself")
+	}
+	if served, _ := mac.OnGateway("macbook-tds-1").Tool("github"); len(served.Secrets) != 0 {
+		t.Fatalf("the Mac serves %v", served.Secrets)
+	}
+	if hz := p.Holds("hetzner-workbench"); !Equal(hz, p.OnGateway("hetzner-workbench")) {
+		t.Fatal("a gateway that sends to no one holds more than it serves")
 	}
 }

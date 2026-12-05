@@ -3,20 +3,46 @@ package policy
 import (
 	"maps"
 	"slices"
+
+	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
-// OnGateway is the part of p for the named gateways. Each secret whose
-// gateways list none of names is gone, with the grants and the approvals on
-// use that name it, and so is a tool with no secret left. A gateway loads and
-// checks only the part for itself and for the gateways it sends secrets to, so
-// a secret that is for another gateway is never in its memory. Adding a name
-// to the gateways of a secret is then an addition on that gateway, and it
-// waits for a proof there.
-func (p Policy) OnGateway(names ...string) Policy {
+// OnGateway is the part of p that the gateway named name serves. Each secret
+// whose gateways do not list name is gone, with the grants and the approvals
+// on use that name it, and so is a tool with no secret left. A secret for
+// another gateway is then never granted or served here. Adding name to the
+// gateways of a secret is an addition on that gateway, and it waits for a
+// proof there.
+func (p Policy) OnGateway(name string) Policy {
+	return p.keep(func(gateways []string, _ secrets.Location) bool { return slices.Contains(gateways, name) })
+}
+
+// Holds is the part of p that the gateway named name keeps in memory: the
+// part that it serves, and each secret of a source that the owner reads that
+// is for a gateway that gets its secrets from this one. A gateway loads and
+// checks only this part, so a secret for another gateway is never in its
+// memory, and a secret that it holds only to send on waits for a proof here
+// too. OnGateway(name) of the result is what it serves.
+func (p Policy) Holds(name string) Policy {
+	var relayed []string
+	if name != "" {
+		relayed = p.RelayedTo(name)
+	}
+	return p.keep(func(gateways []string, loc secrets.Location) bool {
+		if slices.Contains(gateways, name) {
+			return true
+		}
+		return loc.Source.ReadBy == secrets.ByOwner && slices.ContainsFunc(gateways, func(g string) bool { return slices.Contains(relayed, g) })
+	})
+}
+
+// keep is p with only the secrets that a secret with no gateways (which is
+// for every gateway) or keep allows.
+func (p Policy) keep(keep func(gateways []string, loc secrets.Location) bool) Policy {
 	out := p
 	out.Tools = nil
 	for _, t := range p.Tools {
-		if kept, ok := t.onGateway(names); ok {
+		if kept, ok := t.keep(keep); ok {
 			out.Tools = append(out.Tools, kept)
 		}
 	}
@@ -27,8 +53,8 @@ func (p Policy) OnGateway(names ...string) Policy {
 	return out
 }
 
-// onGateway reports false when the tool keeps no secret.
-func (t Tool) onGateway(names []string) (Tool, bool) {
+// keep reports false when the tool keeps no secret.
+func (t Tool) keep(keep func(gateways []string, loc secrets.Location) bool) (Tool, bool) {
 	if len(t.Gateways) == 0 {
 		return t, true
 	}
@@ -37,7 +63,7 @@ func (t Tool) onGateway(names []string) (Tool, bool) {
 	kept.AWS = maps.Clone(t.AWS)
 	kept.Gateways = maps.Clone(t.Gateways)
 	for sname, gateways := range t.Gateways {
-		if !slices.ContainsFunc(gateways, func(g string) bool { return slices.Contains(names, g) }) {
+		if !keep(gateways, t.Secrets[sname]) {
 			delete(kept.Secrets, sname)
 			delete(kept.AWS, sname)
 			delete(kept.Gateways, sname)
