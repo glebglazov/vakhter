@@ -139,6 +139,18 @@ The one person whose user may ask the control socket. `install` records the owne
 The tailnet machine name of a tool gateway, for example `macbook-tds-1`: the first label of the name of its approval page. The `gateways` of a secret lists gateway names, and only those gateways load the secret. A secret with no list loads on every gateway.
 _Avoid_: host name, node, replica
 
+**Gateway key**:
+The Ed25519 key of one tool gateway, in `gateway-key.pem` in its state folder. The gateway makes it at its first start. `vakhter status` shows its public half, and the `gateways:` block of the policy lists that half under the gateway name. A gateway signs each relay message with it, and the other gateway checks the signature against the policy.
+_Avoid_: host key, identity, certificate
+
+**Relay**:
+The send of the owner secrets of one tool gateway by another. `secrets_from` in the `gateways:` block names the sending gateway, for example `hetzner-workbench: {secrets_from: macbook-tds-1}`. The receiving gateway asks the sending one when it has owner secrets that are not loaded. The sending gateway shows a notice, and after one proof it sends the values. The receiving gateway takes a value only for a secret that its policy grants from the same source and reference. The sending gateway loads and holds these secrets, but it never serves them.
+_Avoid_: sync, replication, mirror
+
+**Owner load**:
+A load of owner secrets on the tool gateway that uses them, with `vakhter secrets load`. A gateway with `secrets_from` still allows it, so it can work when the sending gateway is off. `owner_load: refused` in its `gateways:` entry turns this off, and then its owner secrets come only by the relay.
+_Avoid_: local load, direct load
+
 **Grant**:
 A policy entry that lets one caller use one or more named secrets of one tool.
 _Avoid_: permission, scope, role
