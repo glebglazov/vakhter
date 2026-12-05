@@ -5,17 +5,18 @@ import (
 	"slices"
 )
 
-// OnGateway is the part of p that the gateway named name serves. Each secret
-// whose gateways do not list name is gone, with the grants and the approvals
-// on use that name it, and so is a tool with no secret left. A gateway loads
-// and checks only this part, so a secret that is for another gateway is never
-// in its memory. Adding name to the gateways of a secret is then an addition
-// on that gateway, and it waits for a proof there.
-func (p Policy) OnGateway(name string) Policy {
+// OnGateway is the part of p for the named gateways. Each secret whose
+// gateways list none of names is gone, with the grants and the approvals on
+// use that name it, and so is a tool with no secret left. A gateway loads and
+// checks only the part for itself and for the gateways it sends secrets to, so
+// a secret that is for another gateway is never in its memory. Adding a name
+// to the gateways of a secret is then an addition on that gateway, and it
+// waits for a proof there.
+func (p Policy) OnGateway(names ...string) Policy {
 	out := p
 	out.Tools = nil
 	for _, t := range p.Tools {
-		if kept, ok := t.onGateway(name); ok {
+		if kept, ok := t.onGateway(names); ok {
 			out.Tools = append(out.Tools, kept)
 		}
 	}
@@ -27,7 +28,7 @@ func (p Policy) OnGateway(name string) Policy {
 }
 
 // onGateway reports false when the tool keeps no secret.
-func (t Tool) onGateway(name string) (Tool, bool) {
+func (t Tool) onGateway(names []string) (Tool, bool) {
 	if len(t.Gateways) == 0 {
 		return t, true
 	}
@@ -36,7 +37,7 @@ func (t Tool) onGateway(name string) (Tool, bool) {
 	kept.AWS = maps.Clone(t.AWS)
 	kept.Gateways = maps.Clone(t.Gateways)
 	for sname, gateways := range t.Gateways {
-		if !slices.Contains(gateways, name) {
+		if !slices.ContainsFunc(gateways, func(g string) bool { return slices.Contains(names, g) }) {
 			delete(kept.Secrets, sname)
 			delete(kept.AWS, sname)
 			delete(kept.Gateways, sname)

@@ -67,6 +67,7 @@ type Gateway struct {
 
 type Policy struct {
 	Gateway Gateway
+	Members []Member // the gateways: key, sorted by name
 	Sources []Source
 	Tools   []Tool
 	Callers []Caller
@@ -241,6 +242,7 @@ type fileGateway struct {
 
 type file struct {
 	Gateway *fileGateway          `yaml:"gateway"`
+	Members map[string]fileMember `yaml:"gateways"`
 	Sources map[string]fileSource `yaml:"sources"`
 	Tools   map[string]fileTool   `yaml:"tools"`
 	Callers map[string]fileCaller `yaml:"callers"`
@@ -309,6 +311,7 @@ func loadFiles(files map[string][]byte, legacyReadBy bool) (Policy, error) {
 	sourceFile := map[string]string{}
 	toolFile := map[string]string{}
 	callerFile := map[string]string{}
+	memberFile := map[string]string{}
 	hostOwner := map[string]*Tool{}
 	for _, path := range paths {
 		f, err := parseFile(path, files[path])
@@ -322,6 +325,17 @@ func loadFiles(files map[string][]byte, legacyReadBy bool) (Policy, error) {
 			if p.Gateway, err = checkGateway(*f.Gateway, path); err != nil {
 				return Policy{}, err
 			}
+		}
+		for name, fm := range f.Members {
+			if other, dup := memberFile[name]; dup {
+				return Policy{}, fmt.Errorf("policy: gateway %s is in %s and %s", name, other, path)
+			}
+			memberFile[name] = path
+			m, err := checkMember(name, fm, path)
+			if err != nil {
+				return Policy{}, err
+			}
+			p.Members = append(p.Members, m)
 		}
 		for name, fs := range f.Sources {
 			if other, dup := sourceFile[name]; dup {
@@ -356,6 +370,10 @@ func loadFiles(files map[string][]byte, legacyReadBy bool) (Policy, error) {
 			}
 			p.Callers = append(p.Callers, c)
 		}
+	}
+	sortMembers(p.Members)
+	if err := p.checkMembers(); err != nil {
+		return Policy{}, err
 	}
 	sort.Slice(p.Sources, func(i, j int) bool { return p.Sources[i].Name < p.Sources[j].Name })
 	sort.Slice(p.Tools, func(i, j int) bool { return p.Tools[i].Name < p.Tools[j].Name })

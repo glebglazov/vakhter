@@ -12,6 +12,15 @@ import (
 // printPolicy writes the policy with the file each entry came from. A
 // reference is a pointer, not a secret, so it may be printed.
 func printPolicy(pol policy.Policy, stdout io.Writer) {
+	if len(pol.Members) > 0 {
+		fmt.Fprintln(stdout, "gateways:")
+		for _, m := range pol.Members {
+			fmt.Fprintf(stdout, "  %s (%s)\n    key: %s\n", m.Name, m.File, m.Key)
+			if m.SecretsFrom != "" {
+				fmt.Fprintf(stdout, "    secrets from: %s\n    owner load: %s\n", m.SecretsFrom, m.OwnerLoad)
+			}
+		}
+	}
 	if len(pol.Sources) > 0 {
 		fmt.Fprintln(stdout, "sources:")
 		for _, src := range pol.Sources {

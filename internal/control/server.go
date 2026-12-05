@@ -24,6 +24,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/codeid"
+	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/prompt"
 	"github.com/glebglazov/vakhter/internal/proof"
@@ -90,6 +91,9 @@ type Server struct {
 	keys    *proof.Keys
 	notices notices
 	touch   *touchID
+	// key signs what this gateway sends to another gateway, and the policy of
+	// the other gateway lists its public half.
+	key gatewaykey.Key
 
 	mu      sync.Mutex // one change of the policy or the state at a time
 	cur     proxy.State
@@ -142,8 +146,12 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("notices: %w", err)
 	}
+	key, err := gatewaykey.LoadOrCreate(filepath.Join(cfg.State, "gateway-key.pem"))
+	if err != nil {
+		return nil, fmt.Errorf("gateway key: %w", err)
+	}
 	s := &Server{
-		cfg: cfg, owner: owner, keys: proof.OpenKeys(filepath.Join(cfg.State, "proof-keys.json")), notices: n, touch: newTouchID(cfg.State),
+		cfg: cfg, owner: owner, key: key, keys: proof.OpenKeys(filepath.Join(cfg.State, "proof-keys.json")), notices: n, touch: newTouchID(cfg.State),
 		pending: map[string]*pendingOp{}, enrolls: map[string]*enrollment{}, waiting: map[string]*registration{},
 		uses: newUseApprovals(),
 	}

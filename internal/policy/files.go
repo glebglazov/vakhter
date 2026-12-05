@@ -27,6 +27,17 @@ func Files(p Policy) (map[string][]byte, error) {
 		}
 		at(p.Gateway.File).Gateway = fg
 	}
+	for _, m := range p.Members {
+		f := at(m.File)
+		if f.Members == nil {
+			f.Members = map[string]fileMember{}
+		}
+		fm := fileMember{Key: m.Key.String(), SecretsFrom: m.SecretsFrom}
+		if m.OwnerLoad == OwnerLoadRefused {
+			fm.OwnerLoad = string(m.OwnerLoad)
+		}
+		f.Members[m.Name] = fm
+	}
 	for _, s := range p.Sources {
 		f := at(s.File)
 		if f.Sources == nil {

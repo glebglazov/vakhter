@@ -229,7 +229,7 @@ func pairs(t *testing.T) []pair {
 }
 
 func TestCompareAndMeetOverPolicyPairs(t *testing.T) {
-	for _, c := range pairs(t) {
+	for _, c := range append(pairs(t), memberPairs(t)...) {
 		t.Run(c.name, func(t *testing.T) {
 			old, next := parse(t, c.old), parse(t, c.next)
 			d := Compare(old, next)

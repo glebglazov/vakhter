@@ -37,10 +37,13 @@ import (
 //   - A source keeps old's account and read_by when they differ. A source only in
 //     old stays while a location of the meet uses it.
 //   - The gateway is old's.
+//   - A gateway of the gateways: key in both keeps old's key and old's
+//     secrets_from, unless next has no secrets_from; owner_load is refused
+//     when either refuses. A gateway only in old or only in next is absent.
 //
 // The result passes the checks that Load makes.
 func Meet(old, next Policy) Policy {
-	m := Policy{Gateway: old.Gateway}
+	m := Policy{Gateway: old.Gateway, Members: meetMembers(old, next)}
 	for _, ot := range old.Tools {
 		if nt, ok := next.Tool(ot.Name); ok {
 			if t, ok := meetTool(ot, nt); ok {
@@ -183,6 +186,7 @@ func Compare(old, next Policy) Diff {
 			d.add("~source %s: read_by %s -> %s", ns.Name, os.ReadBy, ns.ReadBy)
 		}
 	}
+	d.compareMembers(old, next)
 	d.compareTools(old, next)
 	d.compareCallers(old, next)
 	sort.Strings(d.Removals)
@@ -466,6 +470,13 @@ func Equal(a, b Policy) bool {
 // as nil, so that DeepEqual sees only what a policy says.
 func meaning(p Policy) Policy {
 	p.Gateway.File = ""
+	p.Members = slices.Clone(p.Members)
+	for i := range p.Members {
+		p.Members[i].File = ""
+	}
+	if len(p.Members) == 0 {
+		p.Members = nil
+	}
 	p.Sources = slices.Clone(p.Sources)
 	for i := range p.Sources {
 		p.Sources[i].File = ""

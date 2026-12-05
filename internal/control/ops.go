@@ -109,6 +109,7 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		s.mu.Unlock()
 		usable := len(proof.Approvers(keys))
 		return Status{
+			Name: s.cfg.Name, GatewayKey: s.key.Public().String(),
 			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: usable, NoAddress: len(keys) - usable, Notices: s.Notices(), TouchID: s.touchIDStatus(),
 			Waiting: v.waiting(), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha,
 			BinarySHA256: s.cfg.BinarySHA256,
@@ -223,6 +224,13 @@ func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 	}
 	files, err := cleanFiles(a.Files)
 	if err != nil {
+		return prepared{}, err
+	}
+	whole, err := policy.LoadFiles(files)
+	if err != nil {
+		return prepared{}, err
+	}
+	if err := whole.CheckGatewayNames(); err != nil {
 		return prepared{}, err
 	}
 	staged, err := s.loadPolicy(files, false)

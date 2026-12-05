@@ -105,6 +105,10 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	for i, p := range st.Proofs {
 		proofs[i] = string(p)
 	}
+	if st.Name != "" {
+		fmt.Fprintf(c.out, "gateway name: %s\n", st.Name)
+	}
+	fmt.Fprintf(c.out, "gateway key: %s\n", st.GatewayKey)
 	fmt.Fprintf(c.out, "gateway CA: SHA-1 %s\naccepted proofs: %s\npasskeys enrolled: %d\n", st.CASHA1, strings.Join(proofs, ", "), st.Passkeys)
 	c.printTouchIDStatus(st.TouchID)
 	if st.BinarySHA256 != "" {

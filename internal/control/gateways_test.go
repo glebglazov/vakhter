@@ -49,3 +49,29 @@ func TestAddingAGatewayToASecretWaitsForAProofOnlyOnThatGateway(t *testing.T) {
 		})
 	}
 }
+
+func TestStageRefusesASecretThatNamesAGatewayThatIsNotListed(t *testing.T) {
+	r := newRig(t, defaultFiles(), func(c *Config) { c.Name = "macbook-tds-1" })
+	st := result[Status](t, r.open(r.owner, "status", nil))
+	typo := "gateways:\n  macbook-tds-1: {key: " + st.GatewayKey + "}\n" +
+		strings.Replace(basePolicy, "you: op://Gateway/github-you/token", "you: {reference: op://Gateway/github-you/token, gateways: [macbok-tds-1]}", 1)
+	s := r.open(r.owner, "policy.stage", StageArgs{Files: map[string][]byte{"all.yaml": []byte(typo)}})
+	if got := s.errorText(); !strings.Contains(got, "gateway macbok-tds-1 is not in gateways") {
+		t.Fatalf("stage: %q", got)
+	}
+}
+
+func TestStatusNamesTheGatewayAndItsKeyAcrossARestart(t *testing.T) {
+	r := newRig(t, defaultFiles(), func(c *Config) { c.Name = "macbook-tds-1" })
+	st := result[Status](t, r.open(r.owner, "status", nil))
+	if st.Name != "macbook-tds-1" || !strings.HasPrefix(st.GatewayKey, "ed25519:") {
+		t.Fatalf("%+v", st)
+	}
+	again, err := New(r.srv.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.key.Public().String() != st.GatewayKey {
+		t.Fatal("a restart made a new gateway key")
+	}
+}

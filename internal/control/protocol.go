@@ -149,6 +149,8 @@ type ProveArgs struct {
 
 // Status is what the gateway says about itself.
 type Status struct {
+	Name        string             `json:"name,omitempty"` // the gateway name; empty with no approval page
+	GatewayKey  string             `json:"gateway_key"`    // the public half, as the gateways: key of the policy lists it
 	Proofs      []policy.ProofKind `json:"proofs"`
 	ApprovePage bool               `json:"approve_page"`         // false: a passkey cannot be used
 	Passkeys    int                `json:"passkeys"`             // the ones that can approve
