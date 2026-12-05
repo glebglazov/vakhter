@@ -107,6 +107,10 @@ _Avoid_: fingerprint (for the proof), biometric
 A Web Push message that the tool gateway sends to the owner's phone when an operation waits for a passkey. It holds the nonce and the first line of the gateway's text, encrypted for the phone. A tap on it opens the page of that operation. A notice is not a proof.
 _Avoid_: alert, push (for the message itself), approval
 
+**Notice hub**:
+The gateway that sends the notices of other gateways to the phones that subscribed on its own page, so that the owner has one Home Screen app. `notices_to` in the `gateways:` block names it, for example `macbook-tds-1: {notices_to: hetzner-workbench}`. The gateway sends it a signed message with the nonce and the first line of the text, and the hub makes the link to the operation page of that gateway. A tap opens that page, which shows its own text and takes the proof. When the hub does not answer in 3 seconds, the gateway sends its own notice.
+_Avoid_: push server, approval server, notification relay
+
 **Proof reset**:
 `sudo vakhter proof reset`: root removes every passkey and every approver device, for a lost phone, and the audit log names each one. The phone cannot prove its own replacement, so the sudo password is the proof. `sudo vakhter setup` then enrolls the new phone.
 
