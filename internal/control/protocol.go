@@ -149,17 +149,21 @@ type ProveArgs struct {
 
 // Status is what the gateway says about itself.
 type Status struct {
-	Name        string             `json:"name,omitempty"` // the gateway name; empty with no approval page
-	GatewayKey  string             `json:"gateway_key"`    // the public half, as the gateways: key of the policy lists it
-	Proofs      []policy.ProofKind `json:"proofs"`
-	ApprovePage bool               `json:"approve_page"`         // false: a passkey cannot be used
-	Passkeys    int                `json:"passkeys"`             // the ones that can approve
-	NoAddress   int                `json:"no_address,omitempty"` // older passkeys with no address: enroll again
-	Notices     int                `json:"notices"`              // devices that get a notice when a passkey is needed
-	TouchID     TouchIDStatus      `json:"touch_id"`
-	Waiting     []string           `json:"waiting,omitempty"`
-	NotLoaded   []string           `json:"not_loaded,omitempty"` // secrets that did not load
-	CASHA1      string             `json:"ca_sha1"`
+	Name       string `json:"name,omitempty"` // the gateway name; empty with no approval page
+	GatewayKey string `json:"gateway_key"`    // the public half, as the gateways: key of the policy lists it
+	// SecretsFrom is the gateway that sends this one its owner secrets, as
+	// the policy says. OwnerLoadRefused: only it does.
+	SecretsFrom      string             `json:"secrets_from,omitempty"`
+	OwnerLoadRefused bool               `json:"owner_load_refused,omitempty"`
+	Proofs           []policy.ProofKind `json:"proofs"`
+	ApprovePage      bool               `json:"approve_page"`         // false: a passkey cannot be used
+	Passkeys         int                `json:"passkeys"`             // the ones that can approve
+	NoAddress        int                `json:"no_address,omitempty"` // older passkeys with no address: enroll again
+	Notices          int                `json:"notices"`              // devices that get a notice when a passkey is needed
+	TouchID          TouchIDStatus      `json:"touch_id"`
+	Waiting          []string           `json:"waiting,omitempty"`
+	NotLoaded        []string           `json:"not_loaded,omitempty"` // secrets that did not load
+	CASHA1           string             `json:"ca_sha1"`
 	// NotLoadedSources maps the name of each source with a secret that did
 	// not load ("" is the default source) to the lines for its secrets.
 	NotLoadedSources map[string][]string `json:"not_loaded_sources,omitempty"`

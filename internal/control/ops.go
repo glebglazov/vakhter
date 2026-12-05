@@ -108,7 +108,9 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		sha := s.cur.CA.SHA1()
 		s.mu.Unlock()
 		usable := len(proof.Approvers(keys))
+		me, _ := s.self()
 		return Status{
+			SecretsFrom: me.SecretsFrom, OwnerLoadRefused: me.OwnerLoad == policy.OwnerLoadRefused,
 			Name: s.cfg.Name, GatewayKey: s.key.Public().String(),
 			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: usable, NoAddress: len(keys) - usable, Notices: s.Notices(), TouchID: s.touchIDStatus(),
 			Waiting: v.waiting(), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha,

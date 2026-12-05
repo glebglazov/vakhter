@@ -498,3 +498,27 @@ func TestDoctorFailsWhenACAKeyIsInTheOwnersFolder(t *testing.T) {
 	out, _ = w.doctor(t)
 	has(t, out, "✗ no CA key in your folder: sudo vakhter setup, then vakhter ca renew")
 }
+
+// relayedWork makes the gateway "mac" get its owner secrets from "big".
+func relayedWork(ownerLoad string) string {
+	return "gateways:\n  big: {key: ed25519:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=}\n" +
+		"  mac: {key: ed25519:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=, secrets_from: big" + ownerLoad + "}\n" +
+		"sources:\n  work: {kind: 1password, account: work.1password.com, read_by: owner}\n" + testPolicy
+}
+
+func TestDoctorNamesTheGatewayThatSendsTheOwnerSecrets(t *testing.T) {
+	w := newWorld(t, worldOptions{policy: relayedWork("")})
+	out, _ := w.doctor(t)
+	has(t, out, "✗ secrets of source work: 2 not loaded, asked big for them",
+		"✗ secrets of source work: tap the notice of big, or run vakhter secrets load here",
+		"✓ op account of source work: work.1password.com")
+}
+
+func TestDoctorDoesNotOfferALoadThatThePolicyRefuses(t *testing.T) {
+	w := newWorld(t, worldOptions{policy: relayedWork(", owner_load: refused")})
+	useOpAccounts(t, nil)
+	t.Setenv("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")
+	out, _ := w.doctor(t)
+	has(t, out, "✗ secrets of source work: start big and tap its notice: the policy refuses a load here",
+		"✓ owner source accounts added to op: not needed: the owner secrets come only from big")
+}

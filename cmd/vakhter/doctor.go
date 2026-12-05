@@ -358,6 +358,13 @@ func (d *doctor) checkSecrets() []finding {
 		if slices.Contains(d.status.OwnerSources, name) {
 			// No secret zero helps: the owner reads this source.
 			f.detail, f.fix = fmt.Sprintf("%d not loaded, read by the owner", len(lines)), "vakhter secrets load"
+			if from := d.status.SecretsFrom; from != "" {
+				f.detail = fmt.Sprintf("%d not loaded, asked %s for them", len(lines), from)
+				f.fix = "tap the notice of " + from + ", or run vakhter secrets load here"
+				if d.status.OwnerLoadRefused {
+					f.fix = "start " + from + " and tap its notice: the policy refuses a load here"
+				}
+			}
 		}
 		if name == "" {
 			f.name = "secrets of the default source"
@@ -388,6 +395,9 @@ func (d *doctor) checkOwnerAccounts() []finding {
 	}
 	if len(owned) == 0 {
 		return ok("")
+	}
+	if d.status.OwnerLoadRefused {
+		return ok("not needed: the owner secrets come only from " + d.status.SecretsFrom)
 	}
 	if isRoot() {
 		return []finding{{verdict: warn, detail: "not checked: sudo is not your op session", fix: "run vakhter doctor without sudo"}}
