@@ -15,7 +15,8 @@ DESTDIR ?=
 GO      ?= go
 
 BIN     := bin/vakhter
-SOURCES := $(shell find cmd internal -name '*.go' -not -name '*_test.go') go.mod go.sum
+# Every file, not only Go: the approval page embeds its web files.
+SOURCES := $(shell find cmd internal -type f -not -name '*_test.go') go.mod go.sum
 
 .PHONY: all build install uninstall test vet clean
 
