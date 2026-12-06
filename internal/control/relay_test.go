@@ -2,6 +2,7 @@ package control
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/secrets"
+	"golang.org/x/crypto/nacl/box"
 )
 
 // pair is the Mac and hetzner-workbench, each a rig with its approval page on
@@ -178,10 +180,15 @@ func TestOneProofOnTheMacGivesHetznerItsOwnerSecrets(t *testing.T) {
 		t.Fatalf("hetzner-workbench audit: %v", reasons)
 	}
 
-	// The same body again finds its nonce used.
+	// On the wire the values are sealed: the signed body does not show them.
 	p.mu.Lock()
 	replay := p.bodies[0]
 	p.mu.Unlock()
+	if bytes.Contains(replay.Payload, []byte("owner-you-token")) {
+		t.Fatal("the send shows a value in plain text")
+	}
+
+	// The same body again finds its nonce used.
 	if err := p.hz.srv.RelayValues(replay); err == nil {
 		t.Fatal("a replayed send was taken")
 	}
@@ -192,13 +199,19 @@ func TestHetznerRefusesValuesThatItsPolicyDoesNotLetIn(t *testing.T) {
 	p.waitingSend(t) // hetzner-workbench has an open ask now
 	p.hz.srv.rmu.Lock()
 	var nonce string
-	for n := range p.hz.srv.relay.asks {
-		nonce = n
+	var askKey *[32]byte
+	for n, ask := range p.hz.srv.relay.asks {
+		nonce, askKey = n, ask.pub
 	}
 	p.hz.srv.rmu.Unlock()
 	values := []HandoffValue{{ID: "github/you", Source: "personal", Reference: "op://Private/github-you/token", Value: "made-up"}}
+	otherKey, _, _ := box.GenerateKey(rand.Reader)
 	msg := func(edit func(*relayMessage)) []byte {
-		m := relayMessage{Kind: relayValuesKind, From: "macbook-tds-1", To: "hetzner-workbench", Nonce: nonce, Time: time.Now(), Values: values}
+		sealed, err := sealValues(values, askKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := relayMessage{Kind: relayValuesKind, From: "macbook-tds-1", To: "hetzner-workbench", Nonce: nonce, Time: time.Now(), Sealed: sealed}
 		edit(&m)
 		b, _ := json.Marshal(m)
 		return b
@@ -210,6 +223,10 @@ func TestHetznerRefusesValuesThatItsPolicyDoesNotLetIn(t *testing.T) {
 		"old":                       p.macKey.Sign(msg(func(m *relayMessage) { m.Time = time.Now().Add(-time.Hour) })),
 		"a nonce it never made":     p.macKey.Sign(msg(func(m *relayMessage) { m.Nonce = "x" })),
 		"from itself":               p.hzKey.Sign(msg(func(m *relayMessage) { m.From = "hetzner-workbench" })),
+		"not sealed":                p.macKey.Sign(msg(func(m *relayMessage) { m.Sealed = nil })),
+		"sealed to another key": p.macKey.Sign(msg(func(m *relayMessage) {
+			m.Sealed, _ = sealValues(values, otherKey)
+		})),
 	} {
 		if err := p.hz.srv.RelayValues(signed); err == nil {
 			t.Errorf("%s: taken", name)
@@ -226,9 +243,14 @@ func TestHetznerRefusesValuesThatItsPolicyDoesNotLetIn(t *testing.T) {
 func TestTheMacRefusesAnAskThatIsNotSignedByTheAsker(t *testing.T) {
 	p := newPair(t, "")
 	p.waitingSend(t)
+	askKey, _, _ := box.GenerateKey(rand.Reader)
 	ask := func(key gatewaykey.Key, from string) error {
-		b, _ := json.Marshal(relayMessage{Kind: relayAskKind, From: from, To: "macbook-tds-1", Nonce: "n2", Time: time.Now()})
+		b, _ := json.Marshal(relayMessage{Kind: relayAskKind, From: from, To: "macbook-tds-1", Nonce: "n2", Time: time.Now(), Key: askKey[:]})
 		return p.mac.srv.RelayAsk(key.Sign(b))
+	}
+	noKey, _ := json.Marshal(relayMessage{Kind: relayAskKind, From: "hetzner-workbench", To: "macbook-tds-1", Nonce: "n3", Time: time.Now()})
+	if err := p.mac.srv.RelayAsk(p.hzKey.Sign(noKey)); err == nil {
+		t.Fatal("the Mac took an ask with no ask key, so it could only send the values in plain text")
 	}
 	if err := ask(p.macKey, "hetzner-workbench"); err == nil {
 		t.Fatal("an ask signed with the Mac's key in hetzner-workbench's name was taken")

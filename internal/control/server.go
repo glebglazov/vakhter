@@ -189,7 +189,7 @@ func New(cfg Config) (*Server, error) {
 		approvers: proof.OpenApprovers(filepath.Join(cfg.State, "approvers.json")),
 		pending:   map[string]*pendingOp{}, enrolls: map[string]*enrollment{}, links: map[string]*deviceLink{}, waiting: map[string]*registration{},
 		uses:  newUseApprovals(),
-		relay: relayState{sends: map[string]*relaySend{}, asks: map[string]time.Time{}, seen: map[string]time.Time{}},
+		relay: relayState{sends: map[string]*relaySend{}, asks: map[string]openAsk{}, seen: map[string]time.Time{}},
 		carry: make(chan struct{}, 1),
 	}
 	dropped, err := proof.MigrateApprovers(s.keys, s.approvers)

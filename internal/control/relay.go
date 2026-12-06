@@ -16,6 +16,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/secrets"
+	"golang.org/x/crypto/nacl/box"
 )
 
 // A gateway whose entry in the policy has secrets_from never needs the owner
@@ -25,12 +26,14 @@ import (
 // the proof sends the values to the asker's approval page. Each message is
 // signed with the sender's gateway key, which the policy on both sides lists,
 // so a process that only shares a gateway's tailnet address can neither ask
-// nor send. The values pass only through memory and TLS: never a disk, a log,
-// an error or the audit log, which holds counts.
+// nor send. Each ask carries the public half of a new ask key, and the source
+// seals the values to it, so they are readable only by the process that made
+// that ask, whatever ends the TLS connection. The values pass only through
+// memory: never a disk, a log, an error or the audit log, which holds counts.
 
 const (
-	relayAskKind    = "vakhter/relay-ask/1"
-	relayValuesKind = "vakhter/relay-values/1"
+	relayAskKind    = "vakhter/relay-ask/2"
+	relayValuesKind = "vakhter/relay-values/2"
 	// relaySkew is how far the time of a message may be from this gateway's
 	// clock. With the nonce, it keeps an old message from working again.
 	relaySkew = 5 * time.Minute
@@ -49,27 +52,62 @@ const (
 
 // relayMessage is what one gateway signs for another.
 type relayMessage struct {
-	Kind   string         `json:"kind"`
-	From   string         `json:"from"`
-	To     string         `json:"to"`
-	Nonce  string         `json:"nonce"` // the asker's, so a send answers one ask
-	Time   time.Time      `json:"time"`
-	Values []HandoffValue `json:"values,omitempty"`
-	Notice *notice        `json:"notice,omitempty"`
-	Policy *signedPolicy  `json:"policy,omitempty"`
+	Kind   string        `json:"kind"`
+	From   string        `json:"from"`
+	To     string        `json:"to"`
+	Nonce  string        `json:"nonce"` // the asker's, so a send answers one ask
+	Time   time.Time     `json:"time"`
+	Key    []byte        `json:"key,omitempty"`    // an ask: the public half of its ask key
+	Sealed []byte        `json:"sealed,omitempty"` // a send: the values, sealed to the ask key
+	Notice *notice       `json:"notice,omitempty"`
+	Policy *signedPolicy `json:"policy,omitempty"`
+}
+
+// openAsk is an ask of this gateway that waits for its send. The private half
+// of its ask key lives only here, and goes when the ask closes.
+type openAsk struct {
+	until    time.Time
+	pub, key *[32]byte
+}
+
+// sealValues seals the values of a send to the public half of an ask key, as
+// an anonymous sealed box: X25519 with a key pair made for this one box, and
+// XSalsa20-Poly1305. The plain JSON is zeroed after.
+func sealValues(values []HandoffValue, to *[32]byte) ([]byte, error) {
+	plain, err := json.Marshal(values)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(plain)
+	return box.SealAnonymous(nil, plain, to, rand.Reader)
+}
+
+// openValues opens what sealValues sealed, with the ask key of the open ask.
+func openValues(sealed []byte, ask openAsk) ([]HandoffValue, error) {
+	plain, ok := box.OpenAnonymous(nil, sealed, ask.pub, ask.key)
+	if !ok {
+		return nil, errors.New("values that the ask key of this ask does not open")
+	}
+	defer clear(plain)
+	var values []HandoffValue
+	if err := json.Unmarshal(plain, &values); err != nil {
+		return nil, errors.New("sealed values that are not JSON")
+	}
+	return values, nil
 }
 
 // relaySend is the one send that waits for a proof on the source, for one
-// asker. A new ask from the same asker moves it to the new nonce.
+// asker. A new ask from the same asker moves it to the new nonce and ask key.
 type relaySend struct {
 	p     *pendingOp
 	nonce string
+	to    *[32]byte // the public half of the ask key
 }
 
 // relayState is the relay side of the gateway. rmu guards it.
 type relayState struct {
 	sends map[string]*relaySend // on the source, by asker
-	asks  map[string]time.Time  // on the asker: open nonces, until when
+	asks  map[string]openAsk    // on the asker: open asks, by nonce
 	seen  map[string]time.Time  // on a notice hub: used nonces, until when a message with them is too old
 }
 
@@ -145,6 +183,13 @@ func (s *Server) RelayAsk(signed gatewaykey.Signed) error {
 		s.logf("relay: %v", err)
 		return err
 	}
+	if len(msg.Key) != 32 {
+		err := fmt.Errorf("an ask from %s with no ask key", msg.From)
+		entry.Outcome, entry.Reason = audit.Refused, err.Error()
+		s.logf("relay: %v", err)
+		return err
+	}
+	to := (*[32]byte)(msg.Key)
 	values, counts := s.relayValues(msg.From)
 	if len(values) == 0 {
 		err := fmt.Errorf("%s asks for its owner secrets, and this gateway holds none of them: run vakhter secrets load here", msg.From)
@@ -156,7 +201,7 @@ func (s *Server) RelayAsk(signed gatewaykey.Signed) error {
 
 	s.rmu.Lock()
 	if rs, ok := s.relay.sends[msg.From]; ok {
-		rs.nonce = msg.Nonce
+		rs.nonce, rs.to = msg.Nonce, to
 		s.rmu.Unlock()
 		return nil
 	}
@@ -171,7 +216,7 @@ func (s *Server) RelayAsk(signed gatewaykey.Signed) error {
 		s.rmu.Unlock()
 		return err
 	}
-	rs := &relaySend{p: p, nonce: msg.Nonce}
+	rs := &relaySend{p: p, nonce: msg.Nonce, to: to}
 	s.relay.sends[msg.From] = rs
 	s.rmu.Unlock()
 	s.dispatch(p)
@@ -219,10 +264,14 @@ func (s *Server) finishSend(to string, rs *relaySend) {
 	entry := audit.Entry{Time: s.cfg.Now(), Op: "secrets.send"}
 	defer func() { s.cfg.Audit.Write(entry) }()
 	s.rmu.Lock()
-	nonce := rs.nonce
+	nonce, askKey := rs.nonce, rs.to
 	s.rmu.Unlock()
 	values, counts := s.relayValues(to)
-	payload, err := json.Marshal(relayMessage{Kind: relayValuesKind, From: s.cfg.Name, To: to, Nonce: nonce, Time: s.cfg.Now(), Values: values})
+	sealed, err := sealValues(values, askKey)
+	var payload []byte
+	if err == nil {
+		payload, err = json.Marshal(relayMessage{Kind: relayValuesKind, From: s.cfg.Name, To: to, Nonce: nonce, Time: s.cfg.Now(), Sealed: sealed})
+	}
 	if err == nil {
 		err = s.postRelay(context.Background(), to, "/relay/values", s.key.Sign(payload))
 	}
@@ -277,13 +326,20 @@ func (s *Server) RelayValues(signed gatewaykey.Signed) error {
 	entry := audit.Entry{Time: s.cfg.Now(), Op: "relay.take"}
 	defer func() { s.cfg.Audit.Write(entry) }()
 	msg, err := s.openRelay(signed, relayValuesKind, func(from, me policy.Member) bool { return me.SecretsFrom == from.Name })
+	var values []HandoffValue
 	if err == nil {
 		s.rmu.Lock()
-		until, open := s.relay.asks[msg.Nonce]
+		ask, open := s.relay.asks[msg.Nonce]
 		delete(s.relay.asks, msg.Nonce)
 		s.rmu.Unlock()
-		if !open || !s.cfg.Now().Before(until) {
+		if !open || !s.cfg.Now().Before(ask.until) {
 			err = fmt.Errorf("values from %s that answer no open ask of this gateway", msg.From)
+		} else {
+			values, err = openValues(msg.Sealed, ask)
+			clear(ask.key[:])
+			if err != nil {
+				err = fmt.Errorf("%s from %s", err, msg.From)
+			}
 		}
 	}
 	if err != nil {
@@ -294,7 +350,7 @@ func (s *Server) RelayValues(signed gatewaykey.Signed) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	running := s.view.Load()
-	plan, res := s.takeOwnerValues(running, msg.Values, true)
+	plan, res := s.takeOwnerValues(running, values, true)
 	entry.Outcome, entry.Reason = audit.Done, fmt.Sprintf("received %d secrets from %s, refused %d", res.Accepted, msg.From, res.Refused)
 	if res.Accepted == 0 {
 		return nil
@@ -309,20 +365,24 @@ func (s *Server) RelayValues(signed gatewaykey.Signed) error {
 	return nil
 }
 
-// ask sends one ask to the source, with a new nonce that stays open for
-// relayWait.
+// ask sends one ask to the source, with a new nonce and a new ask key that
+// stay open for relayWait.
 func (s *Server) ask(ctx context.Context, me policy.Member) error {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return err
 	}
 	nonce := base64.RawURLEncoding.EncodeToString(raw)
-	payload, err := json.Marshal(relayMessage{Kind: relayAskKind, From: me.Name, To: me.SecretsFrom, Nonce: nonce, Time: s.cfg.Now()})
+	pub, key, err := box.GenerateKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	payload, err := json.Marshal(relayMessage{Kind: relayAskKind, From: me.Name, To: me.SecretsFrom, Nonce: nonce, Time: s.cfg.Now(), Key: pub[:]})
 	if err != nil {
 		return err
 	}
 	s.rmu.Lock()
-	s.relay.asks[nonce] = s.cfg.Now().Add(relayWait)
+	s.relay.asks[nonce] = openAsk{until: s.cfg.Now().Add(relayWait), pub: pub, key: key}
 	s.rmu.Unlock()
 	if err := s.postRelay(ctx, me.SecretsFrom, "/relay/ask", s.key.Sign(payload)); err != nil {
 		s.rmu.Lock()
@@ -392,10 +452,11 @@ func (s *Server) askOpen() bool {
 	defer s.rmu.Unlock()
 	now := s.cfg.Now()
 	open := false
-	for nonce, until := range s.relay.asks {
-		if now.Before(until) {
+	for nonce, ask := range s.relay.asks {
+		if now.Before(ask.until) {
 			open = true
 		} else {
+			clear(ask.key[:])
 			delete(s.relay.asks, nonce)
 		}
 	}
