@@ -22,7 +22,8 @@ var rootsFallbacks = []string{"/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificat
 
 // runCommand starts a command with its token references filled and its HTTPS
 // sent through the tool gateway. It replaces the process, so signals and the
-// exit code are the command's own. Under a Claude Code agent it uses the
+// exit code are the command's own. When the caller has SSH keys, it starts
+// an SSH agent for them and points SSH_AUTH_SOCK at it. Under a Claude Code agent it uses the
 // token of that agent session and not VAKHTER_TOKEN.
 func runCommand(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
@@ -63,6 +64,14 @@ func runCommand(ctx context.Context, args []string) error {
 	}
 	if err := runenv.WriteBundle(opts.BundlePath, roots, opts.CAPath); err != nil {
 		return err
+	}
+	// ssh, git and ssh-keygen sign through the gateway with the caller's SSH keys.
+	sock, err := startSSHAgent(ctx, *proxyAddr, environ)
+	if err != nil {
+		return err
+	}
+	if sock != "" {
+		env = withAuthSock(env, sock)
 	}
 	path, err := exec.LookPath(cmd[0])
 	if err != nil {

@@ -190,16 +190,26 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 		}
 		maps.Copy(vault, loaded)
 	}
-	// A seed that gives no code would fail each call for keys, so it is named
-	// now, as a secret that did not load. The error never holds the seed.
+	// A seed that gives no code would fail each call for keys, and a private
+	// key that does not parse or is not the key of its public_key would fail
+	// each signature, so each is named now, as a secret that did not load.
+	// The error never holds the seed or the key.
 	for id, loc := range granted {
-		if held, ok := vault[id]; ok && id.Part == secrets.MFASeed {
-			if _, err := totp.Parse(held.Value()); err != nil {
-				delete(vault, id)
-				line := fmt.Sprintf("%s (%s): %v", id, loc, err)
-				failed = append(failed, line)
-				bySource[loc.Source.Name] = append(bySource[loc.Source.Name], line)
-			}
+		held, ok := vault[id]
+		if !ok {
+			continue
+		}
+		var err error
+		if id.Part == secrets.MFASeed {
+			_, err = totp.Parse(held.Value())
+		} else if t, _ := running.Tool(id.Tool); t.Kind == policy.ToolSSH {
+			_, err = t.SSH[id.Name].Signer(held.Value())
+		}
+		if err != nil {
+			delete(vault, id)
+			line := fmt.Sprintf("%s (%s): %v", id, loc, err)
+			failed = append(failed, line)
+			bySource[loc.Source.Name] = append(bySource[loc.Source.Name], line)
 		}
 	}
 	sort.Strings(failed)

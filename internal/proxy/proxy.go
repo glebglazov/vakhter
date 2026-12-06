@@ -2,7 +2,9 @@
 // of a tool gets the gateway CA's TLS, and each request in it gets the secret in
 // place of the caller's gateway token. Any other host gets a blind tunnel. An
 // aws tool has no host: a caller asks the gateway itself for STS keys, at
-// /credentials/<tool>/<secret>.
+// /credentials/<tool>/<secret>. An ssh tool has no host either: an SSH agent
+// asks the gateway itself for the keys of the caller and for signatures, at
+// /ssh/keys and /ssh/sign.
 package proxy
 
 import (
@@ -83,8 +85,17 @@ func (g *Gateway) transport() http.RoundTripper {
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodConnect {
-		if r.Method == http.MethodGet && r.URL.Scheme == "" && strings.HasPrefix(r.URL.Path, credentialsPath) {
+		// A request to the gateway itself has no scheme; a proxied one has an absolute URL.
+		switch {
+		case r.URL.Scheme != "":
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, credentialsPath):
 			g.credentials(w, r)
+			return
+		case r.Method == http.MethodGet && r.URL.Path == SSHKeysPath:
+			g.sshKeys(w, r)
+			return
+		case r.Method == http.MethodPost && r.URL.Path == SSHSignPath:
+			g.sshSign(w, r)
 			return
 		}
 		g.plain(w, r)
@@ -344,15 +355,36 @@ type denial struct {
 // authorize is the one place that decides whether a call gets a secret:
 // identify the token, find the caller and its grant for the tool, find the
 // loaded secret, and ask for an approval when the grant is marked for one.
-// Both the forward proxy and the AWS credentials endpoint call it, so the two
-// cannot differ. It fills the caller, secret, outcome and reason of entry. The
-// call asks for approval as method, host and the path of r.
+// The forward proxy, the AWS credentials endpoint and the SSH sign endpoint
+// call it (the last in its two steps, identify and useGrant), so they cannot
+// differ. It fills the caller, secret, outcome and reason of entry. The call
+// asks for approval as method, host and the path of r.
 func (g *Gateway) authorize(r *http.Request, state State, tool policy.Tool, word tokenWord, host string, entry *audit.Entry) (grant, *denial) {
-	unauthorized := func(reason string) (grant, *denial) {
-		entry.Outcome, entry.Reason, entry.Status = audit.Refused, reason, http.StatusUnauthorized
-		return grant{}, &denial{http.StatusUnauthorized, "vakhter: a valid gateway token is required"}
+	h, denied := g.identify(state, word.Token, entry)
+	if denied != nil {
+		return grant{}, denied
 	}
-	who, err := g.Callers.Identify(word.Token, g.now())
+	return g.useGrant(r.Context(), state, h, tool, word.Pick, useCall{Method: r.Method, Host: host, Path: r.URL.Path}, entry)
+}
+
+// holder is who holds a gateway token, and their entry in the policy.
+type holder struct {
+	who     callers.Identity
+	tokenID string
+	caller  policy.Caller
+}
+
+// useCall is what the owner sees of a call that waits for an approval on use.
+type useCall struct{ Method, Host, Path string }
+
+// identify finds the caller of a gateway token in the policy. It fills the
+// caller, token and session of entry.
+func (g *Gateway) identify(state State, token string, entry *audit.Entry) (holder, *denial) {
+	unauthorized := func(reason string) (holder, *denial) {
+		entry.Outcome, entry.Reason, entry.Status = audit.Refused, reason, http.StatusUnauthorized
+		return holder{}, &denial{http.StatusUnauthorized, "vakhter: a valid gateway token is required"}
+	}
+	who, err := g.Callers.Identify(token, g.now())
 	switch {
 	case errors.Is(err, callers.ErrUnknownToken):
 		return unauthorized("unknown gateway token")
@@ -360,19 +392,26 @@ func (g *Gateway) authorize(r *http.Request, state State, tool policy.Tool, word
 		return unauthorized("expired gateway token")
 	case err != nil:
 		entry.Outcome, entry.Reason, entry.Status = audit.Error, "token store failed", http.StatusBadGateway
-		return grant{}, &denial{http.StatusBadGateway, "vakhter: token store failed"}
+		return holder{}, &denial{http.StatusBadGateway, "vakhter: token store failed"}
 	}
-	tokenID := callers.TokenID(word.Token)
+	tokenID := callers.TokenID(token)
 	entry.Caller, entry.Token, entry.Session = who.Name, tokenID, who.Session
 	caller, ok := state.Policy.Caller(who.Name)
 	if !ok {
 		return unauthorized("caller not in policy")
 	}
 	entry.CallerKind = caller.Kind
-	id, refusal := caller.Secret(tool.Name, word.Pick)
+	return holder{who: who, tokenID: tokenID, caller: caller}, nil
+}
+
+// useGrant gives the holder the secret of its grant for the tool, after an
+// approval on use when the grant is marked for one.
+func (g *Gateway) useGrant(ctx context.Context, state State, h holder, tool policy.Tool, pick string, call useCall, entry *audit.Entry) (grant, *denial) {
+	who, caller := h.who, h.caller
+	id, refusal := caller.Secret(tool.Name, pick)
 	if refusal != "" {
 		entry.Outcome, entry.Reason, entry.Status = audit.Refused, string(refusal), http.StatusForbidden
-		return grant{}, &denial{http.StatusForbidden, refusalMessage(refusal, caller, tool, word.Pick)}
+		return grant{}, &denial{http.StatusForbidden, refusalMessage(refusal, caller, tool, pick)}
 	}
 	entry.Secret = id.Name
 
@@ -385,10 +424,10 @@ func (g *Gateway) authorize(r *http.Request, state State, tool policy.Tool, word
 	}
 	if approval := caller.Approvals[id]; approval.Needed() {
 		req := UseRequest{
-			Caller: who.Name, Session: who.Session, Token: who.Key, TokenID: tokenID, TokenEnds: who.Expires,
-			Secret: id, Approval: approval, Method: r.Method, Host: host, Path: r.URL.Path,
+			Caller: who.Name, Session: who.Session, Token: who.Key, TokenID: h.tokenID, TokenEnds: who.Expires,
+			Secret: id, Approval: approval, Method: call.Method, Host: call.Host, Path: call.Path,
 		}
-		if err := g.requireApproval(r.Context(), req); err != nil {
+		if err := g.requireApproval(ctx, req); err != nil {
 			entry.Outcome, entry.Status = audit.Refused, http.StatusForbidden
 			var body string
 			entry.Reason, body = approvalRefusal(err, id)

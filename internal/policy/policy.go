@@ -82,12 +82,14 @@ type Source struct {
 // ToolKind is how the gateway serves a tool. An http tool gets its secret into
 // the header of a proxied call. An aws tool serves no host: AWS signs each
 // request on the client, so the gateway gives STS keys through
-// credential_process instead.
+// credential_process instead. An ssh tool serves no host either: its secrets
+// are private keys, and the gateway signs with them for an SSH agent.
 type ToolKind string
 
 const (
 	ToolHTTP ToolKind = "http"
 	ToolAWS  ToolKind = "aws"
+	ToolSSH  ToolKind = "ssh"
 )
 
 // AWSKey is what the gateway needs next to a secret access key to ask STS for
@@ -134,8 +136,8 @@ func (k AWSKey) Call() string {
 // DurationText prints the duration as 1h, not 1h0m0s.
 func (k AWSKey) DurationText() string { return shortDuration(k.Duration) }
 
-// Tool has Hosts and Header only when its Kind is ToolHTTP, and AWS only when
-// it is ToolAWS.
+// Tool has Hosts and Header only when its Kind is ToolHTTP, AWS only when it
+// is ToolAWS, and SSH only when it is ToolSSH.
 type Tool struct {
 	Name    string
 	Kind    ToolKind
@@ -143,6 +145,7 @@ type Tool struct {
 	Header  string
 	Secrets map[string]secrets.Location // by secret name. For an aws tool, Reference is the secret access key.
 	AWS     map[string]AWSKey           // by secret name
+	SSH     map[string]SSHKey           // by secret name. For an ssh tool, Reference is the private key.
 	// Gateways lists, by secret name, the gateways that load the secret,
 	// sorted. A secret with no entry loads on every gateway. OnGateway drops
 	// the others, so a gateway never holds a secret that is not for it.
@@ -198,7 +201,29 @@ type fileSecret struct {
 	Duration      string    `yaml:"duration,omitempty"`
 	SessionPolicy yaml.Node `yaml:"session_policy,omitempty"` // a list of IAM statements
 	MFA           *fileMFA  `yaml:"mfa,omitempty"`
-	Gateways      []string  `yaml:"gateways,omitempty"`
+	// The next three are for the secrets of an ssh tool.
+	PublicKey  string              `yaml:"public_key,omitempty"`
+	SSHHosts   map[string][]string `yaml:"hosts,omitempty"` // host name -> host keys
+	Namespaces []string            `yaml:"namespaces,omitempty"`
+	Gateways   []string            `yaml:"gateways,omitempty"`
+}
+
+// kindFields names each field of a secret that only one kind of tool takes,
+// and whether fs sets it.
+func (fs fileSecret) kindFields() []kindField {
+	return []kindField{
+		{"access_key_id", ToolAWS, fs.AccessKeyID != ""}, {"role_arn", ToolAWS, fs.RoleARN != ""},
+		{"duration", ToolAWS, fs.Duration != ""}, {"session_policy", ToolAWS, !fs.SessionPolicy.IsZero()},
+		{"mfa", ToolAWS, fs.MFA != nil},
+		{"public_key", ToolSSH, fs.PublicKey != ""}, {"hosts", ToolSSH, fs.SSHHosts != nil},
+		{"namespaces", ToolSSH, fs.Namespaces != nil},
+	}
+}
+
+type kindField struct {
+	name string
+	kind ToolKind
+	set  bool
 }
 
 type fileMFA struct {
@@ -461,8 +486,10 @@ func checkTool(name string, ft fileTool, path string) (Tool, error) {
 		err = checkHTTPTool(&t, ft)
 	case ToolAWS:
 		err = checkAWSTool(&t, ft)
+	case ToolSSH:
+		err = checkSSHTool(&t, ft)
 	default:
-		err = fmt.Errorf("policy %s: tool %s: kind must be one of %s, got %q", path, name, ToolHTTP+", "+ToolAWS, ft.Kind)
+		err = fmt.Errorf("policy %s: tool %s: kind must be one of %s, got %q", path, name, ToolHTTP+", "+ToolAWS+", "+ToolSSH, ft.Kind)
 	}
 	if err != nil {
 		return Tool{}, err
@@ -487,17 +514,7 @@ func checkHTTPTool(t *Tool, ft fileTool) error {
 		return fmt.Errorf("policy %s: tool %s: %q is not a valid header name", path, name, ft.Header)
 	}
 	t.Hosts, t.Header = ft.Hosts, ft.Header
-	return checkSecrets(t, ft, func(sname string, fs fileSecret) error {
-		for _, f := range []struct {
-			field string
-			set   bool
-		}{{"access_key_id", fs.AccessKeyID != ""}, {"role_arn", fs.RoleARN != ""}, {"duration", fs.Duration != ""}, {"session_policy", !fs.SessionPolicy.IsZero()}, {"mfa", fs.MFA != nil}} {
-			if f.set {
-				return fmt.Errorf("policy %s: tool %s: secret %s: %s is for tools of kind aws", path, name, sname, f.field)
-			}
-		}
-		return nil
-	})
+	return checkSecrets(t, ft, func(string, fileSecret) error { return nil })
 }
 
 func checkAWSTool(t *Tool, ft fileTool) error {
@@ -562,6 +579,11 @@ func checkSecrets(t *Tool, ft fileTool, checkKind func(name string, fs fileSecre
 		fs := ft.Secrets[sname]
 		if !entryName.MatchString(sname) {
 			return fmt.Errorf("policy %s: tool %s: %q is not a valid secret name", t.File, t.Name, sname)
+		}
+		for _, f := range fs.kindFields() {
+			if f.set && f.kind != t.Kind {
+				return fmt.Errorf("policy %s: tool %s: secret %s: %s is for tools of kind %s", t.File, t.Name, sname, f.name, f.kind)
+			}
 		}
 		if err := checkKind(sname, fs); err != nil {
 			return err
@@ -755,6 +777,9 @@ func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
 }
 
 func (p Policy) checkGrants(c Caller) error {
+	if err := p.checkSSHGrants(c); err != nil {
+		return err
+	}
 	for tool, names := range c.Grants {
 		t, ok := p.Tool(tool)
 		if !ok {

@@ -3,6 +3,7 @@
 // uninstall asks the gateway over that socket. run starts a command with its
 // token references filled and its HTTPS sent through the gateway. aws
 // credentials is the credential_process that gives STS keys to the AWS CLI and SDKs.
+// ssh-agent serves the SSH keys of the caller, which the gateway holds.
 package main
 
 import (
@@ -46,6 +47,7 @@ const usage = `usage:
   vakhter doctor [--socket PATH]     (names the first thing that is broken, and the command that fixes it)
   vakhter run [--public DIR] [--proxy ADDR] [--socket PATH] -- CMD [ARGS...]
   vakhter aws credentials [--gateway ADDR] [--socket PATH] TOOL[/SECRET]   (the credential_process of an AWS profile: prints STS keys as JSON; with TOOL only, the gateway gives the one secret of TOOL that the caller has a grant for)
+  vakhter ssh-agent [--gateway ADDR] [--socket PATH]   (an SSH agent for the keys that the gateway holds: prints SSH_AUTH_SOCK=PATH, then serves; run starts one by itself when the caller has an SSH key)
 Commands that talk to the gateway take --socket PATH (default $VAKHTER_SOCKET, else the installed socket).`
 
 // cli is what a command writes to and reads from. serve uses resolve for its
@@ -113,6 +115,8 @@ func run(ctx context.Context, args []string, c *cli) error {
 		return c.uninstall(args[1:])
 	case len(args) >= 2 && args[0] == "aws" && args[1] == "credentials":
 		return c.awsCredentials(ctx, args[2:])
+	case len(args) >= 1 && args[0] == "ssh-agent":
+		return c.sshAgent(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "run":
 		return runCommand(ctx, args[1:])
 	}

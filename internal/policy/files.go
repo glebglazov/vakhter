@@ -50,7 +50,7 @@ func Files(p Policy) (map[string][]byte, error) {
 	}
 	for _, t := range p.Tools {
 		ft := fileTool{Hosts: t.Hosts, Header: t.Header, Secrets: map[string]fileSecret{}}
-		if t.Kind == ToolAWS {
+		if t.Kind != ToolHTTP {
 			ft.Kind = string(t.Kind)
 		}
 		for name, loc := range t.Secrets {
@@ -65,6 +65,9 @@ func Files(p Policy) (map[string][]byte, error) {
 				if key.HasMFA() {
 					fs.MFA = &fileMFA{Serial: key.MFA.Serial, Reference: string(key.MFA.Seed)}
 				}
+			}
+			if key, ok := t.SSH[name]; ok {
+				fs.PublicKey, fs.SSHHosts, fs.Namespaces = key.PublicKey, key.fileHosts(), key.Namespaces
 			}
 			ft.Secrets[name] = fs
 		}

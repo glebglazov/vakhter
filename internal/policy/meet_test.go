@@ -101,7 +101,7 @@ func pairs(t *testing.T) []pair {
 	awsNext := func(pairs ...string) string { return edit(t, withAWS, pairs...) }
 	userKeys := awsNext("        role_arn: arn:aws:iam::123456789012:role/agent\n", "", "grants: {aws: tds}}", "grants: {aws: tds}, approvals: {aws/tds: 15m}}")
 	withMFA := edit(t, userKeys, "        duration: 1h\n", "        duration: 1h\n"+mfa)
-	return []pair{
+	return append(sshPairs(t), []pair{
 		{name: "aws mfa added", old: userKeys, next: withMFA,
 			additions: []string{"+tool aws: secret tds gets MFA arn:aws:iam::412041701469:mfa/1Password (seed op://TDS/aws-mfa/one-time password), so its keys may call IAM"}},
 		{name: "aws mfa removed", old: withMFA, next: userKeys,
@@ -225,7 +225,7 @@ func pairs(t *testing.T) []pair {
 		{name: "source read by the owner instead of the gateway", old: withSource,
 			next:      edit(t, withSource, "read_by: gateway", "read_by: owner"),
 			additions: []string{"~source work: read_by gateway -> owner"}},
-	}
+	}...)
 }
 
 func TestCompareAndMeetOverPolicyPairs(t *testing.T) {

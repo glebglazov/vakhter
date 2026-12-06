@@ -20,7 +20,9 @@ import (
 //     header and the location of each secret are next's when equal, else old's.
 //     A tool only in old or only in next is absent, and so is a tool of
 //     another kind in next, and so is a tool that ends with no secrets, or
-//     with no hosts when it is an http tool, with the grants to it. For an aws
+//     with no hosts when it is an http tool, with the grants to it. An ssh
+//     secret keeps its public key when equal, else old's, and only the uses
+//     that both give (see meetSSH); a secret with no use left is absent. For an aws
 //     secret, the access key ID and the role are next's when equal, else
 //     old's, and the duration is the shorter. The session policy is next's
 //     when old has none, because a session policy only takes rights away;
@@ -74,13 +76,23 @@ func meetTool(old, next Tool) (Tool, bool) {
 			t.Hosts = append(t.Hosts, h)
 		}
 	}
-	if t.Kind == ToolAWS {
+	switch t.Kind {
+	case ToolAWS:
 		t.AWS = map[string]AWSKey{}
+	case ToolSSH:
+		t.SSH = map[string]SSHKey{}
 	}
 	for name, loc := range old.Secrets {
 		nloc, ok := next.Secrets[name]
 		if !ok {
 			continue
+		}
+		if t.Kind == ToolSSH {
+			key, ok := meetSSH(old.SSH[name], next.SSH[name])
+			if !ok {
+				continue
+			}
+			t.SSH[name] = key
 		}
 		if nloc == loc {
 			t.Secrets[name] = nloc
@@ -106,7 +118,7 @@ func meetTool(old, next Tool) (Tool, bool) {
 			t.AWS[name] = key
 		}
 	}
-	return t, len(t.Secrets) > 0 && (t.Kind == ToolAWS || len(t.Hosts) > 0)
+	return t, len(t.Secrets) > 0 && (t.Kind != ToolHTTP || len(t.Hosts) > 0)
 }
 
 func meetCaller(m Policy, old, next Caller) Caller {
@@ -234,11 +246,12 @@ func (d *Diff) compareTools(old, next Policy) {
 					d.add("~tool %s: secret %s now reads %s", ot.Name, name, where(nloc))
 				}
 				d.compareAWS(ot.Name, name, ot.AWS[name], nt.AWS[name])
+				d.compareSSH(ot.Name, name, ot.SSH[name], nt.SSH[name])
 			}
 		}
 		for name := range nt.Secrets {
 			if _, ok := ot.Secrets[name]; !ok {
-				d.add("+tool %s: secret %s reads %s%s", ot.Name, name, where(nt.Secrets[name]), awsNote(nt.AWS[name]))
+				d.add("+tool %s: secret %s reads %s%s", ot.Name, name, where(nt.Secrets[name]), awsNote(nt.AWS[name])+sshNote(nt.SSH[name]))
 			}
 		}
 	}
@@ -248,7 +261,7 @@ func (d *Diff) compareTools(old, next Policy) {
 				d.add("+tool %s: host %s", nt.Name, h)
 			}
 			for name, loc := range nt.Secrets {
-				d.add("+tool %s: secret %s reads %s%s", nt.Name, name, where(loc), awsNote(nt.AWS[name]))
+				d.add("+tool %s: secret %s reads %s%s", nt.Name, name, where(loc), awsNote(nt.AWS[name])+sshNote(nt.SSH[name]))
 			}
 		}
 	}

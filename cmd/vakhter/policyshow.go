@@ -32,8 +32,8 @@ func printPolicy(pol policy.Policy, stdout io.Writer) {
 	}
 	fmt.Fprintln(stdout, "tools:")
 	for _, t := range pol.Tools {
-		if t.Kind == policy.ToolAWS {
-			fmt.Fprintf(stdout, "  %s (%s)\n    kind: aws\n    secrets:\n", t.Name, t.File)
+		if t.Kind != policy.ToolHTTP {
+			fmt.Fprintf(stdout, "  %s (%s)\n    kind: %s\n    secrets:\n", t.Name, t.File, t.Kind)
 		} else {
 			fmt.Fprintf(stdout, "  %s (%s)\n    hosts: %s\n    header: %s\n    secrets:\n", t.Name, t.File, strings.Join(t.Hosts, ", "), t.Header)
 		}
@@ -46,10 +46,16 @@ func printPolicy(pol policy.Policy, stdout io.Writer) {
 				}
 				fmt.Fprint(stdout, ")")
 			}
+			if key, ok := t.SSH[name]; ok {
+				fmt.Fprintf(stdout, " (key %s, %s)", key.Fingerprint(), key.UsesText())
+			}
 			if gateways, ok := t.Gateways[name]; ok {
 				fmt.Fprintf(stdout, " (only on %s)", strings.Join(gateways, ", "))
 			}
 			fmt.Fprintln(stdout)
+			if key, ok := t.SSH[name]; ok {
+				fmt.Fprintf(stdout, "        public key: %s\n", key.PublicKey)
+			}
 		}
 	}
 	fmt.Fprintln(stdout, "callers:")
@@ -87,8 +93,12 @@ func showPolicyAs(pol policy.Policy, name string, stdout io.Writer) error {
 	}
 	for _, t := range pol.Tools {
 		names, ok := caller.Grants[t.Name]
-		if t.Kind == policy.ToolAWS {
+		switch t.Kind {
+		case policy.ToolAWS:
 			showAWSAs(t, caller, names, stdout)
+			continue
+		case policy.ToolSSH:
+			showSSHAs(t, caller, names, stdout)
 			continue
 		}
 		hosts := strings.Join(t.Hosts, ", ")
@@ -115,6 +125,19 @@ func showAWSAs(t policy.Tool, caller policy.Caller, granted []string, stdout io.
 	for _, name := range granted {
 		key := t.AWS[name]
 		fmt.Fprintf(stdout, "%s/%s: credential_process → STS %s, %s%s\n", t.Name, name, stsCallText(key), key.DurationText(), needsApproval(caller, t.Name, []string{name}))
+	}
+}
+
+// showSSHAs prints what each key of an ssh tool signs for the caller, through
+// the SSH agent that vakhter run starts. No host is involved.
+func showSSHAs(t policy.Tool, caller policy.Caller, granted []string, stdout io.Writer) {
+	if len(granted) == 0 {
+		fmt.Fprintf(stdout, "%s: 403, no grant\n", t.Name)
+		return
+	}
+	for _, name := range granted {
+		key := t.SSH[name]
+		fmt.Fprintf(stdout, "%s/%s: SSH agent → key %s, %s%s\n", t.Name, name, key.Fingerprint(), key.UsesText(), needsApproval(caller, t.Name, []string{name}))
 	}
 }
 

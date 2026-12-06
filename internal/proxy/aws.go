@@ -99,13 +99,11 @@ func (g *Gateway) credentials(w http.ResponseWriter, r *http.Request) {
 	}
 	entry.Tool = tool.Name
 
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || strings.TrimSpace(token) == "" {
-		entry.Outcome, entry.Reason, entry.Status = audit.Refused, "no gateway token", http.StatusUnauthorized
-		http.Error(w, "vakhter: a valid gateway token is required", http.StatusUnauthorized)
+	token, ok := bearerToken(w, r, &entry)
+	if !ok {
 		return
 	}
-	granted, denied := g.authorize(r, state, tool, tokenWord{Token: strings.TrimSpace(token), Pick: pick}, stsHost, &entry)
+	granted, denied := g.authorize(r, state, tool, tokenWord{Token: token, Pick: pick}, stsHost, &entry)
 	if denied != nil {
 		http.Error(w, denied.body, denied.status)
 		return

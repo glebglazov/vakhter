@@ -74,11 +74,13 @@ func (t Tool) keep(keep func(gateways []string, loc secrets.Location) bool) (Too
 	kept := t
 	kept.Secrets = maps.Clone(t.Secrets)
 	kept.AWS = maps.Clone(t.AWS)
+	kept.SSH = maps.Clone(t.SSH)
 	kept.Gateways = maps.Clone(t.Gateways)
 	for sname, gateways := range t.Gateways {
 		if !keep(gateways, t.Secrets[sname]) {
 			delete(kept.Secrets, sname)
 			delete(kept.AWS, sname)
+			delete(kept.SSH, sname)
 			delete(kept.Gateways, sname)
 		}
 	}

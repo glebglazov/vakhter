@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"strings"
 	"testing"
 
 	"github.com/glebglazov/vakhter/internal/policy"
+	"golang.org/x/crypto/ssh"
 )
 
 const awsPolicy = testPolicy + `  awshuman:
@@ -146,5 +148,57 @@ callers:
 	printPolicy(p, &all)
 	if want := "      you: op://Gateway/github-you/token (only on macbook-tds-1)\n"; !strings.Contains(all.String(), want) {
 		t.Errorf("missing %q in\n%s", want, all.String())
+	}
+}
+
+func TestPolicyShowPrintsTheKeyAndTheLimitsOfAnSSHTool(t *testing.T) {
+	pub := func(seed byte) string {
+		k, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(append(make([]byte, 31), seed)).Public())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k)))
+	}
+	github, signing, host := pub(1), pub(2), pub(3)
+	doc := strings.Replace(testPolicy+`  sshuser:
+    kind: human
+    grants: {ssh: [github, signing]}
+    approvals: {ssh/signing: 15m}
+`, "callers:", `  ssh:
+    kind: ssh
+    secrets:
+      github: {reference: op://Private/github/key, public_key: `+github+`, hosts: {github.com: ["`+host+`"]}}
+      signing: {reference: op://Private/signing/key, public_key: `+signing+`, namespaces: [git]}
+callers:`, 1)
+	p, err := policy.LoadFiles(map[string][]byte{"all.yaml": []byte(doc)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, _ := p.Tool("ssh")
+	githubFP, signingFP := tool.SSH["github"].Fingerprint(), tool.SSH["signing"].Fingerprint()
+	if !strings.HasPrefix(githubFP, "ssh-ed25519 SHA256:") || githubFP == signingFP {
+		t.Fatalf("fingerprints %q %q", githubFP, signingFP)
+	}
+	var all, as bytes.Buffer
+	printPolicy(p, &all)
+	if err := showPolicyAs(p, "sshuser", &as); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"    kind: ssh\n    secrets:\n",
+		"      github: op://Private/github/key (key " + githubFP + ", logins to github.com)\n        public key: " + github + "\n",
+		"      signing: op://Private/signing/key (key " + signingFP + ", sshsig in namespace git)\n        public key: " + signing + "\n",
+	} {
+		if !strings.Contains(all.String(), want) {
+			t.Errorf("show lacks %q:\n%s", want, all.String())
+		}
+	}
+	for _, want := range []string{
+		"ssh/github: SSH agent → key " + githubFP + ", logins to github.com\n",
+		"ssh/signing: SSH agent → key " + signingFP + ", sshsig in namespace git; approval on use: signing (15m)\n",
+	} {
+		if !strings.Contains(as.String(), want) {
+			t.Errorf("show --as lacks %q:\n%s", want, as.String())
+		}
 	}
 }

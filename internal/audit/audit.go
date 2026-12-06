@@ -1,5 +1,5 @@
-// Package audit owns the audit log: one JSON line for each API call, and one
-// for each policy reload, token issue and token revoke, and for each
+// Package audit owns the audit log: one JSON line for each API call and each
+// SSH signature, and one for each policy reload, token issue and token revoke, and for each
 // request on the control socket, with the peer's uid and pid. An Entry has no field
 // for a header value, so a secret or a gateway token cannot get in.
 package audit
@@ -19,8 +19,9 @@ const (
 	Forwarded Outcome = "forwarded"
 	Refused   Outcome = "refused"
 	Tunnel    Outcome = "tunnel"
-	Plain     Outcome = "plain" // a plain HTTP call to a host of no tool, sent as it is
-	Keys      Outcome = "keys"  // STS keys went to a caller; the keys are never logged
+	Plain     Outcome = "plain"  // a plain HTTP call to a host of no tool, sent as it is
+	Keys      Outcome = "keys"   // STS keys went to a caller; the keys are never logged
+	Signed    Outcome = "signed" // an SSH signature went to a caller; the key and the signed data are never logged
 	Error     Outcome = "error"
 	Reloaded  Outcome = "reloaded" // Changes lists the grants that changed
 	Issued    Outcome = "issued"   // a gateway token; Token is its ID
@@ -49,6 +50,7 @@ type Entry struct {
 	Host       string
 	Method     string
 	Path       string // without the query string
+	Namespace  string // the sshsig namespace of an SSH signature, such as git
 	Status     int
 	Outcome    Outcome
 	Reason     string
@@ -71,6 +73,7 @@ type line struct {
 	Host       string      `json:"host,omitempty"`
 	Method     string      `json:"method,omitempty"`
 	Path       string      `json:"path,omitempty"`
+	Namespace  string      `json:"namespace,omitempty"`
 	Status     int         `json:"status,omitempty"`
 	Outcome    Outcome     `json:"outcome"`
 	Reason     string      `json:"reason,omitempty"`
@@ -100,7 +103,7 @@ func Open(path string) (*Log, error) {
 func (l *Log) Write(e Entry) {
 	out := line{
 		Time: e.Time.UTC(), Caller: e.Caller, CallerKind: e.CallerKind, Secret: e.Secret, Token: e.Token, Session: e.Session, Tool: e.Tool,
-		Host: e.Host, Method: e.Method, Path: e.Path, Status: e.Status,
+		Host: e.Host, Method: e.Method, Path: e.Path, Namespace: e.Namespace, Status: e.Status,
 		Outcome: e.Outcome, Reason: e.Reason, DurationMS: e.Duration.Milliseconds(), Changes: e.Changes,
 		Peer: e.Peer, Op: e.Op,
 	}

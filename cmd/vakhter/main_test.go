@@ -357,6 +357,8 @@ func TestRunFillsTheEnvAndExecsTheCommand(t *testing.T) {
 		return nil
 	}
 	t.Cleanup(func() { execCommand = syscall.Exec })
+	t.Setenv("SSH_AUTH_SOCK", "/own/agent.sock")
+	fakeSSHAgent(t, "/tmp/vakhter-ssh-1/agent.sock")
 
 	if _, _, err := run0(t, "run", "--home", home, "--public", public, "--", "env", "-0"); err != nil {
 		t.Fatal(err)
@@ -364,7 +366,7 @@ func TestRunFillsTheEnvAndExecsTheCommand(t *testing.T) {
 	if filepath.Base(gotPath) != "env" || !slices.Equal(gotArgv, []string{"env", "-0"}) {
 		t.Fatalf("exec %q %q", gotPath, gotArgv)
 	}
-	for _, want := range []string{"NR_KEY=vkt_abc#prod", "HTTPS_PROXY=http://127.0.0.1:7841", "NODE_EXTRA_CA_CERTS=" + filepath.Join(public, "ca.pem"), "SSL_CERT_FILE=" + filepath.Join(home, "ca-bundle.pem")} {
+	for _, want := range []string{"NR_KEY=vkt_abc#prod", "HTTPS_PROXY=http://127.0.0.1:7841", "NODE_EXTRA_CA_CERTS=" + filepath.Join(public, "ca.pem"), "SSL_CERT_FILE=" + filepath.Join(home, "ca-bundle.pem"), "SSH_AUTH_SOCK=/tmp/vakhter-ssh-1/agent.sock"} {
 		if !slices.Contains(gotEnv, want) {
 			t.Errorf("env lacks %q", want)
 		}
@@ -374,6 +376,34 @@ func TestRunFillsTheEnvAndExecsTheCommand(t *testing.T) {
 	}
 }
 
+// TestRunKeepsTheOwnSSHAgentOfACallerWithNoSSHKey: with no key at the
+// gateway, run starts no agent and leaves SSH_AUTH_SOCK as it is.
+func TestRunKeepsTheOwnSSHAgentOfACallerWithNoSSHKey(t *testing.T) {
+	t.Setenv("CLAUDECODE", "")
+	home, public := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(public, "ca.pem"), []byte("CA\n"), 0o600)
+	t.Setenv("VAKHTER_TOKEN", "vkt_abc")
+	t.Setenv("SSH_AUTH_SOCK", "/own/agent.sock")
+	var gotEnv []string
+	execCommand = func(_ string, _, env []string) error { gotEnv = env; return nil }
+	t.Cleanup(func() { execCommand = syscall.Exec })
+	fakeSSHAgent(t, "")
+	if _, _, err := run0(t, "run", "--home", home, "--public", public, "--", "env"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(gotEnv, "SSH_AUTH_SOCK=/own/agent.sock") {
+		t.Fatalf("env lacks the own SSH_AUTH_SOCK")
+	}
+}
+
+// fakeSSHAgent makes run start no SSH agent and ask no gateway: it gives sock.
+func fakeSSHAgent(t *testing.T, sock string) {
+	t.Helper()
+	old := startSSHAgent
+	startSSHAgent = func(context.Context, string, []string) (string, error) { return sock, nil }
+	t.Cleanup(func() { startSSHAgent = old })
+}
+
 func TestRunRefusals(t *testing.T) {
 	t.Setenv("CLAUDECODE", "")
 	home, public := t.TempDir(), t.TempDir()
@@ -381,6 +411,7 @@ func TestRunRefusals(t *testing.T) {
 	t.Setenv("NR_KEY", "vakhter://newrelic")
 	execCommand = func(string, []string, []string) error { t.Fatal("exec called"); return nil }
 	t.Cleanup(func() { execCommand = syscall.Exec })
+	fakeSSHAgent(t, "")
 	for name, tc := range map[string]struct {
 		args []string
 		want string

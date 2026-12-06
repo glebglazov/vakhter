@@ -56,12 +56,7 @@ func (c *cli) awsCredentials(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	token := ""
-	for _, kv := range environ {
-		if v, ok := strings.CutPrefix(kv, runenv.TokenVar+"="); ok {
-			token = v
-		}
-	}
+	token := envToken(environ)
 	if token == "" {
 		return fmt.Errorf("%s is not set", runenv.TokenVar)
 	}

@@ -20,7 +20,7 @@ type UseRequest struct {
 	Approval  policy.Approval
 	Method    string
 	Host      string
-	Path      string // without the query string
+	Path      string // without the query string; for an SSH signature, its sshsig namespace
 }
 
 // Approver decides whether a token may use a marked grant now. It returns nil
