@@ -261,6 +261,9 @@ func TestTheMacRefusesAnAskThatIsNotSignedByTheAsker(t *testing.T) {
 	if err := ask(p.hzKey, "hetzner-workbench"); err != nil {
 		t.Fatalf("a second ask of hetzner-workbench: %v", err)
 	}
+	if err := ask(p.hzKey, "hetzner-workbench"); err == nil {
+		t.Fatal("the Mac took the same ask twice")
+	}
 	if n := len(p.mac.srv.Pending()); n != 1 {
 		t.Fatalf("%d operations wait; one send for each gateway", n)
 	}

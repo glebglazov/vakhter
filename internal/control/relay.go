@@ -178,6 +178,10 @@ func (s *Server) RelayAsk(signed gatewaykey.Signed) error {
 	entry := audit.Entry{Time: s.cfg.Now(), Op: "relay.ask"}
 	defer func() { s.cfg.Audit.Write(entry) }()
 	msg, err := s.openRelay(signed, relayAskKind, func(from, me policy.Member) bool { return from.SecretsFrom == me.Name })
+	if err == nil {
+		// A recorded ask, sent again, would only open the same notice again.
+		err = s.firstUse(msg)
+	}
 	if err != nil {
 		entry.Outcome, entry.Reason = audit.Refused, err.Error()
 		s.logf("relay: %v", err)
