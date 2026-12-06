@@ -234,10 +234,11 @@ func (g *Gateway) intercept(w http.ResponseWriter, authority, host string) {
 	srv.Serve(l)
 }
 
-// forward does one request of a caller: identify, find its grant, swap the
-// token for the granted secret, send upstream, scrub the answer, and audit.
-// It reads the state once, so a reload during the request does not change it.
-// A connection can outlive a reload, so the tool is found again here.
+// forward does one request of a caller in four steps: find the gateway token in
+// the request (the tool's token place), authorize it, apply the granted secret
+// in the token's place, and send upstream with the answer scrubbed. It audits
+// each call. It reads the state once, so a reload during the request does not
+// change it. A connection can outlive a reload, so the tool is found again here.
 func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, host string) {
 	start := g.now()
 	state := g.State()
@@ -252,13 +253,13 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 	}
 	entry.Tool = tool.Name
 
-	cred, ok := readCredential(r.Header.Get(tool.Header))
+	found, ok := placeOf(tool).find(r)
 	if !ok {
 		entry.Outcome, entry.Reason, entry.Status = audit.Refused, "no gateway token", http.StatusUnauthorized
 		refuseToken(w)
 		return
 	}
-	granted, denied := g.authorize(r, state, tool, cred.word, host, &entry)
+	granted, denied := g.authorize(r, state, tool, found.word, host, &entry)
 	if denied != nil {
 		if denied.status == http.StatusUnauthorized {
 			refuseToken(w)
@@ -266,14 +267,6 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 		}
 		http.Error(w, denied.body, denied.status)
 		return
-	}
-	secret := granted.secret.Value()
-	header, encoded := cred.with(secret)
-	// The answer must not carry the secret, nor the header that holds it in
-	// another encoding.
-	scrub := []string{secret}
-	if encoded != "" {
-		scrub = append(scrub, encoded)
 	}
 
 	body := r.Body
@@ -288,10 +281,11 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 	}
 	out.Header = r.Header.Clone()
 	removeHopByHop(out.Header)
-	out.Header.Set(tool.Header, header)
 	out.Header.Del("Accept-Encoding") // the answer must be plain to be scrubbed
 	out.ContentLength = r.ContentLength
 	out.Host = authority
+	// The answer must not carry the secret, nor what apply derived from it.
+	scrub := found.apply(out, granted.secret.Value())
 
 	resp, err := g.transport().RoundTrip(out)
 	if err != nil {
@@ -472,6 +466,44 @@ func refusalMessage(r policy.Refusal, caller policy.Caller, tool policy.Tool, pi
 		return "vakhter: this caller may use several secrets of tool " + tool.Name + "; add one to the gateway token: #" + strings.Join(caller.Grants[tool.Name], " or #")
 	}
 	return "vakhter: this caller has no grant for this tool"
+}
+
+// tokenPlace is where a tool's caller puts its gateway token, and so where the
+// secret goes. find reads the token out of a request; the found it returns
+// remembers the place, so apply can put the secret back there. A tool gets the
+// forward steps find and apply from its place; authorize is the same for all.
+type tokenPlace interface {
+	find(r *http.Request) (found, bool)
+}
+
+// found is a gateway token in a request, with what apply needs to replace it.
+type found struct {
+	word tokenWord
+	// apply sets secret in out, the outgoing request, in the token's place. It
+	// returns the scrub list: every value that the answer must not carry.
+	apply func(out *http.Request, secret string) (scrub []string)
+}
+
+// placeOf is the token place of a tool.
+func placeOf(t policy.Tool) tokenPlace { return headerPlace{name: t.Header} }
+
+// headerPlace takes the token from one header, in one of the three shapes that
+// readCredential knows, and puts the secret in the same shape.
+type headerPlace struct{ name string }
+
+func (p headerPlace) find(r *http.Request) (found, bool) {
+	cred, ok := readCredential(r.Header.Get(p.name))
+	if !ok {
+		return found{}, false
+	}
+	return found{word: cred.word, apply: func(out *http.Request, secret string) []string {
+		header, encoded := cred.with(secret)
+		out.Header.Set(p.name, header)
+		if encoded != "" {
+			return []string{secret, encoded}
+		}
+		return []string{secret}
+	}}, true
 }
 
 // credential is the gateway token that a caller sent in a tool's header, and
