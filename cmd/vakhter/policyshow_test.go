@@ -230,3 +230,35 @@ callers:
 		t.Errorf("missing %q in\n%s", want, agent.String())
 	}
 }
+
+func TestPolicyShowNamesTheExchangeAndTheWithValuesOfASecret(t *testing.T) {
+	p, err := policy.LoadFiles(map[string][]byte{"all.yaml": []byte(`tools:
+  drive:
+    hosts: [www.googleapis.com, oauth2.googleapis.com]
+    header: Authorization
+    exchange:
+      url: https://oauth2.googleapis.com/token
+      form: {grant_type: refresh_token, refresh_token: "{secret}", client_id: "{client_id}"}
+    secrets:
+      you: {reference: op://Gateway/drive/refresh, with: {client_id: op://Gateway/drive/id}}
+callers:
+  gleb: {kind: human, grants: {drive: you}}
+`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all, as bytes.Buffer
+	printPolicy(p, &all)
+	showPolicyAs(p, "gleb", &as)
+	for _, want := range []string{
+		"    exchange: https://oauth2.googleapis.com/token with form client_id={client_id}, grant_type=refresh_token, refresh_token={secret}, token field access_token\n",
+		"      you: op://Gateway/drive/refresh (with client_id op://Gateway/drive/id)\n",
+	} {
+		if !strings.Contains(all.String(), want) {
+			t.Errorf("missing %q in\n%s", want, all.String())
+		}
+	}
+	if want := "www.googleapis.com, oauth2.googleapis.com: gateway token in Authorization → drive/you, exchanged at https://oauth2.googleapis.com/token\n"; !strings.Contains(as.String(), want) {
+		t.Errorf("missing %q in\n%s", want, as.String())
+	}
+}

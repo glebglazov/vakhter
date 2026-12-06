@@ -56,6 +56,9 @@ func Files(p Policy) (map[string][]byte, error) {
 		case InQuery:
 			ft.Token = &fileToken{Query: t.Token.Place.Name}
 		}
+		if e := t.Token.Exchange; !e.IsZero() {
+			ft.Exchange = &fileExchange{URL: e.URL, Form: e.Form, Token: e.Token}
+		}
 		if t.Kind != ToolHTTP {
 			ft.Kind = string(t.Kind)
 		}
@@ -71,6 +74,12 @@ func Files(p Policy) (map[string][]byte, error) {
 				if key.HasMFA() {
 					fs.MFA = &fileMFA{Serial: key.MFA.Serial, Reference: string(key.MFA.Seed)}
 				}
+			}
+			for part, ref := range t.With[name] {
+				if fs.With == nil {
+					fs.With = map[string]string{}
+				}
+				fs.With[part] = string(ref)
 			}
 			if key, ok := t.SSH[name]; ok {
 				fs.PublicKey, fs.SSHHosts, fs.Namespaces = key.PublicKey, key.fileHosts(), key.Namespaces

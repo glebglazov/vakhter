@@ -200,9 +200,10 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 			continue
 		}
 		var err error
-		if id.Part == secrets.MFASeed {
+		t, _ := running.Tool(id.Tool)
+		if id.Part == secrets.MFASeed && t.Kind == policy.ToolAWS {
 			_, err = totp.Parse(held.Value())
-		} else if t, _ := running.Tool(id.Tool); t.Kind == policy.ToolSSH {
+		} else if t.Kind == policy.ToolSSH {
 			_, err = t.SSH[id.Name].Signer(held.Value())
 		}
 		if err != nil {

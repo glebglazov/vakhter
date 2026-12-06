@@ -68,7 +68,9 @@ func meetTool(old, next Tool) (Tool, bool) {
 		return Tool{}, false
 	}
 	t := Tool{Name: old.Name, Kind: old.Kind, Token: old.Token, File: old.File, Secrets: map[string]secrets.Location{}}
-	if next.Token == old.Token {
+	// Any change of the token place or the exchange is held back, with the
+	// with: values that the old exchange reads.
+	if reflect.DeepEqual(next.Token, old.Token) {
 		t.Token = next.Token
 	}
 	for _, h := range old.Hosts {
@@ -98,6 +100,13 @@ func meetTool(old, next Tool) (Tool, bool) {
 			t.Secrets[name] = nloc
 		} else {
 			t.Secrets[name] = loc
+		}
+		// The with: values of a secret go whole: any difference keeps old's.
+		if len(old.With[name]) > 0 {
+			if t.With == nil {
+				t.With = map[string]map[string]secrets.Reference{}
+			}
+			t.With[name] = old.With[name]
 		}
 		if gateways, ok := next.Gateways[name]; ok {
 			if t.Gateways == nil {
@@ -225,9 +234,7 @@ func (d *Diff) compareTools(old, next Policy) {
 			d.add("~tool %s: kind %s -> %s", ot.Name, ot.Kind, nt.Kind)
 			continue
 		}
-		if ot.Token != nt.Token {
-			d.add("~tool %s: %s", ot.Name, tokenChange(ot.Token, nt.Token))
-		}
+		d.compareToken(ot, nt)
 		for _, h := range ot.Hosts {
 			if !slices.Contains(nt.Hosts, h) {
 				d.remove("-tool %s: host %s", ot.Name, h)
@@ -245,13 +252,14 @@ func (d *Diff) compareTools(old, next Policy) {
 				if place(nloc) != place(oloc) {
 					d.add("~tool %s: secret %s now reads %s", ot.Name, name, where(nloc))
 				}
+				d.compareWith(ot.Name, name, ot.With[name], nt.With[name])
 				d.compareAWS(ot.Name, name, ot.AWS[name], nt.AWS[name])
 				d.compareSSH(ot.Name, name, ot.SSH[name], nt.SSH[name])
 			}
 		}
 		for name := range nt.Secrets {
 			if _, ok := ot.Secrets[name]; !ok {
-				d.add("+tool %s: secret %s reads %s%s", ot.Name, name, where(nt.Secrets[name]), awsNote(nt.AWS[name])+sshNote(nt.SSH[name]))
+				d.add("+tool %s: secret %s reads %s%s", ot.Name, name, where(nt.Secrets[name]), awsNote(nt.AWS[name])+sshNote(nt.SSH[name])+withNote(nt.With[name]))
 			}
 		}
 	}
@@ -260,21 +268,68 @@ func (d *Diff) compareTools(old, next Policy) {
 			for _, h := range nt.Hosts {
 				d.add("+tool %s: host %s", nt.Name, h)
 			}
+			if nt.Token.Place.Kind == InQuery {
+				d.add("+tool %s: token in %s", nt.Name, nt.Token.Place)
+			}
+			if !nt.Token.Exchange.IsZero() {
+				d.add("+tool %s: exchange at %s", nt.Name, nt.Token.Exchange)
+			}
 			for name, loc := range nt.Secrets {
-				d.add("+tool %s: secret %s reads %s%s", nt.Name, name, where(loc), awsNote(nt.AWS[name])+sshNote(nt.SSH[name]))
+				d.add("+tool %s: secret %s reads %s%s", nt.Name, name, where(loc), awsNote(nt.AWS[name])+sshNote(nt.SSH[name])+withNote(nt.With[name]))
 			}
 		}
 	}
 }
 
-// tokenChange words a change of the token of a tool. Any change is an addition:
-// the secret then goes to another place, and vakhter cannot tell that the new
-// place is safer.
-func tokenChange(old, next Token) string {
-	if old.Place.Kind == InHeader && next.Place.Kind == InHeader {
-		return fmt.Sprintf("header %s -> %s", old.Place.Name, next.Place.Name)
+// compareToken lists the changes of the token of a tool that both policies
+// have. Each is an addition: the secret then goes to another place or takes
+// another path, and vakhter cannot tell that the new one is safer.
+func (d *Diff) compareToken(old, next Tool) {
+	if o, n := old.Token.Place, next.Token.Place; o != n {
+		if o.Kind == InHeader && n.Kind == InHeader {
+			d.add("~tool %s: header %s -> %s", old.Name, o.Name, n.Name)
+		} else {
+			d.add("~tool %s: token %s -> %s", old.Name, o, n)
+		}
 	}
-	return fmt.Sprintf("token %s -> %s", old.Place, next.Place)
+	if o, n := old.Token.Exchange, next.Token.Exchange; !reflect.DeepEqual(o, n) {
+		d.add("~tool %s: exchange %s -> %s", old.Name, exchangeText(o), exchangeText(n))
+	}
+}
+
+func exchangeText(e Exchange) string {
+	if e.IsZero() {
+		return "(none)"
+	}
+	return e.String()
+}
+
+// compareWith lists each with: value of a secret that differs. A new value
+// reads one more reference, a changed one reads another, and a dropped one may
+// change what an exchange or a script does, so all are additions.
+func (d *Diff) compareWith(tool, secret string, old, next map[string]secrets.Reference) {
+	for _, name := range sortedNames(next) {
+		switch o, had := old[name]; {
+		case !had:
+			d.add("+tool %s: secret %s with %s reads %s", tool, secret, name, next[name])
+		case o != next[name]:
+			d.add("~tool %s: secret %s with %s now reads %s", tool, secret, name, next[name])
+		}
+	}
+	for _, name := range sortedNames(old) {
+		if _, kept := next[name]; !kept {
+			d.add("~tool %s: secret %s with %s dropped", tool, secret, name)
+		}
+	}
+}
+
+// withNote tells the person who approves which other references a new secret reads.
+func withNote(with map[string]secrets.Reference) string {
+	var note string
+	for _, name := range sortedNames(with) {
+		note += fmt.Sprintf(", with %s reads %s", name, with[name])
+	}
+	return note
 }
 
 // compareAWS covers the aws fields of a secret that both policies have. A new

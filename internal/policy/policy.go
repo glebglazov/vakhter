@@ -162,10 +162,13 @@ func (p Place) String() string {
 // secret in its place. It is one of a token place, or later an adapter, never both.
 type Token struct {
 	Place Place
+	// Exchange, when it is not zero, makes the gateway put a short token in the
+	// place, not the secret.
+	Exchange Exchange
 }
 
 // IsZero is true for a tool that has no token, that is, any tool that is not http.
-func (t Token) IsZero() bool { return t == Token{} }
+func (t Token) IsZero() bool { return t.Place == Place{} && t.Exchange.IsZero() }
 
 // Tool has Hosts and Token only when its Kind is ToolHTTP, AWS only when it
 // is ToolAWS, and SSH only when it is ToolSSH.
@@ -177,6 +180,9 @@ type Tool struct {
 	Secrets map[string]secrets.Location // by secret name. For an aws tool, Reference is the secret access key.
 	AWS     map[string]AWSKey           // by secret name
 	SSH     map[string]SSHKey           // by secret name. For an ssh tool, Reference is the private key.
+	// With holds, by secret name and then value name, the references of the
+	// other values of an http secret, read from the secret's own source.
+	With map[string]map[string]secrets.Reference
 	// Gateways lists, by secret name, the gateways that load the secret,
 	// sorted. A secret with no entry loads on every gateway. OnGateway drops
 	// the others, so a gateway never holds a secret that is not for it.
@@ -237,6 +243,8 @@ type fileSecret struct {
 	SSHHosts   map[string][]string `yaml:"hosts,omitempty"` // host name -> host keys
 	Namespaces []string            `yaml:"namespaces,omitempty"`
 	Gateways   []string            `yaml:"gateways,omitempty"`
+	// With is for the secrets of an http tool: more named values.
+	With map[string]string `yaml:"with,omitempty"`
 }
 
 // kindFields names each field of a secret that only one kind of tool takes,
@@ -248,6 +256,7 @@ func (fs fileSecret) kindFields() []kindField {
 		{"mfa", ToolAWS, fs.MFA != nil},
 		{"public_key", ToolSSH, fs.PublicKey != ""}, {"hosts", ToolSSH, fs.SSHHosts != nil},
 		{"namespaces", ToolSSH, fs.Namespaces != nil},
+		{"with", ToolHTTP, fs.With != nil},
 	}
 }
 
@@ -275,9 +284,11 @@ type fileTool struct {
 	Kind  string   `yaml:"kind,omitempty"`
 	Hosts []string `yaml:"hosts,omitempty"`
 	// Header is the short form of token: {header: NAME}.
-	Header  string                `yaml:"header,omitempty"`
-	Token   *fileToken            `yaml:"token,omitempty"`
-	Secrets map[string]fileSecret `yaml:"secrets"`
+	Header string     `yaml:"header,omitempty"`
+	Token  *fileToken `yaml:"token,omitempty"`
+	// Exchange is for an http tool with a token place.
+	Exchange *fileExchange         `yaml:"exchange,omitempty"`
+	Secrets  map[string]fileSecret `yaml:"secrets"`
 }
 
 type fileToken struct {
@@ -552,7 +563,33 @@ func checkHTTPTool(t *Tool, ft fileTool) error {
 		return err
 	}
 	t.Hosts, t.Token = ft.Hosts, Token{Place: place}
-	return checkSecrets(t, ft, func(string, fileSecret) error { return nil })
+	if ft.Exchange != nil {
+		if t.Token.Exchange, err = checkExchange(*ft.Exchange, ft.Hosts, name, path); err != nil {
+			return err
+		}
+	}
+	return checkSecrets(t, ft, func(sname string, fs fileSecret) error {
+		at := fmt.Sprintf("policy %s: tool %s: secret %s", path, name, sname)
+		with, err := checkWith(fs.With, at)
+		if err != nil {
+			return err
+		}
+		if len(with) > 0 {
+			if t.With == nil {
+				t.With = map[string]map[string]secrets.Reference{}
+			}
+			t.With[sname] = with
+		}
+		if len(with) > 0 && t.Token.Exchange.IsZero() {
+			return fmt.Errorf("%s: with: needs an exchange: on the tool, which names each value in its form", at)
+		}
+		for _, n := range t.Token.Exchange.Names() {
+			if _, ok := with[n]; n != SecretPlaceholder && !ok {
+				return fmt.Errorf("%s: the exchange form uses {%s}, and the secret has no with: %s", at, n, n)
+			}
+		}
+		return nil
+	})
 }
 
 // checkPlace reads the one token place of an http tool: header: NAME, or
@@ -746,9 +783,14 @@ func (p Policy) placeSecrets(t *Tool) error {
 		if err := secrets.MustStoreOf(kind).CheckReference(loc.Reference); err != nil {
 			return fmt.Errorf("policy %s: tool %s: secret %s: %w", t.File, t.Name, sname, err)
 		}
-		if key := t.AWS[sname]; key.HasMFA() {
-			if err := secrets.MustStoreOf(kind).CheckReference(key.MFA.Seed); err != nil {
-				return fmt.Errorf("policy %s: tool %s: secret %s: mfa: reference: %w", t.File, t.Name, sname, err)
+		parts := t.Parts(sname)
+		for _, part := range t.sortedParts(sname) {
+			if err := secrets.MustStoreOf(kind).CheckReference(parts[part]); err != nil {
+				label := "with: " + string(part)
+				if t.Kind == ToolAWS {
+					label = "mfa"
+				}
+				return fmt.Errorf("policy %s: tool %s: secret %s: %s: reference: %w", t.File, t.Name, sname, label, err)
 			}
 		}
 		t.Secrets[sname] = loc
@@ -929,9 +971,8 @@ func (c Caller) Secret(tool, pick string) (SecretID, Refusal) {
 }
 
 // GrantedLocations maps each secret that some grant names to its location,
-// for secrets.Load. A secret that no grant names is not loaded. An aws secret
-// with mfa also maps the seed of its device, as the part secrets.MFASeed, in
-// the secret's own source.
+// for secrets.Load. A secret that no grant names is not loaded. A secret with
+// parts (see Tool.Parts) also maps each, in the secret's own source.
 func (p Policy) GrantedLocations() map[SecretID]secrets.Location {
 	refs := map[SecretID]secrets.Location{}
 	for _, c := range p.Callers {
@@ -943,8 +984,8 @@ func (p Policy) GrantedLocations() map[SecretID]secrets.Location {
 				for _, secret := range names {
 					id := SecretID{Tool: tool, Name: secret}
 					refs[id] = t.Secrets[secret]
-					if key := t.AWS[secret]; key.HasMFA() {
-						refs[id.With(secrets.MFASeed)] = secrets.Location{Source: t.Secrets[secret].Source, Reference: key.MFA.Seed}
+					for part, ref := range t.Parts(secret) {
+						refs[id.With(part)] = secrets.Location{Source: t.Secrets[secret].Source, Reference: ref}
 					}
 				}
 			}

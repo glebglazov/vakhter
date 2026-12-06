@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -84,7 +85,7 @@ func TestAChangeOfTheTokenPlaceIsAnAdditionAndWaitsForAProof(t *testing.T) {
 		if !slices.Equal(d.Additions, []string{c.line}) || len(d.Removals) != 0 {
 			t.Errorf("diff %+v, want addition %q", d, c.line)
 		}
-		if m := Meet(c.old, c.next); m.Tools[0].Token != c.old.Tools[0].Token {
+		if m := Meet(c.old, c.next); !reflect.DeepEqual(m.Tools[0].Token, c.old.Tools[0].Token) {
 			t.Errorf("meet took the new place: %+v", m.Tools[0].Token)
 		}
 	}

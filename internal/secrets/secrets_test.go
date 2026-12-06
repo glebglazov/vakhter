@@ -178,7 +178,11 @@ func TestAnIDWithAPartPrintsAndParsesBack(t *testing.T) {
 	if id.String() != "aws/tds/mfa" || err != nil || back != id {
 		t.Fatalf("%s -> %v %v", id, back, err)
 	}
-	for _, bad := range []string{"aws/tds/other", "aws/tds/mfa/x", "aws//mfa"} {
+	named := ID{Tool: "google", Name: "you"}.With("client_id")
+	if back, err := ParseID(named.String()); named.String() != "google/you/client_id" || err != nil || back != named {
+		t.Fatalf("%s -> %v %v", named, back, err)
+	}
+	for _, bad := range []string{"aws/tds/mfa/x", "aws//mfa", "aws/tds/1x", "aws/tds/a-b", "aws/tds/"} {
 		if _, err := ParseID(bad); err == nil {
 			t.Errorf("%q parses", bad)
 		}

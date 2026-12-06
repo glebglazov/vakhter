@@ -135,16 +135,23 @@ func WriteZero(dir, name string, value []byte) error {
 }
 
 // ID names one secret of one tool. It prints as "github/agent". With a Part,
-// it names a second value that the gateway keeps for that secret, loaded and
-// held as the secret is, and prints as "aws/tds/mfa".
+// it names another value that the gateway keeps for that secret, loaded and
+// held as the secret is, and prints as "aws/tds/mfa" or "google/you/client_id".
 type ID struct {
 	Tool, Name string
 	Part       Part
 }
 
 // Part names a value of a secret other than its main one. The empty Part is
-// the main value: the one that a grant gives.
+// the main value: the one that a grant gives. Besides MFASeed, the `with:`
+// values of a secret of an http tool are parts, named in the policy.
 type Part string
+
+// partName is the shape of a part name, as the policy checks it; it holds no '/'.
+var partName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
+
+// ValidPart says whether name can name a part of a secret.
+func ValidPart(name string) bool { return partName.MatchString(name) }
 
 // MFASeed is the TOTP seed of the virtual MFA device of an aws secret.
 const MFASeed Part = "mfa"
@@ -162,16 +169,16 @@ func (id ID) With(p Part) ID {
 	return id
 }
 
-// ParseID reads "tool/secret" or "tool/secret/mfa", the forms that String
+// ParseID reads "tool/secret" or "tool/secret/part", the forms that String
 // prints.
 func ParseID(s string) (ID, error) {
 	parts := strings.Split(s, "/")
-	if len(parts) < 2 || len(parts) > 3 || parts[0] == "" || parts[1] == "" || len(parts) == 3 && Part(parts[2]) != MFASeed {
+	if len(parts) < 2 || len(parts) > 3 || parts[0] == "" || parts[1] == "" || len(parts) == 3 && !ValidPart(parts[2]) {
 		return ID{}, fmt.Errorf("%q is not a secret: write tool/secret, for example github/work", s)
 	}
 	id := ID{Tool: parts[0], Name: parts[1]}
 	if len(parts) == 3 {
-		id.Part = MFASeed
+		id.Part = Part(parts[2])
 	}
 	return id, nil
 }

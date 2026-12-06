@@ -48,8 +48,9 @@ type Gateway struct {
 	Approver Approver
 	Now      func() time.Time
 
-	awsKeys  awsCache
-	mfaSteps mfaSteps
+	awsKeys   awsCache
+	exchanges exchangeCache
+	mfaSteps  mfaSteps
 	// sleep replaces the wait for the next MFA step in a test whose clock is Now.
 	sleep    func(ctx context.Context, d time.Duration) error
 	state    atomic.Pointer[State]
@@ -284,8 +285,23 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 	out.Header.Del("Accept-Encoding") // the answer must be plain to be scrubbed
 	out.ContentLength = r.ContentLength
 	out.Host = authority
-	// The answer must not carry the secret, nor what apply derived from it.
-	scrub := found.apply(out, granted.secret.Value())
+	placed, scrub := granted.secret.Value(), []string(nil)
+	if !tool.Token.Exchange.IsZero() {
+		var err error
+		if placed, scrub, err = g.shortToken(r.Context(), state, tool, granted.id); err != nil {
+			if errors.Is(err, errNotLoaded) {
+				entry.Outcome, entry.Reason, entry.Status = audit.Error, "secret not loaded", http.StatusServiceUnavailable
+				http.Error(w, "vakhter: the secret of this grant is not loaded", http.StatusServiceUnavailable)
+				return
+			}
+			entry.Outcome, entry.Reason, entry.Status = audit.Error, "exchange failed: "+err.Error(), http.StatusBadGateway
+			http.Error(w, "vakhter: exchange failed", http.StatusBadGateway)
+			return
+		}
+	}
+	// The answer must not carry the placed value, nor what apply derived from
+	// it, nor the secret and values that an exchange used.
+	scrub = append(scrub, found.apply(out, placed)...)
 
 	resp, err := g.transport().RoundTrip(out)
 	if err != nil {
@@ -337,6 +353,7 @@ func refuseToken(w http.ResponseWriter) {
 // grant is what a call holds once the gateway lets it use a secret.
 type grant struct {
 	who    callers.Identity
+	id     policy.SecretID
 	secret secrets.Secret
 }
 
@@ -429,7 +446,7 @@ func (g *Gateway) useGrant(ctx context.Context, state State, h holder, tool poli
 		}
 		entry.Reason = "approval on use"
 	}
-	return grant{who: who, secret: held}, nil
+	return grant{who: who, id: id, secret: held}, nil
 }
 
 func (g *Gateway) requireApproval(ctx context.Context, r UseRequest) error {
