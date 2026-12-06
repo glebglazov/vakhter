@@ -119,15 +119,18 @@ const csp = "default-src 'none'; script-src 'self'; style-src 'self'; " +
 	"connect-src 'self'; worker-src 'self'; manifest-src 'self'; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-// Handler serves the pages. A POST that a remote address may not make is
-// refused with 403 and no detail: a proof only from an approver device (so is
-// a subscription to notices), a registration or the signature of a new device
-// from any address of the tailnet.
+// Handler serves the pages. A request that a remote address may not make is
+// refused with 403 and no detail: the list, the text of an operation, a proof
+// and a subscription to notices only from an approver device, a registration
+// or the signature of a new device from any address of the tailnet.
 func Handler(b Backend) http.Handler {
 	s := &server{b: b}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.list)
-	mux.HandleFunc("GET /op/{nonce}", s.op)
+	// The list and the text of an operation are for approver devices only:
+	// another gateway on the tailnet may post to the relay paths, but it must
+	// not read what waits here.
+	mux.HandleFunc("GET /{$}", s.gate(s.b.MayApprove, s.list))
+	mux.HandleFunc("GET /op/{nonce}", s.gate(s.b.MayApprove, s.op))
 	mux.HandleFunc("POST /op/{nonce}", s.gate(s.b.MayApprove, s.prove))
 	mux.HandleFunc("GET /enroll/{id}", s.enroll)
 	mux.HandleFunc("POST /enroll/{id}", s.gate(onTailnet, s.register))

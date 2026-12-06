@@ -231,6 +231,20 @@ func TestBadBodiesAreRefusedBeforeTheBackend(t *testing.T) {
 	}
 }
 
+func TestOnlyAnApproverDeviceReadsWhatWaits(t *testing.T) {
+	f, h := setup()
+	for _, path := range []string{"/", "/op/" + f.pending[0].Nonce} {
+		// Another gateway of the tailnet, which may post to the relay paths.
+		w := do(h, "GET", path, "100.64.0.99:1", "", "")
+		if w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "alert(1)") {
+			t.Errorf("%s from an address that is not an approver device: %d", path, w.Code)
+		}
+		if w := do(h, "GET", path, phone, "", ""); w.Code != 200 {
+			t.Errorf("%s from the phone: %d", path, w.Code)
+		}
+	}
+}
+
 func TestUnknownIsNotFound(t *testing.T) {
 	f, h := setup()
 	for _, c := range [][2]string{{"GET", "/op/nope"}, {"POST", "/op/nope"}, {"GET", "/enroll/nope"}, {"POST", "/enroll/nope"}} {
@@ -246,7 +260,11 @@ func TestUnknownIsNotFound(t *testing.T) {
 func TestPendingTextIsEscapedAndPagesHaveNoInlineScript(t *testing.T) {
 	f, h := setup()
 	for _, path := range []string{"/", "/op/" + f.pending[0].Nonce, "/enroll/e1"} {
-		w := do(h, "GET", path, "100.64.0.99:1", "", "")
+		remote := phone
+		if path == "/enroll/e1" {
+			remote = "100.64.0.99:1" // a device that enrolls is not an approver yet
+		}
+		w := do(h, "GET", path, remote, "", "")
 		if w.Code != 200 {
 			t.Fatalf("%s: %d", path, w.Code)
 		}
