@@ -13,7 +13,7 @@ The server that keeps tool tokens in memory and adds them to the API calls of ca
 _Avoid_: key proxy, secrets proxy, broker
 
 **Tool**:
-One API that the tool gateway serves, for example GitHub. A tool has its hosts, its secret and the header that carries the secret. An AWS tool is the exception.
+One API that the tool gateway serves, for example GitHub. A tool has its hosts, its secret and the header that carries the secret. An AWS tool and an SSH tool are the exceptions.
 _Avoid_: vendor, service, integration
 
 **AWS tool**:
@@ -31,6 +31,22 @@ _Avoid_: MFA session, 2FA keys
 **Session policy**:
 The IAM statements in the `session_policy` of a secret of an AWS tool. The tool gateway sends them to STS with the call, and the STS keys then have only the rights that both the session policy and the IAM user or role give. A session policy only takes rights away, but vakhter cannot tell whether one session policy gives fewer rights than another, so any change of its text other than a new one waits for a proof.
 _Avoid_: scope, permission set, inline policy
+
+**SSH tool**:
+A tool of `kind: ssh`. It has no hosts and no header. The `reference` of each secret points to an SSH private key, and the secret names its `public_key`. The tool gateway signs with the key for the callers that have a grant, and it never gives the key out. A secret can have a host limit, a namespace limit, or both.
+_Avoid_: SSH integration, key store
+
+**Host limit**:
+The `hosts` of a secret of an SSH tool: each host name with the list of its host keys. The key then signs only a login whose session-bind names one of these host keys. The host keys decide, and the name is only a label.
+_Avoid_: allowed hosts, host pattern
+
+**Namespace limit**:
+The `namespaces` of a secret of an SSH tool, for example `git`. The key then signs only sshsig data (`ssh-keygen -Y sign`) in one of these namespaces.
+_Avoid_: signing scope, purpose
+
+**SSH agent**:
+`vakhter ssh-agent`: a process that serves the ssh-agent protocol on a Unix socket, holds the gateway token of one caller, and sends each list and sign request to the tool gateway. It holds no key. `vakhter run` starts one for a caller that has a key, and sets `SSH_AUTH_SOCK` to its socket.
+_Avoid_: key agent, SSH proxy
 
 **Secret**:
 The real token of a tool. A tool can have several secrets, each with a name, for example a narrow one for agents and a broad one for you. A secret exists only in the memory of the tool gateway.
