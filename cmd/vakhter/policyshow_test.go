@@ -262,3 +262,30 @@ callers:
 		t.Errorf("missing %q in\n%s", want, as.String())
 	}
 }
+
+func TestPolicyShowNamesTheAdapterOfATool(t *testing.T) {
+	p, err := policy.LoadFiles(map[string][]byte{
+		"all.yaml": []byte(`tools:
+  signed:
+    hosts: [api.signed.example]
+    adapter: sig
+    adapter_body: true
+    secrets: {you: op://Gateway/signed/key}
+callers:
+  gleb: {kind: human, grants: {signed: you}}
+`),
+		"adapters/sig.star": []byte("def find_token(req):\n    return None\ndef apply(req, secret):\n    pass\n"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all, as bytes.Buffer
+	printPolicy(p, &all)
+	showPolicyAs(p, "gleb", &as)
+	if want := "    hosts: api.signed.example\n    adapter: sig\n    adapter_body: true\n"; !strings.Contains(all.String(), want) {
+		t.Errorf("missing %q in\n%s", want, all.String())
+	}
+	if want := "api.signed.example: gateway token found by adapter sig (reads the body) → signed/you\n"; !strings.Contains(as.String(), want) {
+		t.Errorf("missing %q in\n%s", want, as.String())
+	}
+}

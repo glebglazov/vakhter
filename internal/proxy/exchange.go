@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/policy"
-	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
 const (
@@ -73,21 +72,20 @@ type answer struct {
 // before it ends. A failure is an error with no secret in it, and is not kept.
 func (g *Gateway) shortToken(ctx context.Context, state State, tool policy.Tool, id policy.SecretID) (string, []string, error) {
 	ex := tool.Token.Exchange
-	main := state.Vault[id].Value()
-	with := map[string]string{}
-	for name := range tool.With[id.Name] {
-		v, ok := state.Vault[id.With(secrets.Part(name))]
-		if !ok {
-			return "", nil, errNotLoaded
-		}
-		with[name] = v.Value()
+	main, with, scrub, err := loadValues(state, tool, id)
+	if err != nil {
+		return "", nil, err
 	}
-	scrub := []string{main}
-	for _, name := range sortedKeys(with) {
-		scrub = append(scrub, with[name])
-	}
+	return g.cachedToken(ctx, id, fingerprint(ex, main, with), main, scrub, func(ctx context.Context, value string) (answer, error) {
+		return g.sendExchange(ctx, tool, ex, value, with)
+	})
+}
 
-	fp := fingerprint(ex, main, with)
+// cachedToken returns the short token of secret id. fetch makes one exchange
+// from a value: the secret, or the refresh token that the last answer
+// rotated to. The cache starts again when fp changes. scrub is the list of
+// values that the caller already holds; the result adds a rotated token.
+func (g *Gateway) cachedToken(ctx context.Context, id policy.SecretID, fp, main string, scrub []string, fetch func(ctx context.Context, value string) (answer, error)) (string, []string, error) {
 	c := &g.exchanges
 	// done adds the rotated refresh token, which is a secret too, to the list.
 	done := func(e *exchanged, token string, err error) (string, []string, error) {
@@ -131,7 +129,7 @@ func (g *Gateway) shortToken(ctx context.Context, state State, tool policy.Tool,
 
 	xctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), exchangeTimeout)
 	defer cancel()
-	a, err := g.sendExchange(xctx, tool, ex, value, with)
+	a, err := fetch(xctx, value)
 
 	c.mu.Lock()
 	if e.flight == f {
@@ -189,39 +187,82 @@ func (g *Gateway) sendExchange(ctx context.Context, tool policy.Tool, ex policy.
 	return parseAnswer(raw, ex.Token)
 }
 
+// answerFields names the fields of an exchange answer that the gateway reads.
+// expiresAt, when set, is a Unix time in seconds or an RFC 3339 time.
+type answerFields struct {
+	token, expiresIn, expiresAt string
+}
+
 func parseAnswer(raw []byte, field string) (answer, error) {
+	return parseAnswerFields(raw, answerFields{token: field, expiresIn: "expires_in"}, time.Time{})
+}
+
+// parseAnswerFields reads the answer; now is the time that expiresAt counts from.
+func parseAnswerFields(raw []byte, f answerFields, now time.Time) (answer, error) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil {
 		return answer{}, errors.New("exchange answer is not JSON")
 	}
 	var a answer
-	if json.Unmarshal(fields[field], &a.token); a.token == "" {
-		return answer{}, fmt.Errorf("exchange answer has no %s", field)
+	if json.Unmarshal(fields[f.token], &a.token); a.token == "" {
+		return answer{}, fmt.Errorf("exchange answer has no %s", f.token)
 	}
 	json.Unmarshal(fields["refresh_token"], &a.refreshToken)
-	// Servers send expires_in as a number, and some as a string.
-	var n json.Number
-	if json.Unmarshal(fields["expires_in"], &n) != nil {
-		var text string
-		json.Unmarshal(fields["expires_in"], &text)
-		n = json.Number(text)
+	if f.expiresIn != "" {
+		if secs, ok := number(fields[f.expiresIn]); ok && secs > 0 {
+			a.expiresIn = time.Duration(secs * float64(time.Second))
+		}
 	}
-	if secs, err := strconv.ParseFloat(string(n), 64); err == nil && secs > 0 {
-		a.expiresIn = time.Duration(secs * float64(time.Second))
+	if f.expiresAt != "" {
+		if end, ok := timeOf(fields[f.expiresAt]); ok {
+			a.expiresIn = end.Sub(now)
+		}
 	}
 	return a, nil
+}
+
+// number reads a JSON number, or a string that holds one: servers send both.
+func number(raw json.RawMessage) (float64, bool) {
+	var n json.Number
+	if json.Unmarshal(raw, &n) != nil {
+		var text string
+		json.Unmarshal(raw, &text)
+		n = json.Number(text)
+	}
+	v, err := strconv.ParseFloat(string(n), 64)
+	return v, err == nil
+}
+
+// timeOf reads Unix seconds, as a number or a string, or an RFC 3339 string.
+func timeOf(raw json.RawMessage) (time.Time, bool) {
+	if secs, ok := number(raw); ok {
+		return time.Unix(int64(secs), 0), true
+	}
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		if t, err := time.Parse(time.RFC3339, text); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // fingerprint is a hash of what a cached token depends on. It is a hash so that
 // the cache holds no second copy of a value in a form that could be printed.
 func fingerprint(ex policy.Exchange, main string, with map[string]string) string {
+	parts := []string{ex.URL, ex.Token}
+	for _, k := range ex.FormKeys() {
+		parts = append(parts, k, ex.Form[k])
+	}
+	return fingerprintOf(parts, main, with)
+}
+
+// fingerprintOf hashes the parts that describe the exchange, then the values.
+func fingerprintOf(parts []string, main string, with map[string]string) string {
 	h := sha256.New()
 	put := func(s string) { fmt.Fprintf(h, "%d:%s", len(s), s) }
-	put(ex.URL)
-	put(ex.Token)
-	for _, k := range ex.FormKeys() {
-		put(k)
-		put(ex.Form[k])
+	for _, p := range parts {
+		put(p)
 	}
 	put(main)
 	for _, k := range sortedKeys(with) {

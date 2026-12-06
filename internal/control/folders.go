@@ -10,9 +10,11 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/glebglazov/vakhter/internal/policy"
 )
 
-// readFolder reads every *.yaml file under dir: slash-separated path relative
+// readFolder reads every policy file (policy.IsPolicyFile) under dir: slash-separated path relative
 // to dir -> bytes. A missing folder is an empty one. A folder that a crashed
 // replaceFolder left half way is put back first.
 func readFolder(dir string) (map[string][]byte, error) {
@@ -24,7 +26,7 @@ func readFolder(dir string) (map[string][]byte, error) {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() || !d.Type().IsRegular() || filepath.Ext(p) != ".yaml" {
+		if d.IsDir() || !d.Type().IsRegular() || !policy.IsPolicyFile(p) {
 			return nil
 		}
 		data, err := os.ReadFile(p)
@@ -86,7 +88,7 @@ func recoverFolder(dir string) error {
 }
 
 // cleanFiles checks the paths of a staged policy: relative, inside the
-// folder. Files that are not *.yaml are left out, as Load leaves them out.
+// folder. Files that are not policy files are left out, as Load leaves them out.
 func cleanFiles(in map[string][]byte) (map[string][]byte, error) {
 	out := map[string][]byte{}
 	for name, data := range in {
@@ -94,7 +96,7 @@ func cleanFiles(in map[string][]byte) (map[string][]byte, error) {
 		if clean == "." || path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
 			return nil, fmt.Errorf("policy file %q is not inside the policy folder", name)
 		}
-		if path.Ext(clean) != ".yaml" {
+		if !policy.IsPolicyFile(clean) {
 			continue
 		}
 		if _, dup := out[clean]; dup {

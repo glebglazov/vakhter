@@ -56,6 +56,9 @@ func Files(p Policy) (map[string][]byte, error) {
 		case InQuery:
 			ft.Token = &fileToken{Query: t.Token.Place.Name}
 		}
+		if a := t.Token.Adapter; a.Name != "" {
+			ft.Adapter, ft.AdapterBody = a.Name, a.Body
+		}
 		if e := t.Token.Exchange; !e.IsZero() {
 			ft.Exchange = &fileExchange{URL: e.URL, Form: e.Form, Token: e.Token}
 		}
@@ -122,6 +125,7 @@ func Files(p Policy) (map[string][]byte, error) {
 		at("")
 	}
 	out := make(map[string][]byte, len(byPath))
+	adapterFiles(p, out)
 	for path, f := range byPath {
 		data, err := yaml.Marshal(f)
 		if err != nil {

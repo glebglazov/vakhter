@@ -35,7 +35,15 @@ func printPolicy(pol policy.Policy, stdout io.Writer) {
 		if t.Kind != policy.ToolHTTP {
 			fmt.Fprintf(stdout, "  %s (%s)\n    kind: %s\n    secrets:\n", t.Name, t.File, t.Kind)
 		} else {
-			fmt.Fprintf(stdout, "  %s (%s)\n    hosts: %s\n    %s: %s\n", t.Name, t.File, strings.Join(t.Hosts, ", "), t.Token.Place.Kind, t.Token.Place.Name)
+			fmt.Fprintf(stdout, "  %s (%s)\n    hosts: %s\n", t.Name, t.File, strings.Join(t.Hosts, ", "))
+			if a := t.Token.Adapter; a.Name != "" {
+				fmt.Fprintf(stdout, "    adapter: %s\n", a.Name)
+				if a.Body {
+					fmt.Fprintln(stdout, "    adapter_body: true")
+				}
+			} else {
+				fmt.Fprintf(stdout, "    %s: %s\n", t.Token.Place.Kind, t.Token.Place.Name)
+			}
 			if !t.Token.Exchange.IsZero() {
 				fmt.Fprintf(stdout, "    exchange: %s\n", t.Token.Exchange)
 			}
@@ -115,9 +123,9 @@ func showPolicyAs(pol policy.Policy, name string, stdout io.Writer) error {
 		hosts := strings.Join(t.Hosts, ", ")
 		switch {
 		case ok && len(names) == 1:
-			fmt.Fprintf(stdout, "%s: gateway token in %s → %s/%s%s%s\n", hosts, placeText(t.Token.Place), t.Name, names[0], exchangeText(t), needsApproval(caller, t.Name, names[:1]))
+			fmt.Fprintf(stdout, "%s: gateway token %s → %s/%s%s%s\n", hosts, placeText(t.Token), t.Name, names[0], exchangeText(t), needsApproval(caller, t.Name, names[:1]))
 		case ok:
-			fmt.Fprintf(stdout, "%s: gateway token in %s → %s/<pick>, pick #%s%s%s\n", hosts, placeText(t.Token.Place), t.Name, strings.Join(names, " or #"), exchangeText(t), needsApproval(caller, t.Name, names))
+			fmt.Fprintf(stdout, "%s: gateway token %s → %s/<pick>, pick #%s%s%s\n", hosts, placeText(t.Token), t.Name, strings.Join(names, " or #"), exchangeText(t), needsApproval(caller, t.Name, names))
 		default:
 			fmt.Fprintf(stdout, "%s: 403, no grant\n", hosts)
 		}
@@ -135,13 +143,16 @@ func exchangeText(t policy.Tool) string {
 	return ", exchanged at " + t.Token.Exchange.URL
 }
 
-// placeText names where a gateway token goes: a header by its name, as ADR 0017
+// placeText names where a gateway token is: a header by its name, as ADR 0017
 // shows it, and a query parameter in words.
-func placeText(p policy.Place) string {
-	if p.Kind == policy.InHeader {
-		return p.Name
+func placeText(t policy.Token) string {
+	switch {
+	case t.Adapter.Name != "":
+		return "found by " + t.String()
+	case t.Place.Kind == policy.InHeader:
+		return "in " + t.Place.Name
 	}
-	return p.String()
+	return "in " + t.Place.String()
 }
 
 // showAWSAs prints what each secret of an aws tool gives the caller: the

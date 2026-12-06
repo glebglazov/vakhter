@@ -71,6 +71,8 @@ type Policy struct {
 	Sources []Source
 	Tools   []Tool
 	Callers []Caller
+	// Adapters are the scripts of the adapters/ folders, sorted by name.
+	Adapters []Adapter
 }
 
 // Source is a secret source that the policy declares: one 1Password account.
@@ -162,13 +164,18 @@ func (p Place) String() string {
 // secret in its place. It is one of a token place, or later an adapter, never both.
 type Token struct {
 	Place Place
+	// Adapter, when it names a script, sets Place to zero: the script finds
+	// the token and sets the secret.
+	Adapter AdapterRef
 	// Exchange, when it is not zero, makes the gateway put a short token in the
 	// place, not the secret.
 	Exchange Exchange
 }
 
 // IsZero is true for a tool that has no token, that is, any tool that is not http.
-func (t Token) IsZero() bool { return t.Place == Place{} && t.Exchange.IsZero() }
+func (t Token) IsZero() bool {
+	return t.Place == Place{} && t.Adapter == AdapterRef{} && t.Exchange.IsZero()
+}
 
 // Tool has Hosts and Token only when its Kind is ToolHTTP, AWS only when it
 // is ToolAWS, and SSH only when it is ToolSSH.
@@ -286,6 +293,9 @@ type fileTool struct {
 	// Header is the short form of token: {header: NAME}.
 	Header string     `yaml:"header,omitempty"`
 	Token  *fileToken `yaml:"token,omitempty"`
+	// Adapter names adapters/NAME.star, which replaces the token place.
+	Adapter     string `yaml:"adapter,omitempty"`
+	AdapterBody bool   `yaml:"adapter_body,omitempty"`
 	// Exchange is for an http tool with a token place.
 	Exchange *fileExchange         `yaml:"exchange,omitempty"`
 	Secrets  map[string]fileSecret `yaml:"secrets"`
@@ -337,7 +347,7 @@ var (
 	gatewayName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 )
 
-// Load reads every *.yaml file under dir, at any depth, and joins them with
+// Load reads every policy file under dir, at any depth (see IsPolicyFile), and joins them with
 // LoadFiles. The errors name each file by its path under dir.
 func Load(dir string) (Policy, error) {
 	files := map[string][]byte{}
@@ -345,7 +355,7 @@ func Load(dir string) (Policy, error) {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() || filepath.Ext(path) != ".yaml" {
+		if d.IsDir() || !IsPolicyFile(path) {
 			return nil
 		}
 		data, err := os.ReadFile(path)
@@ -378,18 +388,25 @@ func LoadApprovedFiles(files map[string][]byte) (Policy, error) { return loadFil
 
 func loadFiles(files map[string][]byte, legacyReadBy bool) (Policy, error) {
 	paths := sortedNames(files)
-	paths = slices.DeleteFunc(paths, func(path string) bool { return filepath.Ext(path) != ".yaml" })
-	if len(paths) == 0 {
+	paths = slices.DeleteFunc(paths, func(path string) bool { return !IsPolicyFile(path) })
+	if !slices.ContainsFunc(paths, func(path string) bool { return !isAdapterFile(path) }) {
 		return Policy{}, errors.New("policy has no .yaml file")
 	}
 
 	var p Policy
+	var err error
+	if p.Adapters, err = loadAdapters(files, paths); err != nil {
+		return Policy{}, err
+	}
 	sourceFile := map[string]string{}
 	toolFile := map[string]string{}
 	callerFile := map[string]string{}
 	memberFile := map[string]string{}
 	hostOwner := map[string]*Tool{}
 	for _, path := range paths {
+		if isAdapterFile(path) {
+			continue
+		}
 		f, err := parseFile(path, files[path])
 		if err != nil {
 			return Policy{}, err
@@ -469,6 +486,9 @@ func loadFiles(files map[string][]byte, legacyReadBy bool) (Policy, error) {
 			}
 			hostOwner[h] = t
 		}
+	}
+	if err := p.checkAdapterRefs(); err != nil {
+		return Policy{}, err
 	}
 	for _, c := range p.Callers {
 		if err := p.checkGrants(c); err != nil {
@@ -558,14 +578,30 @@ func checkHTTPTool(t *Tool, ft fileTool) error {
 			return fmt.Errorf("policy %s: tool %s: host %q must be lowercase with no port", path, name, h)
 		}
 	}
-	place, err := checkPlace(ft, name, path)
-	if err != nil {
-		return err
-	}
-	t.Hosts, t.Token = ft.Hosts, Token{Place: place}
-	if ft.Exchange != nil {
-		if t.Token.Exchange, err = checkExchange(*ft.Exchange, ft.Hosts, name, path); err != nil {
+	t.Hosts = ft.Hosts
+	if ft.Adapter != "" {
+		switch {
+		case ft.Header != "" || ft.Token != nil:
+			return fmt.Errorf("policy %s: tool %s: adapter: finds the token and sets the secret, so the tool has no header: and no token:", path, name)
+		case ft.Exchange != nil:
+			return fmt.Errorf("policy %s: tool %s: adapter: has no exchange: block; the script defines exchange(secret)", path, name)
+		case !entryName.MatchString(ft.Adapter):
+			return fmt.Errorf("policy %s: tool %s: %q is not a valid adapter name", path, name, ft.Adapter)
+		}
+		t.Token = Token{Adapter: AdapterRef{Name: ft.Adapter, Body: ft.AdapterBody}}
+	} else {
+		if ft.AdapterBody {
+			return fmt.Errorf("policy %s: tool %s: adapter_body: needs adapter:", path, name)
+		}
+		place, err := checkPlace(ft, name, path)
+		if err != nil {
 			return err
+		}
+		t.Token = Token{Place: place}
+		if ft.Exchange != nil {
+			if t.Token.Exchange, err = checkExchange(*ft.Exchange, ft.Hosts, name, path); err != nil {
+				return err
+			}
 		}
 	}
 	return checkSecrets(t, ft, func(sname string, fs fileSecret) error {
@@ -580,8 +616,8 @@ func checkHTTPTool(t *Tool, ft fileTool) error {
 			}
 			t.With[sname] = with
 		}
-		if len(with) > 0 && t.Token.Exchange.IsZero() {
-			return fmt.Errorf("%s: with: needs an exchange: on the tool, which names each value in its form", at)
+		if len(with) > 0 && t.Token.Exchange.IsZero() && t.Token.Adapter.Name == "" {
+			return fmt.Errorf("%s: with: needs an exchange: or an adapter: on the tool, which reads each value", at)
 		}
 		for _, n := range t.Token.Exchange.Names() {
 			if _, ok := with[n]; n != SecretPlaceholder && !ok {

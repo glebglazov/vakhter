@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/glebglazov/vakhter/internal/policy"
 )
@@ -14,20 +15,44 @@ import (
 // remembers the place, so apply can put the secret back there. A tool gets the
 // forward steps find and apply from its place; authorize is the same for all.
 type tokenPlace interface {
-	find(r *http.Request) (found, bool)
+	find(r *http.Request) (found, *failure)
+}
+
+// failure is a step of forward that ends the call: the status for the caller,
+// the reason for the audit log, and the body. Neither holds a value.
+type failure struct {
+	status int
+	reason string
+	body   string
+}
+
+var noToken = &failure{http.StatusUnauthorized, "no gateway token", ""}
+
+// secretView is the secret that authorize picked, as apply gets it. For a token
+// place, value is what goes in the place: the secret, or the short token that
+// an exchange gave. An adapter gets all of it.
+type secretView struct {
+	value    string
+	values   map[string]string
+	token    string
+	hasToken bool
 }
 
 // found is a gateway token in a request, with what apply needs to replace it.
 type found struct {
 	word tokenWord
-	// apply sets secret in out, the outgoing request, in the token's place. It
-	// returns the scrub list: every value that the answer must not carry.
-	apply func(out *http.Request, secret string) (scrub []string)
+	// apply sets the secret in out, the outgoing request. It returns the scrub
+	// list: every value that the answer must not carry.
+	apply func(out *http.Request, secret secretView) ([]string, *failure)
 }
 
 // placeOf is the token place of a tool.
-func placeOf(t policy.Tool) tokenPlace {
-	if t.Token.Place.Kind == policy.InQuery {
+func placeOf(p policy.Policy, t policy.Tool, host string, now func() time.Time) tokenPlace {
+	switch {
+	case t.Token.Adapter.Name != "":
+		a, _ := p.Adapter(t.Token.Adapter.Name)
+		return adapterPlace{prog: a.Program, name: t.Token.Adapter.Name, body: t.Token.Adapter.Body, host: host, now: now}
+	case t.Token.Place.Kind == policy.InQuery:
 		return queryPlace{name: t.Token.Place.Name}
 	}
 	return headerPlace{name: t.Token.Place.Name}
@@ -37,19 +62,19 @@ func placeOf(t policy.Tool) tokenPlace {
 // readCredential knows, and puts the secret in the same shape.
 type headerPlace struct{ name string }
 
-func (p headerPlace) find(r *http.Request) (found, bool) {
+func (p headerPlace) find(r *http.Request) (found, *failure) {
 	cred, ok := readCredential(r.Header.Get(p.name))
 	if !ok {
-		return found{}, false
+		return found{}, noToken
 	}
-	return found{word: cred.word, apply: func(out *http.Request, secret string) []string {
-		header, encoded := cred.with(secret)
+	return found{word: cred.word, apply: func(out *http.Request, s secretView) ([]string, *failure) {
+		header, encoded := cred.with(s.value)
 		out.Header.Set(p.name, header)
 		if encoded != "" {
-			return []string{secret, encoded}
+			return []string{s.value, encoded}, nil
 		}
-		return []string{secret}
-	}}, true
+		return []string{s.value}, nil
+	}}, nil
 }
 
 // queryPlace takes the token from the URL-decoded value of one query
@@ -59,7 +84,7 @@ func (p headerPlace) find(r *http.Request) (found, bool) {
 // hold a gateway token of its own.
 type queryPlace struct{ name string }
 
-func (p queryPlace) find(r *http.Request) (found, bool) {
+func (p queryPlace) find(r *http.Request) (found, *failure) {
 	var value string
 	for _, pair := range strings.Split(r.URL.RawQuery, "&") {
 		if key, v, _ := strings.Cut(pair, "="); queryKey(key) == p.name {
@@ -68,9 +93,10 @@ func (p queryPlace) find(r *http.Request) (found, bool) {
 		}
 	}
 	if value == "" {
-		return found{}, false
+		return found{}, noToken
 	}
-	return found{word: parseTokenWord(value), apply: func(out *http.Request, secret string) []string {
+	return found{word: parseTokenWord(value), apply: func(out *http.Request, s secretView) ([]string, *failure) {
+		secret := s.value
 		escaped := url.QueryEscape(secret)
 		pairs := strings.Split(out.URL.RawQuery, "&")
 		kept := pairs[:0]
@@ -91,8 +117,8 @@ func (p queryPlace) find(r *http.Request) (found, bool) {
 				scrub = append(scrub, form)
 			}
 		}
-		return scrub
-	}}, true
+		return scrub, nil
+	}}, nil
 }
 
 func queryKey(raw string) string {

@@ -260,7 +260,7 @@ func (c *cli) stagePolicy(ctx context.Context, args []string) error {
 	}
 	files := map[string][]byte{}
 	err := filepath.WalkDir(dir, func(path string, d iofs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || filepath.Ext(path) != ".yaml" {
+		if err != nil || d.IsDir() || !policy.IsPolicyFile(path) {
 			return err
 		}
 		data, err := os.ReadFile(path)

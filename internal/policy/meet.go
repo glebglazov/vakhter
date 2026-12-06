@@ -58,6 +58,7 @@ func Meet(old, next Policy) Policy {
 			m.Callers = append(m.Callers, meetCaller(m, oc, nc))
 		}
 	}
+	m.Adapters = meetAdapters(m, old, next)
 	m.Sources = meetSources(m, old, next)
 	return m
 }
@@ -208,6 +209,7 @@ func Compare(old, next Policy) Diff {
 		}
 	}
 	d.compareMembers(old, next)
+	d.compareAdapters(old, next)
 	d.compareTools(old, next)
 	d.compareCallers(old, next)
 	sort.Strings(d.Removals)
@@ -271,6 +273,9 @@ func (d *Diff) compareTools(old, next Policy) {
 			if nt.Token.Place.Kind == InQuery {
 				d.add("+tool %s: token in %s", nt.Name, nt.Token.Place)
 			}
+			if nt.Token.Adapter.Name != "" {
+				d.add("+tool %s: token by %s", nt.Name, nt.Token)
+			}
 			if !nt.Token.Exchange.IsZero() {
 				d.add("+tool %s: exchange at %s", nt.Name, nt.Token.Exchange)
 			}
@@ -285,9 +290,9 @@ func (d *Diff) compareTools(old, next Policy) {
 // have. Each is an addition: the secret then goes to another place or takes
 // another path, and vakhter cannot tell that the new one is safer.
 func (d *Diff) compareToken(old, next Tool) {
-	if o, n := old.Token.Place, next.Token.Place; o != n {
-		if o.Kind == InHeader && n.Kind == InHeader {
-			d.add("~tool %s: header %s -> %s", old.Name, o.Name, n.Name)
+	if o, n := old.Token, next.Token; o.Place != n.Place || o.Adapter != n.Adapter {
+		if o.Place.Kind == InHeader && n.Place.Kind == InHeader {
+			d.add("~tool %s: header %s -> %s", old.Name, o.Place.Name, n.Place.Name)
 		} else {
 			d.add("~tool %s: token %s -> %s", old.Name, o, n)
 		}
@@ -558,6 +563,13 @@ func meaning(p Policy) Policy {
 	p.Sources = slices.Clone(p.Sources)
 	for i := range p.Sources {
 		p.Sources[i].File = ""
+	}
+	p.Adapters = slices.Clone(p.Adapters)
+	for i := range p.Adapters {
+		p.Adapters[i].File, p.Adapters[i].Program = "", nil
+	}
+	if len(p.Adapters) == 0 {
+		p.Adapters = nil
 	}
 	p.Tools = slices.Clone(p.Tools)
 	for i := range p.Tools {

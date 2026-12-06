@@ -1042,3 +1042,63 @@ func (r *rig) auditText() string {
 	}
 	return string(b)
 }
+
+var adapterPolicy = strings.Replace(baseTools, "header: Authorization", "adapter: sig", 1) + baseCallers
+
+const adapterScript = "def find_token(req):\n    return req.headers.get('x-gw')\ndef apply(req, secret):\n    req.headers['X-Key'] = secret.value\n"
+
+func TestAnAdapterIsStagedShownApprovedAndKeptOnDisk(t *testing.T) {
+	r := newRig(t, defaultFiles())
+	files := map[string]string{"all.yaml": adapterPolicy, "adapters/sig.star": adapterScript, "adapters/spare.star": adapterScript, "notes.star": "not a policy file", "adapters/readme.txt": "x"}
+	res := r.stage(files)
+	if !strings.Contains(strings.Join(res.Additions, "\n"), "+adapter sig (4 lines):") {
+		t.Fatalf("additions %q", res.Additions)
+	}
+	// The files that are not policy files are not kept, and the script is.
+	staged := filepath.Join(r.state, "staged")
+	if _, err := os.Stat(filepath.Join(staged, "adapters", "sig.star")); err != nil {
+		t.Fatalf("the staged adapter is not on disk: %v", err)
+	}
+	for _, name := range []string{"notes.star", "adapters/readme.txt"} {
+		if _, err := os.Stat(filepath.Join(staged, filepath.FromSlash(name))); err == nil {
+			t.Fatalf("%s was kept", name)
+		}
+	}
+	s := r.open(r.owner, "policy.approve", nil)
+	ch := s.challenge()
+	if !strings.Contains(ch.Text, "+adapter sig (4 lines):") || !strings.Contains(ch.Text, "req.headers['X-Key'] = secret.value") {
+		t.Fatalf("the approval text lacks the script: %q", ch.Text)
+	}
+	if err := r.srv.Prove(ch.Nonce, r.assertion(ch.Nonce)); err != nil {
+		t.Fatal(err)
+	}
+	result[StageResult](t, s)
+	if got, err := os.ReadFile(filepath.Join(r.state, "policy.d", "adapters", "sig.star")); err != nil || string(got) != adapterScript {
+		t.Fatalf("the approved adapter: %q %v", got, err)
+	}
+	if a, ok := r.show().Running.Adapter("sig"); !ok || a.Source != adapterScript {
+		t.Fatal("the approved adapter does not run")
+	}
+
+	// A changed script waits, with a line diff; the old one keeps running.
+	changed := strings.Replace(adapterScript, "secret.value", "secret.value + 'x'", 1)
+	files["adapters/sig.star"] = changed
+	res = r.stage(files)
+	if len(res.Additions) != 1 || !strings.Contains(res.Additions[0], "~adapter sig changed:") || !strings.Contains(res.Additions[0], "+     req.headers['X-Key'] = secret.value + 'x'") {
+		t.Fatalf("%+v", res)
+	}
+	if a, _ := r.show().Running.Adapter("sig"); a.Source != adapterScript {
+		t.Fatal("a changed script ran with no proof")
+	}
+
+	// Dropping an adapter that no tool names applies at once, and its file goes.
+	delete(files, "adapters/spare.star")
+	files["adapters/sig.star"] = adapterScript
+	res = r.stage(files)
+	if !res.Applied || !strings.Contains(strings.Join(res.Removals, "\n"), "-adapter spare") {
+		t.Fatalf("%+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(r.state, "policy.d", "adapters", "spare.star")); err == nil {
+		t.Fatal("the removed adapter is still on disk")
+	}
+}

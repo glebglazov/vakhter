@@ -254,10 +254,9 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 	}
 	entry.Tool = tool.Name
 
-	found, ok := placeOf(tool).find(r)
-	if !ok {
-		entry.Outcome, entry.Reason, entry.Status = audit.Refused, "no gateway token", http.StatusUnauthorized
-		refuseToken(w)
+	found, fail := placeOf(state.Policy, tool, host, g.now).find(r)
+	if fail != nil {
+		g.refuse(w, &entry, fail)
 		return
 	}
 	granted, denied := g.authorize(r, state, tool, found.word, host, &entry)
@@ -285,23 +284,31 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 	out.Header.Del("Accept-Encoding") // the answer must be plain to be scrubbed
 	out.ContentLength = r.ContentLength
 	out.Host = authority
-	placed, scrub := granted.secret.Value(), []string(nil)
-	if !tool.Token.Exchange.IsZero() {
+	view, scrub := secretView{value: granted.secret.Value()}, []string(nil)
+	switch {
+	case !tool.Token.Exchange.IsZero():
 		var err error
-		if placed, scrub, err = g.shortToken(r.Context(), state, tool, granted.id); err != nil {
-			if errors.Is(err, errNotLoaded) {
-				entry.Outcome, entry.Reason, entry.Status = audit.Error, "secret not loaded", http.StatusServiceUnavailable
-				http.Error(w, "vakhter: the secret of this grant is not loaded", http.StatusServiceUnavailable)
-				return
-			}
-			entry.Outcome, entry.Reason, entry.Status = audit.Error, "exchange failed: "+err.Error(), http.StatusBadGateway
-			http.Error(w, "vakhter: exchange failed", http.StatusBadGateway)
+		view.value, scrub, err = g.shortToken(r.Context(), state, tool, granted.id)
+		if err != nil {
+			g.refuseExchange(w, &entry, err)
+			return
+		}
+	case tool.Token.Adapter.Name != "":
+		a, _ := state.Policy.Adapter(tool.Token.Adapter.Name)
+		var err error
+		if view, scrub, err = g.adapterSecret(r.Context(), state, tool, granted.id, a.Program); err != nil {
+			g.refuseExchange(w, &entry, err)
 			return
 		}
 	}
 	// The answer must not carry the placed value, nor what apply derived from
 	// it, nor the secret and values that an exchange used.
-	scrub = append(scrub, found.apply(out, placed)...)
+	more, fail := found.apply(out, view)
+	if fail != nil {
+		g.refuse(w, &entry, fail)
+		return
+	}
+	scrub = append(scrub, more...)
 
 	resp, err := g.transport().RoundTrip(out)
 	if err != nil {
@@ -342,6 +349,29 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 			return
 		}
 	}
+}
+
+// refuse ends the call with a failure of a forward step.
+func (g *Gateway) refuse(w http.ResponseWriter, entry *audit.Entry, fail *failure) {
+	entry.Outcome, entry.Reason, entry.Status = audit.Refused, fail.reason, fail.status
+	if fail.status == http.StatusUnauthorized {
+		refuseToken(w)
+		return
+	}
+	if fail.status >= 500 {
+		entry.Outcome = audit.Error
+	}
+	http.Error(w, fail.body, fail.status)
+}
+
+// refuseExchange ends the call when the secret could not be made ready for
+// apply: a value is not loaded, or an exchange failed. The error holds no value.
+func (g *Gateway) refuseExchange(w http.ResponseWriter, entry *audit.Entry, err error) {
+	if errors.Is(err, errNotLoaded) {
+		g.refuse(w, entry, &failure{http.StatusServiceUnavailable, "secret not loaded", "vakhter: the secret of this grant is not loaded"})
+		return
+	}
+	g.refuse(w, entry, &failure{http.StatusBadGateway, "exchange failed: " + err.Error(), "vakhter: exchange failed"})
 }
 
 // refuseToken answers 401. git sends credentials only after a Basic challenge.

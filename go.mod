@@ -9,3 +9,5 @@ require (
 	golang.org/x/sys v0.41.0
 	rsc.io/qr v0.2.0
 )
+
+require go.starlark.net v0.0.0-20251029211736-7849196f18cf
