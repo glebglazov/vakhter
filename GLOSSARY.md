@@ -180,8 +180,12 @@ The Ed25519 key of one tool gateway, in `gateway-key.pem` in its state folder. T
 _Avoid_: host key, identity, certificate
 
 **Relay**:
-The send of the owner secrets of one tool gateway by another. `secrets_from` in the `gateways:` block names the sending gateway, for example `hetzner-workbench: {secrets_from: macbook-tds-1}`. The receiving gateway asks the sending one when it has owner secrets that are not loaded. The sending gateway shows a notice, and after one proof it sends the values. The receiving gateway takes a value only for a secret that its policy grants from the same source and reference. The sending gateway loads and holds these secrets, but it never serves them.
+The send of the owner secrets of one tool gateway by another. `secrets_from` in the `gateways:` block names the sending gateway, for example `hetzner-workbench: {secrets_from: macbook-tds-1}`. The receiving gateway asks the sending one when it has owner secrets that are not loaded. The sending gateway shows a notice, and after one proof it sends the values, sealed to the ask key. The receiving gateway takes a value only for a secret that its policy grants from the same source and reference. The sending gateway loads and holds these secrets, but it never serves them.
 _Avoid_: sync, replication, mirror
+
+**Ask key**:
+The X25519 key pair that a receiving gateway makes for one relay ask. The ask carries its public half, signed with the gateway key. The sending gateway seals the values to it, so only the process that made the ask can open them. The private half stays only in memory, and goes when the ask closes or the gateway restarts.
+_Avoid_: encryption key, session key, relay key
 
 **Owner load**:
 A load of owner secrets on the tool gateway that uses them, with `vakhter secrets load`. A gateway with `secrets_from` still allows it, so it can work when the sending gateway is off. `owner_load: refused` in its `gateways:` entry turns this off, and then its owner secrets come only by the relay.
