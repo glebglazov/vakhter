@@ -13,8 +13,20 @@ The server that keeps tool tokens in memory and adds them to the API calls of ca
 _Avoid_: key proxy, secrets proxy, broker
 
 **Tool**:
-One API that the tool gateway serves, for example GitHub. A tool has its hosts, its secret and the header that carries the secret. An AWS tool and an SSH tool are the exceptions.
+One API that the tool gateway serves, for example GitHub. A tool has its hosts, its secret and its token place, or an adapter in place of the place. An AWS tool and an SSH tool are the exceptions.
 _Avoid_: vendor, service, integration
+
+**Token place**:
+Where the caller puts its gateway token and where the tool gateway puts the secret: a header (`header: NAME`) or a query parameter (`token: {query: NAME}`). A tool has one token place or an adapter.
+_Avoid_: auth header (for a query parameter), credential slot
+
+**Adapter**:
+A Starlark script in an `adapters/` folder of the policy folder, which a tool names with `adapter:` in place of a token place. It finds the gateway token in a request (`find_token`), sets the secret in the outgoing request (`apply`), and may define an exchange. It runs in a sandbox, and the approval of a policy shows its text. The tool gateway ships no adapter; `examples/adapters/` holds files to copy.
+_Avoid_: plugin, hook, middleware
+
+**Exchange**:
+The call that the tool gateway makes with a secret, to a token URL at a host of the tool, to get a short token that it puts in the token place in place of the secret. A tool describes it in an `exchange:` block (OAuth `refresh_token` or `client_credentials`), or an adapter defines `exchange(secret)`. The tool gateway keeps the short token until 5 minutes before it ends.
+_Avoid_: token refresh (for the whole call), login
 
 **AWS tool**:
 A tool of `kind: aws`. It has no hosts and no header, because AWS signs each request on the client and the tool gateway cannot only change a header. Each secret names an `access_key_id` (not a secret), a `duration`, a `role_arn` when the keys must be those of a role, a `session_policy` when the keys must have fewer rights, and an `mfa` device when the keys must call IAM, and its `reference` points to the secret access key. A caller of kind agent may have a grant only to a secret with a session policy. The tool gateway gives STS keys for it at `/credentials/<tool>/<secret>`, or at `/credentials/<tool>` for the one secret of the tool that the caller has a grant for. `vakhter aws credentials tool` or `vakhter aws credentials tool/secret` is the credential_process of an AWS profile that asks for them.

@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -185,7 +186,7 @@ func (p *Program) Apply(ctx context.Context, req *Request, secret Secret, clock 
 	}
 	rv.commit(req)
 	for _, v := range rv.written() {
-		if len(v) >= MinScrub {
+		if len(v) >= MinScrub && !slices.Contains(written, v) {
 			written = append(written, v)
 		}
 	}
