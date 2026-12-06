@@ -47,8 +47,8 @@ function pageLink(v) {
 // closeNotice removes the notice that the operation with this nonce tagged.
 // iOS drops the subscription of a worker that gets a push and shows nothing,
 // so the notice is replaced by a quiet one first, and that one is taken away
-// a moment later.
-const CLOSE_AFTER_MS = 1500;
+// at once. A wait between the two lets iOS stop the worker before the close,
+// and the quiet notice then stays.
 async function closeNotice(nonce) {
   await self.registration.showNotification("vakhter", {
     body: "Approved already.",
@@ -57,7 +57,6 @@ async function closeNotice(nonce) {
     icon: "/icon-192.png",
     data: { nonce: "" },
   });
-  await new Promise((resolve) => setTimeout(resolve, CLOSE_AFTER_MS));
   for (const n of await self.registration.getNotifications({ tag: nonce })) n.close();
 }
 
