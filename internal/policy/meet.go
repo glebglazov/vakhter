@@ -17,7 +17,7 @@ import (
 //
 // Per entity:
 //   - A tool in both keeps the hosts of both, and the secrets of both. Its
-//     header and the location of each secret are next's when equal, else old's.
+//     token place and the location of each secret are next's when equal, else old's.
 //     A tool only in old or only in next is absent, and so is a tool of
 //     another kind in next, and so is a tool that ends with no secrets, or
 //     with no hosts when it is an http tool, with the grants to it. An ssh
@@ -67,9 +67,9 @@ func meetTool(old, next Tool) (Tool, bool) {
 	if old.Kind != next.Kind {
 		return Tool{}, false
 	}
-	t := Tool{Name: old.Name, Kind: old.Kind, Header: old.Header, File: old.File, Secrets: map[string]secrets.Location{}}
-	if next.Header == old.Header {
-		t.Header = next.Header
+	t := Tool{Name: old.Name, Kind: old.Kind, Token: old.Token, File: old.File, Secrets: map[string]secrets.Location{}}
+	if next.Token == old.Token {
+		t.Token = next.Token
 	}
 	for _, h := range old.Hosts {
 		if slices.Contains(next.Hosts, h) {
@@ -225,8 +225,8 @@ func (d *Diff) compareTools(old, next Policy) {
 			d.add("~tool %s: kind %s -> %s", ot.Name, ot.Kind, nt.Kind)
 			continue
 		}
-		if ot.Header != nt.Header {
-			d.add("~tool %s: header %s -> %s", ot.Name, ot.Header, nt.Header)
+		if ot.Token != nt.Token {
+			d.add("~tool %s: %s", ot.Name, tokenChange(ot.Token, nt.Token))
 		}
 		for _, h := range ot.Hosts {
 			if !slices.Contains(nt.Hosts, h) {
@@ -265,6 +265,16 @@ func (d *Diff) compareTools(old, next Policy) {
 			}
 		}
 	}
+}
+
+// tokenChange words a change of the token of a tool. Any change is an addition:
+// the secret then goes to another place, and vakhter cannot tell that the new
+// place is safer.
+func tokenChange(old, next Token) string {
+	if old.Place.Kind == InHeader && next.Place.Kind == InHeader {
+		return fmt.Sprintf("header %s -> %s", old.Place.Name, next.Place.Name)
+	}
+	return fmt.Sprintf("token %s -> %s", old.Place, next.Place)
 }
 
 // compareAWS covers the aws fields of a secret that both policies have. A new

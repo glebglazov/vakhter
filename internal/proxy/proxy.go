@@ -468,44 +468,6 @@ func refusalMessage(r policy.Refusal, caller policy.Caller, tool policy.Tool, pi
 	return "vakhter: this caller has no grant for this tool"
 }
 
-// tokenPlace is where a tool's caller puts its gateway token, and so where the
-// secret goes. find reads the token out of a request; the found it returns
-// remembers the place, so apply can put the secret back there. A tool gets the
-// forward steps find and apply from its place; authorize is the same for all.
-type tokenPlace interface {
-	find(r *http.Request) (found, bool)
-}
-
-// found is a gateway token in a request, with what apply needs to replace it.
-type found struct {
-	word tokenWord
-	// apply sets secret in out, the outgoing request, in the token's place. It
-	// returns the scrub list: every value that the answer must not carry.
-	apply func(out *http.Request, secret string) (scrub []string)
-}
-
-// placeOf is the token place of a tool.
-func placeOf(t policy.Tool) tokenPlace { return headerPlace{name: t.Header} }
-
-// headerPlace takes the token from one header, in one of the three shapes that
-// readCredential knows, and puts the secret in the same shape.
-type headerPlace struct{ name string }
-
-func (p headerPlace) find(r *http.Request) (found, bool) {
-	cred, ok := readCredential(r.Header.Get(p.name))
-	if !ok {
-		return found{}, false
-	}
-	return found{word: cred.word, apply: func(out *http.Request, secret string) []string {
-		header, encoded := cred.with(secret)
-		out.Header.Set(p.name, header)
-		if encoded != "" {
-			return []string{secret, encoded}
-		}
-		return []string{secret}
-	}}, true
-}
-
 // credential is the gateway token that a caller sent in a tool's header, and
 // the shape of that header, so the secret can go in the token's place.
 //

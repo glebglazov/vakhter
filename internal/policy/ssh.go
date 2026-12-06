@@ -133,6 +133,8 @@ func checkSSHTool(t *Tool, ft fileTool) error {
 		return fmt.Errorf("policy %s: tool %s: hosts: a tool of kind ssh serves no host; limit a secret with its own hosts:", path, name)
 	case ft.Header != "":
 		return fmt.Errorf("policy %s: tool %s: header: a tool of kind ssh has no header", path, name)
+	case ft.Token != nil:
+		return fmt.Errorf("policy %s: tool %s: token: a tool of kind ssh has no token place", path, name)
 	}
 	t.SSH = map[string]SSHKey{}
 	return checkSecrets(t, ft, func(sname string, fs fileSecret) error {

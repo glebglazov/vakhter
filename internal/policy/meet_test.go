@@ -304,7 +304,7 @@ func TestMeetKeepsOldReferenceAndHeaderUntilProven(t *testing.T) {
 	old := parse(t, base)
 	next := parse(t, edit(t, base, "github-agent", "github-broad", "Authorization", "X-Api-Key"))
 	tool, _ := Meet(old, next).ToolFor("api.github.com")
-	if tool.Header != "Authorization" || tool.Secrets["agent"].Reference != "op://Gateway/github-agent/token" {
+	if tool.Token.Place.Name != "Authorization" || tool.Secrets["agent"].Reference != "op://Gateway/github-agent/token" {
 		t.Fatalf("meet took the change: %+v", tool)
 	}
 }

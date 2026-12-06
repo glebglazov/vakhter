@@ -136,13 +136,44 @@ func (k AWSKey) Call() string {
 // DurationText prints the duration as 1h, not 1h0m0s.
 func (k AWSKey) DurationText() string { return shortDuration(k.Duration) }
 
-// Tool has Hosts and Header only when its Kind is ToolHTTP, AWS only when it
+// PlaceKind is a part of an HTTP request that can carry a token.
+type PlaceKind string
+
+const (
+	InHeader PlaceKind = "header"
+	InQuery  PlaceKind = "query"
+)
+
+// Place is where a caller puts its gateway token and where the gateway puts the
+// secret: the header or the query parameter called Name.
+type Place struct {
+	Kind PlaceKind
+	Name string
+}
+
+func (p Place) String() string {
+	if p.Kind == InQuery {
+		return "query parameter " + p.Name
+	}
+	return "header " + p.Name
+}
+
+// Token is how an http tool finds the gateway token in a call and puts the
+// secret in its place. It is one of a token place, or later an adapter, never both.
+type Token struct {
+	Place Place
+}
+
+// IsZero is true for a tool that has no token, that is, any tool that is not http.
+func (t Token) IsZero() bool { return t == Token{} }
+
+// Tool has Hosts and Token only when its Kind is ToolHTTP, AWS only when it
 // is ToolAWS, and SSH only when it is ToolSSH.
 type Tool struct {
 	Name    string
 	Kind    ToolKind
 	Hosts   []string
-	Header  string
+	Token   Token
 	Secrets map[string]secrets.Location // by secret name. For an aws tool, Reference is the secret access key.
 	AWS     map[string]AWSKey           // by secret name
 	SSH     map[string]SSHKey           // by secret name. For an ssh tool, Reference is the private key.
@@ -241,10 +272,17 @@ func (s *fileSecret) UnmarshalYAML(n *yaml.Node) error {
 }
 
 type fileTool struct {
-	Kind    string                `yaml:"kind,omitempty"`
-	Hosts   []string              `yaml:"hosts,omitempty"`
+	Kind  string   `yaml:"kind,omitempty"`
+	Hosts []string `yaml:"hosts,omitempty"`
+	// Header is the short form of token: {header: NAME}.
 	Header  string                `yaml:"header,omitempty"`
+	Token   *fileToken            `yaml:"token,omitempty"`
 	Secrets map[string]fileSecret `yaml:"secrets"`
+}
+
+type fileToken struct {
+	Header string `yaml:"header,omitempty"`
+	Query  string `yaml:"query,omitempty"`
 }
 
 type fileSource struct {
@@ -275,8 +313,10 @@ type file struct {
 
 var (
 	headerName = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
-	hostName   = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
-	entryName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	// queryName is a query parameter that needs no escaping in a URL.
+	queryName = regexp.MustCompile(`^[A-Za-z0-9._~-]+$`)
+	hostName  = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
+	entryName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	// accessKeyID is the documented shape of an AWS access key ID: 16 to 128
 	// upper-case letters and digits.
 	accessKeyID = regexp.MustCompile(`^[A-Z0-9]{16,128}$`)
@@ -507,14 +547,43 @@ func checkHTTPTool(t *Tool, ft fileTool) error {
 			return fmt.Errorf("policy %s: tool %s: host %q must be lowercase with no port", path, name, h)
 		}
 	}
-	if ft.Header == "" {
-		return fmt.Errorf("tool %s (%s): header: is required, for example header: Authorization", name, path)
+	place, err := checkPlace(ft, name, path)
+	if err != nil {
+		return err
 	}
-	if !headerName.MatchString(ft.Header) {
-		return fmt.Errorf("policy %s: tool %s: %q is not a valid header name", path, name, ft.Header)
-	}
-	t.Hosts, t.Header = ft.Hosts, ft.Header
+	t.Hosts, t.Token = ft.Hosts, Token{Place: place}
 	return checkSecrets(t, ft, func(string, fileSecret) error { return nil })
+}
+
+// checkPlace reads the one token place of an http tool: header: NAME, or
+// token: {header: NAME} or token: {query: NAME}.
+func checkPlace(ft fileTool, name, path string) (Place, error) {
+	var named []Place
+	if ft.Header != "" {
+		named = append(named, Place{InHeader, ft.Header})
+	}
+	if ft.Token != nil {
+		if ft.Token.Header != "" {
+			named = append(named, Place{InHeader, ft.Token.Header})
+		}
+		if ft.Token.Query != "" {
+			named = append(named, Place{InQuery, ft.Token.Query})
+		}
+	}
+	switch {
+	case len(named) == 0:
+		return Place{}, fmt.Errorf("tool %s (%s): header: or token: is required, for example header: Authorization", name, path)
+	case len(named) > 1:
+		return Place{}, fmt.Errorf("policy %s: tool %s: name one token place: header:, token: {header: NAME} or token: {query: NAME}", path, name)
+	}
+	place := named[0]
+	if place.Kind == InHeader && !headerName.MatchString(place.Name) {
+		return Place{}, fmt.Errorf("policy %s: tool %s: %q is not a valid header name", path, name, place.Name)
+	}
+	if place.Kind == InQuery && !queryName.MatchString(place.Name) {
+		return Place{}, fmt.Errorf("policy %s: tool %s: %q is not a valid query parameter name: use letters, digits and . _ ~ -", path, name, place.Name)
+	}
+	return place, nil
 }
 
 func checkAWSTool(t *Tool, ft fileTool) error {
@@ -524,6 +593,8 @@ func checkAWSTool(t *Tool, ft fileTool) error {
 		return fmt.Errorf("policy %s: tool %s: hosts: a tool of kind aws serves no host", path, name)
 	case ft.Header != "":
 		return fmt.Errorf("policy %s: tool %s: header: a tool of kind aws has no header", path, name)
+	case ft.Token != nil:
+		return fmt.Errorf("policy %s: tool %s: token: a tool of kind aws has no token place", path, name)
 	}
 	t.AWS = map[string]AWSKey{}
 	return checkSecrets(t, ft, func(sname string, fs fileSecret) error {

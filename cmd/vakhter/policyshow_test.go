@@ -202,3 +202,31 @@ callers:`, 1)
 		}
 	}
 }
+
+func TestPolicyShowNamesTheQueryParameterOfAQueryTool(t *testing.T) {
+	p, err := policy.LoadFiles(map[string][]byte{"all.yaml": []byte(`tools:
+  weather:
+    hosts: [api.weather.example]
+    token: {query: api_key}
+    secrets: {you: op://Gateway/weather/key, work: op://Gateway/weather/work}
+callers:
+  gleb: {kind: human, grants: {weather: [you, work]}}
+  coding: {kind: agent, grants: {weather: you}}
+`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all, human, agent bytes.Buffer
+	printPolicy(p, &all)
+	if want := "    hosts: api.weather.example\n    query: api_key\n"; !strings.Contains(all.String(), want) {
+		t.Errorf("missing %q in\n%s", want, all.String())
+	}
+	showPolicyAs(p, "gleb", &human)
+	showPolicyAs(p, "coding", &agent)
+	if want := "api.weather.example: gateway token in query parameter api_key → weather/<pick>, pick #work or #you\n"; !strings.Contains(human.String(), want) {
+		t.Errorf("missing %q in\n%s", want, human.String())
+	}
+	if want := "api.weather.example: gateway token in query parameter api_key → weather/you\n"; !strings.Contains(agent.String(), want) {
+		t.Errorf("missing %q in\n%s", want, agent.String())
+	}
+}

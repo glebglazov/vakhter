@@ -103,7 +103,7 @@ func TestAnSSHToolLoadsItsKeysAndLimits(t *testing.T) {
 	p := parse(t, sshDoc(t))
 	tool, _ := p.Tool("ssh")
 	gh, sig := tool.SSH["github"], tool.SSH["signing"]
-	if tool.Kind != ToolSSH || len(tool.Hosts) != 0 || tool.Header != "" {
+	if tool.Kind != ToolSSH || len(tool.Hosts) != 0 || !tool.Token.IsZero() {
 		t.Fatalf("tool %+v", tool)
 	}
 	if gh.PublicKey != mustKey(1) || !gh.SignsLogins() || gh.SignsIn("git") || len(gh.Hosts) != 2 || gh.Hosts[0].Name != "github.com" {

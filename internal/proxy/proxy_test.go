@@ -150,6 +150,12 @@ type rig struct {
 
 func newRig(t *testing.T, upstreamHandler func(http.ResponseWriter, *http.Request, *upstreamSeen)) *rig {
 	t.Helper()
+	return newRigWith(t, policyFile, resolve(t), upstreamHandler)
+}
+
+// newRigWith is newRig for another policy and another secret double.
+func newRigWith(t *testing.T, policyText string, resolver secrets.Resolver, upstreamHandler func(http.ResponseWriter, *http.Request, *upstreamSeen)) *rig {
+	t.Helper()
 	seen := &upstreamSeen{}
 	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamHandler(w, r, seen)
@@ -164,12 +170,12 @@ func newRig(t *testing.T, upstreamHandler func(http.ResponseWriter, *http.Reques
 	home := t.TempDir()
 	policyDir := filepath.Join(home, "policy.d")
 	os.MkdirAll(policyDir, 0o700)
-	os.WriteFile(filepath.Join(policyDir, "all.yaml"), []byte(policyFile), 0o600)
+	os.WriteFile(filepath.Join(policyDir, "all.yaml"), []byte(policyText), 0o600)
 	pol, err := policy.Load(policyDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	vault, err := secrets.Load(context.Background(), pol.GrantedLocations(), resolve(t))
+	vault, err := secrets.Load(context.Background(), pol.GrantedLocations(), resolver)
 	if err != nil {
 		t.Fatal(err)
 	}

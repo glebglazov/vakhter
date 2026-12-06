@@ -59,11 +59,11 @@ func TestLoadJoinsFilesAtAnyDepth(t *testing.T) {
 		t.Fatal(err)
 	}
 	tool, ok := p.ToolFor("uploads.github.com")
-	if !ok || tool.Name != "github" || tool.Header != "Authorization" || tool.File != filepath.Join(dir, "tools.yaml") {
+	if !ok || tool.Name != "github" || tool.Token.Place.Name != "Authorization" || tool.File != filepath.Join(dir, "tools.yaml") {
 		t.Fatalf("got %+v %v", tool, ok)
 	}
-	if tool, _ := p.ToolFor("api.newrelic.com"); tool.Header != "Api-Key" {
-		t.Fatalf("header %q", tool.Header)
+	if tool, _ := p.ToolFor("api.newrelic.com"); tool.Token.Place.Name != "Api-Key" {
+		t.Fatalf("header %q", tool.Token.Place.Name)
 	}
 	if _, ok := p.ToolFor("example.com"); ok || len(p.Hosts()) != 3 {
 		t.Fatalf("hosts %v", p.Hosts())
@@ -237,7 +237,7 @@ func TestToolWithNoHeaderNamesToolAndFile(t *testing.T) {
 	dir := folder(t, map[string]string{"x/tools.yaml": "tools:\n github: {hosts: [x.com], secrets: {s: op://a/b/c}}\n"})
 	file := filepath.Join(dir, "x", "tools.yaml")
 	_, err := Load(dir)
-	want := "tool github (" + file + "): header: is required, for example header: Authorization"
+	want := "tool github (" + file + "): header: or token: is required, for example header: Authorization"
 	if err == nil || err.Error() != want {
 		t.Fatalf("err = %v, want %s", err, want)
 	}
@@ -528,7 +528,7 @@ callers:
 		t.Fatal(err)
 	}
 	tool := p.Tools[0]
-	if tool.Kind != ToolAWS || len(tool.Hosts) != 0 || tool.Header != "" {
+	if tool.Kind != ToolAWS || len(tool.Hosts) != 0 || !tool.Token.IsZero() {
 		t.Fatalf("%+v", tool)
 	}
 	want := map[string]AWSKey{

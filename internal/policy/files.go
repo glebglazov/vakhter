@@ -49,7 +49,13 @@ func Files(p Policy) (map[string][]byte, error) {
 		f.Sources[s.Name] = fileSource{Kind: s.Kind, Account: s.Account, ReadBy: string(s.ReadBy)}
 	}
 	for _, t := range p.Tools {
-		ft := fileTool{Hosts: t.Hosts, Header: t.Header, Secrets: map[string]fileSecret{}}
+		ft := fileTool{Hosts: t.Hosts, Secrets: map[string]fileSecret{}}
+		switch t.Token.Place.Kind {
+		case InHeader:
+			ft.Header = t.Token.Place.Name
+		case InQuery:
+			ft.Token = &fileToken{Query: t.Token.Place.Name}
+		}
 		if t.Kind != ToolHTTP {
 			ft.Kind = string(t.Kind)
 		}

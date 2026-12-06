@@ -35,7 +35,7 @@ func printPolicy(pol policy.Policy, stdout io.Writer) {
 		if t.Kind != policy.ToolHTTP {
 			fmt.Fprintf(stdout, "  %s (%s)\n    kind: %s\n    secrets:\n", t.Name, t.File, t.Kind)
 		} else {
-			fmt.Fprintf(stdout, "  %s (%s)\n    hosts: %s\n    header: %s\n    secrets:\n", t.Name, t.File, strings.Join(t.Hosts, ", "), t.Header)
+			fmt.Fprintf(stdout, "  %s (%s)\n    hosts: %s\n    %s: %s\n    secrets:\n", t.Name, t.File, strings.Join(t.Hosts, ", "), t.Token.Place.Kind, t.Token.Place.Name)
 		}
 		for _, name := range sortedKeys(t.Secrets) {
 			fmt.Fprintf(stdout, "      %s: %s", name, t.Secrets[name])
@@ -104,15 +104,24 @@ func showPolicyAs(pol policy.Policy, name string, stdout io.Writer) error {
 		hosts := strings.Join(t.Hosts, ", ")
 		switch {
 		case ok && len(names) == 1:
-			fmt.Fprintf(stdout, "%s: gateway token in %s → %s/%s%s\n", hosts, t.Header, t.Name, names[0], needsApproval(caller, t.Name, names[:1]))
+			fmt.Fprintf(stdout, "%s: gateway token in %s → %s/%s%s\n", hosts, placeText(t.Token.Place), t.Name, names[0], needsApproval(caller, t.Name, names[:1]))
 		case ok:
-			fmt.Fprintf(stdout, "%s: gateway token in %s → %s/<pick>, pick #%s%s\n", hosts, t.Header, t.Name, strings.Join(names, " or #"), needsApproval(caller, t.Name, names))
+			fmt.Fprintf(stdout, "%s: gateway token in %s → %s/<pick>, pick #%s%s\n", hosts, placeText(t.Token.Place), t.Name, strings.Join(names, " or #"), needsApproval(caller, t.Name, names))
 		default:
 			fmt.Fprintf(stdout, "%s: 403, no grant\n", hosts)
 		}
 	}
 	fmt.Fprintln(stdout, "other hosts: blind tunnel")
 	return nil
+}
+
+// placeText names where a gateway token goes: a header by its name, as ADR 0017
+// shows it, and a query parameter in words.
+func placeText(p policy.Place) string {
+	if p.Kind == policy.InHeader {
+		return p.Name
+	}
+	return p.String()
 }
 
 // showAWSAs prints what each secret of an aws tool gives the caller: the
