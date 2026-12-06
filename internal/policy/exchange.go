@@ -40,6 +40,15 @@ func (e Exchange) Host() string {
 	return u.Hostname()
 }
 
+// Rotates says whether the gateway may keep the refresh_token of an answer as
+// the secret for the next exchange: only when the form is a refresh_token
+// grant that sends the secret itself as its refresh_token. Any other form, a
+// client_credentials one for example, sends the secret as something else, and
+// a returned refresh_token is not that secret.
+func (e Exchange) Rotates() bool {
+	return e.Form["grant_type"] == "refresh_token" && e.Form["refresh_token"] == "{"+SecretPlaceholder+"}"
+}
+
 // FormKeys lists the form's names, sorted.
 func (e Exchange) FormKeys() []string { return sortedNames(e.Form) }
 

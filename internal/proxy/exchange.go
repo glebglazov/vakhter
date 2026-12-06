@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -44,8 +45,11 @@ type exchanged struct {
 	// values. When a reload or a policy change alters any of them, the entry
 	// starts again, so a short token never outlives the secret that made it.
 	fingerprint string
-	token       string
-	expires     time.Time
+	// values hashes the loaded values alone. An entry that a change of the
+	// exchange settings starts again keeps its rotated token while it is equal.
+	values  string
+	token   string
+	expires time.Time
 	// rotated is the refresh_token that the last answer gave. It is the value
 	// of the secret for the next exchange, kept in memory only.
 	rotated string
@@ -76,16 +80,18 @@ func (g *Gateway) shortToken(ctx context.Context, state State, tool policy.Tool,
 	if err != nil {
 		return "", nil, err
 	}
-	return g.cachedToken(ctx, id, fingerprint(ex, main, with), main, scrub, func(ctx context.Context, value string) (answer, error) {
+	return g.cachedToken(ctx, id, fingerprint(ex, main, with), ex.Rotates(), main, scrub, func(ctx context.Context, value string) (answer, error) {
 		return g.sendExchange(ctx, tool, ex, value, with)
 	})
 }
 
 // cachedToken returns the short token of secret id. fetch makes one exchange
 // from a value: the secret, or the refresh token that the last answer
-// rotated to. The cache starts again when fp changes. scrub is the list of
+// rotated to. A token is kept as rotated only when rotates is true, that is,
+// when the exchange is a refresh_token grant that sends the secret as its
+// refresh_token. The cache starts again when fp changes. scrub is the list of
 // values that the caller already holds; the result adds a rotated token.
-func (g *Gateway) cachedToken(ctx context.Context, id policy.SecretID, fp, main string, scrub []string, fetch func(ctx context.Context, value string) (answer, error)) (string, []string, error) {
+func (g *Gateway) cachedToken(ctx context.Context, id policy.SecretID, fp fprint, rotates bool, main string, scrub []string, fetch func(ctx context.Context, value string) (answer, error)) (string, []string, error) {
 	c := &g.exchanges
 	// done adds the rotated refresh token, which is a secret too, to the list.
 	done := func(e *exchanged, token string, err error) (string, []string, error) {
@@ -101,8 +107,12 @@ func (g *Gateway) cachedToken(ctx context.Context, id policy.SecretID, fp, main 
 		c.entries = map[policy.SecretID]*exchanged{}
 	}
 	e := c.entries[id]
-	if e == nil || e.fingerprint != fp {
-		e = &exchanged{fingerprint: fp}
+	if e == nil || e.fingerprint != fp.all {
+		next := &exchanged{fingerprint: fp.all, values: fp.values}
+		if e != nil && rotates && e.values == fp.values {
+			next.rotated = e.rotated
+		}
+		e = next
 		c.entries[id] = e
 	}
 	if e.token != "" && g.now().Before(e.expires) {
@@ -135,13 +145,13 @@ func (g *Gateway) cachedToken(ctx context.Context, id policy.SecretID, fp, main 
 	if e.flight == f {
 		e.flight = nil
 	}
-	if err == nil && e.fingerprint == fp {
+	if err == nil && e.fingerprint == fp.all {
 		e.token = a.token
 		e.expires = time.Time{}
 		if a.expiresIn > exchangeMargin {
 			e.expires = g.now().Add(a.expiresIn - exchangeMargin)
 		}
-		if a.refreshToken != "" {
+		if rotates && a.refreshToken != "" {
 			e.rotated = a.refreshToken
 		}
 	}
@@ -205,20 +215,39 @@ func parseAnswerFields(raw []byte, f answerFields, now time.Time) (answer, error
 	}
 	var a answer
 	if json.Unmarshal(fields[f.token], &a.token); a.token == "" {
-		return answer{}, fmt.Errorf("exchange answer has no %s", f.token)
+		// The field name may come from a script, so it stays out of the error.
+		return answer{}, errors.New("exchange answer has no token")
 	}
 	json.Unmarshal(fields["refresh_token"], &a.refreshToken)
 	if f.expiresIn != "" {
-		if secs, ok := number(fields[f.expiresIn]); ok && secs > 0 {
-			a.expiresIn = time.Duration(secs * float64(time.Second))
+		if secs, ok := number(fields[f.expiresIn]); ok {
+			a.expiresIn = lifetime(secs)
 		}
 	}
 	if f.expiresAt != "" {
-		if end, ok := timeOf(fields[f.expiresAt]); ok {
-			a.expiresIn = end.Sub(now)
+		if secs, ok := number(fields[f.expiresAt]); ok {
+			a.expiresIn = lifetime(secs - float64(now.Unix()))
+		} else if end, ok := timeOf(fields[f.expiresAt]); ok {
+			a.expiresIn = lifetime(end.Sub(now).Seconds())
 		}
 	}
 	return a, nil
+}
+
+// maxLifetime caps how long the gateway keeps a short token, whatever the
+// answer says.
+const maxLifetime = 24 * time.Hour
+
+// lifetime turns seconds from an answer into a duration to keep a token. A
+// value that is not finite or is not above 0 gives 0, which is not cacheable.
+func lifetime(secs float64) time.Duration {
+	switch {
+	case math.IsNaN(secs) || math.IsInf(secs, 0) || secs <= 0:
+		return 0
+	case secs >= maxLifetime.Seconds():
+		return maxLifetime
+	}
+	return time.Duration(secs * float64(time.Second))
 }
 
 // number reads a JSON number, or a string that holds one: servers send both.
@@ -233,11 +262,8 @@ func number(raw json.RawMessage) (float64, bool) {
 	return v, err == nil
 }
 
-// timeOf reads Unix seconds, as a number or a string, or an RFC 3339 string.
+// timeOf reads an RFC 3339 string. Unix seconds go through number.
 func timeOf(raw json.RawMessage) (time.Time, bool) {
-	if secs, ok := number(raw); ok {
-		return time.Unix(int64(secs), 0), true
-	}
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
 		if t, err := time.Parse(time.RFC3339, text); err == nil {
@@ -249,7 +275,7 @@ func timeOf(raw json.RawMessage) (time.Time, bool) {
 
 // fingerprint is a hash of what a cached token depends on. It is a hash so that
 // the cache holds no second copy of a value in a form that could be printed.
-func fingerprint(ex policy.Exchange, main string, with map[string]string) string {
+func fingerprint(ex policy.Exchange, main string, with map[string]string) fprint {
 	parts := []string{ex.URL, ex.Token}
 	for _, k := range ex.FormKeys() {
 		parts = append(parts, k, ex.Form[k])
@@ -257,19 +283,26 @@ func fingerprint(ex policy.Exchange, main string, with map[string]string) string
 	return fingerprintOf(parts, main, with)
 }
 
+// fprint is the fingerprint of an exchange: all covers the exchange and the
+// values, values the values alone.
+type fprint struct{ all, values string }
+
 // fingerprintOf hashes the parts that describe the exchange, then the values.
-func fingerprintOf(parts []string, main string, with map[string]string) string {
-	h := sha256.New()
-	put := func(s string) { fmt.Fprintf(h, "%d:%s", len(s), s) }
-	for _, p := range parts {
-		put(p)
-	}
-	put(main)
+func fingerprintOf(parts []string, main string, with map[string]string) fprint {
+	vh := sha256.New()
+	put := func(h io.Writer, s string) { fmt.Fprintf(h, "%d:%s", len(s), s) }
+	put(vh, main)
 	for _, k := range sortedKeys(with) {
-		put(k)
-		put(with[k])
+		put(vh, k)
+		put(vh, with[k])
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	values := hex.EncodeToString(vh.Sum(nil))
+	h := sha256.New()
+	for _, p := range parts {
+		put(h, p)
+	}
+	put(h, values)
+	return fprint{all: hex.EncodeToString(h.Sum(nil)), values: values}
 }
 
 func sortedKeys[V any](m map[string]V) []string {

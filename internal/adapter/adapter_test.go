@@ -58,8 +58,7 @@ func TestCompileRefusesWhatAScriptMustNotDo(t *testing.T) {
 		"no apply":       {noop, "must define apply"},
 		"no find_token":  {"def apply(req, secret):\n    pass\n", "must define find_token"},
 		"not a function": {noop + "apply = 5\n", "apply must be a function"},
-		"load":           {"load('x.star', 'y')\n" + noop + "def apply(req, secret):\n    pass\n", "load() is not available"},
-		"top-level loop": {noop + "def apply(req, secret):\n    pass\ndef spin():\n    for i in range(100000000):\n        pass\nspin()\n", "too many steps"},
+		"load":           {"load('x.star', 'y')\n" + noop + "def apply(req, secret):\n    pass\n", "t.star:1: the top level may hold only def and name = literal, not a load()"},
 	} {
 		_, err := Compile("t", []byte(c.src))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -404,5 +403,101 @@ func TestAHugeStringDoesNotTakeTheGatewayDown(t *testing.T) {
 	p := compile(t, noop+"def apply(req, secret):\n    x = 'a' * (1 << 40)\n")
 	if _, err := p.Apply(context.Background(), newReq(), Secret{}, nil); err == nil {
 		t.Log("a script can allocate a huge string: the review of the script is the guard")
+	}
+}
+
+func TestTheTopLevelMayHoldOnlyDefinitionsAndLiterals(t *testing.T) {
+	tail := noop + "def apply(req, secret):\n    pass\n"
+	for name, c := range map[string]struct{ src, want string }{
+		"call":              {tail + "x = len('a')\n", "t.star:" + "5:"},
+		"call alone":        {tail + "spin()\n", "t.star:5:"},
+		"loop":              {tail + "for i in range(10**9):\n    pass\n", "t.star:5:"},
+		"if":                {tail + "if True:\n    x = 1\n", "t.star:5:"},
+		"big multiply":      {tail + "x = 'a' * (1 << 40)\n", "t.star:5:"},
+		"comprehension":     {tail + "x = [i for i in range(10**9)]\n", "t.star:5:"},
+		"list multiply":     {tail + "x = [0] * 100000000\n", "t.star:5:"},
+		"list with a call":  {tail + "x = [1, len('a')]\n", "t.star:5:"},
+		"augmented":         {tail + "x = 1\nx += 1\n", "t.star:6:"},
+		"default with call": {tail + "def f(a=[0] * 100000000):\n    pass\n", "t.star:5:"},
+		"default with comp": {tail + "def f(a=[i for i in range(10**9)]):\n    pass\n", "t.star:5:"},
+		"lambda":            {tail + "f = lambda: 1\n", "t.star:5:"},
+	} {
+		_, err := Compile("t", []byte(c.src))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, c.want)
+		}
+	}
+	// Literals and definitions are fine.
+	compile(t, `
+HOSTS = ["a", "b"]
+LIMITS = {"n": 1, "ok": True, "x": None, "f": -1.5, "t": (1, 2)}
+NAME = "x"
+def find_token(req):
+    return None
+def apply(req, secret, extra=[1, 2], opt=None):
+    pass
+`)
+}
+
+func TestAScriptOver64KiBIsRefused(t *testing.T) {
+	src := noop + "def apply(req, secret):\n    pass\n# " + strings.Repeat("a", MaxSource) + "\n"
+	if _, err := Compile("t", []byte(src)); err == nil || !strings.Contains(err.Error(), "64 KiB") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAHeaderOrQueryValueMarkedPublicIsNotScrubbed(t *testing.T) {
+	_, written := run(t, noop+`
+def apply(req, secret):
+    req.headers.set("Accept", "application/json", public=True)
+    req.headers.set("X-Secret", "secret-header-value")
+    req.query.set("fmt", "pretty-print", public=True)
+    req.query.set("sig", "signature-value")
+    req.headers["X-Other"] = "other-header-value"
+`, newReq(), Secret{})
+	got := strings.Join(written, "|")
+	for _, public := range []string{"application/json", "pretty-print"} {
+		if strings.Contains(got, public) {
+			t.Errorf("%q is public but scrubbed: %q", public, written)
+		}
+	}
+	for _, private := range []string{"secret-header-value", "signature-value", "other-header-value"} {
+		if !strings.Contains(got, private) {
+			t.Errorf("%q is not scrubbed: %q", private, written)
+		}
+	}
+}
+
+func TestTheShortestScrubbedValueIsEightCharacters(t *testing.T) {
+	_, written := run(t, noop+`
+def apply(req, secret):
+    req.headers.set("X-A", "1234567")
+    req.headers.set("X-B", "12345678")
+`, newReq(), Secret{})
+	if len(written) != 1 || written[0] != "12345678" {
+		t.Fatalf("written %q", written)
+	}
+}
+
+func TestAnApplyScriptSetsThePathAndFindTokenCannot(t *testing.T) {
+	req, written := run(t, noop+`
+def apply(req, secret):
+    req.path = "/v2/" + req.path[len("/v1/"):] + "/a%2Fb"
+`, newReq(), Secret{})
+	if req.Path != "/v2/x/a%2Fb" || len(written) != 2 {
+		t.Fatalf("path %q written %q", req.Path, written)
+	}
+	for name, path := range map[string]string{"no slash": "v2", "double slash": "//evil", "query": "/a?b=1", "fragment": "/a#b", "bad escape": "/a%zz", "space": "/a b", "number": "5"} {
+		src := noop + "def apply(req, secret):\n    req.path = " + `"` + path + `"` + "\n"
+		if name == "number" {
+			src = noop + "def apply(req, secret):\n    req.path = 5\n"
+		}
+		if _, err := compile(t, src).Apply(context.Background(), newReq(), Secret{}, fixedClock); err == nil {
+			t.Errorf("%s: path %q accepted", name, path)
+		}
+	}
+	p := compile(t, "def find_token(req):\n    req.path = '/x'\n    return None\ndef apply(req, secret):\n    pass\n")
+	if _, _, err := p.FindToken(context.Background(), newReq(), fixedClock); err == nil {
+		t.Fatal("find_token changed the path")
 	}
 }

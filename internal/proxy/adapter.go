@@ -75,6 +75,13 @@ func (p adapterPlace) apply(out *http.Request, tw tokenWord, s secretView) ([]st
 		return nil, p.failed("apply", err)
 	}
 	out.Header, out.URL.RawQuery = req.Header, req.RawQuery
+	if req.Path != out.URL.EscapedPath() {
+		decoded, err := url.PathUnescape(req.Path)
+		if err != nil {
+			return nil, p.failed("apply", nil)
+		}
+		out.URL.Path, out.URL.RawPath = decoded, req.Path
+	}
 	if holds(out, tw.Token) {
 		return nil, &failure{http.StatusBadGateway, "adapter " + p.name + " left the gateway token in the request", "vakhter: the adapter failed"}
 	}
@@ -104,8 +111,8 @@ func readBody(out *http.Request) (body []byte, tooBig bool, err error) {
 	return body, false, nil
 }
 
-// holds says whether the gateway token is still in a header or in the query of
-// the outgoing request, as it is or decoded.
+// holds says whether the gateway token is still in a header, in the query or in
+// the path of the outgoing request, as it is or decoded.
 func holds(out *http.Request, token string) bool {
 	if token == "" {
 		return false
@@ -116,6 +123,9 @@ func holds(out *http.Request, token string) bool {
 				return true
 			}
 		}
+	}
+	if strings.Contains(out.URL.Path, token) || strings.Contains(out.URL.EscapedPath(), token) {
+		return true
 	}
 	q := out.URL.RawQuery
 	if un, err := url.QueryUnescape(q); err == nil && strings.Contains(un, token) {
@@ -142,7 +152,7 @@ func (g *Gateway) adapterSecret(ctx context.Context, state State, tool policy.To
 	}
 	view := secretView{value: main, values: with}
 	if prog != nil && prog.HasExchange() {
-		token, more, err := g.cachedToken(ctx, id, fingerprintOf([]string{"script", prog.Name(), sourceHash(state.Policy, tool)}, main, with), main, scrub,
+		token, more, err := g.cachedToken(ctx, id, fingerprintOf([]string{"script", prog.Name(), sourceHash(state.Policy, tool)}, main, with), false, main, scrub,
 			func(ctx context.Context, value string) (answer, error) {
 				return g.sendScriptExchange(ctx, tool, prog, adapter.Secret{Value: value, Values: with})
 			})

@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -184,5 +185,19 @@ func TestAnAdapterToolMovingToAnotherAdapterOrBodyIsAnAddition(t *testing.T) {
 	met := Meet(old, next)
 	if tool, _ := met.Tool("signed"); tool.Token.Adapter.Body {
 		t.Fatal("the body opt-in applied with no proof")
+	}
+}
+
+func TestAPolicyOf33AdaptersDoesNotLoadAndOneOf32Does(t *testing.T) {
+	files := starFiles(adapterDoc(""), script)
+	for i := 0; i < 31; i++ {
+		files[fmt.Sprintf("adapters/extra%d.star", i)] = []byte(script)
+	}
+	if _, err := LoadFiles(files); err != nil {
+		t.Fatalf("32 adapters: %v", err)
+	}
+	files["adapters/one-more.star"] = []byte(script)
+	if _, err := LoadFiles(files); err == nil || !strings.Contains(err.Error(), "more than 32 adapters") {
+		t.Fatalf("33 adapters: err = %v", err)
 	}
 }

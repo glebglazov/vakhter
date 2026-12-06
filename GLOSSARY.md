@@ -21,7 +21,7 @@ Where the caller puts its gateway token and where the tool gateway puts the secr
 _Avoid_: auth header (for a query parameter), credential slot
 
 **Adapter**:
-A Starlark script in an `adapters/` folder of the policy folder, which a tool names with `adapter:` in place of a token place. It finds the gateway token in a request (`find_token`), sets the secret in the outgoing request (`apply`), and may define an exchange. It runs in a sandbox, and the approval of a policy shows its text. The tool gateway ships no adapter; `examples/adapters/` holds files to copy.
+A Starlark script in an `adapters/` folder of the policy folder, which a tool names with `adapter:` in place of a token place. It finds the gateway token in a request (`find_token`), sets the secret in the outgoing request (`apply`), and may define an exchange. It runs in a sandbox, its top level holds only definitions and literals, and the approval of a policy shows its text. A value that it writes into a header or a query is scrubbed from answers unless it marks the value `public=True`. The tool gateway ships no adapter; `examples/adapters/` holds files to copy.
 _Avoid_: plugin, hook, middleware
 
 **Exchange**:

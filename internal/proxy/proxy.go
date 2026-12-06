@@ -259,7 +259,13 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, authority, hos
 		g.refuse(w, &entry, fail)
 		return
 	}
-	granted, denied := g.authorize(r, state, tool, found.word, host, &entry)
+	// A token place in the path puts the gateway token in the audit entry and
+	// in the approval's ask, so neither may carry the path.
+	path := r.URL.Path
+	if t := found.word.Token; t != "" && (strings.Contains(path, t) || strings.Contains(r.URL.EscapedPath(), t)) {
+		path, entry.Path = Redacted, Redacted
+	}
+	granted, denied := g.authorize(r, state, tool, found.word, host, path, &entry)
 	if denied != nil {
 		if denied.status == http.StatusUnauthorized {
 			refuseToken(w)
@@ -399,13 +405,13 @@ type denial struct {
 // The forward proxy, the AWS credentials endpoint and the SSH sign endpoint
 // call it (the last in its two steps, identify and useGrant), so they cannot
 // differ. It fills the caller, secret, outcome and reason of entry. The call
-// asks for approval as method, host and the path of r.
-func (g *Gateway) authorize(r *http.Request, state State, tool policy.Tool, word tokenWord, host string, entry *audit.Entry) (grant, *denial) {
+// asks for approval as method, host and path.
+func (g *Gateway) authorize(r *http.Request, state State, tool policy.Tool, word tokenWord, host, path string, entry *audit.Entry) (grant, *denial) {
 	h, denied := g.identify(state, word.Token, entry)
 	if denied != nil {
 		return grant{}, denied
 	}
-	return g.useGrant(r.Context(), state, h, tool, word.Pick, useCall{Method: r.Method, Host: host, Path: r.URL.Path}, entry)
+	return g.useGrant(r.Context(), state, h, tool, word.Pick, useCall{Method: r.Method, Host: host, Path: path}, entry)
 }
 
 // holder is who holds a gateway token, and their entry in the policy.

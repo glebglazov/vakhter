@@ -68,6 +68,9 @@ func loadAdapters(files map[string][]byte, paths []string) ([]Adapter, error) {
 			return nil, fmt.Errorf("policy: adapter %s is in %s and %s", name, other, p)
 		}
 		fileOf[name] = p
+		if len(fileOf) > adapter.MaxAdapters {
+			return nil, fmt.Errorf("policy: more than %d adapters", adapter.MaxAdapters)
+		}
 		prog, err := adapter.Compile(name, files[p])
 		if err != nil {
 			return nil, fmt.Errorf("policy %s: %w", p, err)

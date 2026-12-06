@@ -22,7 +22,7 @@ def find_token(req):
 
 def apply(req, secret):
     req.query.delete("gw")
-    req.query.set("timestamp", str(now() * 1000))
+    req.query.set("timestamp", str(now() * 1000), public=True)  # not a secret: answers may echo it
     signature = hex(hmac_sha256(secret.value, req.query.encode()))
     req.query.set("signature", signature)
     req.headers["X-Api-Key"] = secret.values["key_id"]

@@ -32,8 +32,12 @@ const (
 	// MaxBody is the largest request body that a script may read.
 	MaxBody = 1 << 20
 	// MinScrub is the shortest value that a script writes into a request and
-	// that then goes on the scrub list. A shorter one would redact ordinary text.
-	MinScrub = 12
+	// that then goes on the scrub list. A shorter one would redact ordinary
+	// text. A script marks a longer value public=True to keep it off the list.
+	MinScrub = 8
+	// MaxSource is the largest script, and MaxAdapters the most scripts in one policy.
+	MaxSource   = 64 << 10
+	MaxAdapters = 32
 )
 
 // maxSteps and timeLimit are what a run gets; a test lowers them.
@@ -45,11 +49,10 @@ var (
 // Program is a compiled script. It is safe for concurrent use: each call has
 // its own thread, and the globals of the script are frozen.
 type Program struct {
-	name        string
-	findToken   starlark.Callable
-	apply       starlark.Callable
-	exchangeFn  starlark.Callable // nil when the script has no exchange
-	sourceBytes int
+	name       string
+	findToken  starlark.Callable
+	apply      starlark.Callable
+	exchangeFn starlark.Callable // nil when the script has no exchange
 }
 
 // ScriptError is the failure of one function of a script. Its text names the
@@ -75,14 +78,22 @@ func (e *ScriptError) Detail() string {
 	return e.cause.Error()
 }
 
-// Compile reads src as the script called name, runs its top level once, and
+// Compile reads src as the script called name, runs its top level once (which
+// checkTopLevel first limits to definitions and literals, because staging a
+// policy needs no proof and so the top level is code that nobody approved), and
 // checks that it defines the functions that an adapter needs. A syntax error, a
 // load(), or a missing function is an error here, so a bad script fails the
 // policy load and never a call.
 func Compile(name string, src []byte) (*Program, error) {
+	if len(src) > MaxSource {
+		return nil, fmt.Errorf("adapter %s: the script is over %d KiB", name, MaxSource>>10)
+	}
 	opts := &syntax.FileOptions{Set: true}
-	_, prog, err := starlark.SourceProgramOptions(opts, name+".star", src, universe().Has)
+	file, prog, err := starlark.SourceProgramOptions(opts, name+".star", src, universe().Has)
 	if err != nil {
+		return nil, fmt.Errorf("adapter %s: %w", name, err)
+	}
+	if err := checkTopLevel(file); err != nil {
 		return nil, fmt.Errorf("adapter %s: %w", name, err)
 	}
 	th := newThread(name, nil)
@@ -93,7 +104,7 @@ func Compile(name string, src []byte) (*Program, error) {
 		return nil, fmt.Errorf("adapter %s: %w", name, err)
 	}
 	globals.Freeze()
-	p := &Program{name: name, sourceBytes: len(src)}
+	p := &Program{name: name}
 	for _, fn := range []struct {
 		name     string
 		dst      *starlark.Callable
@@ -118,8 +129,8 @@ func (p *Program) Name() string { return p.name }
 // HasExchange says whether the script defines exchange(secret).
 func (p *Program) HasExchange() bool { return p.exchangeFn != nil }
 
-// Request is what a script sees of an HTTP request. Header and RawQuery are
-// the script's to change when it runs apply; body is read only.
+// Request is what a script sees of an HTTP request. Header, RawQuery and Path
+// (escaped) are the script's to change when it runs apply; body is read only.
 type Request struct {
 	Method, Host, Path string
 	Header             http.Header
@@ -178,14 +189,16 @@ func (p *Program) FindToken(ctx context.Context, req *Request, clock Clock) (str
 // Apply runs apply on req, which holds the request that goes upstream, and
 // changes req.Header and req.RawQuery as the script sets them. It returns each
 // value that the script wrote into a header or a query parameter and that is
-// at least MinScrub long: the caller must scrub them from the answer.
+// at least MinScrub long and that it did not mark public: the caller must
+// scrub them from the answer. It also changes req.Path when the script sets it.
 func (p *Program) Apply(ctx context.Context, req *Request, secret Secret, clock Clock) (written []string, err error) {
 	rv := newRequest(req, true)
 	if _, err := p.call(ctx, "apply", p.apply, clock, rv, secret.value()); err != nil {
 		return nil, err
 	}
+	scrub := rv.written() // before commit, which makes req.Path the new path
 	rv.commit(req)
-	for _, v := range rv.written() {
+	for _, v := range scrub {
 		if len(v) >= MinScrub && !slices.Contains(written, v) {
 			written = append(written, v)
 		}
