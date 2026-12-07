@@ -26,7 +26,7 @@ func AppIntegrationInUse() bool {
 
 // OPAccount is one account that the op CLI knows, as `op account list` says.
 type OPAccount struct {
-	URL         string `json:"url"` // the address, for example my.1password.com
+	URL         string `json:"url"` // the address, for example https://my.1password.com
 	Email       string `json:"email"`
 	Shorthand   string `json:"shorthand"`
 	AccountUUID string `json:"account_uuid"`
@@ -35,7 +35,14 @@ type OPAccount struct {
 
 // Is says whether the address, email, shorthand or account UUID names this account.
 func (a OPAccount) Is(account string) bool {
-	return account != "" && (a.URL == account || a.Email == account || a.Shorthand == account || a.AccountUUID == account)
+	return account != "" && (address(a.URL) == address(account) || a.Email == account || a.Shorthand == account || a.AccountUUID == account)
+}
+
+// address is a sign-in address with no scheme and no last slash. op lists an
+// account that `op account add` added as https://my.1password.com, and a
+// policy names it as my.1password.com.
+func address(url string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(url, "https://"), "http://"), "/")
 }
 
 // OPAccounts lists the accounts that are added to the op CLI.

@@ -34,7 +34,9 @@ esac
 	}
 }
 
-const oneAccount = `[{"url":"my.1password.com","shorthand":"me","account_uuid":"AA1","user_uuid":"UU1"}]`
+// oneAccount is as op 2 lists an account added with `op account add`: the
+// address has its scheme.
+const oneAccount = `[{"url":"https://my.1password.com","shorthand":"me","account_uuid":"AA1","user_uuid":"UU1"}]`
 
 var personal = Source{Name: "personal", Kind: "1password", Account: "my.1password.com"}
 
