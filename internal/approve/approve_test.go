@@ -239,6 +239,9 @@ func TestOnlyAnApproverDeviceReadsWhatWaits(t *testing.T) {
 		if w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "alert(1)") {
 			t.Errorf("%s from an address that is not an approver device: %d", path, w.Code)
 		}
+		if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") || !strings.Contains(w.Body.String(), "vakhter proof device add") {
+			t.Errorf("%s: the refusal must be a page that tells how to add the device, got %q", path, ct)
+		}
 		if w := do(h, "GET", path, phone, "", ""); w.Code != 200 {
 			t.Errorf("%s from the phone: %d", path, w.Code)
 		}

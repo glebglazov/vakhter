@@ -120,7 +120,8 @@ const csp = "default-src 'none'; script-src 'self'; style-src 'self'; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // Handler serves the pages. A request that a remote address may not make is
-// refused with 403 and no detail: the list, the text of an operation, a proof
+// refused with 403 and no detail, except that a refused page tells how to add
+// the device: the list, the text of an operation, a proof
 // and a subscription to notices only from an approver device, a registration
 // or the signature of a new device from any address of the tailnet.
 func Handler(b Backend) http.Handler {
@@ -169,12 +170,23 @@ func headers(next http.Handler) http.Handler {
 	})
 }
 
+// refusedPage is the answer to a refused page: without a body, Safari offers
+// to download the 403, and the person does not learn how to add the device.
+// It is the same for every address, so it tells nothing about the gateway.
+var refusedPage = must(webFS.ReadFile("web/refused.html"))
+
 // gate refuses a request whose peer address fails may. It trusts only the TCP
 // peer, never a header.
 func (s *server) gate(may func(netip.Addr) bool, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ap, err := netip.ParseAddrPort(r.RemoteAddr)
 		if err != nil || !may(ap.Addr().Unmap()) {
+			if r.Method == http.MethodGet {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusForbidden)
+				w.Write(refusedPage)
+				return
+			}
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -182,11 +194,15 @@ func (s *server) gate(may func(netip.Addr) bool, next http.HandlerFunc) http.Han
 	}
 }
 
-func asset(name, contentType string) http.Handler {
-	body, err := webFS.ReadFile(name)
+func must(b []byte, err error) []byte {
 	if err != nil {
 		panic(err)
 	}
+	return b
+}
+
+func asset(name, contentType string) http.Handler {
+	body := must(webFS.ReadFile(name))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", contentType)
 		w.Write(body)
