@@ -15,6 +15,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,7 +43,10 @@ type State struct {
 type Gateway struct {
 	Callers  *callers.Store
 	Audit    *audit.Log
-	Upstream http.RoundTripper // nil: a clone of http.DefaultTransport with Proxy = nil
+	Upstream http.RoundTripper // nil: a clone of http.DefaultTransport with Proxy = nil, and a dial that honors connect:
+	// UpstreamTLS is the TLS config of the default upstream transport, for
+	// example a private root CA. Nil: the system roots. It is not used when Upstream is set.
+	UpstreamTLS *tls.Config
 	// Approver decides a call of a grant that policy marks for approval on
 	// use. With none, such a call is refused.
 	Approver Approver
@@ -78,10 +82,30 @@ func (g *Gateway) transport() http.RoundTripper {
 		if g.upstream == nil {
 			t := http.DefaultTransport.(*http.Transport).Clone()
 			t.Proxy = nil // else vakhter loops through its own HTTPS_PROXY
+			t.DialContext = g.dial
+			if g.UpstreamTLS != nil {
+				t.TLSClientConfig = g.UpstreamTLS.Clone()
+			}
 			g.upstream = t
 		}
 	})
 	return g.upstream
+}
+
+// dial is the one place that applies the connect address of a tool. Each
+// upstream call, whether the call of a caller, an exchange or an adapter,
+// goes through the transport, which dials the host of the URL; for a host of
+// a tool that names a connect address, this dials that address instead. TLS
+// and the Host header still use the host of the URL, so the certificate is
+// checked for the real name. It reads the state of the dial, so a reload
+// moves the next new connection.
+func (g *Gateway) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		if tool, ok := g.State().Policy.ToolFor(strings.ToLower(host)); ok && !tool.Connect.IsZero() {
+			addr = net.JoinHostPort(tool.Connect.Host, strconv.Itoa(tool.Connect.Port))
+		}
+	}
+	return (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, addr)
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {

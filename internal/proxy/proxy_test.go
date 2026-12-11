@@ -753,3 +753,73 @@ func TestAnUnmarkedGrantNeverAsksTheApprover(t *testing.T) {
 		t.Fatalf("status %d, approver saw %+v", resp.StatusCode, ap.seen)
 	}
 }
+
+// connectRig is a gateway whose tool hosts are example.com (cert valid) and
+// other.example.org (cert not valid), both with a connect address that is the
+// address of one TLS server. The gateway uses its default upstream transport,
+// with the server's certificate as the only root.
+func connectRig(t *testing.T) (r *rig, sni *atomicString, hostSeen *atomicString) {
+	t.Helper()
+	sni, hostSeen = &atomicString{}, &atomicString{}
+	up := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hostSeen.set(r.Host)
+		io.WriteString(w, "reached")
+	}))
+	up.EnableHTTP2 = false
+	up.StartTLS()
+	t.Cleanup(up.Close)
+	up.TLS.GetConfigForClient = func(h *tls.ClientHelloInfo) (*tls.Config, error) { sni.set(h.ServerName); return nil, nil }
+	connect := up.Listener.Addr().String()
+	doc := `
+tools:
+  right:
+    hosts: [example.com]
+    header: Authorization
+    connect: ` + connect + `
+    secrets: {default: op://Gateway/github-you/token}
+  wrong:
+    hosts: [other.example.org]
+    header: Authorization
+    connect: ` + connect + `
+    secrets: {default: op://Gateway/github-you/token}
+callers:
+  gleb: {kind: human, grants: {right: default, wrong: default}}
+`
+	r = newRigWith(t, doc, resolve(t), echoHandler)
+	roots := x509.NewCertPool()
+	roots.AddCert(up.Certificate())
+	r.gw.Upstream = nil // the default transport, which dials the connect address
+	r.gw.UpstreamTLS = &tls.Config{RootCAs: roots}
+	return r, sni, hostSeen
+}
+
+type atomicString struct {
+	mu sync.Mutex
+	v  string
+}
+
+func (a *atomicString) set(v string) { a.mu.Lock(); a.v = v; a.mu.Unlock() }
+func (a *atomicString) get() string  { a.mu.Lock(); defer a.mu.Unlock(); return a.v }
+
+func TestAToolWithAConnectAddressReachesThatAddressWithTheOriginalNameAndHost(t *testing.T) {
+	r, sni, hostSeen := connectRig(t)
+	resp, body := r.getURL(t, "https://example.com/x", r.token)
+	if resp.StatusCode != 200 || body != "reached" {
+		t.Fatalf("status %d body %q", resp.StatusCode, body)
+	}
+	// The gateway keeps the authority of the CONNECT as the Host, port included.
+	if sni.get() != "example.com" || hostSeen.get() != "example.com:443" {
+		t.Fatalf("server saw SNI %q and Host %q", sni.get(), hostSeen.get())
+	}
+}
+
+func TestAConnectAddressDoesNotWeakenCertificateChecks(t *testing.T) {
+	r, _, hostSeen := connectRig(t)
+	resp, _ := r.getURL(t, "https://other.example.org/x", r.token)
+	if resp.StatusCode != http.StatusBadGateway || hostSeen.get() != "" {
+		t.Fatalf("status %d, server saw Host %q", resp.StatusCode, hostSeen.get())
+	}
+	if e := readAudit(t, r.auditLog); len(e) != 1 || e[0]["outcome"] != "error" {
+		t.Fatalf("audit %v", e)
+	}
+}

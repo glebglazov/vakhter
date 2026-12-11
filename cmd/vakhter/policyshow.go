@@ -35,7 +35,7 @@ func printPolicy(pol policy.Policy, stdout io.Writer) {
 		if t.Kind != policy.ToolHTTP {
 			fmt.Fprintf(stdout, "  %s (%s)\n    kind: %s\n    secrets:\n", t.Name, t.File, t.Kind)
 		} else {
-			fmt.Fprintf(stdout, "  %s (%s)\n    hosts: %s\n", t.Name, t.File, strings.Join(t.Hosts, ", "))
+			fmt.Fprintf(stdout, "  %s (%s)\n    hosts: %s%s\n", t.Name, t.File, strings.Join(t.Hosts, ", "), connectText(t))
 			if a := t.Token.Adapter; a.Name != "" {
 				fmt.Fprintf(stdout, "    adapter: %s\n", a.Name)
 				if a.Body {
@@ -120,7 +120,7 @@ func showPolicyAs(pol policy.Policy, name string, stdout io.Writer) error {
 			showSSHAs(t, caller, names, stdout)
 			continue
 		}
-		hosts := strings.Join(t.Hosts, ", ")
+		hosts := strings.Join(t.Hosts, ", ") + connectText(t)
 		switch {
 		case ok && len(names) == 1:
 			fmt.Fprintf(stdout, "%s: gateway token %s → %s/%s%s%s\n", hosts, placeText(t.Token), t.Name, names[0], exchangeText(t), needsApproval(caller, t.Name, names[:1]))
@@ -132,6 +132,14 @@ func showPolicyAs(pol policy.Policy, name string, stdout io.Writer) error {
 	}
 	fmt.Fprintln(stdout, "other hosts: blind tunnel")
 	return nil
+}
+
+// connectText says, after the hosts of a tool, where the gateway connects.
+func connectText(t policy.Tool) string {
+	if t.Connect.IsZero() {
+		return ""
+	}
+	return " via " + t.Connect.String()
 }
 
 // exchangeText says, for the line of a call, that the secret goes through an

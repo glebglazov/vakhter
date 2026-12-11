@@ -74,6 +74,8 @@ func meetTool(old, next Tool) (Tool, bool) {
 	if reflect.DeepEqual(next.Token, old.Token) {
 		t.Token = next.Token
 	}
+	// Any change of the connect address is held back: it moves the secret.
+	t.Connect = old.Connect
 	for _, h := range old.Hosts {
 		if slices.Contains(next.Hosts, h) {
 			t.Hosts = append(t.Hosts, h)
@@ -237,6 +239,9 @@ func (d *Diff) compareTools(old, next Policy) {
 			continue
 		}
 		d.compareToken(ot, nt)
+		if ot.Connect != nt.Connect {
+			d.add("~tool %s: connect %s -> %s", ot.Name, ot.Connect.Text(), nt.Connect.Text())
+		}
 		for _, h := range ot.Hosts {
 			if !slices.Contains(nt.Hosts, h) {
 				d.remove("-tool %s: host %s", ot.Name, h)
@@ -278,6 +283,9 @@ func (d *Diff) compareTools(old, next Policy) {
 			}
 			if !nt.Token.Exchange.IsZero() {
 				d.add("+tool %s: exchange at %s", nt.Name, nt.Token.Exchange)
+			}
+			if !nt.Connect.IsZero() {
+				d.add("+tool %s: connect %s", nt.Name, nt.Connect)
 			}
 			for name, loc := range nt.Secrets {
 				d.add("+tool %s: secret %s reads %s%s", nt.Name, name, where(loc), awsNote(nt.AWS[name])+sshNote(nt.SSH[name])+withNote(nt.With[name]))

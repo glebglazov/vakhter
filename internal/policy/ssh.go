@@ -129,6 +129,8 @@ func parseAuthorized(text string) (string, error) {
 func checkSSHTool(t *Tool, ft fileTool) error {
 	name, path := t.Name, t.File
 	switch {
+	case ft.Connect != nil:
+		return fmt.Errorf("policy %s: tool %s: connect: a tool of kind ssh has no host to connect to", path, name)
 	case len(ft.Hosts) > 0:
 		return fmt.Errorf("policy %s: tool %s: hosts: a tool of kind ssh serves no host; limit a secret with its own hosts:", path, name)
 	case ft.Header != "":

@@ -28,6 +28,10 @@ _Avoid_: plugin, hook, middleware
 The call that the tool gateway makes with a secret, to a token URL at a host of the tool, to get a short token that it puts in the token place in place of the secret. A tool describes it in an `exchange:` block (OAuth `refresh_token` or `client_credentials`), or an adapter defines `exchange(secret)`. The tool gateway keeps the short token until 5 minutes before it ends.
 _Avoid_: token refresh (for the whole call), login
 
+**Connect address**:
+The `connect:` of an http tool, `HOST` or `HOST:PORT` (port 443 when none): where the tool gateway opens each connection for a call to a host of the tool, in place of the host. TLS still checks the certificate for the host, and the `Host` header does not change. It applies to the call of a caller and to an exchange or adapter request alike. Any change of it waits for a proof, because it moves the secret.
+_Avoid_: upstream override, proxy host, connect-to
+
 **AWS tool**:
 A tool of `kind: aws`. It has no hosts and no header, because AWS signs each request on the client and the tool gateway cannot only change a header. Each secret names an `access_key_id` (not a secret), a `duration`, a `role_arn` when the keys must be those of a role, a `session_policy` when the keys must have fewer rights, and an `mfa` device when the keys must call IAM, and its `reference` points to the secret access key. A caller of kind agent may have a grant only to a secret with a session policy. The tool gateway gives STS keys for it at `/credentials/<tool>/<secret>`, or at `/credentials/<tool>` for the one secret of the tool that the caller has a grant for. `vakhter aws credentials tool` or `vakhter aws credentials tool/secret` is the credential_process of an AWS profile that asks for them.
 _Avoid_: AWS integration, AWS proxy

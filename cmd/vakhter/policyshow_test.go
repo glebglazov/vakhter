@@ -289,3 +289,22 @@ callers:
 		t.Errorf("missing %q in\n%s", want, as.String())
 	}
 }
+
+func TestPolicyShowNamesTheConnectAddressOnTheHostsLine(t *testing.T) {
+	doc := strings.Replace(testPolicy, "    header: Authorization\n", "    header: Authorization\n    connect: va.example.net\n", 1)
+	p, err := policy.LoadFiles(map[string][]byte{"all.yaml": []byte(doc)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all, as bytes.Buffer
+	printPolicy(p, &all)
+	if !strings.Contains(all.String(), "    hosts: api.github.com via va.example.net:443\n") {
+		t.Errorf("no connect address in\n%s", all.String())
+	}
+	if err := showPolicyAs(p, "coding", &as); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(as.String(), "api.github.com via va.example.net:443: gateway token in Authorization") {
+		t.Errorf("--as line %q", as.String())
+	}
+}

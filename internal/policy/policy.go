@@ -180,9 +180,12 @@ func (t Token) IsZero() bool {
 // Tool has Hosts and Token only when its Kind is ToolHTTP, AWS only when it
 // is ToolAWS, and SSH only when it is ToolSSH.
 type Tool struct {
-	Name    string
-	Kind    ToolKind
-	Hosts   []string
+	Name  string
+	Kind  ToolKind
+	Hosts []string
+	// Connect, when it is not zero, is where the gateway connects for every
+	// call to a host of the tool, in place of the host itself.
+	Connect Connect
 	Token   Token
 	Secrets map[string]secrets.Location // by secret name. For an aws tool, Reference is the secret access key.
 	AWS     map[string]AWSKey           // by secret name
@@ -297,8 +300,10 @@ type fileTool struct {
 	Adapter     string `yaml:"adapter,omitempty"`
 	AdapterBody bool   `yaml:"adapter_body,omitempty"`
 	// Exchange is for an http tool with a token place.
-	Exchange *fileExchange         `yaml:"exchange,omitempty"`
-	Secrets  map[string]fileSecret `yaml:"secrets"`
+	Exchange *fileExchange `yaml:"exchange,omitempty"`
+	// Connect is for an http tool: HOST or HOST:PORT.
+	Connect *string               `yaml:"connect,omitempty"`
+	Secrets map[string]fileSecret `yaml:"secrets"`
 }
 
 type fileToken struct {
@@ -579,6 +584,13 @@ func checkHTTPTool(t *Tool, ft fileTool) error {
 		}
 	}
 	t.Hosts = ft.Hosts
+	if ft.Connect != nil {
+		c, err := ParseConnect(*ft.Connect)
+		if err != nil {
+			return fmt.Errorf("policy %s: tool %s: connect: %w", path, name, err)
+		}
+		t.Connect = c
+	}
 	if ft.Adapter != "" {
 		switch {
 		case ft.Header != "" || ft.Token != nil:
@@ -662,6 +674,8 @@ func checkPlace(ft fileTool, name, path string) (Place, error) {
 func checkAWSTool(t *Tool, ft fileTool) error {
 	name, path := t.Name, t.File
 	switch {
+	case ft.Connect != nil:
+		return fmt.Errorf("policy %s: tool %s: connect: a tool of kind aws has no host to connect to", path, name)
 	case len(ft.Hosts) > 0:
 		return fmt.Errorf("policy %s: tool %s: hosts: a tool of kind aws serves no host", path, name)
 	case ft.Header != "":
