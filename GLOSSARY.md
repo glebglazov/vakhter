@@ -104,7 +104,7 @@ A person or an agent that sends API calls through the tool gateway. Each caller 
 _Avoid_: client, user, identity
 
 **Agent session**:
-One run of an agent, for example one Claude Code session in a tmux pane. It holds one gateway token of the caller `coding` that expires after the caller's `session_ttl`, and the token names the session. `vakhter run` sees the session by `CLAUDECODE=1` and `CLAUDE_CODE_SESSION_ID`, gets the token with no proof, and keeps it in the owner's cache folder.
+One run of an agent, for example one Claude Code session in a tmux pane. It holds one gateway token of the caller `coding` that expires after the caller's `session_ttl`, and the token names the session. `vakhter run` sees the session by `VAKHTER_SESSION`, which the launcher of a harness sets, or else by `CLAUDECODE=1` and `CLAUDE_CODE_SESSION_ID`, gets the token with no proof, and keeps it in the owner's cache folder.
 _Avoid_: lease, run (for the session)
 
 **Proof**:

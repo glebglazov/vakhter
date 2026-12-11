@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,13 +22,21 @@ const agentCaller = "coding"
 // sessionNamePattern is what the gateway takes as an agent session's name.
 var sessionNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
-// agentSession says which Claude Code session this process belongs to. Claude
-// Code sets CLAUDECODE=1 and CLAUDE_CODE_SESSION_ID in every command that its
-// agent starts. Neither set: it is not an agent, and the caller's own token
-// applies.
+// sessionVar names the agent session that a launcher started. The launcher of
+// a harness (Claude Code, Codex, OpenCode, pi) sets it before the harness
+// runs, so the harness and every command it starts share one session.
+const sessionVar = "VAKHTER_SESSION"
+
+// agentSession says which agent session this process belongs to:
+// VAKHTER_SESSION, or else the Claude Code session, which Claude Code names
+// with CLAUDECODE=1 and CLAUDE_CODE_SESSION_ID in every command that its agent
+// starts. None set: it is not an agent, and the caller's own token applies.
 func agentSession(environ []string) (session string, isAgent bool, err error) {
-	var code, id string
+	var named, code, id string
 	for _, kv := range environ {
+		if v, ok := strings.CutPrefix(kv, sessionVar+"="); ok {
+			named = v
+		}
 		if v, ok := strings.CutPrefix(kv, "CLAUDECODE="); ok {
 			code = v
 		}
@@ -37,11 +44,17 @@ func agentSession(environ []string) (session string, isAgent bool, err error) {
 			id = v
 		}
 	}
-	if code != "1" || id == "" {
+	from := sessionVar
+	switch {
+	case named != "":
+		id = named
+	case code == "1" && id != "":
+		from = "CLAUDE_CODE_SESSION_ID"
+	default:
 		return "", false, nil
 	}
 	if !sessionNamePattern.MatchString(id) {
-		return "", false, errors.New("CLAUDE_CODE_SESSION_ID is not a valid session name")
+		return "", false, fmt.Errorf("%s is not a valid session name", from)
 	}
 	return id, true, nil
 }

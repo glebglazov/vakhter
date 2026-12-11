@@ -64,6 +64,9 @@ func TestAgentSessionReadsClaudeCodesEnv(t *testing.T) {
 		"no session id":   {[]string{"CLAUDECODE=1"}, "", false, false},
 		"not claude code": {[]string{"CLAUDECODE=0", "CLAUDE_CODE_SESSION_ID=s"}, "", false, false},
 		"bad session id":  {[]string{"CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=a b"}, "", false, true},
+		"launcher":        {[]string{"VAKHTER_SESSION=codex-1"}, "codex-1", true, false},
+		"launcher wins":   {[]string{"VAKHTER_SESSION=claude-1", "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=5f1c"}, "claude-1", true, false},
+		"bad launcher":    {[]string{"VAKHTER_SESSION=../x"}, "", false, true},
 	} {
 		session, agent, err := agentSession(c.env)
 		if session != c.session || agent != c.agent || (err != nil) != c.err {
@@ -195,5 +198,31 @@ func TestRunGivesAnAgentItsOwnTokenInPlaceOfTheOwners(t *testing.T) {
 	plain := []string{"VAKHTER_TOKEN=vkt_owner"}
 	if got, err := useSessionToken(context.Background(), plain, "unused", dir); err != nil || !slices.Equal(got, plain) || len(gw.issued) != 0 {
 		t.Fatalf("%v %v", got, err)
+	}
+}
+
+// A launcher removes the owner's token and names the session. The harness and
+// the commands it starts then all get the one coding token of that session.
+func TestALauncherSessionNeedsNoOwnerToken(t *testing.T) {
+	gw, dir := newTokenGatewayDouble(t), t.TempDir()
+	old := newGateway
+	newGateway = func(string) tokenGateway { return gw }
+	t.Cleanup(func() { newGateway = old })
+	var tokens []string
+	for _, env := range [][]string{
+		{"VAKHTER_SESSION=claude-1"},
+		{"VAKHTER_SESSION=claude-1", "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=5f1c"},
+	} {
+		got, err := useSessionToken(context.Background(), env, "unused", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokens = append(tokens, strings.TrimPrefix(got[len(got)-1], "VAKHTER_TOKEN="))
+	}
+	if tokens[0] != tokens[1] || !slices.Equal(gw.issued, []string{"claude-1"}) {
+		t.Fatalf("issued %v", gw.issued)
+	}
+	if who, err := gw.store.Identify(tokens[0], time.Now()); err != nil || who.Name != "coding" || who.Session != "claude-1" {
+		t.Fatalf("%+v %v", who, err)
 	}
 }
