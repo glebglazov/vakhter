@@ -117,6 +117,23 @@ func TestASessionGetsANewTokenWhenTheOldOneEndedOrTheGatewayForgotIt(t *testing.
 	}
 }
 
+// A harness holds its token for its whole run, so the gateway's end of the
+// token decides, not the end at issue.
+func TestATokenInUseOutlivesItsFirstEnd(t *testing.T) {
+	gw, dir := newTokenGatewayDouble(t), t.TempDir()
+	now := time.Now()
+	first, _ := sessionToken(context.Background(), gw, dir, "s-1", now)
+	if _, err := gw.store.Identify(first, now.Add(7*time.Hour)); err != nil { // the harness calls its model
+		t.Fatal(err)
+	}
+	gw.life = 20 * time.Hour // another session's token, so the folder is cleaned
+	sessionToken(context.Background(), gw, dir, "s-2", now.Add(9*time.Hour))
+	again, err := sessionToken(context.Background(), gw, dir, "s-1", now.Add(9*time.Hour))
+	if err != nil || again != first || !slices.Equal(gw.issued, []string{"s-1", "s-2"}) {
+		t.Fatalf("%v, issued %v", err, gw.issued)
+	}
+}
+
 func TestCallsThatStartTogetherShareOneToken(t *testing.T) {
 	gw, dir := newTokenGatewayDouble(t), t.TempDir()
 	var wg sync.WaitGroup

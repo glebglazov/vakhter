@@ -86,3 +86,45 @@ func TestASessionNamesItsTokenAndIdentityHasNoToken(t *testing.T) {
 		t.Fatalf("%+v", list)
 	}
 }
+
+func TestASessionTokenEndsOnlyAfterItsIdleTime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tok, err := Open(path).Issue("coding", "s-1", time.Hour, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := Open(path)
+	// Used every 50 minutes, it outlives the hour from its issue.
+	for _, at := range []time.Duration{50 * time.Minute, 100 * time.Minute, 150 * time.Minute} {
+		who, err := store.Identify(tok, now.Add(at))
+		if err != nil || !who.Expires.Equal(now.Add(at+time.Hour)) {
+			t.Fatalf("at %s: %+v %v", at, who, err)
+		}
+	}
+	// The new end is in the file: a restarted gateway and token list see it.
+	list, _ := Open(path).List()
+	if len(list) != 1 || !list[0].Expires.Equal(now.Add(210*time.Minute)) {
+		t.Fatalf("%+v", list)
+	}
+	if _, err := Open(path).Identify(tok, now.Add(209*time.Minute)); err != nil {
+		t.Fatalf("after a restart: %v", err)
+	}
+	// An hour with no use ends it.
+	if _, err := store.Identify(tok, now.Add(270*time.Minute)); !errors.Is(err, ErrExpiredToken) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestATokenWithNoSessionDoesNotSlide(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tokens.json")
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	tok, _ := Open(path).Issue("gleb", "", time.Hour, now)
+	store := Open(path)
+	if _, err := store.Identify(tok, now.Add(50*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Identify(tok, now.Add(time.Hour)); !errors.Is(err, ErrExpiredToken) {
+		t.Fatalf("err = %v", err)
+	}
+}

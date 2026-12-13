@@ -23,12 +23,19 @@ var (
 
 const tokenPrefix = "vkt_"
 
+// slideStep is how far a sliding token's end must move before the store
+// writes it to the file: a token in use costs at most one write a minute.
+const slideStep = time.Minute
+
 // entry is one stored token. Only the SHA-256 of the token is kept.
 type entry struct {
 	Hash    string     `json:"sha256"`
 	Name    string     `json:"name"`
 	Session string     `json:"session,omitempty"`
 	Expires *time.Time `json:"expires,omitempty"`
+	// IdleSeconds is set on the token of an agent session: each use moves
+	// Expires to that many seconds after the use.
+	IdleSeconds int64 `json:"idle_seconds,omitempty"`
 }
 
 // Store keeps the entries of tokens.json and reads the file again when its
@@ -37,7 +44,8 @@ type Store struct {
 	path string
 
 	mu      sync.Mutex
-	entries map[string]entry // by hash
+	entries map[string]entry     // by hash
+	written map[string]time.Time // by hash: the end of a sliding token as the file has it
 	mtime   time.Time
 	size    int64
 	loaded  bool
@@ -66,7 +74,9 @@ func readEntries(path string) ([]entry, error) {
 }
 
 // Issue makes a new gateway token and stores its hash. ttl 0 means no expiry.
-// session names the agent session that holds the token, or is empty.
+// session names the agent session that holds the token, or is empty. The
+// token of a session slides: it ends ttl after its last use, so a harness
+// that holds it for its whole run keeps working while it works.
 func (s *Store) Issue(name, session string, ttl time.Duration, now time.Time) (string, error) {
 	if name == "" {
 		return "", errors.New("caller name is empty")
@@ -87,6 +97,9 @@ func (s *Store) Issue(name, session string, ttl time.Duration, now time.Time) (s
 	if ttl > 0 {
 		exp := now.Add(ttl)
 		e.Expires = &exp
+		if session != "" {
+			e.IdleSeconds = int64(ttl / time.Second)
+		}
 	}
 	if err := s.write(append(es, e)); err != nil {
 		return "", err
@@ -185,7 +198,8 @@ type Identity struct {
 	Expires time.Time // zero: the token never ends
 }
 
-// Identify returns who holds a gateway token.
+// Identify returns who holds a gateway token. A sliding token's end moves to
+// its idle time after now.
 func (s *Store) Identify(token string, now time.Time) (Identity, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -201,9 +215,41 @@ func (s *Store) Identify(token string, now time.Time) (Identity, error) {
 		if !now.Before(*e.Expires) {
 			return Identity{}, ErrExpiredToken
 		}
+		if e.IdleSeconds > 0 {
+			s.slide(e, now)
+			e = s.entries[e.Hash]
+		}
 		id.Expires = *e.Expires
 	}
 	return id, nil
+}
+
+// slide moves the end of a sliding token to its idle time after now. It keeps
+// the new end in memory at once, and writes it to the file when it moved by
+// slideStep or more, so the end outlives a restart. A failed write does not
+// fail the call: the token is valid, and the next use tries the write again.
+func (s *Store) slide(e entry, now time.Time) {
+	end := now.Add(time.Duration(e.IdleSeconds) * time.Second)
+	if !end.After(*e.Expires) {
+		return
+	}
+	e.Expires = &end
+	s.entries[e.Hash] = e
+	if end.Sub(s.written[e.Hash]) < slideStep {
+		return
+	}
+	es, err := readEntries(s.path)
+	if err != nil {
+		return
+	}
+	for i := range es {
+		if es[i].Hash == e.Hash {
+			es[i].Expires = &end
+		}
+	}
+	if s.write(es) == nil {
+		s.loaded = false // the next call reads the file that it wrote
+	}
 }
 
 func (s *Store) refresh() error {
@@ -223,8 +269,12 @@ func (s *Store) refresh() error {
 		return err
 	}
 	s.entries = make(map[string]entry, len(es))
+	s.written = make(map[string]time.Time, len(es))
 	for _, e := range es {
 		s.entries[e.Hash] = e
+		if e.Expires != nil {
+			s.written[e.Hash] = *e.Expires
+		}
 	}
 	s.mtime, s.size, s.loaded = fi.ModTime(), fi.Size(), true
 	return nil

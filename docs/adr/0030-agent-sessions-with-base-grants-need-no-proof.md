@@ -1,5 +1,7 @@
 # Agent sessions with base grants need no proof
 
+> **Amended by [ADR 0057](0057-an-agent-session-token-ends-after-its-session-ttl-with-no-use.md):** the token of an agent session ends after the `session_ttl` with no use, not after the `session_ttl` from its issue.
+
 > **Amended by [ADR 0038](0038-an-agent-session-gets-its-own-token-and-a-marked-grant-needs-a-phone-approval-on-use.md):** no launcher asks for the token. `vakhter run` sees a Claude Code agent and asks for its `coding` token itself, and the default `session_ttl` stays 8 h. Grants that spend money are no longer base grants: they need a phone approval on use.
 
 A launcher asks the tool gateway over its socket for a gateway token of `coding` for each new agent session. The gateway gives it with no proof. The token has base grants only and expires after the caller's `session_ttl`, 12 h at most. The launcher gets a new token when the old one ends.

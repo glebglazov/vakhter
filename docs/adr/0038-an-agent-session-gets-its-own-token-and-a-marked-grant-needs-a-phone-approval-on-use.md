@@ -1,5 +1,7 @@
 # An agent session gets its own token, and a marked grant needs a phone approval on use
 
+> **Amended by [ADR 0057](0057-an-agent-session-token-ends-after-its-session-ttl-with-no-use.md):** the token of an agent session ends after the `session_ttl` with no use, not after the `session_ttl` from its issue.
+
 An agent that runs as you can read your gateway token, so your token must give no more than an agent's token ([ADR 0007](0007-same-base-rights-approval-to-elevate.md)). Two parts make that true with no launcher and no command to remember.
 
 **An agent session takes its own token by itself.** `vakhter run` is the command that `gh`, `npm`, `td` and the other wrapped tools call. It sees a Claude Code agent by two variables in its environment, `CLAUDECODE=1` and `CLAUDE_CODE_SESSION_ID`. It then uses a token of the caller `coding` for that session, in place of `VAKHTER_TOKEN`. It asks `token.issue` for it with no proof ([ADR 0030](0030-agent-sessions-with-base-grants-need-no-proof.md)), names the session in the request, and keeps the token in the owner's cache folder (mode 0600, one file for each session). It reads that file on later runs. It asks again when the token has ended or the tool gateway does not know it, for example after a revoke. Without the two variables, `VAKHTER_TOKEN` applies as before, and `gleb.token` and the `~/.zshenv` export stay. Under a failure, `vakhter run` does not fall back to your token: it stops and says why. The token is never printed.

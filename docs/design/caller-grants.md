@@ -1,7 +1,8 @@
 # Sketch: callers, grants and agent sessions (identity steps 1 and 2)
 
 Goal: each caller uses only the secrets that its grants name. An agent
-session gets a gateway token that expires after its caller's `session_ttl`.
+session gets a gateway token that ends after its caller's `session_ttl` with
+no call (ADR 0057).
 The policy is a folder that chezmoi, a project or zavod can each add a file
 to. Decisions: ADRs 0010, 0011 and 0014. Out of scope: approval (`proof:
 approval` is parsed, and the token is refused until approval exists),

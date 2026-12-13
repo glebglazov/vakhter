@@ -82,10 +82,11 @@ var newGateway = func(socket string) tokenGateway { return socketGateway{socket}
 
 // sessionToken is the gateway token of one agent session. The first call of a
 // session gets a `coding` token from the gateway and keeps it in the owner's
-// cache folder, mode 0600, under the session's name. Later calls read it. A
-// token that has expired, or that the gateway no longer knows (it was
-// revoked), gives way to a new one. Calls of one session that start together
-// take a lock, so they share one token.
+// cache folder, mode 0600, under the session's name. Later calls read it. The
+// gateway says when a token ends, because each use moves its end: a token
+// that has ended, or that the gateway no longer knows (it was revoked), gives
+// way to a new one. Calls of one session that start together take a lock, so
+// they share one token.
 func sessionToken(ctx context.Context, gw tokenGateway, dir, session string, now time.Time) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -100,52 +101,53 @@ func sessionToken(ctx context.Context, gw tokenGateway, dir, session string, now
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 
+	known, err := gw.List(ctx)
+	if err != nil {
+		return "", err
+	}
+	live := map[string]bool{}
+	for _, t := range known {
+		live[t.ID] = t.Expires == nil || t.Expires.After(now.Add(time.Minute))
+	}
 	path := filepath.Join(dir, session+".token")
-	if saved, ok := readSaved(path); ok && saved.Expires.After(now.Add(time.Minute)) {
-		known, err := gw.List(ctx)
-		if err != nil {
-			return "", err
-		}
-		for _, t := range known {
-			if t.ID == callers.TokenID(saved.Token) {
-				return saved.Token, nil
-			}
-		}
+	if token, ok := readSaved(path); ok && live[callers.TokenID(token)] {
+		return token, nil
 	}
 	res, err := gw.Issue(ctx, agentCaller, session)
 	if err != nil {
 		return "", err
 	}
-	if err := writeSaved(path, saved{Token: res.Token, Expires: res.Expires}); err != nil {
+	if err := writeSaved(path, res.Token); err != nil {
 		return "", err
 	}
-	forgetExpired(dir, now)
+	live[callers.TokenID(res.Token)] = true
+	forgetEnded(dir, live)
 	return res.Token, nil
 }
 
-// saved is the content of a session's token file.
+// saved is the content of a session's token file. A file of an older version
+// also has the token's end at issue, which no longer tells when it ends.
 type saved struct {
-	Token   string    `json:"token"`
-	Expires time.Time `json:"expires"`
+	Token string `json:"token"`
 }
 
-func readSaved(path string) (saved, bool) {
+func readSaved(path string) (string, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return saved{}, false
+		return "", false
 	}
 	var s saved
 	// A file that does not parse is treated as absent: its error text could
 	// quote the token.
 	if json.Unmarshal(data, &s) != nil || s.Token == "" {
-		return saved{}, false
+		return "", false
 	}
-	return s, true
+	return s.Token, true
 }
 
 // writeSaved replaces the file in one rename, so a reader sees a whole token.
-func writeSaved(path string, s saved) error {
-	data, err := json.Marshal(s)
+func writeSaved(path, token string) error {
+	data, err := json.Marshal(saved{Token: token})
 	if err != nil {
 		return err
 	}
@@ -164,9 +166,10 @@ func writeSaved(path string, s saved) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// forgetExpired removes the files of sessions whose token has ended, so the
-// folder does not grow with each session.
-func forgetExpired(dir string, now time.Time) {
+// forgetEnded removes the files of sessions whose token the gateway no longer
+// takes, so the folder does not grow with each session. live maps the ID of
+// each token that the gateway knows to whether it still works.
+func forgetEnded(dir string, live map[string]bool) {
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		name := e.Name()
@@ -174,7 +177,7 @@ func forgetExpired(dir string, now time.Time) {
 		if !ok || strings.HasPrefix(name, ".") {
 			continue
 		}
-		if s, ok := readSaved(filepath.Join(dir, name)); !ok || s.Expires.Before(now) {
+		if token, ok := readSaved(filepath.Join(dir, name)); !ok || !live[callers.TokenID(token)] {
 			os.Remove(filepath.Join(dir, name))
 			os.Remove(filepath.Join(dir, session+".lock"))
 		}
