@@ -96,6 +96,7 @@ func pairs(t *testing.T) []pair {
 	approval := edit(t, base, "session_ttl: 8h,", "session_ttl: 8h, proof: approval,")
 	marked := edit(t, base, "grants: {github: [agent, work]}}", "grants: {github: [agent, work]}, approvals: {github/work: 15m}}")
 	markedSession := edit(t, marked, "15m", "session")
+	markedCommand := edit(t, marked, "15m", "command")
 	markedHour := edit(t, marked, "15m", "1h")
 	withMarkedOps := base + "  ops: {kind: human, grants: {github: work}, approvals: {github/work: session}}\n"
 	awsNext := func(pairs ...string) string { return edit(t, withAWS, pairs...) }
@@ -173,6 +174,10 @@ func pairs(t *testing.T) []pair {
 			additions: []string{"~caller gleb: approval of github/work 15m -> session"}},
 		{name: "approval on use leaves the session", old: markedSession, next: marked,
 			removals: []string{"~caller gleb: approval of github/work session -> 15m"}},
+		{name: "approval on use narrows to one command", old: marked, next: markedCommand,
+			removals: []string{"~caller gleb: approval of github/work 15m -> command"}},
+		{name: "approval on use widens from one command", old: markedCommand, next: markedSession,
+			additions: []string{"~caller gleb: approval of github/work command -> session"}},
 		{name: "caller added with a marked grant", old: base, next: withMarkedOps,
 			additions: []string{"+caller ops (human)", "+caller ops: grant github/work (approval on use: session)"}},
 		{name: "grant removed", old: base, next: narrow, removals: []string{"-caller gleb: grant github/work"}},

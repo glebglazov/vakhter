@@ -20,10 +20,12 @@ import (
 // call, so the calls that wait on one approval share one request, and a call
 // that comes after the answer finds the approval without asking again.
 
-// useKey is one token's use of one grant.
+// useKey is one token's use of one grant. For a grant with the mark command it
+// is also one intent, so the approval of one command lets no other through.
 type useKey struct {
 	token  string // callers.Identity.Key
 	secret policy.SecretID
+	intent string // the intent ID, for the mark command only
 }
 
 // useAsk is the request for one useKey. done closes when the request ends, and
@@ -48,7 +50,10 @@ func newUseApprovals() *useApprovals {
 // that comes late still serves the retry.
 func (s *Server) Require(ctx context.Context, r proxy.UseRequest) error {
 	key := useKey{token: r.Token, secret: r.Secret}
-	in, _ := s.intents.get(r.Intent, r.Token, s.cfg.Now())
+	in, ok := s.intents.get(r.Intent, r.Token, s.cfg.Now())
+	if ok && r.Approval == policy.ApprovalCommand {
+		key.intent = r.Intent
+	}
 	ask, err := s.askFor(key, r, in)
 	if err != nil || ask == nil {
 		return err
@@ -78,7 +83,7 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest, in intent) (*useAsk, err
 	defer u.mu.Unlock()
 	now := s.cfg.Now()
 	if at, ok := u.given[key]; ok {
-		if now.Before(r.Approval.Until(at, r.TokenEnds)) {
+		if now.Before(r.Approval.Until(at, r.TokenEnds)) && (key.intent == "" || now.Before(in.ends)) {
 			return nil, nil
 		}
 		delete(u.given, key)
@@ -125,7 +130,9 @@ func (s *Server) finishAsk(key useKey, r proxy.UseRequest, in intent, p *pending
 	s.dropPending(p)
 	u := s.uses
 	u.mu.Lock()
-	if approved {
+	// A command approval with no intent cannot tell the next command from
+	// this one, so only the calls that wait on this request get through.
+	if approved && (r.Approval != policy.ApprovalCommand || key.intent != "") {
 		u.given[key] = s.cfg.Now()
 	}
 	delete(u.asking, key)
@@ -176,8 +183,11 @@ func useText(r proxy.UseRequest, in intent) string {
 	if r.Session != "" {
 		who = "this session"
 	}
-	if r.Approval == policy.ApprovalSession {
+	switch r.Approval {
+	case policy.ApprovalSession:
 		hold = "until it ends"
+	case policy.ApprovalCommand:
+		who, hold = "this command", "until it ends"
 	}
 	fmt.Fprintf(&b, "\nApprove, and %s may use %s %s.", who, r.Secret, hold)
 	return b.String()

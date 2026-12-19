@@ -425,12 +425,12 @@ const markedPolicy = `tools:
   openai:
     hosts: [api.openai.com]
     header: Authorization
-    secrets: {work: op://a/b/c, spare: op://a/b/d}
+    secrets: {work: op://a/b/c, spare: op://a/b/d, once: op://a/b/e}
 callers:
   coding:
     kind: agent
-    grants: {openai: [work, spare]}
-    approvals: {openai/work: 15m, openai/spare: session}
+    grants: {openai: [work, spare, once]}
+    approvals: {openai/work: 15m, openai/spare: session, openai/once: command}
 `
 
 func TestApprovalsOnUseLoadAndRoundTrip(t *testing.T) {
@@ -442,6 +442,7 @@ func TestApprovalsOnUseLoadAndRoundTrip(t *testing.T) {
 	want := map[SecretID]Approval{
 		{Tool: "openai", Name: "work"}:  Approval(15 * time.Minute),
 		{Tool: "openai", Name: "spare"}: ApprovalSession,
+		{Tool: "openai", Name: "once"}:  ApprovalCommand,
 	}
 	if !reflect.DeepEqual(c.Approvals, want) {
 		t.Fatalf("approvals = %v", c.Approvals)
@@ -469,9 +470,9 @@ func TestApprovalsOnUseRejects(t *testing.T) {
 	for name, c := range map[string]struct{ edit, want string }{
 		"not a grant":    {"openai/other: 15m", "openai/other is not a grant of this caller"},
 		"not a secret":   {"work: 15m", "is not a secret"},
-		"no duration":    {"openai/work: soon", "must be session or a positive duration"},
-		"zero":           {"openai/work: 0s", "must be session or a positive duration"},
-		"negative":       {"openai/work: -5m", "must be session or a positive duration"},
+		"no duration":    {"openai/work: soon", "must be command, session or a positive duration"},
+		"zero":           {"openai/work: 0s", "must be command, session or a positive duration"},
+		"negative":       {"openai/work: -5m", "must be command, session or a positive duration"},
 		"unknown caller": {"nobody/work: 5m", "nobody/work is not a grant of this caller"},
 	} {
 		doc := strings.Replace(markedPolicy, "openai/work: 15m, openai/spare: session", c.edit, 1)
@@ -482,7 +483,7 @@ func TestApprovalsOnUseRejects(t *testing.T) {
 }
 
 func TestAnApprovedPolicyOfAnOlderVersionHasNoApprovalsAndStagingThemTakesEffectAtOnce(t *testing.T) {
-	older := strings.Replace(markedPolicy, "    approvals: {openai/work: 15m, openai/spare: session}\n", "", 1)
+	older := strings.Replace(markedPolicy, "    approvals: {openai/work: 15m, openai/spare: session, openai/once: command}\n", "", 1)
 	old, err := LoadApprovedFiles(map[string][]byte{"p.yaml": []byte(older)})
 	if err != nil {
 		t.Fatal(err)
@@ -491,7 +492,7 @@ func TestAnApprovedPolicyOfAnOlderVersionHasNoApprovalsAndStagingThemTakesEffect
 		t.Fatalf("an older policy has approvals: %v", c.Approvals)
 	}
 	next := parse(t, markedPolicy)
-	if d := Compare(old, next); len(d.Additions) != 0 || len(d.Removals) != 2 {
+	if d := Compare(old, next); len(d.Additions) != 0 || len(d.Removals) != 3 {
 		t.Fatalf("marking grants must only take rights away: %+v", d)
 	}
 	if !Equal(Meet(old, next), next) {

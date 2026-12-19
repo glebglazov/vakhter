@@ -337,3 +337,46 @@ func TestTheCommandLineNamesTheScriptAndNotItsInterpreter(t *testing.T) {
 		}
 	}
 }
+
+func TestACommandApprovalLetsOnlyThatCommandThrough(t *testing.T) {
+	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
+	first, _ := r.srv.intents.add(intent{token: "tok-aaaa", command: "kubectl get ns", reason: "list namespaces"}, time.Now())
+	next, _ := r.srv.intents.add(intent{token: "tok-aaaa", command: "kubectl delete ns x", reason: "clean up"}, time.Now())
+	req := agentRequest("tok-aaaa")
+	req.Approval, req.Intent = policy.ApprovalCommand, first
+
+	done := make(chan error, 1)
+	go func() { done <- r.srv.Require(context.Background(), req) }()
+	p := r.onePending()
+	if !strings.Contains(p.Text, "this command may use openai/work until it ends") {
+		t.Errorf("text: %q", p.Text)
+	}
+	r.approveOnPhone(p)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	// A later call of the same command needs no new tap.
+	if err := r.srv.Require(context.Background(), req); err != nil {
+		t.Fatalf("second call of the command: %v", err)
+	}
+	// Another command of the same token asks again, with its own reason.
+	req.Intent = next
+	go func() { done <- r.srv.Require(context.Background(), req) }()
+	if p := r.onePending(); !strings.Contains(p.Text, "clean up") {
+		t.Fatalf("text: %q", p.Text)
+	}
+}
+
+func TestACommandApprovalWithNoIntentHoldsForNoLaterCall(t *testing.T) {
+	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
+	req := useRequest("tok-aaaa", policy.ApprovalCommand)
+	req.CallerKind, req.Session = policy.Human, ""
+	done := make(chan error, 1)
+	go func() { done <- r.srv.Require(context.Background(), req) }()
+	r.approveOnPhone(r.onePending())
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	go func() { done <- r.srv.Require(context.Background(), req) }()
+	r.onePending()
+}
