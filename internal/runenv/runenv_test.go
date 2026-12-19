@@ -98,6 +98,20 @@ func TestBaseRoots(t *testing.T) {
 	}
 }
 
+func TestWriteBundleMakesTheFolderItWritesInWithOwnerOnlyAccess(t *testing.T) {
+	dir := t.TempDir()
+	roots, ca := filepath.Join(dir, "roots.pem"), filepath.Join(dir, "ca.pem")
+	os.WriteFile(roots, []byte("ROOTS\n"), 0o600)
+	os.WriteFile(ca, []byte("CA\n"), 0o600)
+	folder := filepath.Join(dir, "fresh", "home")
+	if err := WriteBundle(filepath.Join(folder, BundleFile), roots, ca); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(folder); err != nil || st.Mode().Perm() != 0o700 {
+		t.Fatalf("folder: %v, %v", st, err)
+	}
+}
+
 func TestWriteBundleIsBasePlusCAAndIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	roots, ca, bundle := filepath.Join(dir, "roots.pem"), filepath.Join(dir, "ca.pem"), filepath.Join(dir, "ca-bundle.pem")

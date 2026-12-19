@@ -291,6 +291,14 @@ func TestSourceSetIsForRootAndTheOwnerGetsRefused(t *testing.T) {
 	}
 }
 
+func TestFlagsMayComeAfterTheNameOfASource(t *testing.T) {
+	g := startGateway(t, map[string]string{"all.yaml": testPolicy})
+	_, _, err := g.vk("zero\n", "source", "set", "main", "--socket", g.socket)
+	if err == nil || strings.Contains(err.Error(), "give the name") || !strings.Contains(err.Error(), "root") {
+		t.Fatalf("a flag after the name must reach the gateway, err = %v", err)
+	}
+}
+
 func TestRenewedCAIsTrustedAndTheOldOneRemoved(t *testing.T) {
 	k := &fakeKeychain{}
 	useKeychain(t, k)

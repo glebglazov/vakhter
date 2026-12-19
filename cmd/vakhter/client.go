@@ -37,6 +37,26 @@ func newFlags(name string, withSudo bool) (*flag.FlagSet, socketFlags) {
 	return fs, f
 }
 
+// parseMixed parses args so that a flag may come before or after a name, and
+// returns the names in order. A "--" ends the flags, as flag.Parse does.
+func parseMixed(fs *flag.FlagSet, args []string) ([]string, error) {
+	var names []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		rest := fs.Args()
+		if len(rest) == 0 {
+			return names, nil
+		}
+		if len(rest) < len(args) && args[len(args)-len(rest)-1] == "--" {
+			return append(names, rest...), nil
+		}
+		names = append(names, rest[0])
+		args = rest[1:]
+	}
+}
+
 // selfPath and sudoProve are variables so that a test sees what would run.
 var (
 	selfPath  = executablePath
@@ -247,19 +267,20 @@ func (c *cli) revokeTokens(ctx context.Context, args []string) error {
 // applies at once and an addition waits for policy approve.
 func (c *cli) stagePolicy(ctx context.Context, args []string) error {
 	fs, f := newFlags("policy stage", false)
-	if err := fs.Parse(args); err != nil {
+	names, err := parseMixed(fs, args)
+	if err != nil {
 		return err
 	}
 	dir := filepath.Join(defaultHome(), "policy.d")
-	switch fs.NArg() {
+	switch len(names) {
 	case 0:
 	case 1:
-		dir = fs.Arg(0)
+		dir = names[0]
 	default:
 		return errors.New("policy stage takes one folder")
 	}
 	files := map[string][]byte{}
-	err := filepath.WalkDir(dir, func(path string, d iofs.DirEntry, err error) error {
+	err = filepath.WalkDir(dir, func(path string, d iofs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !policy.IsPolicyFile(path) {
 			return err
 		}
@@ -445,13 +466,14 @@ func (c *cli) addDevice(ctx context.Context, args []string) error {
 
 func (c *cli) removeDevice(ctx context.Context, args []string) error {
 	fs, f := newFlags("proof device remove", true)
-	if err := fs.Parse(args); err != nil {
+	names, err := parseMixed(fs, args)
+	if err != nil {
 		return err
 	}
-	if fs.NArg() != 1 {
+	if len(names) != 1 {
 		return errors.New("give the name of one approver device")
 	}
-	gone, err := ask[control.DeviceInfo](ctx, c, f, "device.remove", control.DeviceArgs{Name: fs.Arg(0)})
+	gone, err := ask[control.DeviceInfo](ctx, c, f, "device.remove", control.DeviceArgs{Name: names[0]})
 	if err != nil {
 		return err
 	}
@@ -476,16 +498,17 @@ func (c *cli) listDevices(ctx context.Context, args []string) error {
 
 func (c *cli) removeProof(ctx context.Context, args []string) error {
 	fs, f := newFlags("proof remove", true)
-	if err := fs.Parse(args); err != nil {
+	names, err := parseMixed(fs, args)
+	if err != nil {
 		return err
 	}
-	if fs.NArg() != 1 {
+	if len(names) != 1 {
 		return errors.New("give the name or the ID of one passkey")
 	}
-	if _, err := ask[map[string]int](ctx, c, f, "proof.remove", control.RemoveArgs{Ref: fs.Arg(0)}); err != nil {
+	if _, err := ask[map[string]int](ctx, c, f, "proof.remove", control.RemoveArgs{Ref: names[0]}); err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "removed the passkey %s\n", fs.Arg(0))
+	fmt.Fprintf(c.out, "removed the passkey %s\n", names[0])
 	return nil
 }
 
@@ -534,14 +557,15 @@ func (c *cli) exportProofs(ctx context.Context, args []string) error {
 // adds those passkeys with one proof.
 func (c *cli) importProofs(ctx context.Context, args []string) error {
 	fs, f := newFlags("proof import", true)
-	if err := fs.Parse(args); err != nil {
+	names, err := parseMixed(fs, args)
+	if err != nil {
 		return err
 	}
 	in := c.in
-	switch fs.NArg() {
+	switch len(names) {
 	case 0:
 	case 1:
-		file, err := os.Open(fs.Arg(0))
+		file, err := os.Open(names[0])
 		if err != nil {
 			return err
 		}
@@ -637,21 +661,22 @@ func (c *cli) readAudit(ctx context.Context, args []string) error {
 // refuses any other peer.
 func (c *cli) setSource(ctx context.Context, args []string) error {
 	fs, f := newFlags("source set", false)
-	if err := fs.Parse(args); err != nil {
+	names, err := parseMixed(fs, args)
+	if err != nil {
 		return err
 	}
-	if fs.NArg() != 1 {
+	if len(names) != 1 {
 		return errors.New("give the name of one source")
 	}
 	zero, err := io.ReadAll(bufio.NewReader(c.in))
 	if err != nil {
 		return err
 	}
-	res, err := ask[map[string][]string](ctx, c, f, "source.set", control.SourceSetArgs{Name: fs.Arg(0), Zero: []byte(strings.TrimSpace(string(zero)))})
+	res, err := ask[map[string][]string](ctx, c, f, "source.set", control.SourceSetArgs{Name: names[0], Zero: []byte(strings.TrimSpace(string(zero)))})
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(c.out, "stored the secret zero of source %s\n", fs.Arg(0))
+	fmt.Fprintf(c.out, "stored the secret zero of source %s\n", names[0])
 	for _, n := range res["not_loaded"] {
 		fmt.Fprintf(c.out, "secret not loaded: %s\n", n)
 	}
@@ -662,12 +687,13 @@ func (c *cli) setSource(ctx context.Context, args []string) error {
 // `sudo -k vakhter prove NONCE`.
 func (c *cli) prove(ctx context.Context, args []string) error {
 	fs, f := newFlags("prove", false)
-	if err := fs.Parse(args); err != nil {
+	names, err := parseMixed(fs, args)
+	if err != nil {
 		return err
 	}
-	if fs.NArg() != 1 {
+	if len(names) != 1 {
 		return errors.New("prove takes the nonce of a challenge")
 	}
-	_, err := ask[map[string]bool](ctx, c, f, "prove", control.ProveArgs{Nonce: fs.Arg(0)})
+	_, err = ask[map[string]bool](ctx, c, f, "prove", control.ProveArgs{Nonce: names[0]})
 	return err
 }

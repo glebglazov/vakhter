@@ -157,6 +157,9 @@ func WriteBundle(bundlePath, rootsPath, caPath string) error {
 	if have, err := os.ReadFile(bundlePath); err == nil && bytes.Equal(have, want) {
 		return nil
 	}
+	if err := os.MkdirAll(filepath.Dir(bundlePath), 0o700); err != nil {
+		return fmt.Errorf("write CA bundle: %w", err)
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(bundlePath), BundleFile+".*")
 	if err != nil {
 		return fmt.Errorf("write CA bundle: %w", err)
