@@ -683,14 +683,13 @@ func (d *doctor) checkTokenKnown() []finding {
 		return ok(t.Name + ", does not expire")
 	}
 	left := time.Until(*t.Expires)
-	days := int(left / (24 * time.Hour))
-	switch {
+	switch msg := tokenEndText(t.Name, left); {
 	case left <= 0:
-		return bad(t.Name+": the token expired", "sudo vakhter setup")
-	case days < 3:
-		return []finding{{verdict: warn, detail: fmt.Sprintf("%s: %s left", t.Name, left.Round(time.Minute)), fix: "sudo vakhter setup"}}
+		return bad(msg, renewTokenCommand(t.Name))
+	case msg != "":
+		return []finding{{verdict: warn, detail: msg, fix: renewTokenCommand(t.Name)}}
 	}
-	return ok(fmt.Sprintf("%s, %d days left", t.Name, days))
+	return ok(fmt.Sprintf("%s, %d days left", t.Name, int(left/(24*time.Hour))))
 }
 
 // checkShims looks at the shims folder: it must hold links to this vakhter,
@@ -700,8 +699,8 @@ func (d *doctor) checkShims() []finding {
 	if isRoot() {
 		return []finding{{verdict: warn, detail: "not checked: sudo changes PATH", fix: "run vakhter doctor without sudo"}}
 	}
-	dir := filepath.Join(defaultHome(), "shims")
-	const syncFix = "vakhter shims sync gh npm"
+	dir := shimsDir(defaultHome())
+	syncFix := "vakhter shims sync " + strings.Join(defaultShims, " ")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return []finding{{verdict: warn, detail: "no shims folder at " + dir, fix: syncFix}}

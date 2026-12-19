@@ -105,6 +105,14 @@ The 1Password vault that holds the secrets of the tools in one 1Password account
 A link to the vakhter binary that is named for another command, for example `gh` or `ssh`, in a folder at the front of PATH. It finds the real command further on PATH and runs it as `vakhter run` does, or plain when the gateway does not answer. `vakhter shims sync` makes the links.
 _Avoid_: wrapper, alias
 
+**Agent shim**:
+A link to the vakhter binary in the agent shims folder, named for a harness, for example `claude`. It starts the real harness as a new agent session: it sets `VAKHTER_SESSION` and removes `VAKHTER_TOKEN`. `vakhter shims sync --agent` makes the links. It replaces the launcher of a harness.
+_Avoid_: launcher, agent wrapper
+
+**Shell-init**:
+`vakhter shell-init zsh|bash`: it prints the code that a profile evals. The code puts the agent shims folder and then the shims folder first on PATH, and sets `VAKHTER_TOKEN` from the human token file, but not in an agent session.
+_Avoid_: shell hook, env script
+
 ### Callers
 
 **Caller**:
@@ -112,7 +120,7 @@ A person or an agent that sends API calls through the tool gateway. Each caller 
 _Avoid_: client, user, identity
 
 **Agent session**:
-One run of an agent, for example one Claude Code session in a tmux pane. It holds one gateway token of the caller `coding` that ends after the caller's `session_ttl` with no call, and the token names the session. `vakhter run` sees the session by `VAKHTER_SESSION`, which the launcher of a harness sets, or else by `CLAUDECODE=1` and `CLAUDE_CODE_SESSION_ID`, gets the token with no proof, and keeps it in the owner's cache folder.
+One run of an agent, for example one Claude Code session in a tmux pane. It holds one gateway token of the caller `coding` that ends after the caller's `session_ttl` with no call, and the token names the session. `vakhter run` sees the session by `VAKHTER_SESSION`, which the agent shim of a harness sets, or else by `CLAUDECODE=1` and `CLAUDE_CODE_SESSION_ID`, gets the token with no proof, and keeps it in the owner's cache folder.
 _Avoid_: lease, run (for the session)
 
 **Proof**:

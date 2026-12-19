@@ -377,7 +377,7 @@ func TestDoctorChecksTheTokenOfTheShell(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a token near its end only warns: %v", err)
 	}
-	has(t, out, "! token known to the gateway: gleb: 36h0m0s left")
+	has(t, out, "! token known to the gateway: the token of gleb ends in 36h0m0s", "vakhter token issue --as gleb")
 }
 
 func TestDoctorWarnsWhenARealToolComesBeforeTheShimOnPath(t *testing.T) {
