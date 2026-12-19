@@ -24,7 +24,7 @@ func TestDryRunPrintsEveryStepForEachGateway(t *testing.T) {
 		"+ sudo /usr/local/bin/vakhter setup",
 		"+ ssh me@fake.example uname -sm",
 		"GOOS=linux GOARCH=arm64",
-		"+ scp -q bin/vakhter-linux-arm64 me@fake.example:vakhter-deploy-",
+		"+ scp -q -S ssh bin/vakhter-linux-arm64 me@fake.example:vakhter-deploy-",
 		"+ ssh -t me@fake.example sudo install -m 755 vakhter-deploy-",
 		"compare sha256 of bin/vakhter-linux-arm64 with ssh me@fake.example sha256sum /usr/local/bin/vakhter",
 		"+ ssh -t me@fake.example sudo /usr/local/bin/vakhter setup",
