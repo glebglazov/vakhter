@@ -25,8 +25,9 @@ func TestDryRunPrintsEveryStepForEachGateway(t *testing.T) {
 		"+ ssh me@fake.example uname -sm",
 		"GOOS=linux GOARCH=arm64",
 		"+ scp -q bin/vakhter-linux-arm64 me@fake.example:vakhter-deploy-",
-		"compare sha256",
 		"+ ssh -t me@fake.example sudo install -m 755 vakhter-deploy-",
+		"compare sha256 of bin/vakhter-linux-arm64 with ssh me@fake.example sha256sum /usr/local/bin/vakhter",
+		"+ ssh -t me@fake.example sudo /usr/local/bin/vakhter setup",
 		"+ /usr/local/bin/vakhter status",
 		"+ ssh me@fake.example /usr/local/bin/vakhter status",
 		"deploy: done",
@@ -49,5 +50,12 @@ func TestDeployNamesTheFailedStep(t *testing.T) {
 func TestDeployWithNoGatewaysFails(t *testing.T) {
 	if out, err := dryRun(t); err == nil {
 		t.Fatalf("want failure, got success:\n%s", out)
+	}
+}
+
+func TestDeployRejectsAGatewayThatStartsWithADash(t *testing.T) {
+	out, err := dryRun(t, "-oProxyCommand=evil")
+	if err == nil || !strings.Contains(out, "starts with -") || strings.Contains(out, "+ ") {
+		t.Fatalf("want a refusal before any step, got err=%v\n%s", err, out)
 	}
 }
