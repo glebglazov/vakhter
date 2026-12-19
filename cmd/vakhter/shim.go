@@ -88,18 +88,22 @@ var (
 	defaultAgentShims = []string{"claude", "codex", "opencode", "pi"}
 )
 
-// agentShimPID holds the process ID of the last agent shim. Exec keeps the
-// ID, so an agent shim that meets its own ID was started again by the
-// command that it ran: a wrapper further on PATH that finds the agent shim.
-const agentShimPID = "VAKHTER_AGENT_SHIM_PID"
+// agentShimDepth counts the agent shims that ran one inside the other. A
+// harness that starts another harness is fine at a small depth; a wrapper
+// further on PATH that starts the agent shim again, by fork or exec, makes the
+// count climb until the shim refuses.
+const (
+	agentShimDepth    = "VAKHTER_AGENT_SHIM_DEPTH"
+	maxAgentShimDepth = 4
+)
 
 // startAgentSession makes this process and every command that it starts one
 // new agent session of the harness name: VAKHTER_SESSION names it, and the
 // owner's VAKHTER_TOKEN goes, so the agent cannot read it from its env.
 func startAgentSession(name string) error {
-	pid := strconv.Itoa(os.Getpid())
-	if os.Getenv(agentShimPID) == pid {
-		return fmt.Errorf("%s: the real %s started the agent shim again: remove the other wrapper of %s from PATH", name, name, name)
+	depth, _ := strconv.Atoi(os.Getenv(agentShimDepth))
+	if depth >= maxAgentShimDepth {
+		return fmt.Errorf("%s: the agent shim ran %d times inside itself: a wrapper of %s on PATH starts the agent shim again; remove that wrapper from PATH", name, depth, name)
 	}
 	id := make([]byte, 16)
 	if _, err := rand.Read(id); err != nil {
@@ -110,7 +114,7 @@ func startAgentSession(name string) error {
 		return fmt.Errorf("%s: the name is too long for an agent session", name)
 	}
 	os.Setenv(sessionVar, session)
-	os.Setenv(agentShimPID, pid)
+	os.Setenv(agentShimDepth, strconv.Itoa(depth+1))
 	os.Unsetenv(runenv.TokenVar)
 	return nil
 }
