@@ -694,3 +694,35 @@ func TestDoctorWarnsWhileASignedPolicyWaitsForItsFiles(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestDoctorInAnAgentSessionNeverOffersTheOwnerToken(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	t.Setenv("VAKHTER_SESSION", "claude-1")
+	t.Setenv("CLAUDECODE", "1")
+	t.Setenv("VAKHTER_TOKEN", "")
+	out, errOut, _ := w.g.vk("", "doctor", "--json")
+	if errOut != "" {
+		t.Logf("stderr: %s", errOut)
+	}
+	var rep struct {
+		Checks []checkJSON `json:"checks"`
+	}
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	seen := 0
+	for _, c := range rep.Checks {
+		if strings.Contains(c.Fix, "VAKHTER_TOKEN") || strings.Contains(c.Fix, ".token") {
+			t.Errorf("fix offers the owner token: %+v", c)
+		}
+		if strings.HasPrefix(c.Name, "VAKHTER_TOKEN is set") || strings.HasPrefix(c.Name, "token known") {
+			seen++
+			if c.Verdict == "fail" {
+				t.Errorf("token check fails in an agent session: %+v", c)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("saw %d token checks:\n%s", seen, out)
+	}
+}

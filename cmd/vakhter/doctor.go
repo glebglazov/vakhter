@@ -732,7 +732,16 @@ func (d *doctor) checkOwnerCAKeys() []finding {
 	return bad(strings.Join(found, ", ")+": any process of yours can read the keys", fix)
 }
 
+// agentSessionFinding passes the owner-token checks in an agent session: the
+// agent holds no owner token by design, so no fix here may offer one.
+func agentSessionFinding() []finding {
+	return ok("agent session: vakhter run gets a session token")
+}
+
 func (d *doctor) checkTokenSet() []finding {
+	if agentProcess(os.Environ()) {
+		return agentSessionFinding()
+	}
 	if isRoot() {
 		return []finding{{verdict: warn, detail: "not checked: sudo clears your environment", fix: "run vakhter doctor without sudo"}}
 	}
@@ -756,6 +765,9 @@ func tokenExportCommand() string {
 }
 
 func (d *doctor) checkTokenKnown() []finding {
+	if agentProcess(os.Environ()) {
+		return agentSessionFinding()
+	}
 	if isRoot() {
 		return []finding{{verdict: warn, detail: "not checked under sudo"}}
 	}
