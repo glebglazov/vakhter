@@ -186,6 +186,11 @@ func (c *cli) approveWithSecrets(ctx context.Context, f socketFlags) error {
 		}
 		fmt.Fprintf(c.out, "✓ %d secrets loaded. They stay loaded until the gateway restarts.\n", loaded)
 	}
+	if res.CA != nil {
+		if err := c.trustRenewed(*res.CA); err != nil {
+			return fmt.Errorf("the policy is approved, but the new gateway CA is not trusted: %w", err)
+		}
+	}
 	if len(unread) > 0 {
 		return fmt.Errorf("the policy is approved, but %d secrets are not loaded: run vakhter secrets load", len(unread))
 	}

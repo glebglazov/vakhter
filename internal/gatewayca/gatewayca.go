@@ -74,36 +74,35 @@ func LoadOrCreate(keyDir, certDir string, hosts []string) (*CA, error) {
 // uses it to find a CA that ca.renew made while serve runs.
 func Open(keyDir, certDir string) (*CA, error) { return load(keyDir, certDir) }
 
-// Renew moves the CA, when there is one, to old-ca/<SHA-1>/ in keyDir, and
-// makes a new CA for hosts. old is nil when there was no CA. The old files
-// are kept, not deleted, so a renew that went wrong can be undone by hand.
-func Renew(keyDir, certDir string, hosts []string) (old, renewed *CA, err error) {
-	certPath, keyPath := filepath.Join(certDir, certFile), filepath.Join(keyDir, keyFile)
+// Keep writes ca to its folders and returns the CA that was there, nil when
+// there was none. The old CA moves to old-ca/<SHA-1>/ in keyDir: it is kept,
+// not deleted, so a renew that went wrong can be undone by hand.
+func (ca *CA) Keep() (old *CA, err error) {
+	certPath, keyPath := filepath.Join(ca.certDir, certFile), filepath.Join(ca.keyDir, keyFile)
 	_, certErr := os.Stat(certPath)
 	_, keyErr := os.Stat(keyPath)
 	switch {
 	case certErr == nil && keyErr == nil:
-		if old, err = load(keyDir, certDir); err != nil {
-			return nil, nil, err
+		if old, err = load(ca.keyDir, ca.certDir); err != nil {
+			return nil, err
 		}
-		aside := filepath.Join(keyDir, "old-ca", old.SHA1())
+		aside := filepath.Join(ca.keyDir, "old-ca", old.SHA1())
 		if err := os.MkdirAll(aside, 0o700); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		// The key goes first, as in create: a stop between the two moves
+		// The key goes first, as in write: a stop between the two moves
 		// leaves a half CA that LoadOrCreate reports.
 		if err := os.Rename(keyPath, filepath.Join(aside, keyFile)); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if err := os.Rename(certPath, filepath.Join(aside, certFile)); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	case errors.Is(certErr, os.ErrNotExist) && errors.Is(keyErr, os.ErrNotExist):
 	default:
-		return nil, nil, fmt.Errorf("the gateway CA is half there: %s or %s is missing; remove the other, then run vakhter ca renew again", certPath, keyPath)
+		return nil, fmt.Errorf("the gateway CA is half there: %s or %s is missing; remove the other, then run vakhter ca renew again", certPath, keyPath)
 	}
-	renewed, err = create(keyDir, certDir, hosts)
-	return old, renewed, err
+	return old, ca.write()
 }
 
 // permitted is the name constraint of a new CA. Go writes no constraint for an
@@ -117,7 +116,16 @@ func permitted(hosts []string) []string {
 }
 
 func create(keyDir, certDir string, hosts []string) (*CA, error) {
-	certPath, keyPath := filepath.Join(certDir, certFile), filepath.Join(keyDir, keyFile)
+	ca, err := New(keyDir, certDir, hosts)
+	if err != nil {
+		return nil, err
+	}
+	return ca, ca.write()
+}
+
+// New makes a CA for hosts in memory only. Keep writes it to keyDir and
+// certDir, so a change that fails after New leaves the CA on disk as it was.
+func New(keyDir, certDir string, hosts []string) (*CA, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
@@ -146,25 +154,26 @@ func create(keyDir, certDir string, hosts []string) (*CA, error) {
 	if err != nil {
 		return nil, err
 	}
-	keyDER, err := x509.MarshalECPrivateKey(key)
+	return &CA{keyDir: keyDir, certDir: certDir, cert: cert, key: key, leaves: map[string]*tls.Certificate{}}, nil
+}
+
+func (ca *CA) write() error {
+	keyDER, err := x509.MarshalECPrivateKey(ca.key)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if err := os.MkdirAll(keyDir, 0o700); err != nil {
-		return nil, err
+	if err := os.MkdirAll(ca.keyDir, 0o700); err != nil {
+		return err
 	}
-	if err := os.MkdirAll(certDir, 0o755); err != nil {
-		return nil, err
+	if err := os.MkdirAll(ca.certDir, 0o755); err != nil {
+		return err
 	}
 	// The key goes first: a crash between the two writes leaves a half CA that
 	// LoadOrCreate reports, never a CA with no key.
-	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
-		return nil, err
+	if err := os.WriteFile(filepath.Join(ca.keyDir, keyFile), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		return err
 	}
-	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {
-		return nil, err
-	}
-	return &CA{keyDir: keyDir, certDir: certDir, cert: cert, key: key, leaves: map[string]*tls.Certificate{}}, nil
+	return os.WriteFile(filepath.Join(ca.certDir, certFile), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw}), 0o644)
 }
 
 func load(keyDir, certDir string) (*CA, error) {
@@ -227,9 +236,9 @@ func (ca *CA) SHA1() string {
 }
 
 // Covers fails when the name constraints do not permit each host. The error
-// tells the operator how to make a new CA, which only a restart of serve can do.
+// tells the operator how to make a new CA.
 func (ca *CA) Covers(hosts []string) error {
-	missing := ca.uncovered(hosts)
+	missing := ca.Uncovered(hosts)
 	if len(missing) == 0 {
 		return nil
 	}
@@ -237,7 +246,8 @@ func (ca *CA) Covers(hosts []string) error {
 		ca.cert.Subject.CommonName, ca.SHA1(), ca.certDir, missing)
 }
 
-func (ca *CA) uncovered(hosts []string) []string {
+// Uncovered lists the hosts that the name constraints do not permit.
+func (ca *CA) Uncovered(hosts []string) []string {
 	var missing []string
 	for _, h := range hosts {
 		ok := false

@@ -127,20 +127,71 @@ type load struct {
 	// value, and its line goes to rereadFailed.
 	reread       map[secrets.ID]bool
 	rereadFailed []string
+	// newCA is a gateway CA made for this change, in memory. The build uses
+	// it in place of the CA on disk, and settle writes it to disk only when
+	// the build works. oldCA is then the CA that it replaced.
+	newCA, oldCA *gatewayca.CA
+}
+
+// caRenewal says whether p, as the approved policy, needs a new gateway CA:
+// missing are its hosts that the CA that runs does not cover. hosts are what
+// the new CA covers: the hosts of p and of the policy that runs, so that the
+// CA on disk covers whichever of the two the next start finds. Both are nil
+// when the CA covers p. The caller holds s.mu.
+func (s *Server) caRenewal(p policy.Policy) (hosts, missing []string) {
+	if missing = s.cur.CA.Uncovered(p.OnGateway(s.cfg.Name).Hosts()); len(missing) == 0 {
+		return nil, nil
+	}
+	return s.hostsOf(s.view.Load().approved, p), missing
+}
+
+// hostsOf is every host of the policies on this gateway, sorted, each once.
+func (s *Server) hostsOf(ps ...policy.Policy) []string {
+	var hosts []string
+	for _, p := range ps {
+		hosts = append(hosts, p.OnGateway(s.cfg.Name).Hosts()...)
+	}
+	slices.Sort(hosts)
+	return slices.Compact(hosts)
+}
+
+// renewCA makes the new gateway CA for hosts that l carries into settle.
+func (s *Server) renewCA(l *load, hosts []string) error {
+	ca, err := gatewayca.New(s.cfg.State, s.cfg.Public, hosts)
+	if err != nil {
+		return fmt.Errorf("make a new gateway CA: %w", err)
+	}
+	l.newCA = ca
+	return nil
+}
+
+// renewed is what the owner needs to trust the CA that settle kept for l.
+func (s *Server) renewed(l *load) *CARenewResult {
+	if l.newCA == nil {
+		return nil
+	}
+	res := &CARenewResult{CertPath: l.newCA.CertPath(), NewSHA1: l.newCA.SHA1()}
+	if l.oldCA != nil {
+		res.OldSHA1 = l.oldCA.SHA1()
+		res.OldKept = filepath.Join(s.cfg.State, "old-ca", l.oldCA.SHA1())
+	}
+	return res
 }
 
 // build makes the gateway state for the policy of v. It reads only the
 // references that are new, and keeps each secret that the running state holds,
 // so a change asks 1Password for nothing that is already loaded. It never
 // reads a source that the owner reads: those values come only from
-// secrets.load, so a secret of such a source that is not held is not loaded. The CA is the
-// one on disk: ca.renew puts a new one there.
+// secrets.load, so a secret of such a source that is not held is not loaded. The CA is
+// l.newCA when the change makes one, else the one on disk.
 func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, error) {
 	running := v.approved
 	hosts := running.OnGateway(s.cfg.Name).Hosts()
 	var ca *gatewayca.CA
 	var err error
-	if !s.haveCur {
+	if l.newCA != nil {
+		ca, err = l.newCA, l.newCA.Covers(hosts)
+	} else if !s.haveCur {
 		ca, err = gatewayca.LoadOrCreate(s.cfg.State, s.cfg.Public, hosts)
 	} else if ca, err = gatewayca.Open(s.cfg.State, s.cfg.Public); err == nil {
 		if ca.SHA1() == s.cur.CA.SHA1() {
@@ -248,7 +299,8 @@ func (s *Server) reload(ctx context.Context) (*view, error) {
 // policy that adds nothing becomes the approved one. It builds the new state
 // first and writes the files only when that works; then it swaps the state
 // in. l carries the values that the owner sent, for the build. It returns the
-// new view and the changes of the running policy.
+// new view and the changes of the running policy. With l.newCA, it also
+// writes that CA, which then runs.
 func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[string][]byte, l *load) (*view, []string, error) {
 	approved, err := s.loadPolicy(approvedFiles, true)
 	if err != nil {
@@ -282,6 +334,14 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[stri
 	state, err := s.build(ctx, v, l)
 	if err != nil {
 		return nil, nil, err
+	}
+	// The CA goes before the policy: a stop between the two leaves a CA that
+	// covers the hosts of both policies, never a policy that the CA on disk
+	// does not cover, which would stop the next start.
+	if l.newCA != nil {
+		if l.oldCA, err = l.newCA.Keep(); err != nil {
+			return nil, nil, fmt.Errorf("write the new gateway CA: %w", err)
+		}
 	}
 	if !sameFiles(v.approvedFiles, before.approvedFiles) {
 		if err := replaceFolder(s.policyDir(), v.approvedFiles); err != nil {

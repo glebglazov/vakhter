@@ -142,7 +142,8 @@ func (s *Server) wakeCarry() {
 // files: staged, or approved already after a stop between the two writes. It
 // writes the policy first and the version after it, so a stop between them
 // leaves files that the next start finds approved. Otherwise the signature
-// waits for the next stage. The caller holds s.mu. It returns the changes of
+// waits for the next stage. When the files add hosts that the gateway CA does
+// not cover, it makes a new CA too. The caller holds s.mu. It returns the changes of
 // the running policy and the version that applied, 0 when none did.
 func (s *Server) applyWaiting(ctx context.Context) ([]string, uint64, error) {
 	w := s.signed.waiting()
@@ -153,9 +154,22 @@ func (s *Server) applyWaiting(ctx context.Context) ([]string, uint64, error) {
 	var changes []string
 	switch {
 	case v.hasStaged() && policy.HashFiles(v.stagedFiles) == w.Hash:
+		// The signature approves the files, and with them the new gateway
+		// CA that their hosts need here, as policy.approve makes one on the
+		// gateway where the passkey signed.
+		l := &load{}
+		if hosts, _ := s.caRenewal(v.staged); hosts != nil {
+			if err := s.renewCA(l, hosts); err != nil {
+				return nil, 0, err
+			}
+		}
 		var err error
-		if _, changes, err = s.settle(ctx, v.stagedFiles, nil, &load{}); err != nil {
+		if _, changes, err = s.settle(ctx, v.stagedFiles, nil, l); err != nil {
 			return nil, 0, err
+		}
+		if ca := s.renewed(l); ca != nil {
+			changes = append(changes, "new gateway CA "+ca.NewSHA1)
+			s.logf("made the new gateway CA %s (%s) for the hosts of the signed policy version %d: vakhter doctor on this machine checks that you trust it, and each program that vakhter run started must start again", ca.NewSHA1, ca.CertPath, w.Version)
 		}
 	case !v.hasStaged() && policy.HashFiles(v.approvedFiles) == w.Hash:
 	default:

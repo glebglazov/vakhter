@@ -108,7 +108,7 @@ func TestRenewKeepsTheOldCAAsideAndMakesOneForTheNewHosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, renewed, err := Renew(dir, dir, []string{"a.com", "b.com"})
+	renewed, old, err := renew(dir, dir, []string{"a.com", "b.com"})
 	if err != nil || old == nil || old.SHA1() != first.SHA1() || renewed.SHA1() == first.SHA1() {
 		t.Fatalf("renew: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestRenewKeepsTheOldCAAsideAndMakesOneForTheNewHosts(t *testing.T) {
 	}
 
 	empty := t.TempDir()
-	if old, renewed, err := Renew(empty, empty, []string{"a.com"}); err != nil || old != nil || renewed == nil {
+	if renewed, old, err := renew(empty, empty, []string{"a.com"}); err != nil || old != nil || renewed == nil {
 		t.Fatalf("renew with no CA: %v %v", old, err)
 	}
 }
@@ -141,7 +141,7 @@ func TestKeyAndOldCAsStayPrivateWhileTheCertificateIsPublic(t *testing.T) {
 	if first.CertPath() != filepath.Join(public, "ca.pem") {
 		t.Fatalf("cert path %s", first.CertPath())
 	}
-	old, renewed, err := Renew(state, public, []string{"a.com"})
+	renewed, old, err := renew(state, public, []string{"a.com"})
 	if err != nil || old.SHA1() != first.SHA1() {
 		t.Fatalf("renew: %v", err)
 	}
@@ -163,5 +163,27 @@ func TestACAWithNoPolicyHostSignsForNoHost(t *testing.T) {
 	}
 	if err := verify(t, ca, "evil.example.com"); err == nil {
 		t.Fatal("a CA made for no host signed a leaf that verifies for any host")
+	}
+}
+
+func renew(keyDir, certDir string, hosts []string) (renewed, old *CA, err error) {
+	if renewed, err = New(keyDir, certDir, hosts); err != nil {
+		return nil, nil, err
+	}
+	old, err = renewed.Keep()
+	return renewed, old, err
+}
+
+func TestANewCAIsNotOnDiskUntilItIsKept(t *testing.T) {
+	dir := t.TempDir()
+	first, err := LoadOrCreate(dir, dir, []string{"a.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(dir, dir, []string{"a.com", "b.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := Open(dir, dir); err != nil || opened.SHA1() != first.SHA1() {
+		t.Fatalf("a CA that was not kept replaced the one on disk: %v", err)
 	}
 }

@@ -238,3 +238,33 @@ func TestPolicyApproveStillApprovesWhenSomeSecretsCannotBeReadAndNamesThem(t *te
 		t.Fatalf("sent %+v", sent)
 	}
 }
+
+func TestPolicyApproveThatMadeANewCATrustsItAndRemovesTheOldOne(t *testing.T) {
+	k := &fakeKeychain{}
+	useKeychain(t, k)
+	fakeOwnerSession(t, nil)
+	g := startFakeGateway(t, func(req control.Request) []control.Reply {
+		switch req.Op {
+		case "secrets.needs":
+			return []control.Reply{result(control.NeedsResult{})}
+		case "policy.approve":
+			return []control.Reply{
+				{Challenge: &control.Challenge{Nonce: "n", Text: "Approve the policy change.", Expires: time.Now().Add(time.Minute)}},
+				result(control.StageResult{Applied: true, CA: &control.CARenewResult{CertPath: "/p/ca.pem", NewSHA1: "NEW", OldSHA1: "OLD", OldKept: "/k/old-ca/OLD"}}),
+			}
+		}
+		return []control.Reply{{Error: "unexpected " + req.Op}}
+	})
+	out, errOut, err := runCLI(g, "policy", "approve")
+	if err != nil {
+		t.Fatalf("%v\n%s\n%s", err, out, errOut)
+	}
+	if !slices.Equal(k.trusted, []string{"/p/ca.pem"}) || !slices.Equal(k.removed, []string{"OLD"}) {
+		t.Fatalf("keychain %+v", k)
+	}
+	for _, want := range []string{"the policy is applied", "new gateway CA (SHA-1 NEW)", "old CA removed from the login keychain"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout lacks %q:\n%s", want, out)
+		}
+	}
+}
