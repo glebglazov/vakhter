@@ -23,9 +23,9 @@ const agentCaller = "coding"
 // sessionNamePattern is what the gateway takes as an agent session's name.
 var sessionNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
-// sessionVar names the agent session that a launcher started. The launcher of
-// a harness (Claude Code, Codex, OpenCode, pi) sets it before the harness
-// runs, so the harness and every command it starts share one session.
+// sessionVar names the agent session that an agent shim started. The agent
+// shim of a harness (Claude Code, Codex, OpenCode, pi) sets it before the
+// harness runs, so the harness and every command it starts share one session.
 const sessionVar = "VAKHTER_SESSION"
 
 // agentSession says which agent session this process belongs to:
@@ -58,6 +58,14 @@ func agentSession(environ []string) (session string, isAgent bool, err error) {
 		return "", false, fmt.Errorf("%s is not a valid session name", from)
 	}
 	return id, true, nil
+}
+
+// agentProcess says whether an agent runs this process, so that it must not
+// get the owner's token: an agent session, a session name that is not valid,
+// or Claude Code with no session ID.
+func agentProcess(environ []string) bool {
+	_, isAgent, err := agentSession(environ)
+	return isAgent || err != nil || envValue(environ, "CLAUDECODE") == "1"
 }
 
 // tokenGateway is the part of the control socket that a session token needs.

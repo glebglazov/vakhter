@@ -8,8 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/glebglazov/vakhter/internal/install"
 )
 
 // shimWorld is a fake machine: a vakhter binary, a shim folder, a folder with
@@ -280,5 +283,121 @@ func TestShimsSyncRejectsBadNames(t *testing.T) {
 	}
 	if es, _ := os.ReadDir(dir); len(es) != 0 {
 		t.Fatal("made links for bad names")
+	}
+}
+
+// agentShimRun runs shimMain for the agent shim claude with the fakes in
+// place, a link to vakhter in another folder before the real claude on PATH,
+// and the owner's token in the env. It returns what the exec or the gateway
+// saw, and the exit code.
+func agentShimRun(t *testing.T, w *shimWorld, socket bool, env ...string) (path string, saw []string, code int) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	agents := agentShimsDir(install.OwnerDataDir(home))
+	os.MkdirAll(agents, 0o755)
+	w.shim(t, agents, "claude")
+	other := t.TempDir()
+	w.shim(t, other, "claude")
+	w.file(t, filepath.Join(w.bin, "claude"))
+	t.Setenv("PATH", strings.Join([]string{agents, other, w.bin}, ":"))
+	for _, v := range []string{"VAKHTER_TOKEN=vkt_owner", "VAKHTER_SESSION=", agentShimPID + "="} {
+		k, val, _ := strings.Cut(v, "=")
+		t.Setenv(k, val)
+	}
+	for _, v := range env {
+		k, val, _ := strings.Cut(v, "=")
+		t.Setenv(k, val)
+	}
+	sock := filepath.Join(t.TempDir(), "s")
+	if socket {
+		short, _ := os.MkdirTemp("/tmp", "vk")
+		t.Cleanup(func() { os.RemoveAll(short) })
+		sock = filepath.Join(short, "s")
+		l, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { l.Close() })
+	}
+	t.Setenv("VAKHTER_SOCKET", sock)
+	oldArgs, oldExec, oldGW := os.Args, execCommand, throughGateway
+	os.Args = []string{"claude"} // a shell gives the bare name
+	execCommand = func(p string, _, e []string) error { path, saw = p, e; return nil }
+	throughGateway = func(_ context.Context, _ gatewayOpts, p string, _ []string) error {
+		path, saw = p, append([]string{"through the gateway"}, os.Environ()...)
+		return nil
+	}
+	t.Cleanup(func() { os.Args, execCommand, throughGateway = oldArgs, oldExec, oldGW })
+	code = shimMain(context.Background(), "claude", []string{"--resume"})
+	return path, saw, code
+}
+
+func TestAgentShimStartsTheRealHarnessAsANewAgentSessionWithNoToken(t *testing.T) {
+	w := newShimWorld(t)
+	path, env, code := agentShimRun(t, w, true)
+	if code != 0 || path != filepath.Join(w.bin, "claude") {
+		t.Fatalf("code %d, ran %q", code, path)
+	}
+	if slices.Contains(env, "through the gateway") {
+		t.Error("a harness with no token reference ran through the gateway")
+	}
+	session := envValue(env, "VAKHTER_SESSION")
+	if !strings.HasPrefix(session, "claude-") || !sessionNamePattern.MatchString(session) {
+		t.Errorf("VAKHTER_SESSION %q", session)
+	}
+	if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "VAKHTER_TOKEN=") }) {
+		t.Error("the harness got the owner's token")
+	}
+	_, again, _ := agentShimRun(t, w, true)
+	if envValue(again, "VAKHTER_SESSION") == session {
+		t.Error("two starts share one session")
+	}
+}
+
+func TestAgentShimRunsAHarnessThatReadsATokenReferenceThroughTheGateway(t *testing.T) {
+	w := newShimWorld(t)
+	path, env, _ := agentShimRun(t, w, true, "CLAUDE_CODE_OAUTH_TOKEN=vakhter://anthropic#claude")
+	if !slices.Contains(env, "through the gateway") || path != filepath.Join(w.bin, "claude") {
+		t.Fatalf("ran %q, %v", path, env)
+	}
+	if envValue(env, "VAKHTER_TOKEN") != "" || envValue(env, "VAKHTER_SESSION") == "" {
+		t.Error("the gateway run is not an agent session")
+	}
+}
+
+func TestAgentShimThatAWrapperStartsAgainStops(t *testing.T) {
+	w := newShimWorld(t)
+	var code int
+	msg := captureStderr(t, func() {
+		path, _, c := agentShimRun(t, w, false, agentShimPID+"="+strconv.Itoa(os.Getpid()))
+		code = c
+		if path != "" {
+			t.Errorf("ran %q", path)
+		}
+	})
+	if code != 1 || !strings.Contains(msg, "started the agent shim again") {
+		t.Fatalf("%d %q", code, msg)
+	}
+}
+
+func TestShimsSyncAgentMakesTheLinksInTheAgentShimsFolder(t *testing.T) {
+	w := newShimWorld(t)
+	t.Setenv("HOME", t.TempDir())
+	var out bytes.Buffer
+	if err := (&cli{out: &out, errOut: &bytes.Buffer{}}).syncShims([]string{"--agent", "claude", "codex"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := agentShimsDir(defaultHome())
+	if out.String() != dir+"\n" {
+		t.Fatalf("%q", out.String())
+	}
+	for _, n := range []string{"claude", "codex"} {
+		if got, _ := os.Readlink(filepath.Join(dir, n)); got != w.self {
+			t.Errorf("%s -> %q", n, got)
+		}
+	}
+	if _, err := os.Lstat(shimsDir(defaultHome())); !os.IsNotExist(err) {
+		t.Error("--agent touched the shims folder")
 	}
 }

@@ -25,6 +25,10 @@ const (
 	sslCertFile = "SSL_CERT_FILE"
 )
 
+// IsReference says whether an env value is a token reference, which Fill
+// replaces.
+func IsReference(value string) bool { return strings.HasPrefix(value, refPrefix) }
+
 // entryName is the policy's pattern for tool and secret names.
 var entryName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 

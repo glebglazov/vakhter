@@ -1,5 +1,7 @@
 # A launcher names the agent session of a harness, and an agent's env holds no owner token
 
+> **Changed by [ADR 0064](0064-vakhter-owns-the-shell-and-agent-wiring.md):** the launcher is an agent shim that vakhter makes (`vakhter shims sync --agent`), and the `~/.zshenv` lines come from `vakhter shell-init`.
+
 > **Amended by [ADR 0057](0057-an-agent-session-token-ends-after-its-session-ttl-with-no-use.md):** the token of an agent session ends after the `session_ttl` with no use, not after the `session_ttl` from its issue.
 
 [ADR 0038](0038-an-agent-session-gets-its-own-token-and-a-marked-grant-needs-a-phone-approval-on-use.md) saw an agent session only by the variables that Claude Code sets in the commands of its agent. Three things fell outside it. The harness itself, such as `claude-p`, which runs `vakhter run -- claude`, ran before those variables existed, so its own calls went as the owner. Codex, OpenCode and pi set no such variables, so their commands went as the owner. And `~/.zshenv` read `gleb.token` into `VAKHTER_TOKEN` in every shell, so each agent's shell held the owner's token.

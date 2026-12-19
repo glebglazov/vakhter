@@ -2,12 +2,17 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/glebglazov/vakhter/internal/runenv"
 )
 
 // Seams that tests swap.
@@ -30,16 +35,25 @@ var (
 // shimMain runs the real command that the shim called name stands for, and
 // returns an exit code only when it could not start it. With the gateway up
 // the command runs as under `vakhter run`; with no gateway it runs plain, so a
-// shim never makes a command fail that would work without it.
+// shim never makes a command fail that would work without it. An agent shim
+// first makes the process a new agent session.
 func shimMain(ctx context.Context, name string, args []string) int {
 	self, err := vakhterBinary()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "vakhter:", err)
 		return 1
 	}
-	skip := []string{filepath.Join(defaultHome(), "shims")}
+	home := defaultHome()
+	skip := []string{shimsDir(home), agentShimsDir(home)}
 	if strings.Contains(os.Args[0], "/") {
 		skip = append(skip, filepath.Dir(os.Args[0]))
+	}
+	agent := resolved(filepath.Join(agentShimsDir(home), name)) == self
+	if agent {
+		if err := startAgentSession(name); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
 	}
 	real, err := findReal(name, os.Getenv("PATH"), skip, self)
 	if err != nil {
@@ -47,7 +61,7 @@ func shimMain(ctx context.Context, name string, args []string) int {
 		return 127
 	}
 	argv := append([]string{name}, args...)
-	if isSocket(defaultSocket()) {
+	if isSocket(defaultSocket()) && (!agent || harnessReadsReference(name, os.Environ())) {
 		err := throughGateway(ctx, defaultGatewayOpts(), real, argv)
 		if err == nil {
 			return 0
@@ -61,6 +75,58 @@ func shimMain(ctx context.Context, name string, args []string) int {
 		return 126
 	}
 	return 0
+}
+
+// The shims folders in the owner's vakhter home. Each holds links to vakhter;
+// shell-init puts the agent shims first on PATH, then the shims.
+func shimsDir(home string) string      { return filepath.Join(home, "shims") }
+func agentShimsDir(home string) string { return filepath.Join(home, "agent-shims") }
+
+// The names that setup makes shims for when a folder has none of its own.
+var (
+	defaultShims      = []string{"gh", "npm"}
+	defaultAgentShims = []string{"claude", "codex", "opencode", "pi"}
+)
+
+// agentShimPID holds the process ID of the last agent shim. Exec keeps the
+// ID, so an agent shim that meets its own ID was started again by the
+// command that it ran: a wrapper further on PATH that finds the agent shim.
+const agentShimPID = "VAKHTER_AGENT_SHIM_PID"
+
+// startAgentSession makes this process and every command that it starts one
+// new agent session of the harness name: VAKHTER_SESSION names it, and the
+// owner's VAKHTER_TOKEN goes, so the agent cannot read it from its env.
+func startAgentSession(name string) error {
+	pid := strconv.Itoa(os.Getpid())
+	if os.Getenv(agentShimPID) == pid {
+		return fmt.Errorf("%s: the real %s started the agent shim again: remove the other wrapper of %s from PATH", name, name, name)
+	}
+	id := make([]byte, 16)
+	if _, err := rand.Read(id); err != nil {
+		return err
+	}
+	session := fmt.Sprintf("%s-%x-%x-%x-%x-%x", name, id[0:4], id[4:6], id[6:8], id[8:10], id[10:])
+	if !sessionNamePattern.MatchString(session) {
+		return fmt.Errorf("%s: the name is too long for an agent session", name)
+	}
+	os.Setenv(sessionVar, session)
+	os.Setenv(agentShimPID, pid)
+	os.Unsetenv(runenv.TokenVar)
+	return nil
+}
+
+// harnessTokenVars are the env vars where a harness reads the key of its own
+// model calls. When one holds a token reference, the harness runs through the
+// gateway, which fills it with the session's token.
+var harnessTokenVars = map[string][]string{
+	"claude": {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"},
+	"codex":  {"OPENAI_API_KEY"},
+}
+
+func harnessReadsReference(name string, environ []string) bool {
+	return slices.ContainsFunc(harnessTokenVars[name], func(v string) bool {
+		return runenv.IsReference(envValue(environ, v))
+	})
 }
 
 func isSocket(path string) bool {
@@ -114,12 +180,15 @@ func isExecutable(p string) bool {
 
 // syncShims makes the shims of one folder match names: one link to vakhter
 // for each name. It removes a link that points at a file called vakhter and
-// is not listed, and leaves every other entry alone.
+// is not listed, and leaves every other entry alone. With --agent the folder
+// is the agent shims folder.
 func (c *cli) syncShims(args []string) error {
-	dir := filepath.Join(defaultHome(), "shims")
+	dir, agent := "", false
 	var names []string
 	for i := 0; i < len(args); i++ {
 		switch {
+		case args[i] == "--agent":
+			agent = true
 		case args[i] == "--dir" && i+1 < len(args):
 			dir = args[i+1]
 			i++
@@ -136,8 +205,12 @@ func (c *cli) syncShims(args []string) error {
 			return fmt.Errorf("shims sync: %q is not a command name for a shim", n)
 		}
 	}
-	if dir == "" {
+	if home := defaultHome(); dir == "" && home == "" {
 		return errors.New("shims sync: no home: pass --dir")
+	} else if dir == "" && agent {
+		dir = agentShimsDir(home)
+	} else if dir == "" {
+		dir = shimsDir(home)
 	}
 	self, err := vakhterBinary()
 	if err != nil {
