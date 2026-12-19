@@ -32,29 +32,34 @@ type mac struct {
 	priv *ecdsa.PrivateKey
 }
 
-// macRig is a gateway whose policy accepts a passkey and Touch ID, with the
-// prompt program installed where the gateway looks for it. The files belong to
-// the test's user, who stands in for root.
-func macRig(t *testing.T, tweak ...func(*Config)) *rig {
+// promptProgram installs the prompt program where the gateway looks for it
+// and pins its code. The files belong to the test's user, who stands in for
+// root.
+func promptProgram(t *testing.T) func(*Config) {
 	t.Helper()
 	dir := t.TempDir()
 	os.Chmod(dir, 0o755) // the gateway refuses a folder that others may write, as a umask of 002 makes it
 	binary, plist := filepath.Join(dir, "vakhter-prompt"), filepath.Join(dir, "prompt.plist")
 	os.WriteFile(binary, []byte("program"), 0o755)
 	os.WriteFile(plist, []byte("plist"), 0o644)
-	base := func(c *Config) {
+	return func(c *Config) {
 		c.PromptBinary, c.PromptPlist, c.RootUID = binary, plist, os.Getuid()
 		c.Code = func(*net.UnixConn) (codeid.Identity, error) {
 			return codeid.Identity{CDHash: pinnedHash, Path: binary, Runtime: true}, nil
 		}
 		c.ProofWait = 5 * time.Second
+		if err := os.WriteFile(filepath.Join(c.State, promptPinFile), []byte(pinnedHash+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
+}
+
+// macRig is a gateway whose policy accepts a passkey and Touch ID, with the
+// prompt program installed.
+func macRig(t *testing.T, tweak ...func(*Config)) *rig {
+	t.Helper()
 	files := map[string]string{"all.yaml": "gateway: {proofs: [passkey, touch_id]}\n" + basePolicy}
-	r := newRig(t, files, append([]func(*Config){base}, tweak...)...)
-	if err := os.WriteFile(filepath.Join(r.state, promptPinFile), []byte(pinnedHash+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return r
+	return newRig(t, files, append([]func(*Config){promptProgram(t)}, tweak...)...)
 }
 
 // enrollMac gives the gateway the public key of a new software key.

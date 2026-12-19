@@ -184,10 +184,10 @@ standard library: `gopkg.in/yaml.v3`.
     `~/Library/Application Support/vakhter/policy.d/`). Removals apply at
     once. Additions wait for `vakhter policy approve`, which needs a proof
     (ADR 0031). `vakhter policy show` prints the joined policy and what waits.
-  - `vakhter token issue --as NAME [--ttl 12h] [--sudo]`: asks the gateway,
+  - `vakhter token issue --as NAME [--ttl 12h]`: asks the gateway,
     which writes `tokens.json` and returns the new gateway token. The CLI
     prints it one time.
-  - `vakhter ca renew [--sudo]`: a new gateway CA, trusted, with the old
+  - `vakhter ca renew`: a new gateway CA, trusted, with the old
     one kept aside and removed from the keychain.
   - `vakhter token list`: each token's ID, caller and expiry.
   - The gateway token's place in a tool's header: the last word (after its

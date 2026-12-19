@@ -255,31 +255,9 @@ func TestPolicyStageSaysWhatWaitsForApproval(t *testing.T) {
 	}
 }
 
-func TestAHumanTokenPrintsTheChallengeAndSudoRunsTheProve(t *testing.T) {
-	g := startGateway(t, map[string]string{"all.yaml": "gateway:\n  proofs: [passkey, sudo_password]\n" + testPolicy})
-	var gotNonce, gotSocket string
-	old := sudoProve
-	sudoProve = func(self, socket, nonce string, c *cli) error {
-		gotNonce, gotSocket = nonce, socket
-		return errors.New("stop here")
-	}
-	t.Cleanup(func() { sudoProve = old })
-
-	_, stderr, err := g.vk("", "token", "issue", "--as", "gleb", "--sudo")
-	if err == nil || !strings.Contains(err.Error(), "sudo proof: stop here") {
-		t.Fatalf("err = %v", err)
-	}
-	if gotNonce == "" || gotSocket != g.socket || !strings.Contains(stderr, "gleb") {
-		t.Fatalf("nonce %q socket %q stderr %q", gotNonce, gotSocket, stderr)
-	}
-}
-
-func TestSudoFlagDoesNotRunSudoWhereThePolicyDoesNotAcceptIt(t *testing.T) {
+func TestTheSudoFlagIsGone(t *testing.T) {
 	g := startGateway(t, map[string]string{"all.yaml": testPolicy})
-	old := sudoProve
-	sudoProve = func(string, string, string, *cli) error { t.Fatal("sudo ran"); return nil }
-	t.Cleanup(func() { sudoProve = old })
-	if _, _, err := g.vk("", "token", "issue", "--as", "gleb", "--sudo"); err == nil {
+	if _, _, err := g.vk("", "token", "issue", "--as", "gleb", "--sudo"); err == nil || !strings.Contains(err.Error(), "flag provided but not defined: -sudo") {
 		t.Fatalf("err = %v", err)
 	}
 }

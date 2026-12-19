@@ -119,9 +119,8 @@ An operation that needs a proof has two steps on the one connection:
    the accepted proofs. The gateway keeps the prepared operation for 60
    seconds (5 minutes for the registration of `proof.enroll`).
 2. **Commit.** The proof comes from another place: the phone posts the
-   signed assertion to the approval page, or root runs
-   `sudo -k vakhter prove NONCE` where the approved policy accepts
-   `sudo_password`. The CLI only waits on its connection. The gateway
+   signed assertion to the approval page, or the Mac's prompt program
+   sends a Touch ID signature. The CLI only waits on its connection. The gateway
    uses the nonce one time only, does exactly the prepared operation, and
    writes the result on the same connection. A change of the files after
    the prepare step has no effect. If the client closes the connection or
@@ -129,7 +128,6 @@ An operation that needs a proof has two steps on the one connection:
 
 The proofs that apply are those of the approved policy, never those of a
 staged one. The passkey is not offered when the approval page does not run.
-With `--sudo`, the CLI runs `sudo -k vakhter prove NONCE` itself.
 
 `proof.enroll` with a root peer and no enrolled key needs no proof. The
 gateway then writes a second line that looks like a challenge but has no
@@ -180,11 +178,11 @@ The policy names the proofs that the installation accepts. One file of
 
 ```yaml
 gateway:
-  proofs: [passkey, sudo_password]   # default: [passkey]
+  proofs: [passkey, touch_id]   # default: [passkey]
 ```
 
-`sudo_password` belongs only on a machine where no agent runs as your
-user (ADR 0032). `touch_id` is a proof where the prompt program of ADR 0028
+The sudo password is no proof (ADR 0062): a policy that names
+`sudo_password` does not load. `touch_id` is a proof where the prompt program of ADR 0028
 is installed and a key is enrolled (ADR 0040). The gateway asks it at the
 same time as the passkey, and the first valid proof wins.
 
@@ -266,11 +264,10 @@ is root.
 5. Run `vakhter proof list` to see the new passkey.
 
 `proof reset` is an operation of the socket that only root can send. It
-needs no passkey, because the lost phone cannot give one. The sudo password
-is its proof. So the limit of `sudo_password` holds here too: on a machine
-where an agent runs as your user, an agent can get the sudo password and
-remove your passkeys. The audit entry shows when this happens. It does not
-stop it.
+needs no passkey, because the lost phone cannot give one. Root is its
+proof. So on a machine where an agent runs as your user, an agent that can
+get the sudo password can remove your passkeys. The audit entry shows
+when this happens. It does not stop it.
 
 `proof reset` removes the passkeys only. It does not touch tokens, the
 policy or the secret zeros. When the phone is stolen and not only lost,
@@ -318,28 +315,12 @@ by the prompt program, the gateway keeps its public key in
   macOS login password also works. That is useful when the lid is closed,
   but then the proof is only as strong as a password.
 
-### sudo_password
-
-- The CLI runs itself again as `sudo -k vakhter …`. `-k` makes sudo ask
-  for the password and ignore a password given a few minutes before. The
-  copy that runs as root sends the commit. The gateway accepts the commit
-  as proven because the peer's uid is 0.
-- The CLI shows the text of the operation in the terminal before sudo
-  asks, because the sudo prompt shows only "Password:".
-- Only where no agent runs as your user (ADR 0032). An agent that runs as
-  you can put a fake `sudo` in your shell files and get the password.
-- This proof is only as strong as sudoers. A `NOPASSWD` rule for your user
-  makes it no proof at all. `vakhter status` warns when `sudo -n true`
-  works.
-
 ### The limit of a local prompt
 
 The CLI that shows the prompt runs as you, and so does an agent. An agent
 can show a Touch ID prompt with the text "approve agent session" and send
 the signature for a different challenge, for example a new broad grant. The
 fingerprint proves that a person was present, not what the person read.
-The sudo prompt has the same limit, and in addition an agent can read a
-password that you type into its terminal.
 
 - **Decided (O2 = b, the prompt program):** the options were:
   - a) Accept the limit until phone approval (ADR 0003). The phone shows
@@ -354,8 +335,6 @@ password that you type into its terminal.
     audit token (`LOCAL_PEERTOKEN`). Then it does not matter who started
     the program. More code and more parts, but the text comes from the
     gateway.
-  - The sudo proof keeps this limit with either option: over SSH there is
-    no prompt program, and a root peer is all the gateway can check.
   - Recommendation: b. Without it, a proof only stops an agent that does
     not try.
 
@@ -568,7 +547,7 @@ Without `sudo`, `doctor --fix` stops and says to use `sudo`.
 
 | ID | Question | Recommendation |
 |---|---|---|
-| O1 | Touch ID key: `biometryCurrentSet` or `userPresence`? | `biometryCurrentSet`. The sudo proof is already the fallback. |
+| O1 | Touch ID key: `biometryCurrentSet` or `userPresence`? | `biometryCurrentSet`. The passkey is the fallback. |
 | O2 | The prompt text comes from a program that runs as you. Accept that, or add a root-owned prompt program that the gateway checks by its cdhash? | The root-owned prompt program. |
 | O3 | Secret zeros of a system user: a file owned by `_vakhter`, or the System keychain? | The file, and a change to ADR 0020. |
 | O4 | Until the work account has a service account: wait, ship with personal only, or copy the work secrets? | Ship with personal only, and ask the work 1Password admin. |

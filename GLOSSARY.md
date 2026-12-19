@@ -148,7 +148,7 @@ The gateway that sends the notices of other gateways to the phones that subscrib
 _Avoid_: push server, approval server, notification relay
 
 **Proof reset**:
-`sudo vakhter proof reset`: root removes every passkey and every approver device, for a lost phone, and the audit log names each one. The phone cannot prove its own replacement, so the sudo password is the proof. `sudo vakhter setup` then enrolls the new phone.
+`sudo vakhter proof reset`: root removes every passkey and every approver device, for a lost phone, and the audit log names each one. The phone cannot prove its own replacement, so root is the proof. `sudo vakhter setup` then enrolls the new phone.
 
 **Doctor**:
 `vakhter doctor`: it checks the parts of the tool gateway in the order of their dependencies. The first failed check of a chain is the root cause, and the checks after it do not run. `sudo vakhter doctor --fix` also fixes the faults that root alone can fix and that need no proof.
@@ -181,7 +181,7 @@ A passkey signature over the hash of the staged policy files and the next policy
 _Avoid_: signed config, policy bundle, approval (for the signature)
 
 **Policy version**:
-The number of the newest signed policy that a gateway applied, kept in `state/policy-version.json`, not in the policy files. Only a passkey signature moves it. A gateway refuses a signed policy whose version is not higher than its own, so an old signature cannot take back a removal. Touch ID and the sudo password approve on one gateway and do not move it. `vakhter status`, `vakhter policy show` and doctor show it.
+The number of the newest signed policy that a gateway applied, kept in `state/policy-version.json`, not in the policy files. Only a passkey signature moves it. A gateway refuses a signed policy whose version is not higher than its own, so an old signature cannot take back a removal. Touch ID approves on one gateway and do not move it. `vakhter status`, `vakhter policy show` and doctor show it.
 _Avoid_: revision, serial, generation
 
 **Control socket**:

@@ -3,7 +3,7 @@
 // only way to read the token store, to write the policy or to issue a human
 // token, so a process that runs as the owner can do none of these by itself.
 // An operation that adds rights runs only after a proof (a passkey on the
-// phone, or the sudo password where the policy accepts it).
+// phone, or Touch ID at the Mac where the policy accepts it).
 package control
 
 import (
@@ -222,10 +222,6 @@ type AuditArgs struct {
 type SourceSetArgs struct {
 	Name string `json:"name"`
 	Zero []byte `json:"zero"`
-}
-
-type ProveArgs struct {
-	Nonce string `json:"nonce"`
 }
 
 // Status is what the gateway says about itself.

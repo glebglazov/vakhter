@@ -29,7 +29,7 @@ var endOwnerSessions = secrets.EndOwnerSessions
 // with the owner's own session, and sends them with one proof. The gateway
 // reads its own sources in the same step.
 func (c *cli) secretsLoad(ctx context.Context, args []string) error {
-	fs, f := newFlags("secrets load", true)
+	fs, f := newFlags("secrets load")
 	refresh := fs.Bool("refresh", false, "read every granted secret again, also the loaded ones, and replace the values")
 	names, err := parseMixed(fs, args)
 	if err != nil {

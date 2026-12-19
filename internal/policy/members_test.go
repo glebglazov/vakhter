@@ -168,7 +168,7 @@ func TestAGatewayTakesItsProofsFromItsOwnEntryAndNoOtherGatewaySeesThem(t *testi
 	if hz := p.Holds("hetzner-workbench"); !slices.Equal(hz.Gateway.Proofs, []ProofKind{Passkey}) {
 		t.Fatalf("hetzner-workbench runs with %v", hz.Gateway.Proofs)
 	}
-	other := parse(t, edit(t, doc, "secrets_from: macbook-tds-1}", "secrets_from: macbook-tds-1, proofs: [sudo_password]}"))
+	other := parse(t, edit(t, doc, "secrets_from: macbook-tds-1}", "secrets_from: macbook-tds-1, proofs: [touch_id]}"))
 	if d := Compare(mac, other.Holds("macbook-tds-1")); len(d.Additions)+len(d.Removals) != 0 {
 		t.Fatalf("the proofs of another gateway change the Mac: %+v", d)
 	}

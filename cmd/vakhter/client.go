@@ -10,7 +10,6 @@ import (
 	"io"
 	iofs "io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -21,20 +20,14 @@ import (
 	"github.com/glebglazov/vakhter/internal/policy"
 )
 
-// A command that talks to the gateway has --socket, and one that may need a
-// proof also has --sudo.
+// A command that talks to the gateway has --socket.
 type socketFlags struct {
 	socket *string
-	sudo   *bool
 }
 
-func newFlags(name string, withSudo bool) (*flag.FlagSet, socketFlags) {
+func newFlags(name string) (*flag.FlagSet, socketFlags) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	f := socketFlags{socket: fs.String("socket", defaultSocket(), "the gateway's control socket")}
-	if withSudo {
-		f.sudo = fs.Bool("sudo", false, "prove with the sudo password where the policy accepts it")
-	}
-	return fs, f
+	return fs, socketFlags{socket: fs.String("socket", defaultSocket(), "the gateway's control socket")}
 }
 
 // parseMixed parses args so that a flag may come before or after a name, and
@@ -57,23 +50,12 @@ func parseMixed(fs *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
-// selfPath and sudoProve are variables so that a test sees what would run.
-var (
-	selfPath  = executablePath
-	sudoProve = func(self, socket, nonce string, c *cli) error {
-		cmd := exec.Command("sudo", "-k", self, "prove", "--socket", socket, nonce)
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.errOut, c.errOut
-		return cmd.Run()
-	}
-	// sudoWithoutPassword says whether sudo would run with no password, which
-	// makes the sudo proof no proof at all.
-	sudoWithoutPassword = func() bool { return exec.Command("sudo", "-n", "true").Run() == nil }
-)
+// selfPath is a variable so that a test sees what would run.
+var selfPath = executablePath
 
-// onChallenge prints what the gateway says before it waits, and, with --sudo,
-// proves with the sudo password where the challenge accepts it. The text and
+// onChallenge prints what the gateway says before it waits. The text and
 // the link go to stderr, so that stdout holds only the result.
-func (c *cli) onChallenge(f socketFlags) func(control.Challenge) error {
+func (c *cli) onChallenge() func(control.Challenge) error {
 	return func(ch control.Challenge) error {
 		fmt.Fprintln(c.errOut, ch.Text)
 		if ch.Link != "" {
@@ -86,19 +68,6 @@ func (c *cli) onChallenge(f socketFlags) func(control.Challenge) error {
 		if ch.Nonce == "" { // a second line of enroll: nothing to prove here
 			return nil
 		}
-		if f.sudo != nil && *f.sudo {
-			if !slices.Contains(ch.Accepts, policy.SudoPassword) {
-				return errors.New("the policy does not accept the sudo password for this: use the passkey")
-			}
-			self, err := selfPath()
-			if err != nil {
-				return err
-			}
-			if err := sudoProve(self, *f.socket, ch.Nonce, c); err != nil {
-				return fmt.Errorf("sudo proof: %w", err)
-			}
-			return nil
-		}
 		if slices.Contains(ch.Accepts, policy.TouchID) {
 			fmt.Fprintln(c.errOut, "Or touch the sensor at the Mac when it asks.")
 		}
@@ -109,11 +78,11 @@ func (c *cli) onChallenge(f socketFlags) func(control.Challenge) error {
 
 // ask sends one operation and returns its result.
 func ask[R any](ctx context.Context, c *cli, f socketFlags, op string, args any) (R, error) {
-	return control.Call[R](ctx, *f.socket, op, args, c.onChallenge(f))
+	return control.Call[R](ctx, *f.socket, op, args, c.onChallenge())
 }
 
 func (c *cli) status(ctx context.Context, args []string) error {
-	fs, f := newFlags("status", false)
+	fs, f := newFlags("status")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -165,14 +134,11 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	for _, n := range st.NotLoaded {
 		fmt.Fprintf(c.out, "secret not loaded: %s\n", n)
 	}
-	if slices.Contains(st.Proofs, policy.SudoPassword) && sudoWithoutPassword() {
-		fmt.Fprintln(c.out, "warning: sudo runs with no password for you, so the sudo proof proves nothing")
-	}
 	return nil
 }
 
 func (c *cli) issueToken(ctx context.Context, args []string) error {
-	fs, f := newFlags("token issue", true)
+	fs, f := newFlags("token issue")
 	as := fs.String("as", "", "name of the caller, as the policy lists it")
 	ttl := fs.Duration("ttl", 0, "lifetime of the token; default: 30 days for a human, the session_ttl for an agent")
 	if err := fs.Parse(args); err != nil {
@@ -213,7 +179,7 @@ func (c *cli) issueTo(ctx context.Context, f socketFlags, as string, ttl time.Du
 }
 
 func (c *cli) listTokens(ctx context.Context, args []string) error {
-	fs, f := newFlags("token list", false)
+	fs, f := newFlags("token list")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -240,7 +206,7 @@ var tokenID = regexp.MustCompile(`^[0-9a-f]{8}$`)
 // revokeTokens removes tokens by ID, as token list and the audit log show it,
 // or each token of one caller. No proof: a revoke only takes rights away.
 func (c *cli) revokeTokens(ctx context.Context, args []string) error {
-	fs, f := newFlags("token revoke", false)
+	fs, f := newFlags("token revoke")
 	as := fs.String("as", "", "revoke each token of this caller")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -266,7 +232,7 @@ func (c *cli) revokeTokens(ctx context.Context, args []string) error {
 // stagePolicy sends the files of a policy folder. It needs no proof: a removal
 // applies at once and an addition waits for policy approve.
 func (c *cli) stagePolicy(ctx context.Context, args []string) error {
-	fs, f := newFlags("policy stage", false)
+	fs, f := newFlags("policy stage")
 	names, err := parseMixed(fs, args)
 	if err != nil {
 		return err
@@ -314,7 +280,7 @@ func (c *cli) stagePolicy(ctx context.Context, args []string) error {
 }
 
 func (c *cli) approvePolicy(ctx context.Context, args []string) error {
-	fs, f := newFlags("policy approve", true)
+	fs, f := newFlags("policy approve")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -324,7 +290,7 @@ func (c *cli) approvePolicy(ctx context.Context, args []string) error {
 // showPolicy prints the policy that runs, with the file of each entry, and
 // what waits. References are pointers, not secrets, so they may be printed.
 func (c *cli) showPolicy(ctx context.Context, args []string) error {
-	fs, f := newFlags("policy show", false)
+	fs, f := newFlags("policy show")
 	as := fs.String("as", "", "show what the calls of this caller get, host by host")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -363,7 +329,7 @@ func policyVersionLine(v control.PolicyVersion) string {
 }
 
 func (c *cli) renewCA(ctx context.Context, args []string) error {
-	fs, f := newFlags("ca renew", true)
+	fs, f := newFlags("ca renew")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -397,7 +363,7 @@ func (c *cli) trustRenewed(res control.CARenewResult) error {
 }
 
 func (c *cli) enrollProof(ctx context.Context, args []string) error {
-	fs, f := newFlags("proof enroll", true)
+	fs, f := newFlags("proof enroll")
 	name := fs.String("name", "phone", "a name for the passkey")
 	touchID := fs.Bool("touch-id", false, "enroll the Touch ID key of this Mac instead of a passkey")
 	if err := fs.Parse(args); err != nil {
@@ -444,7 +410,7 @@ func (c *cli) confirmAddress(ctx context.Context, f socketFlags, res control.Enr
 // addDevice makes a new device an approver device: it signs a link with a
 // passkey that the gateway knows, and the person confirms its address.
 func (c *cli) addDevice(ctx context.Context, args []string) error {
-	fs, f := newFlags("proof device add", true)
+	fs, f := newFlags("proof device add")
 	name := fs.String("name", "", "a name for the device, such as ipad")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -465,7 +431,7 @@ func (c *cli) addDevice(ctx context.Context, args []string) error {
 }
 
 func (c *cli) removeDevice(ctx context.Context, args []string) error {
-	fs, f := newFlags("proof device remove", true)
+	fs, f := newFlags("proof device remove")
 	names, err := parseMixed(fs, args)
 	if err != nil {
 		return err
@@ -482,7 +448,7 @@ func (c *cli) removeDevice(ctx context.Context, args []string) error {
 }
 
 func (c *cli) listDevices(ctx context.Context, args []string) error {
-	fs, f := newFlags("proof device list", false)
+	fs, f := newFlags("proof device list")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -497,7 +463,7 @@ func (c *cli) listDevices(ctx context.Context, args []string) error {
 }
 
 func (c *cli) removeProof(ctx context.Context, args []string) error {
-	fs, f := newFlags("proof remove", true)
+	fs, f := newFlags("proof remove")
 	names, err := parseMixed(fs, args)
 	if err != nil {
 		return err
@@ -513,7 +479,7 @@ func (c *cli) removeProof(ctx context.Context, args []string) error {
 }
 
 func (c *cli) listProofs(ctx context.Context, args []string) error {
-	fs, f := newFlags("proof list", false)
+	fs, f := newFlags("proof list")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -535,7 +501,7 @@ func (c *cli) listProofs(ctx context.Context, args []string) error {
 // JSON line each, for proof import on another gateway of the same passkey
 // address. Nothing in it is a secret.
 func (c *cli) exportProofs(ctx context.Context, args []string) error {
-	fs, f := newFlags("proof export", false)
+	fs, f := newFlags("proof export")
 	name := fs.String("name", "", "export only the passkey with this name")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -556,7 +522,7 @@ func (c *cli) exportProofs(ctx context.Context, args []string) error {
 // importProofs reads what proof export printed, from a file or stdin, and
 // adds those passkeys with one proof.
 func (c *cli) importProofs(ctx context.Context, args []string) error {
-	fs, f := newFlags("proof import", true)
+	fs, f := newFlags("proof import")
 	names, err := parseMixed(fs, args)
 	if err != nil {
 		return err
@@ -605,10 +571,10 @@ func (c *cli) importProofs(ctx context.Context, args []string) error {
 }
 
 // resetProofs removes every passkey and every approver device, for a lost phone. Root only, and the
-// person confirms the count first: the phone cannot prove this, so sudo is
+// person confirms the count first: the phone cannot prove this, so root is
 // the proof, and the audit log keeps the names.
 func (c *cli) resetProofs(ctx context.Context, args []string) error {
-	fs, f := newFlags("proof reset", false)
+	fs, f := newFlags("proof reset")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -641,7 +607,7 @@ func (c *cli) resetProofs(ctx context.Context, args []string) error {
 }
 
 func (c *cli) readAudit(ctx context.Context, args []string) error {
-	fs, f := newFlags("audit", false)
+	fs, f := newFlags("audit")
 	last := fs.Int("n", 20, "how many of the last lines to print")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -660,7 +626,7 @@ func (c *cli) readAudit(ctx context.Context, args []string) error {
 // does not show in a process list or shell history. Root only: the gateway
 // refuses any other peer.
 func (c *cli) setSource(ctx context.Context, args []string) error {
-	fs, f := newFlags("source set", false)
+	fs, f := newFlags("source set")
 	names, err := parseMixed(fs, args)
 	if err != nil {
 		return err
@@ -681,19 +647,4 @@ func (c *cli) setSource(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "secret not loaded: %s\n", n)
 	}
 	return nil
-}
-
-// prove is the root side of the sudo proof: `vakhter --sudo` runs it as
-// `sudo -k vakhter prove NONCE`.
-func (c *cli) prove(ctx context.Context, args []string) error {
-	fs, f := newFlags("prove", false)
-	names, err := parseMixed(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(names) != 1 {
-		return errors.New("prove takes the nonce of a challenge")
-	}
-	_, err = ask[map[string]bool](ctx, c, f, "prove", control.ProveArgs{Nonce: names[0]})
-	return err
 }

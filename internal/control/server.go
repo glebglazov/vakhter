@@ -619,12 +619,6 @@ func (s *Server) Prove(nonce string, a proof.Assertion) error {
 	})
 }
 
-// proveAsRoot is the sudo proof: the peer is root, which only the operation
-// "prove" accepts.
-func (s *Server) proveAsRoot(nonce string) error {
-	return s.markProven(nonce, policy.SudoPassword, nil)
-}
-
 // Party is the relying party that the passkeys are for.
 func (s *Server) Party() proof.Party { return s.cfg.Party }
 

@@ -297,12 +297,10 @@ func TestOwnerAndRootAreAnswered(t *testing.T) {
 	}
 }
 
-func TestOnlyRootMaySetASourceAndProve(t *testing.T) {
+func TestOnlyRootMaySetASource(t *testing.T) {
 	r := newRig(t, defaultFiles())
-	for _, op := range []string{"source.set", "prove"} {
-		if got := r.open(r.owner, op, map[string]string{"name": "work", "nonce": "x"}).errorText(); !strings.Contains(got, "root") {
-			t.Errorf("%s: %q", op, got)
-		}
+	if got := r.open(r.owner, "source.set", map[string]string{"name": "work"}).errorText(); !strings.Contains(got, "root") {
+		t.Errorf("%q", got)
 	}
 	zero := "ops_service_account_token_value"
 	res := result[map[string][]string](t, r.open(0, "source.set", SourceSetArgs{Name: "work", Zero: []byte(zero)}))
@@ -543,7 +541,6 @@ func TestStageHoldsBackEachAdditionAndAppliesTheRemovalsAmongThem(t *testing.T) 
 		"a grant":     strings.Replace(basePolicy, "grants: {github: agent}", "grants: {github: [agent, you]}", 1),
 		"a host":      strings.Replace(basePolicy, "hosts: [api.github.com]", "hosts: [api.github.com, uploads.github.com]", 1),
 		"a reference": strings.Replace(basePolicy, "agent: op://Gateway/github-agent/token", "agent: op://Gateway/github-you/token", 1),
-		"a proof":     "gateway:\n  proofs: [passkey, sudo_password]\n" + basePolicy,
 	}
 	for name, next := range additions {
 		t.Run(name, func(t *testing.T) {
@@ -665,54 +662,14 @@ func TestApproveWithNothingStagedIsRefused(t *testing.T) {
 	}
 }
 
-func TestSudoProofNeedsTheApprovedPolicyToAcceptIt(t *testing.T) {
-	t.Run("proofs passkey refuses a root prove", func(t *testing.T) {
-		r := newRig(t, defaultFiles())
-		s := r.open(r.owner, "token.issue", IssueArgs{As: "gleb"})
-		ch := s.challenge()
-		if got := r.open(0, "prove", ProveArgs{Nonce: ch.Nonce}).errorText(); !strings.Contains(got, "does not accept sudo_password") {
-			t.Fatalf("%q", got)
-		}
-		s.errorText()
-		if len(r.tokens()) != 0 {
-			t.Fatal("a root prove ran an operation that does not accept it")
-		}
-	})
-	t.Run("sudo_password accepted", func(t *testing.T) {
-		r := newRig(t, map[string]string{"all.yaml": "gateway:\n  proofs: [passkey, sudo_password]\n" + basePolicy})
-		s := r.open(r.owner, "token.issue", IssueArgs{As: "gleb"})
-		ch := s.challenge()
-		if len(ch.Accepts) != 2 {
-			t.Fatalf("%+v", ch)
-		}
-		// The owner is not root: its prove is refused.
-		if got := r.open(r.owner, "prove", ProveArgs{Nonce: ch.Nonce}).errorText(); !strings.Contains(got, "root") {
-			t.Fatalf("%q", got)
-		}
-		reply := result[map[string]bool](t, r.open(0, "prove", ProveArgs{Nonce: ch.Nonce}))
-		if !reply["proven"] {
-			t.Fatal("not proven")
-		}
-		if res := result[IssueResult](t, s); !strings.HasPrefix(res.Token, "vkt_") {
-			t.Fatalf("%+v", res)
-		}
-		// The nonce is spent.
-		if got := r.open(0, "prove", ProveArgs{Nonce: ch.Nonce}).errorText(); got == "" {
-			t.Fatal("proven twice")
-		}
-	})
-}
-
 func TestAChangeToTheProofsIsApprovedWithTheOldProofs(t *testing.T) {
-	r := newRig(t, defaultFiles())
-	r.stage(map[string]string{"all.yaml": "gateway:\n  proofs: [passkey, sudo_password]\n" + basePolicy})
+	r := macRig(t)
+	r.attach(t, r.enrollMac(t))
+	r.stage(map[string]string{"all.yaml": basePolicy}) // narrows the proofs to the passkey
 	s := r.open(r.owner, "policy.approve", nil)
 	ch := s.challenge()
-	if len(ch.Accepts) != 1 || ch.Accepts[0] != policy.Passkey || !strings.Contains(ch.Text, "~gateway: proofs") {
-		t.Fatalf("%+v", ch)
-	}
-	if got := r.open(0, "prove", ProveArgs{Nonce: ch.Nonce}).errorText(); !strings.Contains(got, "does not accept") {
-		t.Fatalf("a proof that only the new policy accepts approved the change: %q", got)
+	if len(ch.Accepts) != 2 || !strings.Contains(ch.Text, "~gateway: proofs") {
+		t.Fatalf("the change is not approved with the old proofs: %+v", ch)
 	}
 	if err := r.srv.Prove(ch.Nonce, r.assertion(ch.Nonce)); err != nil {
 		t.Fatal(err)
@@ -720,7 +677,7 @@ func TestAChangeToTheProofsIsApprovedWithTheOldProofs(t *testing.T) {
 	result[StageResult](t, s)
 	// From now on the new proofs hold.
 	t2 := r.open(r.owner, "token.issue", IssueArgs{As: "gleb"})
-	if ch := t2.challenge(); len(ch.Accepts) != 2 {
+	if ch := t2.challenge(); len(ch.Accepts) != 1 || ch.Accepts[0] != policy.Passkey {
 		t.Fatalf("%+v", ch)
 	}
 }
