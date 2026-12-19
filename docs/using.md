@@ -277,7 +277,8 @@ For each gateway, the script builds vakhter for its OS and architecture,
 installs it, and runs `sudo vakhter setup`. You type the sudo password of
 each machine. At the end it runs `vakhter status` on each one.
 
-- `local` is this machine. The command goes to `~/.local/bin/vakhter`. Set
+- `local` is this machine. The command replaces the `vakhter` that is on
+  your PATH. With none on PATH, it goes to `BINDIR` (`/usr/local/bin`). Set
   `LOCAL_BINDIR` for another folder.
 - Each other word is an ssh host. Use the full host name that the host key
   check knows, for example `alex@linux.tail1234.ts.net`. The command goes to

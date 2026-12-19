@@ -5,7 +5,15 @@
 set -eu
 
 GO=${GO:-go}
-LOCAL_BINDIR=${LOCAL_BINDIR:-$HOME/.local/bin}
+# The local command is replaced where the shell finds it today, so the shims
+# that point at it run the new one; with none on PATH it goes to BINDIR.
+if [ -z "${LOCAL_BINDIR:-}" ]; then
+	if current=$(command -v vakhter 2>/dev/null); then
+		LOCAL_BINDIR=$(dirname "$current")
+	else
+		LOCAL_BINDIR=${BINDIR:-/usr/local/bin}
+	fi
+fi
 REMOTE_BIN=${REMOTE_BIN:-/usr/local/bin/vakhter}
 DRY_RUN=${DRY_RUN:-}
 STEP=start
