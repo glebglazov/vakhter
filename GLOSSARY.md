@@ -101,6 +101,10 @@ The 1Password identity of a tool gateway in one 1Password account. It reads only
 **Gateway vault**:
 The 1Password vault that holds the secrets of the tools in one 1Password account. A service account cannot read your Private vault, so each 1Password secret that the tool gateway uses is in a Gateway vault.
 
+**Shim**:
+A link to the vakhter binary that is named for another command, for example `gh` or `ssh`, in a folder at the front of PATH. It finds the real command further on PATH and runs it as `vakhter run` does, or plain when the gateway does not answer. `vakhter shims sync` makes the links.
+_Avoid_: wrapper, alias
+
 ### Callers
 
 **Caller**:

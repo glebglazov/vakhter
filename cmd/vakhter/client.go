@@ -39,7 +39,7 @@ func newFlags(name string, withSudo bool) (*flag.FlagSet, socketFlags) {
 
 // selfPath and sudoProve are variables so that a test sees what would run.
 var (
-	selfPath  = os.Executable
+	selfPath  = executablePath
 	sudoProve = func(self, socket, nonce string, c *cli) error {
 		cmd := exec.Command("sudo", "-k", self, "prove", "--socket", socket, nonce)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.errOut, c.errOut

@@ -129,7 +129,7 @@ var startSSHAgent = func(ctx context.Context, gateway string, env []string) (str
 	if keys, err := (&sshagent.Client{Gateway: gateway, Token: token}).List(ctx); err != nil || len(keys) == 0 {
 		return "", nil
 	}
-	exe, err := os.Executable()
+	exe, err := executablePath()
 	if err != nil {
 		return "", err
 	}
