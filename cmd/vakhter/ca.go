@@ -36,29 +36,20 @@ func (k loginKeychain) Fix(certPath string) string {
 	return "security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db '" + certPath + "'"
 }
 
-func (loginKeychain) path() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Library", "Keychains", "login.keychain-db")
-}
-
 func (k loginKeychain) Trust(certPath string) error {
-	return runSecurity("add-trusted-cert", "-r", "trustRoot", "-k", k.path(), certPath)
+	return runSecurity(func(keychain string) []string {
+		return []string{"add-trusted-cert", "-r", "trustRoot", "-k", keychain, certPath}
+	})
 }
 
 func (k loginKeychain) Remove(sha1 string) error {
-	return runSecurity("delete-certificate", "-Z", sha1, k.path())
+	return runSecurity(func(keychain string) []string { return []string{"delete-certificate", "-Z", sha1, keychain} })
 }
 
 func (k loginKeychain) Verify(certPath string) error {
-	cmd := exec.Command("security", "verify-cert", "-c", certPath)
-	if os.Geteuid() == 0 {
-		// Under sudo the search list is root's, which never holds the user's trust.
-		owner, err := sudoOwner()
-		if err != nil {
-			return err
-		}
-		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(owner.uid), Gid: uint32(owner.gid)}}
-		cmd.Env = append(os.Environ(), "HOME="+owner.home)
+	cmd, err := securityCmd(func(string) []string { return []string{"verify-cert", "-c", certPath} })
+	if err != nil {
+		return err
 	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("security verify-cert: %w: %s", err, strings.TrimSpace(string(out)))
@@ -66,13 +57,37 @@ func (k loginKeychain) Verify(certPath string) error {
 	return nil
 }
 
-func runSecurity(args ...string) error {
-	cmd := exec.Command("security", args...)
+// runSecurity runs security(1) where the user sees its prompt.
+func runSecurity(args func(keychain string) []string) error {
+	cmd, err := securityCmd(args)
+	if err != nil {
+		return err
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("security %s: %w", args[0], err)
+		return fmt.Errorf("security %s: %w", cmd.Args[1], err)
 	}
 	return nil
+}
+
+// securityCmd is security(1) as the user whose login keychain holds the
+// trust, with the arguments that args gives for that keychain. Under sudo it
+// is the account that ran sudo: root's keychain and search list never hold
+// the user's trust, so setup trusts the CA for the user that it sets up.
+func securityCmd(args func(keychain string) []string) (*exec.Cmd, error) {
+	home, _ := os.UserHomeDir()
+	cmd := exec.Command("security")
+	if os.Geteuid() == 0 {
+		owner, err := sudoOwner()
+		if err != nil {
+			return nil, err
+		}
+		home = owner.home
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(owner.uid), Gid: uint32(owner.gid)}}
+		cmd.Env = append(withoutSudoEnv(os.Environ()), "HOME="+home)
+	}
+	cmd.Args = append(cmd.Args, args(filepath.Join(home, "Library", "Keychains", "login.keychain-db"))...)
+	return cmd, nil
 }
 
 var userKeychain = newKeychain(runtime.GOOS)

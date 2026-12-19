@@ -21,7 +21,7 @@ func useOwner(t *testing.T) account {
 	t.Helper()
 	home := t.TempDir()
 	o := account{uid: os.Getuid(), gid: os.Getgid(), home: home}
-	old, oldSelf, oldLoad := sudoOwner, selfPath, loadAsOwner
+	old, oldSelf, oldLoad, oldRun, oldBin := sudoOwner, selfPath, loadAsOwner, runAsOwner, vakhterBinary
 	sudoOwner = func() (account, error) { return o, nil }
 	loadAsOwner = func(account, string, string, *cli) error {
 		t.Error("setup loaded secrets as the owner, and no secret waits for it")
@@ -29,9 +29,17 @@ func useOwner(t *testing.T) account {
 	}
 	binary := filepath.Join(home, "vakhter-build")
 	os.WriteFile(binary, []byte("binary"), 0o755)
+	binary, _ = filepath.EvalSymlinks(binary)
 	selfPath = func() (string, error) { return binary, nil }
+	// A command that setup runs as the owner runs here, as the program file
+	// that setup names.
+	vakhterBinary = selfPath
+	runAsOwner = func(_ account, _ string, args []string, c *cli) error { return run(context.Background(), args, c) }
+	useKeychain(t, &fakeKeychain{})
 	setupWait, setupPoll = 2*time.Second, time.Millisecond
-	t.Cleanup(func() { sudoOwner, selfPath, loadAsOwner = old, oldSelf, oldLoad })
+	t.Cleanup(func() {
+		sudoOwner, selfPath, loadAsOwner, runAsOwner, vakhterBinary = old, oldSelf, oldLoad, oldRun, oldBin
+	})
 	return o
 }
 
@@ -102,6 +110,8 @@ func runSetup(t *testing.T, g *fakeGateway, stdin string, args ...string) (stdou
 func TestSetupDoesEveryStepOnABareMacAndPrintsHowToLoadTheToken(t *testing.T) {
 	f, ts, l := useMac(t)
 	owner := useOwner(t)
+	kc := &fakeKeychain{verifyErr: errors.New("not trusted")}
+	useKeychain(t, kc)
 	f.portClosedFor = 3 // the page needs three looks to come up
 	state := &gatewayState{approvePg: true, humans: []string{"gleb"}}
 	g := startFakeGateway(t, state.answer)
@@ -118,6 +128,10 @@ func TestSetupDoesEveryStepOnABareMacAndPrintsHowToLoadTheToken(t *testing.T) {
 		"enrolled the passkey phone from 100.64.0.31", "+ passkey enrolled",
 		"token file: " + filepath.Join(owner.dataDir(), "gleb.token"), "+ token for gleb",
 		`export VAKHTER_TOKEN="$(cat '` + filepath.Join(owner.dataDir(), "gleb.token") + `')"`,
+		"+ gateway CA trusted in the login keychain",
+		"+ shims gh, npm in " + shimsDir(owner.dataDir()),
+		"+ agent shims claude, codex, opencode, pi in " + agentShimsDir(owner.dataDir()),
+		`eval "$(vakhter shell-init zsh)"`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout lacks %q:\n%s", want, out)
@@ -138,6 +152,15 @@ func TestSetupDoesEveryStepOnABareMacAndPrintsHowToLoadTheToken(t *testing.T) {
 	// The phone steps print the link and a code, the passkey and the token proof both.
 	if n := strings.Count(errOut, "▀") + strings.Count(errOut, "█"); n == 0 || !strings.Contains(errOut, "/enroll/abc") || !strings.Contains(errOut, "/op/n") {
 		t.Errorf("stderr:\n%s", errOut)
+	}
+	if ca := filepath.Join(l.Root, l.Public, "ca.pem"); len(kc.trusted) != 1 || kc.trusted[0] != ca {
+		t.Errorf("trusted %v, want %s", kc.trusted, ca)
+	}
+	self, _ := selfPath()
+	for _, link := range []string{filepath.Join(shimsDir(owner.dataDir()), "gh"), filepath.Join(agentShimsDir(owner.dataDir()), "claude")} {
+		if got, _ := os.Readlink(link); got != self {
+			t.Errorf("%s -> %q, want %s", link, got, self)
+		}
 	}
 	data, _ := os.ReadFile(filepath.Join(owner.dataDir(), "gleb.token"))
 	if strings.TrimSpace(string(data)) != "vkt_the-human-token" || strings.Contains(out+errOut, "vkt_the-human-token") {
@@ -515,3 +538,28 @@ func TestSetupWritesTheSharedPasskeyAddressAndARerunWithoutTheFlagKeepsIt(t *tes
 		t.Fatalf("%v\n%s", err, plist())
 	}
 }
+
+func TestSetupKeepsTheShimsTheOwnerHasAndPrintsTheTrustCommandWhenTheTrustFails(t *testing.T) {
+	useMac(t)
+	owner := useOwner(t)
+	useKeychain(t, &failingKeychain{fakeKeychain{verifyErr: errors.New("not trusted")}})
+	shims := shimsDir(owner.dataDir())
+	os.MkdirAll(shims, 0o755)
+	for _, n := range []string{"ssh", "gem"} {
+		os.Symlink("/old/place/vakhter", filepath.Join(shims, n))
+	}
+	g := startFakeGateway(t, (&gatewayState{approvePg: true, humans: []string{"gleb"}}).answer)
+	out, errOut, err := runSetup(t, g, "y\n")
+	if err != nil || !strings.Contains(out, "Setup is done") {
+		t.Fatalf("%v\n%s\n%s", err, out, errOut)
+	}
+	has(t, out, "+ shims gem, ssh in "+shims)
+	if _, err := os.Lstat(filepath.Join(shims, "gh")); !os.IsNotExist(err) {
+		t.Error("setup added a default shim to a folder that has its own")
+	}
+	has(t, errOut, "the gateway CA is not trusted", "run as yourself: security add-trusted-cert")
+}
+
+type failingKeychain struct{ fakeKeychain }
+
+func (failingKeychain) Trust(string) error { return errors.New("the user said no") }
