@@ -49,7 +49,7 @@ The IAM statements in the `session_policy` of a secret of an AWS tool. The tool 
 _Avoid_: scope, permission set, inline policy
 
 **SSH tool**:
-A tool of `kind: ssh`. It has no hosts and no header. The `reference` of each secret points to an SSH private key, and the secret names its `public_key`. The tool gateway signs with the key for the callers that have a grant, and it never gives the key out. A secret can have a host limit, a namespace limit, or both.
+A tool of `kind: ssh`. It has no hosts and no header. The `reference` of each secret points to an SSH private key, and the secret names its `public_key`. The tool gateway signs with the key for the callers that have a grant, and it never gives the key out. A secret can have a host limit, a namespace limit, or both. Several secrets can have the same key with other limits; a caller may hold more than one of them, and the gateway signs when one of them allows the request.
 _Avoid_: SSH integration, key store
 
 **Host limit**:

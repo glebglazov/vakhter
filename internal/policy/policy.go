@@ -939,9 +939,6 @@ func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
 }
 
 func (p Policy) checkGrants(c Caller) error {
-	if err := p.checkSSHGrants(c); err != nil {
-		return err
-	}
 	for tool, names := range c.Grants {
 		t, ok := p.Tool(tool)
 		if !ok {

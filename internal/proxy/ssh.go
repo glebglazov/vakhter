@@ -71,13 +71,22 @@ func (g *Gateway) sshKeys(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, denied.body, denied.status)
 		return
 	}
+	// A key that is in several granted secrets is listed once, so ssh offers
+	// it once; the comment names each secret.
 	list := SSHKeyList{Keys: []SSHListedKey{}}
+	at := map[string]int{}
 	for _, id := range state.Policy.SSHGrants(h.caller) {
 		t, _ := state.Policy.Tool(id.Tool)
-		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(t.SSH[id.Name].PublicKey))
+		text := t.SSH[id.Name].PublicKey
+		if i, seen := at[text]; seen {
+			list.Keys[i].Comment += ", " + id.String()
+			continue
+		}
+		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(text))
 		if err != nil {
 			continue // the policy checked it at load
 		}
+		at[text] = len(list.Keys)
 		list.Keys = append(list.Keys, SSHListedKey{Blob: pub.Marshal(), Comment: "vakhter " + id.String()})
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -112,16 +121,17 @@ func (g *Gateway) sshSign(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, denied.body, denied.status)
 		return
 	}
-	id, key, ok := state.Policy.SSHGrant(h.caller, req.Blob)
-	if !ok {
+	grants := state.Policy.SSHGrantsOf(h.caller, req.Blob)
+	if len(grants) == 0 {
 		refuse(http.StatusForbidden, string(policy.NoGrant), "this caller has no grant for this key")
 		return
 	}
+	grant, use, refusal := pickSSHGrant(h.caller, grants, req)
+	id, key := grant.ID, grant.Key
 	entry.Tool, entry.Secret = id.Tool, id.Name
-	use, refusal := checkSSHUse(key, req)
 	entry.Method, entry.Host, entry.Namespace = use.method, use.host, use.namespace
 	if refusal != "" {
-		refuse(http.StatusForbidden, refusal, id.String()+": "+refusal)
+		refuse(http.StatusForbidden, refusal, refusal)
 		return
 	}
 	tool, _ := state.Policy.Tool(id.Tool)
@@ -147,6 +157,32 @@ func (g *Gateway) sshSign(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(SSHSignAnswer{Signature: ssh.Marshal(sig)})
+}
+
+// pickSSHGrant chooses which of the caller's secrets with the requested key
+// signs: one whose limits allow the request, and of those, one that needs no
+// approval on use. When none allows it, the refusal names each secret and
+// its reason, and the first secret stands for the request in the audit log.
+func pickSSHGrant(c policy.Caller, grants []policy.SSHGrantedKey, req SSHSignRequest) (policy.SSHGrantedKey, sshUse, string) {
+	var reasons []string
+	var pick policy.SSHGrantedKey
+	var pickUse sshUse
+	found := false
+	for _, g := range grants {
+		use, refusal := checkSSHUse(g.Key, req)
+		if refusal != "" {
+			reasons = append(reasons, g.ID.String()+": "+refusal)
+			continue
+		}
+		if !found || (c.Approvals[pick.ID].Needed() && !c.Approvals[g.ID].Needed()) {
+			pick, pickUse, found = g, use, true
+		}
+	}
+	if found {
+		return pick, pickUse, ""
+	}
+	use, _ := checkSSHUse(grants[0].Key, req)
+	return grants[0], use, strings.Join(reasons, "; ")
 }
 
 // signWithFlags signs as the agent protocol asks: an RSA key signs with the

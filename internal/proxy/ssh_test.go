@@ -55,16 +55,27 @@ type sshRig struct {
 	gleb, agent string // gateway tokens
 }
 
-func newSSHRig(t *testing.T) *sshRig {
+const sshRigCallers = `
+callers:
+  gleb: {kind: human, grants: {ssh: [github, signing]}, approvals: {ssh/signing: 15m}}
+  coding: {kind: agent, grants: {ssh: bot}}
+`
+
+func newSSHRig(t *testing.T) *sshRig { return newSSHRigWith(t, sshRigCallers) }
+
+// newSSHRigWith builds the rig with these callers. Besides github, signing and
+// bot, the policy has two secrets with github's key that no default caller
+// holds: hetzner (logins to the other host) and wide (any use).
+func newSSHRigWith(t *testing.T, callersDoc string) *sshRig {
 	t.Helper()
 	r := &sshRig{}
-	var userPub, signingPub, botPub, githubPub string
+	var userPub, signingPub, botPub, githubPub, otherPub string
 	var userPriv, signingPriv, botPriv string
 	r.user, userPub, userPriv = sshTestKey(t, 1)
 	r.signing, signingPub, signingPriv = sshTestKey(t, 2)
 	r.botKey, botPub, botPriv = sshTestKey(t, 3)
 	r.github, githubPub, _ = sshTestKey(t, 10)
-	r.other, _, _ = sshTestKey(t, 11)
+	r.other, otherPub, _ = sshTestKey(t, 11)
 	r.privates = []string{userPriv, signingPriv, botPriv}
 	doc := `
 tools:
@@ -82,10 +93,14 @@ tools:
       bot:
         reference: op://Private/bot/private_key
         public_key: ` + botPub + `
-callers:
-  gleb: {kind: human, grants: {ssh: [github, signing]}, approvals: {ssh/signing: 15m}}
-  coding: {kind: agent, grants: {ssh: bot}}
-`
+      hetzner:
+        reference: op://Private/github/private_key
+        public_key: ` + userPub + `
+        hosts: {hetzner: ["` + otherPub + `"]}
+      wide:
+        reference: op://Private/github/private_key
+        public_key: ` + userPub + `
+` + callersDoc
 	pol, err := policy.LoadFiles(map[string][]byte{"p.yaml": []byte(doc)})
 	if err != nil {
 		t.Fatal(err)
@@ -337,4 +352,51 @@ func TestEachSSHSignatureHasOneAuditLineWithNoKeyNoDataAndNoToken(t *testing.T) 
 func encode(b []byte) string {
 	out, _ := json.Marshal(b)
 	return strings.Trim(string(out), `"`)
+}
+
+func TestTheGatewaySignsWhenAnyGrantOfTheKeyAllowsIt(t *testing.T) {
+	r := newSSHRigWith(t, `
+callers:
+  gleb: {kind: human, grants: {ssh: [github, hetzner, wide]}, approvals: {ssh/wide: 15m}}
+`)
+	ap := &fakeApprover{err: ErrWaiting}
+	r.gw.Approver = ap
+	if got := r.list(t, r.gleb); strings.Join(got, ",") != "vakhter ssh/github, ssh/hetzner, ssh/wide" {
+		t.Fatalf("the shared key is not listed once: %v", got)
+	}
+
+	if code, body := r.sign(t, r.gleb, r.user, login(r.user, session(1)), bind(t, r.github, session(1), false)); code != 200 {
+		t.Fatalf("github.com: %d %s", code, body)
+	}
+	if code, body := r.sign(t, r.gleb, r.user, login(r.user, session(2)), bind(t, r.other, session(2), false)); code != 200 {
+		t.Fatalf("the other host: %d %s", code, body)
+	}
+	if len(ap.seen) != 0 {
+		t.Fatalf("a login that an unmarked grant allows asked the approver: %+v", ap.seen)
+	}
+	// Only wide allows an sshsig, and its use waits for the phone.
+	if code, body := r.sign(t, r.gleb, r.user, sshsig("file", "x")); code != 403 || !strings.Contains(body, "needs your approval") {
+		t.Fatalf("sshsig: %d %s", code, body)
+	}
+	if len(ap.seen) != 1 || ap.seen[0].Secret.String() != "ssh/wide" {
+		t.Fatalf("asked %+v", ap.seen)
+	}
+
+	entries := readAudit(t, r.auditLog)
+	if len(entries) != 3 || entries[0]["secret"] != "github" || entries[0]["host"] != "github.com" ||
+		entries[1]["secret"] != "hetzner" || entries[1]["host"] != "hetzner" || entries[2]["secret"] != "wide" {
+		t.Fatalf("the audit does not name the secret that allowed each use: %v", entries)
+	}
+}
+
+func TestARefusalNamesEachGrantOfTheKeyAndItsReason(t *testing.T) {
+	r := newSSHRigWith(t, `
+callers:
+  gleb: {kind: human, grants: {ssh: [github, hetzner]}}
+`)
+	third, _, _ := sshTestKey(t, 12)
+	code, body := r.sign(t, r.gleb, r.user, login(r.user, session(1)), bind(t, third, session(1), false))
+	if code != 403 || !strings.Contains(body, "ssh/github: host key") || !strings.Contains(body, "ssh/hetzner: host key") {
+		t.Fatalf("%d %s", code, body)
+	}
 }
