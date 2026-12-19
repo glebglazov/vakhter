@@ -73,7 +73,7 @@ type cli struct {
 func run(ctx context.Context, args []string, c *cli) error {
 	switch {
 	case len(args) == 0:
-		fmt.Fprintln(c.out, "vakhter is a tool gateway. Run vakhter doctor to see the next step. vakhter help lists every command.")
+		fmt.Fprintln(c.out, "vakhter is a tool gateway. Run vakhter doctor to see the next step, and read docs/getting-started.md of the vakhter repository. vakhter help lists every command.")
 		return nil
 	case args[0] == "help" || args[0] == "-h" || args[0] == "--help":
 		fmt.Fprintln(c.out, usage)

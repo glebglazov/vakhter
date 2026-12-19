@@ -309,3 +309,18 @@ func runGuideStep(j *Journey, b guideBlock, expect []guideBlock) error {
 	}
 	return nil
 }
+
+// vakhter with no arguments points a new user at doctor and at the guide,
+// and the guide is where it says.
+func TestVakhterWithNoArgumentsPointsAtDoctorAndTheGuide(t *testing.T) {
+	var out strings.Builder
+	if err := run(t.Context(), nil, &cli{out: &out}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Run vakhter doctor") || !strings.Contains(out.String(), "docs/getting-started.md") {
+		t.Fatalf("vakhter with no arguments says %q", out.String())
+	}
+	if _, err := os.Stat(guidePath); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -1,0 +1,26 @@
+# vakhter
+
+vakhter is a tool gateway. It keeps the secrets of your tools in memory, and
+it adds them to the API calls of callers that hold only a gateway token: you
+in your shell, and your agents. A change that adds rights waits for your
+approval with a passkey on your phone.
+
+To start, read [Getting started](docs/getting-started.md). It takes you from
+nothing to a call through the gateway, and a test runs every step of it.
+
+At any time, this command tells you the next step and who does it:
+
+```sh
+vakhter doctor
+```
+
+## Documents
+
+- [Getting started](docs/getting-started.md): the first run, step by step.
+- [Using vakhter](docs/using.md): daily use, and what to do on each error.
+- [Secrets](docs/secrets.md): how a secret gets to a gateway, and what each
+  way protects against.
+- [Decisions](docs/adr/): why vakhter works as it does, one record for each
+  decision.
+- [Design](docs/design/): the current design sketch.
+- [Glossary](GLOSSARY.md): the words that the code and the documents use.
