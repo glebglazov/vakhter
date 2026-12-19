@@ -27,36 +27,63 @@ var rootsFallbacks = []string{"/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificat
 // token of that agent session and not VAKHTER_TOKEN.
 func runCommand(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	home := fs.String("home", defaultHome(), "the folder for the CA bundle that run makes")
-	public := fs.String("public", install.DefaultLayout().Public, "the folder of the gateway's ca.pem")
-	socket := fs.String("socket", defaultSocket(), "the gateway's control socket, for the token of an agent session")
-	sessions := fs.String("sessions", sessionDir(), "the folder where the tokens of agent sessions are kept")
-	proxyAddr := fs.String("proxy", install.ProxyAddr, "address of the tool gateway")
+	o := defaultGatewayOpts()
+	fs.StringVar(&o.home, "home", o.home, "the folder for the CA bundle that run makes")
+	fs.StringVar(&o.public, "public", o.public, "the folder of the gateway's ca.pem")
+	fs.StringVar(&o.socket, "socket", o.socket, "the gateway's control socket, for the token of an agent session")
+	fs.StringVar(&o.sessions, "sessions", o.sessions, "the folder where the tokens of agent sessions are kept")
+	fs.StringVar(&o.proxy, "proxy", o.proxy, "address of the tool gateway")
 	if err := fs.Parse(args); err != nil {
 		return err
-	}
-	if *home == "" {
-		return errors.New("no home: pass --home")
 	}
 	cmd := fs.Args()
 	if len(cmd) == 0 {
 		return errors.New(usage)
 	}
+	return execThroughGateway(ctx, o, "", cmd)
+}
 
+// gatewayOpts are the places that a command run through the gateway needs.
+type gatewayOpts struct {
+	home     string // the CA bundle that run makes
+	public   string // the folder of the gateway's ca.pem
+	socket   string // the control socket, for the token of an agent session
+	sessions string // where the tokens of agent sessions are kept
+	proxy    string // address of the tool gateway
+}
+
+func defaultGatewayOpts() gatewayOpts {
+	return gatewayOpts{
+		home:     defaultHome(),
+		public:   install.DefaultLayout().Public,
+		socket:   defaultSocket(),
+		sessions: sessionDir(),
+		proxy:    install.ProxyAddr,
+	}
+}
+
+// execThroughGateway replaces the process with cmd, run with its token
+// references filled and its HTTPS sent through the gateway. path is the
+// executable to run; empty means look cmd[0] up on PATH. It returns only when
+// it fails, and every error before the exec leaves the command not started.
+func execThroughGateway(ctx context.Context, o gatewayOpts, path string, cmd []string) error {
+	if o.home == "" {
+		return errors.New("no home: pass --home")
+	}
 	opts := runenv.Options{
-		Proxy:      *proxyAddr,
-		CAPath:     filepath.Join(*public, runenv.CAFile),
-		BundlePath: filepath.Join(*home, runenv.BundleFile),
+		Proxy:      o.proxy,
+		CAPath:     filepath.Join(o.public, runenv.CAFile),
+		BundlePath: filepath.Join(o.home, runenv.BundleFile),
 	}
 	// A Claude Code agent runs as the caller coding, with a token of its own for
 	// this session, and not as the owner whose shell started it.
-	environ, err := useSessionToken(ctx, os.Environ(), *socket, *sessions)
+	environ, err := useSessionToken(ctx, os.Environ(), o.socket, o.sessions)
 	if err != nil {
 		return err
 	}
 	// The calls of the command carry the ID of its intent, so an approval on
 	// use shows the owner what runs and why.
-	opts.Intent = registerIntent(ctx, *socket, environ, cmd, os.Stderr)
+	opts.Intent = registerIntent(ctx, o.socket, environ, cmd, os.Stderr)
 	env, err := runenv.Fill(environ, opts)
 	if err != nil {
 		return err
@@ -69,16 +96,17 @@ func runCommand(ctx context.Context, args []string) error {
 		return err
 	}
 	// ssh, git and ssh-keygen sign through the gateway with the caller's SSH keys.
-	sock, err := startSSHAgent(ctx, *proxyAddr, environ)
+	sock, err := startSSHAgent(ctx, o.proxy, environ)
 	if err != nil {
 		return err
 	}
 	if sock != "" {
 		env = withAuthSock(env, sock)
 	}
-	path, err := exec.LookPath(cmd[0])
-	if err != nil {
-		return err
+	if path == "" {
+		if path, err = exec.LookPath(cmd[0]); err != nil {
+			return err
+		}
 	}
 	// Exec returns only when it fails.
 	if err := execCommand(path, cmd, env); err != nil {
