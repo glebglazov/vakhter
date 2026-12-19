@@ -52,7 +52,7 @@ const usage = `usage:
   vakhter cert renew                 (root; the daily job runs it)
   vakhter source set NAME            (root; reads the secret zero from stdin)
   vakhter setup [--as CALLER] [--name PASSKEY] [--approve-rp-id PASSKEY-ADDRESS]   (root: sudo vakhter setup) | uninstall [--purge]   (root)
-  vakhter doctor [--socket PATH]     (names the first thing that is broken, and the command that fixes it)
+  vakhter doctor [--socket PATH] [--json]   (leads you from nothing to a working gateway: lists the checks, then ends with the next step and who does it: agent, sudo, phone or person. --json prints {"checks":[{"name","verdict":"pass|fail|warn|skip","detail","fix","who"}],"next":{same fields}|null}; next is the first check that needs a fix, null when none does. An agent loops: run it, do the agent steps, hand the others to the person)
   vakhter run [--public DIR] [--proxy ADDR] [--socket PATH] -- CMD [ARGS...]
   vakhter aws credentials [--gateway ADDR] [--socket PATH] TOOL[/SECRET]   (the credential_process of an AWS profile: prints STS keys as JSON; with TOOL only, the gateway gives the one secret of TOOL that the caller has a grant for)
   vakhter init [DIR]                 (writes a starter policy source into a new or empty folder; default is the folder that policy stage reads)
@@ -72,6 +72,12 @@ type cli struct {
 
 func run(ctx context.Context, args []string, c *cli) error {
 	switch {
+	case len(args) == 0:
+		fmt.Fprintln(c.out, "vakhter is a tool gateway. Run vakhter doctor to see the next step. vakhter help lists every command.")
+		return nil
+	case args[0] == "help" || args[0] == "-h" || args[0] == "--help":
+		fmt.Fprintln(c.out, usage)
+		return nil
 	case len(args) >= 1 && args[0] == "serve":
 		return c.serve(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "status":

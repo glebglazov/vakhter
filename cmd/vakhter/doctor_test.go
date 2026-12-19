@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"os"
@@ -98,6 +100,8 @@ func newWorld(t *testing.T, o worldOptions) *world {
 		os.Symlink(self, filepath.Join(bin, tool))
 	}
 	t.Setenv("PATH", bin)
+	t.Setenv("SHELL", "/bin/zsh")
+	os.WriteFile(filepath.Join(home, ".zshrc"), []byte("eval \"$(vakhter shell-init zsh)\"\n"), 0o644)
 	return w
 }
 
@@ -207,11 +211,138 @@ func TestDoctorSaysSetupWhenTheDaemonIsNotInstalledAtAll(t *testing.T) {
 	w := newWorld(t, worldOptions{})
 	delete(w.sys.loaded, install.Label)
 	os.Remove(w.l.Daemon.File)
-	out, _ := w.doctor(t)
-	has(t, out, "✗ daemon loaded: the daemon is not installed", "✗ daemon loaded: sudo vakhter setup")
+	os.MkdirAll(defaultPolicyDir(), 0o700)
+	os.WriteFile(filepath.Join(defaultPolicyDir(), "gateway.yaml"), []byte("gateway:\n  proofs: [passkey]\n"), 0o600)
+	out, err := w.doctor(t)
+	if err == nil || !strings.Contains(err.Error(), "1 check(s) failed") {
+		t.Fatalf("a missing install is one failure, not a cascade: %v\n%s", err, out)
+	}
+	has(t, out, "✗ gateway installed: no gateway is installed", "– daemon loaded (skipped: gateway installed failed)", "– tailnet (skipped: gateway installed failed)",
+		"Next step (sudo): sudo vakhter setup")
 	if strings.Contains(out, "mechanical") {
 		t.Errorf("a missing install is not mechanical:\n%s", out)
 	}
+}
+
+// emptyHome is a user with nothing: no policy, no gateway, no profile.
+func emptyHome(t *testing.T) {
+	t.Helper()
+	useMac(t)
+	isRoot = func() bool { return false }
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SHELL", "/bin/zsh")
+	t.Setenv("PATH", "/usr/bin")
+	t.Setenv("VAKHTER_SOCKET", filepath.Join(shortTempDir(t), "none.sock"))
+	t.Setenv("VAKHTER_TOKEN", "")
+}
+
+func doctorJSONOf(t *testing.T) (doctorJSON, string) {
+	t.Helper()
+	var out bytes.Buffer
+	c := &cli{out: &out, errOut: &out, in: strings.NewReader("")}
+	if err := run(context.Background(), []string{"doctor", "--json"}, c); err != nil {
+		t.Fatal(err)
+	}
+	var got doctorJSON
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	return got, out.String()
+}
+
+func TestDoctorLeadsANewUserFromNothingToInitThenSetup(t *testing.T) {
+	emptyHome(t)
+	var out bytes.Buffer
+	run(context.Background(), []string{"doctor"}, &cli{out: &out, errOut: &out, in: strings.NewReader("")})
+	has(t, out.String(), "✗ policy source: no policy source at", "– gateway installed (skipped: policy source failed)", "Next step (agent): vakhter init")
+	if strings.Contains(out.String(), "daemon running") && strings.Contains(out.String(), "✗ daemon") {
+		t.Errorf("not a cascade:\n%s", out.String())
+	}
+
+	if err := os.MkdirAll(defaultPolicyDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(defaultPolicyDir(), "gateway.yaml"), []byte("gateway:\n  proofs: [passkey]\n"), 0o600)
+	out.Reset()
+	run(context.Background(), []string{"doctor"}, &cli{out: &out, errOut: &out, in: strings.NewReader("")})
+	has(t, out.String(), "✓ policy source", "✗ gateway installed", "Next step (sudo): sudo vakhter setup")
+}
+
+func TestDoctorJSONHasAStableShapeAndNextIsTheFirstStep(t *testing.T) {
+	emptyHome(t)
+	got, raw := doctorJSONOf(t)
+	if got.Next == nil || got.Next.Fix != "vakhter init" || got.Next.Who != "agent" || got.Next.Name != "policy source" {
+		t.Fatalf("%+v", got.Next)
+	}
+	var keys map[string]json.RawMessage
+	json.Unmarshal([]byte(raw), &keys)
+	if len(keys) != 2 || keys["checks"] == nil || keys["next"] == nil {
+		t.Fatalf("top-level keys: %s", raw)
+	}
+	var first map[string]string
+	var checks []json.RawMessage
+	json.Unmarshal(keys["checks"], &checks)
+	json.Unmarshal(checks[0], &first)
+	for _, k := range []string{"name", "verdict", "detail", "fix", "who"} {
+		if _, ok := first[k]; !ok || len(first) != 5 {
+			t.Fatalf("check keys: %v", first)
+		}
+	}
+	if got.Checks[0].Verdict != "fail" || got.Checks[1].Verdict != "skip" {
+		t.Fatalf("%+v", got.Checks[:2])
+	}
+}
+
+func TestDoctorJSONNextIsNullWhenEveryCheckPasses(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	t.Setenv("VAKHTER_TOKEN", w.token)
+	got, raw := doctorJSONOf(t)
+	if got.Next != nil || !strings.Contains(raw, `"next": null`) {
+		t.Fatalf("%s", raw)
+	}
+	if strings.Contains(raw, w.token) {
+		t.Fatal("doctor --json printed the gateway token")
+	}
+}
+
+func TestDoctorSaysWhoMustDoEachStep(t *testing.T) {
+	for fix, want := range map[string]string{
+		"vakhter init": whoAgent, "vakhter shims sync gh npm": whoAgent, "sudo vakhter setup": whoSudo, "sudo vakhter doctor --fix": whoSudo,
+		"vakhter policy approve": whoPhone, "vakhter token issue --as gleb": whoPhone, "vakhter proof enroll": whoPhone,
+		`add eval "$(vakhter shell-init zsh)" to ~/.zshrc`: whoPerson, "": "",
+	} {
+		if got := whoOf(fix); got != want {
+			t.Errorf("%q: %q, want %q", fix, got, want)
+		}
+	}
+}
+
+func TestDoctorNamesTheShellInitLineWhenTheProfileLacksIt(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	t.Setenv("SHELL", "/bin/bash")
+	os.Remove(filepath.Join(os.Getenv("HOME"), ".zshrc"))
+	t.Setenv("PATH", "/usr/bin")
+	out, _ := w.doctor(t)
+	has(t, out, `add eval "$(vakhter shell-init bash)" to ~/.bashrc`, "Next step (person): add eval")
+}
+
+func TestDoctorChecksTheAgentShimsOnlyWhenTheFolderExists(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	out, _ := w.doctor(t)
+	has(t, out, "– agent shims (no agent shims folder")
+	dir := agentShimsDir(defaultHome())
+	os.MkdirAll(dir, 0o755)
+	self, _ := vakhterBinary()
+	os.Symlink(self, filepath.Join(dir, "claude"))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// claude is not installed, so the shim is what PATH finds.
+	out, _ = w.doctor(t)
+	has(t, out, "✓ agent shim for claude")
+	os.Remove(filepath.Join(dir, "claude"))
+	os.Symlink("/bin/sh", filepath.Join(dir, "claude"))
+	out, _ = w.doctor(t)
+	has(t, out, "! agent shim for claude", "vakhter shims sync --agent claude")
 }
 
 func TestDoctorNamesAnOldServeWhenThePortIsInUseAndTheSocketIsSilent(t *testing.T) {
@@ -390,7 +521,7 @@ func TestDoctorWarnsWhenARealToolComesBeforeTheShimOnPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a warning must not fail doctor: %v", err)
 	}
-	has(t, out, "! shim for gh: gh on PATH is "+filepath.Join(real, "gh")+", not the shim", "put "+shims+" first on PATH", "✓ shim for npm")
+	has(t, out, "! shim for gh: gh on PATH is "+filepath.Join(real, "gh")+", not the shim", `add eval "$(vakhter shell-init zsh)" to your shell profile`, "✓ shim for npm")
 }
 
 func TestDoctorWarnsWhenAShimPointsAtAnotherProgramAndNamesTheSyncCommand(t *testing.T) {
