@@ -47,7 +47,7 @@ uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/vakhter
 
 deploy:
-	GO=$(GO) DRY_RUN=$(DRY_RUN) sh scripts/deploy.sh $(GATEWAYS)
+	GO=$(GO) BINDIR=$(BINDIR) DRY_RUN=$(DRY_RUN) sh scripts/deploy.sh $(GATEWAYS)
 
 test:
 	$(GO) test ./...

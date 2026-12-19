@@ -20,14 +20,14 @@ func TestDryRunPrintsEveryStepForEachGateway(t *testing.T) {
 		t.Fatalf("deploy failed: %v\n%s", err, out)
 	}
 	for _, want := range []string{
-		"+ install -m 755 bin/vakhter /tmp/nohome/.local/bin/vakhter",
-		"+ sudo /tmp/nohome/.local/bin/vakhter setup",
+		"+ install -m 755 bin/vakhter /usr/local/bin/vakhter",
+		"+ sudo /usr/local/bin/vakhter setup",
 		"+ ssh me@fake.example uname -sm",
 		"GOOS=linux GOARCH=arm64",
 		"+ scp -q bin/vakhter-linux-arm64 me@fake.example:vakhter-deploy-",
 		"compare sha256",
 		"+ ssh -t me@fake.example sudo install -m 755 vakhter-deploy-",
-		"+ /tmp/nohome/.local/bin/vakhter status",
+		"+ /usr/local/bin/vakhter status",
 		"+ ssh me@fake.example /usr/local/bin/vakhter status",
 		"deploy: done",
 	} {
