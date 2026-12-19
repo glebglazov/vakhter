@@ -188,43 +188,30 @@ func checkSSHTool(t *Tool, ft fileTool) error {
 	})
 }
 
-// checkSSHGrants refuses two granted secrets of one caller with the same
-// public key: the agent protocol names a key by its public half, so the
-// gateway could not tell which grant a signature uses.
-func (p Policy) checkSSHGrants(c Caller) error {
-	seen := map[string]SecretID{}
-	for _, tool := range sortedNames(c.Grants) {
-		t, _ := p.Tool(tool)
-		for _, secret := range c.Grants[tool] {
-			key, ok := t.SSH[secret]
-			if !ok {
-				continue
-			}
-			id := SecretID{Tool: tool, Name: secret}
-			if other, dup := seen[key.PublicKey]; dup {
-				return fmt.Errorf("policy %s: caller %s: grants %s and %s have the same public key %s; grant one of them", c.File, c.Name, other, id, key.Fingerprint())
-			}
-			seen[key.PublicKey] = id
-		}
-	}
-	return nil
+// SSHGrantedKey is one ssh secret that a caller has a grant for.
+type SSHGrantedKey struct {
+	ID  SecretID
+	Key SSHKey
 }
 
-// SSHGrant finds the granted secret of an ssh tool whose public key is pub,
-// in the wire form of the agent protocol.
-func (p Policy) SSHGrant(c Caller, pub []byte) (SecretID, SSHKey, bool) {
+// SSHGrantsOf lists the secrets of c's ssh grants whose public key is pub, in
+// the order of SSHGrants. The agent protocol names a key only by its public
+// half, and one key can be in several secrets with other limits, so a caller
+// may hold more than one of them; the gateway signs when any one allows it.
+func (p Policy) SSHGrantsOf(c Caller, pub []byte) []SSHGrantedKey {
 	key, err := ssh.ParsePublicKey(pub)
 	if err != nil {
-		return SecretID{}, SSHKey{}, false
+		return nil
 	}
 	text := authorizedText(key)
+	var out []SSHGrantedKey
 	for _, id := range p.SSHGrants(c) {
 		t, _ := p.Tool(id.Tool)
 		if k := t.SSH[id.Name]; k.PublicKey == text {
-			return id, k, true
+			out = append(out, SSHGrantedKey{ID: id, Key: k})
 		}
 	}
-	return SecretID{}, SSHKey{}, false
+	return out
 }
 
 // SSHGrants lists the secrets of ssh tools that c has a grant for, sorted.

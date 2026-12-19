@@ -120,17 +120,30 @@ func TestAnSSHToolLoadsItsKeysAndLimits(t *testing.T) {
 		t.Fatalf("signing %+v", sig)
 	}
 	gleb, _ := p.Caller("gleb")
-	id, key, ok := p.SSHGrant(gleb, []byte("not a key"))
-	if ok {
-		t.Fatalf("a blob that is no key found %v %+v", id, key)
+	if got := p.SSHGrantsOf(gleb, []byte("not a key")); len(got) != 0 {
+		t.Fatalf("a blob that is no key found %+v", got)
 	}
 	signer, _ := testSSHKey(2)
-	if id, _, ok := p.SSHGrant(gleb, signer.PublicKey().Marshal()); !ok || id.String() != "ssh/signing" {
-		t.Fatalf("grant of the signing key: %v %v", id, ok)
+	if got := p.SSHGrantsOf(gleb, signer.PublicKey().Marshal()); len(got) != 1 || got[0].ID.String() != "ssh/signing" {
+		t.Fatalf("grant of the signing key: %+v", got)
 	}
 	coding, _ := p.Caller("coding")
-	if _, _, ok := p.SSHGrant(coding, signer.PublicKey().Marshal()); ok {
+	if got := p.SSHGrantsOf(coding, signer.PublicKey().Marshal()); len(got) != 0 {
 		t.Fatal("a caller with no grant finds the key")
+	}
+}
+
+func TestACallerMayHoldSeveralSecretsWithOneKey(t *testing.T) {
+	doc := edit(t, sshDoc(t), "public_key: "+mustKey(2), "public_key: "+mustKey(1))
+	p, err := LoadFiles(map[string][]byte{"p.yaml": []byte(doc)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gleb, _ := p.Caller("gleb")
+	signer, _ := testSSHKey(1)
+	got := p.SSHGrantsOf(gleb, signer.PublicKey().Marshal())
+	if len(got) != 2 || got[0].ID.String() != "ssh/github" || got[1].ID.String() != "ssh/signing" {
+		t.Fatalf("grants of the shared key: %+v", got)
 	}
 }
 
@@ -150,7 +163,6 @@ func TestAnSSHToolRejects(t *testing.T) {
 		"bad namespace":     {[]string{"[git]", "[\"a b\"]"}, "is not an sshsig namespace"},
 		"aws field":         {[]string{"        namespaces: [git]\n", "        namespaces: [git]\n        duration: 1h\n"}, "secret signing: duration is for tools of kind aws"},
 		"ssh field on http": {[]string{"      agent: op://Gateway/github-agent/token\n", "      agent: {reference: op://Gateway/github-agent/token, namespaces: [git]}\n"}, "secret agent: namespaces is for tools of kind ssh"},
-		"same key twice":    {[]string{"public_key: " + mustKey(2), "public_key: " + mustKey(1)}, "caller gleb: grants ssh/github and ssh/signing have the same public key"},
 		"host key twice":    {[]string{"gitlab.com: [\"" + mustKey(11) + "\"]", "gitlab.com: [\"" + mustKey(11) + "\", \"" + mustKey(11) + "\"]"}, "is listed twice"},
 	} {
 		t.Run(name, func(t *testing.T) {
