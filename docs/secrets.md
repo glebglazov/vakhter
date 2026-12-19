@@ -1,0 +1,337 @@
+# Secrets
+
+A secret is the real token of a tool. It exists only in the memory of the
+tool gateway. This page tells the four ways that a secret gets to a gateway,
+what each way keeps at rest, and what an attacker gets when they break into
+each part. It also tells how to set up the relay between two gateways.
+
+A test runs the relay steps of this page on two gateways in one process
+(`cmd/vakhter/secrets_guide_test.go`). The other commands are examples, and
+the test does not run them.
+
+## The four ways
+
+Each secret source of the policy names who reads it, with `read_by` in
+`sources.yaml`. There is no default ([ADR 0037](adr/0037-a-secret-source-names-who-reads-it-and-the-owner-loads-what-only-the-owner-reads.md)).
+
+| Way | How the value gets to the gateway | At rest | After a restart | What you trust |
+|---|---|---|---|---|
+| The gateway reads (`read_by: gateway`) | The gateway reads 1Password with a service account, at each start and each policy change. | The secret zero: a file that only the system user `_vakhter` can read. | It loads by itself. | Root on the gateway, and each backup of its disk. |
+| You load (`read_by: owner`) | `vakhter secrets load` reads 1Password with your own session and sends the values. One proof on the phone. | Nothing. | 503 until you load again. The phone gets a start notice after 30 seconds. | Your proof: without it, no process can put a value in the gateway. |
+| Root hands over (handoff) | `sudo vakhter setup` and `sudo vakhter doctor --fix` take the values from the old gateway and give them to the new one. | Nothing. They pass only through the memory of root. | Only for a restart that root does for an upgrade. A crash loses them. | Root, which can read the memory of the gateway already. |
+| Another gateway sends (relay) | The receiving gateway asks the sending gateway. After one proof, the sending gateway sends the values, signed and sealed. | Nothing. | The receiving gateway asks again by itself. | The sending gateway, which holds the secrets of the receiving gateway too. |
+
+### The gateway reads
+
+Use this way for a gateway that must start with no person present. The
+gateway reads the secret source with a service account of 1Password. The
+token of the service account is the secret zero. The gateway keeps it in a
+file of its state folder, mode 0600, that only `_vakhter` can read
+([ADR 0029](adr/0029-a-system-users-secret-zeros-are-files-only-it-can-read.md)).
+
+A service account cannot read your Private vault. Put each secret of this
+source in a Gateway vault, which the service account can read.
+
+1. Set `read_by: gateway` on the source in `sources.yaml`.
+2. Give the gateway the secret zero. The command reads it from stdin:
+
+<!-- journey: skip an example: the relay steps below use read_by: owner -->
+```sh
+sudo vakhter source set personal
+```
+
+### You load
+
+Use this way when nothing must be at rest. Set `read_by: owner` on the
+source. You read 1Password with your own session, for example with Touch
+ID, and the command sends the values to the gateway after one proof:
+
+<!-- journey: skip an example: Getting started runs the load in setup -->
+```sh
+vakhter secrets load
+```
+
+After a rotation in 1Password, load each secret again. No restart is
+necessary:
+
+<!-- journey: skip an example: the test rotates no secret -->
+```sh
+vakhter secrets load --refresh
+```
+
+Each restart of the gateway takes the values away, unless root hands them
+over. 30 seconds after a start, the phone gets a start notice with the count
+of the secrets that are not loaded. Until you load them, a call that needs
+one gets 503.
+
+Without the 1Password app, for example over SSH, `vakhter secrets load` signs
+in to the op CLI with the account password. It keeps the session only in its
+own memory, and it signs out at its end.
+
+### Root hands over
+
+`sudo vakhter setup` and `sudo vakhter doctor --fix` restart the gateway for
+an upgrade. Before the restart, they ask the old gateway for the values of
+the `read_by: owner` sources. After it, they give them to the new gateway.
+The values pass only through the memory of that root process. The new
+gateway takes a value only for a secret that its policy grants from the same
+source and reference
+([ADR 0039](adr/0039-root-hands-the-owner-secrets-across-a-restart-and-the-phone-hears-when-some-are-missing.md)).
+
+This needs no proof, because root can already read the memory of the
+gateway. A restart by other means, or a crash, is not a handoff: load
+again, or let the relay send the values.
+
+### Another gateway sends
+
+Use this way for a second gateway, for example a server, where you do not
+want to sign in to 1Password. The receiving gateway names the sending
+gateway with `secrets_from`. The sending gateway loads the secrets of the
+receiving gateway with its own load, holds them, and never serves them
+([ADR 0046](adr/0046-one-gateway-sends-another-its-owner-secrets-after-one-proof.md)).
+
+When the receiving gateway has owner secrets that are not loaded, it asks:
+
+1. The receiving gateway makes an ask key, an X25519 key pair that lives
+   only in its memory and only for this ask.
+2. It sends the ask to the approval page of the sending gateway, signed
+   with its gateway key. The ask holds the public half of the ask key.
+3. The sending gateway shows a notice on the phone. It asks you to send the
+   secrets to the receiving gateway.
+4. You approve with one tap.
+5. The sending gateway seals the values to the ask key, signs the message,
+   and sends it to the approval page of the receiving gateway.
+
+Each gateway takes a message only when the signature matches the gateway
+key of the other gateway in its own policy, and when its time is within 5
+minutes of its own clock. A send must carry the nonce of an open ask, and
+the nonce closes at its first use. The receiving gateway takes a value only
+for a secret that its policy grants from the same source and reference.
+
+The sealed box means that a proxy, or a log where TLS ends, sees no value.
+The private half of the ask key goes when the ask closes, so a recording of
+the traffic and a later theft of a gateway key give no value
+([ADR 0052](adr/0052-the-relay-seals-the-values-to-a-key-that-each-ask-makes.md)).
+
+When the sending gateway does not answer, the receiving gateway asks again
+after 30 seconds, then after double the wait each time, up to 10 minutes.
+
+## Keep a secret on some gateways only
+
+A secret with no `gateways` loads on every gateway of the policy. Then the
+gateway with the least protection decides how safe the secret is. Give a
+secret `gateways`, and only the gateways in the list load it
+([ADR 0045](adr/0045-a-secret-names-the-gateways-that-load-it.md)):
+
+```yaml
+tools:
+  aws-admin:
+    kind: aws
+    secrets:
+      admin:
+        reference: "op://Dev/AWS/secret_access_key"
+        access_key_id: AKIAEXAMPLE
+        gateways: [mac]
+```
+
+A gateway name is the tailnet machine name of the gateway: `vakhter status`
+shows it. A gateway that is not in the list never reads, holds or grants the
+secret. A call to it there gets the refusal of a call with no grant.
+
+## Keep the 1Password password off a receiving gateway
+
+By default, a gateway with `secrets_from` still allows `vakhter secrets
+load`, so that it can work when the sending gateway is off. Set
+`owner_load: refused` on its entry to turn this off. Then it refuses owner
+values from `vakhter secrets load` and from `vakhter policy approve`, and its
+owner secrets come only from the relay. Nobody types the 1Password password
+on it.
+
+## Set up the relay
+
+These steps make the gateway `server` get its owner secrets from the gateway
+`mac`. Before you start:
+
+- Each machine has a gateway, set up as in
+  [Getting started](getting-started.md).
+- Both gateways have one passkey address: your tailnet. Then one passkey on
+  the phone signs on both
+  ([ADR 0047](adr/0047-one-passkey-address-for-all-gateways-of-the-tailnet.md)).
+  Give it to setup on each machine:
+
+<!-- journey: skip the test sets up both gateways before the guide runs -->
+```sh
+sudo vakhter setup --approve-rp-id tail1234.ts.net
+```
+
+- Both gateways have the same policy source: the same files, for example
+  from one dotfiles repository. A change that one tap approves applies only
+  on the gateways whose staged files are the same.
+
+On a server, run the commands of `server` over SSH.
+
+### 1. Find the gateway keys (agent, on mac and on server)
+
+Each gateway signs its relay messages with its gateway key. The policy
+lists the public half of each key, so that each gateway can check the
+other. On the Mac:
+
+```sh
+vakhter status
+```
+
+```output
+gateway name: mac
+gateway key: {{any}}
+...
+```
+
+On the server:
+
+<!-- journey: on server -->
+```sh
+vakhter status
+```
+
+```output
+gateway name: server
+gateway key: {{any}}
+...
+```
+
+### 2. Name the gateways in the policy (you, on mac and on server)
+
+Add the file `gateways.yaml` to the policy source. Put the gateway key of
+`mac` in place of `MAC_KEY`, and the gateway key of `server` in place of
+`SERVER_KEY`:
+
+<!-- journey: on mac server, file ~/Library/Application Support/vakhter/policy.d/gateways.yaml -->
+```yaml
+gateways:
+  mac: { key: "MAC_KEY" }
+  server: { key: "SERVER_KEY", secrets_from: mac, owner_load: refused }
+```
+
+`secrets_from: mac` makes `server` ask `mac` for its owner secrets.
+`owner_load: refused` makes `server` refuse a load of its own.
+
+### 3. Approve the policy on each gateway (you: phone ×2)
+
+A new gateway key is an addition, so it waits for a proof. Stage and approve
+on the Mac:
+
+```sh
+vakhter policy stage
+```
+
+```output
+waiting: +gateway mac (key {{any}})
+waiting: +gateway server (key {{any}})
+run vakhter policy approve to apply what waits
+```
+
+<!-- journey: taps 1 -->
+```sh
+vakhter policy approve
+```
+
+The phone shows:
+
+```phone
+Approve the policy change:
++gateway mac (key {{any}})
++gateway server (key {{any}})
+A passkey approves it as policy version 1 (files {{hex}}) on each gateway that stages the same files.
+...
+```
+
+```output
+...
+signed as policy version 1: each gateway that stages the same files applies it
+the policy is applied
+```
+
+The policy that runs on `server` does not list `mac` yet, so `server`
+cannot check the signature of `mac`. This first time, approve on `server`
+too:
+
+<!-- journey: on server -->
+```sh
+vakhter policy stage
+```
+
+```output
+waiting: +gateway mac (key {{any}})
+waiting: +gateway server (key {{any}})
+run vakhter policy approve to apply what waits
+```
+
+<!-- journey: on server, taps 1 -->
+```sh
+vakhter policy approve
+```
+
+```output
+...
+the policy is applied
+```
+
+After this, one tap on one gateway approves a later change on both
+([ADR 0050](adr/0050-one-passkey-tap-approves-a-policy-change-on-every-gateway.md)).
+
+### 4. Check the relay (you: sudo, phone ×1)
+
+A restart takes the owner secrets of `server` away, and `server` asks `mac`
+for them at once. Restart the gateway on `server`. On Linux:
+
+<!-- journey: skip the test machines are Macs -->
+```sh
+sudo systemctl restart vakhter
+```
+
+On a Mac:
+
+<!-- journey: on server, taps 1 -->
+```sh
+sudo launchctl kickstart -k system/dev.glebglazov.vakhter
+```
+
+The phone shows the notice of `mac`. Approve it:
+
+```phone
+Send 1 secret: personal 1 to server.
+
+Asked by the gateway server, signed with its key.
+```
+
+A call on `server` now goes through with the secret that `mac` sent:
+
+<!-- journey: on server, wait -->
+```sh
+export GH_TOKEN=vakhter://github
+gh api user
+```
+
+```output
+{"host":"api.github.com","path":"/user","you":"alex"}
+```
+
+From now on, after each restart of `server`, the phone asks you to send.
+
+## What an attacker gets
+
+| If this is broken into | The attacker gets | The attacker does not get |
+|---|---|---|
+| A process that runs as you, for example an agent | Your gateway token, so calls with your grants on that machine. It can stage a policy. | A secret value. An approval, a load or a relay, which need a proof on the phone. |
+| A stolen gateway token | Calls with the grants of its caller, through the proxy on loopback of that machine, until the token ends. A grant with an approval on use still asks the phone. | A secret value. A change of the policy. |
+| Root on a gateway whose source is `read_by: gateway` | The secret zero, so each secret of the Gateway vault, also the ones that no policy grants. The loaded values in memory. | Your Private vault, which the service account cannot read. |
+| Root on a gateway whose source is `read_by: owner` | The values that are loaded in memory now. | A value after the next restart, until you load again. Your 1Password session outside a load. |
+| Root on the receiving gateway | The values that its policy grants it, in memory. | The secrets that `gateways` keeps on other gateways. Your 1Password session. The pages of what waits on `mac`, which answer only approver devices ([ADR 0053](adr/0053-only-an-approver-device-reads-the-pages-of-what-waits.md)). |
+| Root on the sending gateway | The values in its memory: its own secrets, and the owner secrets that it holds for the receiving gateway. | The secrets that no policy grants to either gateway. |
+| A backup of the disk | The secret zero of each `read_by: gateway` source. | Any owner value: it is never on a disk. |
+| A recording of the relay traffic, and later a gateway key | Nothing: the ask key is gone after the send. | |
+
+In short: `read_by: owner` keeps nothing at rest, and costs a tap after each
+restart that is not a handoff. `read_by: gateway` starts alone, and keeps one
+token of a service account at rest. The relay keeps nothing at rest on the
+receiving gateway, and costs one tap after each of its restarts.

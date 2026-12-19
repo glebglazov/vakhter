@@ -45,6 +45,7 @@ import (
 type journeySystem struct {
 	*fakeSystem
 	j *Journey
+	m *machine
 }
 
 func (s *journeySystem) LoadService(label, plist string) error {
@@ -52,15 +53,15 @@ func (s *journeySystem) LoadService(label, plist string) error {
 		return err
 	}
 	if label == install.Label {
-		return s.j.startGateway(plist)
+		return s.j.startGateway(s.m, plist)
 	}
 	return nil
 }
 
 func (s *journeySystem) UnloadService(label string) error {
-	if label == install.Label && s.j.gw != nil {
-		s.j.gw.stop()
-		s.j.gw = nil
+	if label == install.Label && s.m.gw != nil {
+		s.m.gw.stop()
+		s.m.gw = nil
 	}
 	return s.fakeSystem.UnloadService(label)
 }
@@ -68,10 +69,10 @@ func (s *journeySystem) UnloadService(label string) error {
 // PortBusy dials the proxy and the approval page where the journey has them.
 func (s *journeySystem) PortBusy(addr string) (bool, error) {
 	switch addr {
-	case install.ProxyAddr, s.j.proxyAddr:
-		addr = s.j.proxyAddr
-	case s.j.ts.tn.ApproveAddr():
-		addr = s.j.pageAddr
+	case install.ProxyAddr, s.m.proxyAddr:
+		addr = s.m.proxyAddr
+	case s.m.ts.tn.ApproveAddr():
+		addr = s.m.pageAddr
 	default:
 		return false, nil
 	}
@@ -80,7 +81,7 @@ func (s *journeySystem) PortBusy(addr string) (bool, error) {
 		return false, nil
 	}
 	defer conn.Close()
-	if addr == s.j.pageAddr {
+	if addr == s.m.pageAddr {
 		// A handshake, so that the page does not log a connection that left.
 		tls.Client(conn, &tls.Config{InsecureSkipVerify: true}).Handshake()
 	}
@@ -315,6 +316,8 @@ func (n *fakeInternet) transport() http.RoundTripper {
 //	curl [-sSf] [-H 'K: V']... URL  GET URL
 //	sh -c 'COMMAND LINE'           the journey's shell, in this program's env
 //	claude -p 'COMMAND LINE'       a coding agent that runs one command line
+//	launchctl kickstart -k system/LABEL
+//	                               as root: stop the gateway and start it again
 //
 // gh and curl make their calls as programs do: through HTTPS_PROXY when it is
 // set, and trusting SSL_CERT_FILE when it is set, else the internet's own
@@ -374,6 +377,29 @@ func (j *Journey) addFakePrograms() {
 			return 2
 		}
 		return j.shell(f.args[2], f.stdin, f.stdout, f.stderr)
+	})
+	j.addProgram("launchctl", func(f *frame) int {
+		if len(f.args) != 4 || f.args[1] != "kickstart" || f.args[2] != "-k" || f.args[3] != "system/"+install.Label {
+			fmt.Fprintln(f.stderr, "launchctl of the journey: only launchctl kickstart -k system/"+install.Label)
+			return 2
+		}
+		if !f.root {
+			fmt.Fprintln(f.stderr, "Could not kickstart service: 1: Operation not permitted")
+			return 1
+		}
+		m := j.machine
+		if m.gw == nil {
+			fmt.Fprintln(f.stderr, "Could not find service in domain for system")
+			return 113
+		}
+		// A restart that is not a handoff: the new gateway has no owner secret.
+		m.gw.stop()
+		m.gw = nil
+		if err := j.startGateway(m, m.plist); err != nil {
+			fmt.Fprintln(f.stderr, err)
+			return 1
+		}
+		return 0
 	})
 	j.addProgram("claude", func(f *frame) int {
 		if len(f.args) != 3 || f.args[1] != "-p" {
@@ -454,7 +480,7 @@ func newFakePhone(t *testing.T, j *Journey) *fakePhone {
 }
 
 var (
-	pageLink = regexp.MustCompile(`https://` + regexp.QuoteMeta(journeyTailnetName) + `:7843/(?:enroll|op)/[A-Za-z0-9_-]+`)
+	pageLink = regexp.MustCompile(`https://[a-z0-9-]+\.` + regexp.QuoteMeta(journeyTailnet) + `:7843/(?:enroll|op)/[A-Za-z0-9_-]+`)
 	listLink = regexp.MustCompile(`href="/op/([A-Za-z0-9_-]+)"`)
 	pageText = regexp.MustCompile(`(?s)<div class="text">(.*?)</div>`)
 )
@@ -513,35 +539,27 @@ func (p *fakePhone) nextLink() string {
 			}
 		}
 	}
-	status, page, err := p.get("https://" + journeyTailnetName + ":7843/")
-	if err != nil || status != http.StatusOK {
-		return "" // not an approver device yet, or the page is not up
-	}
-	for _, m := range listLink.FindAllStringSubmatch(page, -1) {
-		l := "https://" + journeyTailnetName + ":7843/op/" + m[1]
-		if !p.used[l] {
-			return l
+	p.j.mu.Lock()
+	machines := slices.Clone(p.j.machines)
+	p.j.mu.Unlock()
+	for _, m := range machines {
+		page := "https://" + m.ts.tn.Name + ":7843/"
+		status, list, err := p.get(page)
+		if err != nil || status != http.StatusOK {
+			continue // not an approver device yet, or the page is not up
+		}
+		for _, op := range listLink.FindAllStringSubmatch(list, -1) {
+			if l := page + "op/" + op[1]; !p.used[l] {
+				return l
+			}
 		}
 	}
 	return ""
 }
 
-// client trusts the certificate that Tailscale made for the page, and
-// reaches the page where the journey serves it.
+// client reaches the page of each machine by its tailnet name.
 func (p *fakePhone) client() (*http.Client, error) {
-	cert, _ := layout.CertFiles()
-	data, err := os.ReadFile(layout.At(cert))
-	if err != nil {
-		return nil, err
-	}
-	roots := x509.NewCertPool()
-	roots.AppendCertsFromPEM(data)
-	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: roots},
-		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, p.j.pageAddr)
-		},
-	}}, nil
+	return &http.Client{Timeout: 10 * time.Second, Transport: p.j.tailnetTransport()}, nil
 }
 
 func (p *fakePhone) get(link string) (int, string, error) {

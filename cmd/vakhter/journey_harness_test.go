@@ -26,6 +26,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -49,32 +50,51 @@ import (
 	"github.com/glebglazov/vakhter/internal/install"
 )
 
-// Journey is one machine and its owner, from nothing.
+// Journey is the owner, their phone and their machines, from nothing. Most
+// journeys have one machine, the Mac; AddMachine adds another gateway on the
+// same tailnet, and On says on which machine the next command runs.
 type Journey struct {
 	t        *testing.T
 	ctx      context.Context
-	Home     string // the owner's home folder
 	User     string // the owner's login name, which init names the human caller for
-	root     string // layout.Root: where /Library and /usr/local are
-	bin      string // the folder of the vakhter CLI on PATH
+	base     string // the temp folder of every machine
 	fakeBin  string // the folder of the fake programs, before the real ones on PATH
-	vakhter  string // the CLI's program file
-	env      []string
 	programs map[string]program
+	// Words are stand-ins of the guide for the values of this run, such as
+	// the gateway key of a machine: a file or an edit of the guide gets the
+	// value in place of the word.
+	Words map[string]string
 
-	sys      *journeySystem
-	ts       *fakeTailscale
-	Keychain *journeyKeychain
+	*machine            // the machine where the next command runs
+	machines []*machine // the first one is the Mac of the guide
+
 	Phone    *fakePhone
 	Internet *fakeInternet
 	OP       *fakeOP
 
-	proxyAddr, pageAddr string
-	gw                  *journeyGateway
-
 	mu      sync.Mutex
 	running *Proc
 	frames  []*frame // the processes that run now, the innermost last
+}
+
+// machine is one computer of the owner on the tailnet: its own layout root,
+// home, tailnet name, proxy and approval page, and the gateway that its
+// launchd runs.
+type machine struct {
+	Name     string // the tailnet machine name, which is the gateway name
+	Home     string // the owner's home folder
+	root     string // layout.Root: where /Library and /usr/local are
+	bin      string // the folder of the vakhter CLI on PATH
+	vakhter  string // the CLI's program file
+	env      []string
+	layout   install.Layout
+	sys      *journeySystem
+	ts       *fakeTailscale
+	Keychain *journeyKeychain
+
+	proxyAddr, pageAddr string
+	gw                  *journeyGateway
+	plist               string // the LaunchDaemon that launchd loaded
 }
 
 // Result is what one command line did.
@@ -115,7 +135,8 @@ type frame struct {
 func (f *frame) getenv(name string) string { return envValue(f.env, name) }
 
 const (
-	journeyTailnetName = "mac.tail1234.ts.net"
+	journeyTailnet     = "tail1234.ts.net"
+	journeyTailnetName = "mac." + journeyTailnet
 	journeyUser        = "alex"
 	journeyHome        = "/Users/" + journeyUser // the home as the output shows it
 )
@@ -127,47 +148,101 @@ var journeyPhoneIP = netip.MustParseAddr("100.64.0.31")
 // a journey test must not run in parallel with others.
 func newJourney(t *testing.T) *Journey {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "vkj") // short: the socket path must fit 104 bytes
+	base, err := os.MkdirTemp("/tmp", "vkj") // short: the socket path must fit 104 bytes
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, _ = filepath.EvalSymlinks(root)
-	t.Cleanup(func() { os.RemoveAll(root) })
-	home := filepath.Join(t.TempDir(), "home", journeyUser)
+	base, _ = filepath.EvalSymlinks(base)
+	t.Cleanup(func() { os.RemoveAll(base) })
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	j := &Journey{
-		t: t, ctx: ctx, Home: home, User: journeyUser, root: root,
-		bin: filepath.Join(root, "usr", "local", "bin"), fakeBin: filepath.Join(root, "opt", "fakes", "bin"),
-		programs: map[string]program{},
+		t: t, ctx: ctx, User: journeyUser, base: base, fakeBin: filepath.Join(base, "fakes", "bin"),
+		programs: map[string]program{}, Words: map[string]string{},
 	}
-	j.vakhter = filepath.Join(j.bin, "vakhter")
-	for _, dir := range []string{home, j.bin, j.fakeBin} {
+	if err := os.MkdirAll(j.fakeBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	j.Internet = newFakeInternet(t)
+	j.OP = newFakeOP(t, filepath.Join(j.fakeBin, "op"))
+	j.Phone = newFakePhone(t, j)
+	j.addFakePrograms()
+	j.useSeams()
+	j.AddMachine("mac", netip.MustParseAddr("100.64.0.1"))
+	j.On("mac")
+	return j
+}
+
+// AddMachine makes another bare machine of the owner on the tailnet, as
+// newJourney makes the Mac, with the tailnet machine name name.
+func (j *Journey) AddMachine(name string, ip netip.Addr) *machine {
+	t := j.t
+	t.Helper()
+	root := filepath.Join(j.base, name)
+	m := &machine{
+		Name: name, Home: filepath.Join(t.TempDir(), "home", j.User), root: root,
+		bin: filepath.Join(root, "usr", "local", "bin"),
+	}
+	m.vakhter = filepath.Join(m.bin, "vakhter")
+	for _, dir := range []string{m.Home, m.bin} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// The CLI's program file: setup copies it, the shims link to it, and the
 	// daemon and doctor hash it. Running it means running main in this process.
-	if err := os.WriteFile(j.vakhter, []byte("#!/bin/sh\n# vakhter of the journey test: it runs in the test process\nexit 127\n"), 0o755); err != nil {
+	if err := os.WriteFile(m.vakhter, []byte("#!/bin/sh\n# vakhter of the journey test: it runs in the test process\nexit 127\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	j.env = []string{
-		"HOME=" + home, "USER=" + journeyUser, "LOGNAME=" + journeyUser, "SHELL=/bin/zsh",
-		"PATH=" + strings.Join([]string{j.bin, j.fakeBin, "/usr/bin", "/bin", "/usr/sbin", "/sbin"}, ":"),
+	m.env = []string{
+		"HOME=" + m.Home, "USER=" + j.User, "LOGNAME=" + j.User, "SHELL=/bin/zsh",
+		"PATH=" + strings.Join([]string{m.bin, j.fakeBin, "/usr/bin", "/bin", "/usr/sbin", "/sbin"}, ":"),
 		"TERM=dumb", "LANG=en_US.UTF-8",
 	}
-	j.proxyAddr, j.pageAddr = freeAddr(t), freeAddr(t)
-	j.Internet = newFakeInternet(t)
-	j.OP = newFakeOP(t, filepath.Join(j.fakeBin, "op"))
-	j.Keychain = &journeyKeychain{trusted: map[string]bool{}}
-	j.ts = &fakeTailscale{tn: install.Tailnet{Name: journeyTailnetName, IP: netip.MustParseAddr("100.64.0.1")}}
-	j.ts.peers = []install.Peer{{Name: "phone", IPs: []netip.Addr{journeyPhoneIP}, Online: true}}
-	j.sys = &journeySystem{fakeSystem: &fakeSystem{users: map[string]int{}, loaded: map[string]bool{}, owners: map[string]string{}}, j: j}
-	j.Phone = newFakePhone(t, j)
-	j.addFakePrograms()
-	j.useSeams()
-	return j
+	m.layout = install.DefaultLayoutFor("darwin")
+	m.layout.Root = root
+	// The Touch ID prompt program needs swiftc and a GUI session: the journey
+	// has no Touch ID, as a Mac without the program.
+	m.layout.PromptBinary, m.layout.PromptPlist = "", ""
+	m.proxyAddr, m.pageAddr = freeAddr(t), freeAddr(t)
+	m.Keychain = &journeyKeychain{trusted: map[string]bool{}}
+	m.ts = &fakeTailscale{tn: install.Tailnet{Name: name + "." + journeyTailnet, IP: ip}}
+	m.ts.peers = []install.Peer{{Name: "phone", IPs: []netip.Addr{journeyPhoneIP}, Online: true}}
+	m.sys = &journeySystem{fakeSystem: &fakeSystem{users: map[string]int{}, loaded: map[string]bool{}, owners: map[string]string{}}, j: j, m: m}
+	j.mu.Lock()
+	j.machines = append(j.machines, m)
+	j.mu.Unlock()
+	return m
+}
+
+// On makes the next commands run on the machine name, as a terminal on it
+// does: its layout, Tailscale, launchd, keychain and proxy are the seams.
+func (j *Journey) On(name string) {
+	j.t.Helper()
+	m := j.machineWhere(func(m *machine) bool { return m.Name == name })
+	if m == nil {
+		j.t.Fatalf("the journey has no machine %s", name)
+	}
+	j.mu.Lock()
+	if j.running != nil {
+		j.mu.Unlock()
+		j.t.Fatalf("On(%s) while %q runs", name, j.running.cmdline)
+	}
+	j.machine = m
+	j.mu.Unlock()
+	system, tailscale, layout, proxyAddr, userKeychain = m.sys, m.ts, m.layout, m.proxyAddr, m.Keychain
+}
+
+// machineWhere is the first machine that match says yes to, or nil.
+func (j *Journey) machineWhere(match func(*machine) bool) *machine {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, m := range j.machines {
+		if match(m) {
+			return m
+		}
+	}
+	return nil
 }
 
 func freeAddr(t *testing.T) string {
@@ -182,35 +257,29 @@ func freeAddr(t *testing.T) string {
 // useSeams puts the journey in place of the machine, and puts the machine
 // back when the test ends.
 func (j *Journey) useSeams() {
-	l := install.DefaultLayoutFor("darwin")
-	l.Root = j.root
-	// The Touch ID prompt program needs swiftc and a GUI session: the journey
-	// has no Touch ID, as a Mac without the program.
-	l.PromptBinary, l.PromptPlist = "", ""
-
 	oldEnv, oldArgs, oldOut, oldErr := os.Environ(), os.Args, os.Stdout, os.Stderr
 	oldSys, oldTS, oldLayout, oldRoot, oldProxy := system, tailscale, layout, isRoot, proxyAddr
 	oldOwner, oldSelf, oldBin, oldRunAs, oldKC := sudoOwner, selfPath, vakhterBinary, runAsOwner, userKeychain
 	oldWait, oldPoll, oldPathOwner, oldDial, oldExec := setupWait, setupPoll, pathOwner, tlsDial, execCommand
-	oldUpstream, oldApprove, oldPeer := upstream, serveApprove, socketPeer
+	oldUpstream, oldApprove, oldPeer, oldRelay := upstream, serveApprove, socketPeer, relayClient
 	j.t.Cleanup(func() {
-		if j.gw != nil {
-			j.gw.stop()
+		for _, m := range j.machines {
+			if m.gw != nil {
+				m.gw.stop()
+			}
 		}
 		system, tailscale, layout, isRoot, proxyAddr = oldSys, oldTS, oldLayout, oldRoot, oldProxy
 		sudoOwner, selfPath, vakhterBinary, runAsOwner, userKeychain = oldOwner, oldSelf, oldBin, oldRunAs, oldKC
 		setupWait, setupPoll, pathOwner, tlsDial, execCommand = oldWait, oldPoll, oldPathOwner, oldDial, oldExec
-		upstream, serveApprove, socketPeer = oldUpstream, oldApprove, oldPeer
+		upstream, serveApprove, socketPeer, relayClient = oldUpstream, oldApprove, oldPeer, oldRelay
 		setEnviron(oldEnv)
 		os.Args, os.Stdout, os.Stderr = oldArgs, oldOut, oldErr
 	})
 
-	system, tailscale, layout, proxyAddr = j.sys, j.ts, l, j.proxyAddr
 	isRoot = func() bool { return j.top().root }
 	sudoOwner = func() (account, error) { return account{uid: os.Getuid(), gid: os.Getgid(), home: j.Home}, nil }
 	selfPath = func() (string, error) { return j.vakhter, nil }
 	vakhterBinary = selfPath
-	userKeychain = j.Keychain
 	setupWait, setupPoll = 10*time.Second, 5*time.Millisecond
 	// Setup runs a command as the owner: a new process with the owner's env.
 	runAsOwner = func(owner account, self string, args []string, c *cli) error {
@@ -223,17 +292,17 @@ func (j *Journey) useSeams() {
 	}
 	// The files under the layout root belong to _vakhter, as install chowns them.
 	pathOwner = func(path string) (int, error) {
-		if strings.HasPrefix(path, j.root+"/") {
+		if m := j.machineWhere(func(m *machine) bool { return strings.HasPrefix(path, m.root+"/") }); m != nil {
 			if _, err := os.Stat(path); err != nil {
 				return 0, err
 			}
-			return j.sys.users[install.User], nil
+			return m.sys.users[install.User], nil
 		}
 		return oldPathOwner(path)
 	}
 	tlsDial = func(addr, name string) (*x509.Certificate, error) {
-		if addr == j.ts.tn.ApproveAddr() {
-			addr = j.pageAddr
+		if m := j.machineWhere(func(m *machine) bool { return addr == m.ts.tn.ApproveAddr() }); m != nil {
+			addr = m.pageAddr
 		}
 		return oldDial(addr, name)
 	}
@@ -253,18 +322,57 @@ func (j *Journey) useSeams() {
 		}
 		return control.Peer{UID: uid, PID: os.Getpid()}, nil
 	}
-	// The approval page listens on the tailnet address. In the test it listens
-	// on loopback, and every request comes from the phone's tailnet address.
+	// The approval page listens on the tailnet address of its machine. In the
+	// test it listens on loopback, and every request comes from the phone's
+	// tailnet address: the relay and the signed policy of another gateway
+	// too, which the page takes for their signatures, not for the address.
 	serveApprove = func(ctx context.Context, addr, certFile, keyFile string, h http.Handler) error {
-		if addr != j.ts.tn.ApproveAddr() {
-			return fmt.Errorf("the journey's approval page listens on %s, not %s", j.ts.tn.ApproveAddr(), addr)
+		m := j.machineWhere(func(m *machine) bool { return addr == m.ts.tn.ApproveAddr() })
+		if m == nil {
+			return fmt.Errorf("no machine of the journey has the tailnet address of %s", addr)
 		}
 		fromPhone := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			r.RemoteAddr = netip.AddrPortFrom(journeyPhoneIP, 50000).String()
 			h.ServeHTTP(w, r)
 		})
-		return approve.Serve(ctx, j.pageAddr, certFile, keyFile, fromPhone)
+		return approve.Serve(ctx, m.pageAddr, certFile, keyFile, fromPhone)
 	}
+	// A gateway reaches the page of another by its tailnet name.
+	relayClient = &http.Client{Timeout: 10 * time.Second, Transport: j.tailnetTransport()}
+}
+
+// tailnetTransport reaches the approval page of each machine by its tailnet
+// name, as MagicDNS does, and trusts the certificate that Tailscale made for
+// it. It makes no new connection to a page that ran before: a gateway
+// restarts in a journey.
+func (j *Journey) tailnetTransport() *http.Transport {
+	return &http.Transport{DisableKeepAlives: true, DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		m := j.machineWhere(func(m *machine) bool { return m.ts.tn.Name == host })
+		if m == nil {
+			return nil, fmt.Errorf("dial %s: no such machine on the journey's tailnet", host)
+		}
+		cert, _ := m.layout.CertFiles()
+		data, err := os.ReadFile(m.layout.At(cert))
+		if err != nil {
+			return nil, err
+		}
+		roots := x509.NewCertPool()
+		roots.AppendCertsFromPEM(data)
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, m.pageAddr)
+		if err != nil {
+			return nil, err
+		}
+		tc := tls.Client(conn, &tls.Config{RootCAs: roots, ServerName: host})
+		if err := tc.HandshakeContext(ctx); err != nil {
+			conn.Close()
+			return nil, err
+		}
+		return tc, nil
+	}}
 }
 
 // top is the process that runs now; with none, a process of the owner.
@@ -636,7 +744,8 @@ func lookPath(name, pathEnv string) (string, error) {
 // are the ones of f.
 func (j *Journey) exec(path string, f *frame) int {
 	resolved, _ := filepath.EvalSymlinks(path)
-	if resolved != j.vakhter && filepath.Dir(resolved) != j.fakeBin {
+	isVakhter := j.machineWhere(func(m *machine) bool { return resolved == m.vakhter }) != nil
+	if !isVakhter && filepath.Dir(resolved) != j.fakeBin {
 		cmd := exec.Command(path, f.args[1:]...)
 		cmd.Args[0] = f.args[0]
 		cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = f.env, f.stdin, f.stdout, f.stderr
@@ -652,7 +761,7 @@ func (j *Journey) exec(path string, f *frame) int {
 	}
 	restore := j.enter(f)
 	defer restore()
-	if resolved != j.vakhter {
+	if !isVakhter {
 		prog, ok := j.programs[filepath.Base(resolved)]
 		if !ok {
 			fmt.Fprintf(f.stderr, "%s: no fake program\n", resolved)
@@ -745,9 +854,10 @@ type journeyGateway struct {
 	stop func()
 }
 
-// startGateway runs serve with the ProgramArguments of the plist, with the
-// paths of the layout under the root.
-func (j *Journey) startGateway(plist string) error {
+// startGateway runs serve on m with the ProgramArguments of the plist, with
+// the paths of the layout under the root.
+func (j *Journey) startGateway(m *machine, plist string) error {
+	layout := m.layout
 	data, err := os.ReadFile(plist)
 	if err != nil {
 		return err
@@ -763,7 +873,7 @@ func (j *Journey) startGateway(plist string) error {
 		}
 	}
 	// The daemon runs the installed copy of the CLI, and hashes it.
-	if b, _ := os.ReadFile(layout.At(layout.Binary)); !bytes.Equal(b, must(os.ReadFile(j.vakhter))) {
+	if b, _ := os.ReadFile(layout.At(layout.Binary)); !bytes.Equal(b, must(os.ReadFile(m.vakhter))) {
 		return errors.New("the installed binary is not the CLI")
 	}
 	ctx, cancel := context.WithCancel(j.ctx)
@@ -783,7 +893,8 @@ func (j *Journey) startGateway(plist string) error {
 		}
 	}
 	var once sync.Once
-	j.gw = &journeyGateway{log: log, stop: func() { once.Do(func() { cancel(); <-done }) }}
+	m.plist = plist
+	m.gw = &journeyGateway{log: log, stop: func() { once.Do(func() { cancel(); <-done }) }}
 	return nil
 }
 

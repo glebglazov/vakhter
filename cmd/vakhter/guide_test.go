@@ -16,16 +16,23 @@ package main
 //	<!-- journey: exit N -->       each line exits with N, not 0
 //	<!-- journey: file PATH -->    the ```yaml block is the file PATH
 //	<!-- journey: edit PATH -->    the ```diff block changes the file PATH
+//	<!-- journey: on NAME... -->   the block runs on the machine NAME, a file or
+//	                               an edit on each NAME; with no on, the Mac
+//	<!-- journey: wait -->         the block runs again until it matches, for
+//	                               what the gateway does after the command ends
 //
-// A ```sh block with no ```output block must print nothing.
+// A ```sh block with no ```output block must print nothing. In a file or an
+// edit, each word of Journey.Words is the value of this run.
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const guidePath = "../../docs/getting-started.md"
@@ -125,6 +132,8 @@ type guideDirective struct {
 	exit  int    // the exit status of each command line
 	file  string // the yaml block is this file
 	edit  string // the diff block changes this file
+	on    string // the names of the machines, with spaces between
+	wait  bool
 }
 
 var guideDirectiveLine = regexp.MustCompile(`^<!-- journey: (.*) -->$`)
@@ -194,6 +203,10 @@ func parseDirective(s string) (guideDirective, error) {
 			d.file = arg
 		case "edit":
 			d.edit = arg
+		case "on":
+			d.on = strings.Join(strings.Fields(arg), " ")
+		case "wait":
+			d.wait = true
 		default:
 			return d, fmt.Errorf("no journey directive %q", word)
 		}
@@ -208,8 +221,22 @@ func runGuide(j *Journey, md string) error {
 	if err != nil {
 		return err
 	}
+	var words []string
+	for w, v := range j.Words {
+		words = append(words, w, v)
+	}
+	fill := strings.NewReplacer(words...)
 	for i := 0; i < len(blocks); i++ {
 		b := blocks[i]
+		on := strings.Fields(b.do.on)
+		if len(on) == 0 {
+			on = []string{j.machines[0].Name}
+		}
+		if b.info == "sh" && len(on) > 1 {
+			return fmt.Errorf("guide line %d: a sh block runs on one machine, not %d", b.line, len(on))
+		}
+		j.On(on[0])
+		b.body = fill.Replace(b.body)
 		switch {
 		case b.info == "sh":
 			var expect []guideBlock
@@ -226,7 +253,10 @@ func runGuide(j *Journey, md string) error {
 		case b.info == "output" || b.info == "phone":
 			return fmt.Errorf("guide line %d: an %s block with no sh block before it", b.line, b.info)
 		case b.do.file != "":
-			j.WriteFile(b.do.file, b.body+"\n")
+			for _, m := range on {
+				j.On(m)
+				j.WriteFile(b.do.file, b.body+"\n")
+			}
 		case b.do.edit != "":
 			var old, new []string
 			for _, l := range strings.Split(b.body, "\n") {
@@ -240,8 +270,11 @@ func runGuide(j *Journey, md string) error {
 			if len(old) == 0 || len(old) != len(new) {
 				return fmt.Errorf("guide line %d: an edit needs a + line for each - line", b.line)
 			}
-			for k := range old {
-				j.Edit(b.do.edit, old[k], new[k])
+			for _, m := range on {
+				j.On(m)
+				for k := range old {
+					j.Edit(b.do.edit, old[k], new[k])
+				}
 			}
 		case b.do != guideDirective{} && !b.do.skip:
 			return fmt.Errorf("guide line %d: a directive on a %s block", b.line, b.info)
@@ -280,6 +313,23 @@ func runGuideStep(j *Journey, b guideBlock, expect []guideBlock) error {
 	if (b.do.taps > 0 || b.do.stdin != "") && len(lines) != 1 {
 		return fmt.Errorf("a block with taps or typing has one command, not %d", len(lines))
 	}
+	if b.do.wait {
+		if b.do.taps > 0 || b.do.stdin != "" {
+			return errors.New("a block that waits has no taps and no typing")
+		}
+		var err error
+		for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+			if err = runGuideLines(j, b, lines, phone, want); err == nil {
+				return nil
+			}
+		}
+		return fmt.Errorf("after 15 s: %w", err)
+	}
+	return runGuideLines(j, b, lines, phone, want)
+}
+
+// runGuideLines runs the command lines of one sh block once.
+func runGuideLines(j *Journey, b guideBlock, lines, phone []string, want string) error {
 	var out strings.Builder
 	for _, l := range lines {
 		var r Result
