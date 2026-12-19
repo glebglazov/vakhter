@@ -1,0 +1,342 @@
+# Using vakhter
+
+This guide comes after [Getting started](getting-started.md). The gateway
+runs, you have your token, and the shims are on PATH. Here you find the
+tasks of daily use, and the fix for each error.
+
+The examples use the names of the first guide: the human caller `alex`, the
+agent caller `coding`, the tool `github`, and the tailnet name
+`mac.tail1234.ts.net`. Put your own names in their place.
+
+Each task tells who does it:
+
+- **agent**: an agent, or you, runs the command.
+- **you: sudo**: you run the command and type your password.
+- **you: phone**: you run the command and approve on your phone.
+
+An agent gives each `sudo` and `phone` step to the person, with its exact
+command. An agent cannot give a proof.
+
+## Give a program a secret (agent)
+
+A program gets a token reference in place of a secret. A token reference is
+a whole env value, for example in a project's `.envrc`. It is a pointer, not
+a secret, so it can go in a file:
+
+| Value | `vakhter run` gives the program |
+|---|---|
+| `vakhter://github` | your gateway token. The grant has one secret. |
+| `vakhter://github#work` | your gateway token with the pick `#work`. |
+| `vakhter://alex@github#work` | `alex:TOKEN%23work`, the `user:token` pair that git and Bundler send as Basic auth. |
+
+```sh
+export GH_TOKEN=vakhter://github#work
+```
+
+`vakhter policy show --as alex` lists the tools and the secret names that
+you can use.
+
+Outside `vakhter run` and the shims, a token reference is only a string, and
+the API refuses it.
+
+## Run a program through the gateway (agent)
+
+`vakhter run` fills each token reference with your gateway token. It also
+sets `HTTPS_PROXY`, `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS`, so the HTTPS of
+the program goes through the gateway and trusts the gateway CA:
+
+```sh
+vakhter run -- sh -c 'curl -sSf -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/user'
+```
+
+A shim does the same for one command, with no `vakhter run` in front. Setup
+makes shims for `gh` and `npm`. To change the list, give every name you
+want. `shims sync` removes the shims that are not in the list:
+
+```sh
+vakhter shims sync gh npm git bundle
+```
+
+When the gateway does not answer, a shim runs the command plain. Then the
+API gets the token reference and refuses it.
+
+## Work as an agent (agent)
+
+An agent shim starts a harness as a new agent session. Setup makes agent
+shims for `claude`, `codex`, `opencode` and `pi`. The agent shim sets
+`VAKHTER_SESSION` and removes `VAKHTER_TOKEN`, so the agent never holds your
+token. To change the list:
+
+```sh
+vakhter shims sync --agent claude codex
+```
+
+In the session, `vakhter run` and the shims get a token of the caller
+`coding` for that session, with no proof. The token ends after the
+`session_ttl` of `coding` with no call. The next command gets a new one by
+itself. Claude Code with no agent shim is also an agent session, because it
+sets `CLAUDECODE=1` and `CLAUDE_CODE_SESSION_ID`.
+
+Two variables tell the person about the agent's call:
+
+- `VAKHTER_REASON` tells why the command runs. The phone shows it under "The
+  agent says (not checked)".
+- `VAKHTER_LABEL` names the session on the phone. Without it, the phone shows
+  the name of the tmux session of the harness.
+
+```sh
+VAKHTER_REASON='read the open PRs of this repository' gh pr list
+```
+
+An agent can:
+
+- run commands through the shims and `vakhter run`;
+- read the policy with `vakhter policy show`;
+- edit the policy source and stage it with `vakhter policy stage`.
+
+An agent cannot:
+
+- approve a policy change, issue a human token, or load the secrets of a
+  source that the owner reads. Each needs a proof on the phone.
+- run `sudo`. It must not ask for the password.
+
+## Approve a call on use (you: phone)
+
+A grant can need your approval each time a token uses it. You mark it in the
+`approvals` of the caller:
+
+```yaml
+callers:
+  coding:
+    kind: agent
+    session_ttl: 8h
+    grants: { github: [you, work] }
+    approvals:
+      github/you: 15m
+      github/work: command
+```
+
+The marks are:
+
+- a duration, for example `15m`: after the approval, the token holds the
+  grant for that time.
+- `session`: the token holds the grant until it ends.
+- `command`: only the calls of the same command hold the grant. Each other
+  command asks again. A call with no `VAKHTER_REASON` has no intent, so it
+  asks each time.
+
+The mark applies to every token of the caller, a human token too.
+
+The phone shows who asks, the secret, the command, the folder, the call, and
+the reason:
+
+```
+claude · review-bot asks for github/you
+
+Command (seen by the gateway): gh pr list
+Folder: /Users/alex/src/app
+Session: claude-1f0c...
+Call: GET api.github.com/graphql
+
+The agent says (not checked): read the open PRs of this repository
+
+Approve, and this session may use github/you for 15m.
+```
+
+The gateway holds the call for 30 seconds. When you approve in that time, the
+call goes through. When you do not, the call gets 403, and the request stays
+open on the phone for 60 seconds. A retry after you approve goes through
+with no new request.
+
+An agent with no `VAKHTER_REASON` gets 403 at once, and the phone gets
+nothing. A human caller with no reason gets a request that says "No reason
+given."
+
+## Change the policy (agent, you: phone)
+
+The policy source is the folder that `vakhter init` wrote,
+`~/Library/Application Support/vakhter/policy.d` on a Mac. Edit the files
+there. Never edit the state folder of the gateway. Then stage the folder:
+
+```sh
+vakhter policy stage
+```
+
+The gateway compares the staged policy with the one that runs:
+
+- A removal applies at once: a removed grant, tool, or secret, or a narrower
+  rule. The output shows each one as `applied: ...`.
+- An addition waits: a new grant or caller, a new host, a changed reference
+  or header, a wider rule, or a weaker approval mark. The output shows each
+  one as `waiting: ...`.
+
+Approve what waits with one tap on the phone:
+
+```sh
+vakhter policy approve
+```
+
+Check the result. `--as` shows what the calls of one caller get:
+
+```sh
+vakhter policy show --as coding
+```
+
+A policy that is not valid is refused at stage. The error names the file,
+and the old policy keeps running.
+
+### Add a secret
+
+1. Put the secret in 1Password, and copy the reference of its field
+   (`op://vault/item/field`).
+2. Add the secret under its tool, in `tools/github.yaml`:
+
+   ```yaml
+   work: { source: personal, reference: "op://Dev/GitHub work/token" }
+   ```
+
+3. Add it to the grant of the caller, in `callers/alex.yaml`:
+   `grants: { github: [you, work] }`. A grant of more than one secret needs a
+   pick in each call.
+4. Stage and approve. The approval also loads the new secret.
+
+### Add a tool
+
+A new tool goes in its own file in `tools/`, with its `hosts`, the `header`
+that carries the secret, and its `secrets`. A host is in one tool only.
+[Getting started, step 10](getting-started.md#10-add-a-tool-with-a-new-host-you-phone-1)
+shows a full example.
+
+The gateway CA signs only for the hosts of the policy. When the new host is
+not in the CA, `vakhter policy approve` makes a new CA in the same proof. The
+phone says so. The command trusts the new CA in your login keychain and
+removes the old one. Then restart each program that `vakhter run` started
+before the approval. It trusts only the old CA.
+
+### Add a grant
+
+Add the tool and its secret to `grants` of the caller, then stage and
+approve. To mark it for approval on use, add it to `approvals` in the same
+change.
+
+## Renew your token (you: phone)
+
+A human token lives 30 days. `vakhter doctor` and `vakhter shell-init` warn
+3 days before it ends. Issue a new token:
+
+```sh
+vakhter token issue --as alex
+```
+
+The phone asks you to approve. The command writes the token to
+`~/Library/Application Support/vakhter/alex.token` (`~/.config/vakhter` on
+Linux), and prints only the path. The token is never on the screen. Load it
+in the shell that runs:
+
+```sh
+eval "$(vakhter shell-init zsh)"
+```
+
+`vakhter token list` shows each token and when it ends.
+`vakhter token revoke --as NAME` revokes every token of a caller, with no
+proof.
+
+## Load the secrets after a restart (you: phone)
+
+A source with `read_by: owner` keeps no secret at rest. After a restart of
+the gateway, its secrets are not loaded, and a call that needs one gets 503.
+30 seconds after the start, the phone gets a notice. Load them with one tap:
+
+```sh
+vakhter secrets load
+```
+
+After you rotate a secret in 1Password, load every granted secret again.
+This needs no restart:
+
+```sh
+vakhter secrets load --refresh
+```
+
+`sudo vakhter setup` and `sudo vakhter doctor --fix` hand the loaded secrets
+to the new gateway (the handoff), so they need no load. [Secrets](secrets.md)
+tells how secrets get to a gateway, and how one gateway sends them to
+another (the relay).
+
+## Upgrade the gateways (you: sudo)
+
+Upgrade every gateway before you stage a policy that uses a new field. An
+old gateway refuses a field that it does not know. In a clone of the vakhter
+repository:
+
+```sh
+make deploy
+```
+
+For each gateway, the script builds vakhter for its OS and architecture,
+installs it, and runs `sudo vakhter setup`. You type the sudo password of
+each machine. At the end it runs `vakhter status` on each one.
+
+- `local` is this machine. The command goes to `~/.local/bin/vakhter`. Set
+  `LOCAL_BINDIR` for another folder.
+- Each other word is an ssh host. Use the full host name that the host key
+  check knows, for example `alex@linux.tail1234.ts.net`. The command goes to
+  `/usr/local/bin/vakhter` there.
+
+The list of gateways comes from the first of these that is set: `GATEWAYS`
+on the command line, the file `deploy.hosts` (one word per gateway, not in
+git), `VAKHTER_GATEWAYS`, else `local`.
+
+```sh
+make deploy GATEWAYS="local alex@linux.tail1234.ts.net"
+make deploy DRY_RUN=1
+```
+
+To upgrade one gateway by hand, install the new command, then run
+`sudo vakhter setup` on it. Setup keeps the loaded secrets (the handoff).
+
+## Errors
+
+The gateway answers a refused call with a `vakhter:` message. The CLI starts
+its errors with `vakhter:` too. In the table, `TOOL`, `SECRET`, `NAME`,
+`VAR`, `VALUE`, `FILE`, `ERROR` and `SOCKET` stand for the values in the
+message. `vakhter audit -n 20` shows the reason of each refused call. It
+never holds a secret or a token.
+
+| Error | Cause | Fix |
+|---|---|---|
+| 401 `vakhter: a valid gateway token is required` | The call has no gateway token, or the token ended, or it was revoked, or its caller is not in the policy. The audit log says which: `unknown gateway token`, `expired gateway token`, or `caller not in policy`. | `vakhter token issue --as alex`, then `eval "$(vakhter shell-init zsh)"`. An agent runs the command again, through a shim or `vakhter run`. |
+| `vakhter: the token of NAME has ended; get a new one with: vakhter token issue --as NAME` | Your human token is older than 30 days. | `vakhter token issue --as NAME` |
+| `vakhter: VAKHTER_TOKEN is not set` | The env has a token reference, and the shell has no token. | `eval "$(vakhter shell-init zsh)"`. Put the line in your profile. |
+| `vakhter: VAR: "VALUE" is not a token reference: ...` | The env value of VAR starts with `vakhter://` and has a wrong form. | Use `vakhter://TOOL`, `vakhter://TOOL#SECRET`, or `vakhter://USER@TOOL#SECRET`. |
+| 403 `vakhter: this caller has no grant for this tool` | The policy gives the caller no grant for the tool. | Add the grant, then `vakhter policy stage` and `vakhter policy approve`. |
+| 403 `vakhter: this caller has no grant for secret SECRET of tool TOOL` | The pick after `#` is not in the grant. | Fix the pick, or add the secret to the grant. `vakhter policy show --as NAME` lists the grants. |
+| 403 `vakhter: this caller may use several secrets of tool TOOL; add one to the gateway token: #SECRET or #SECRET` | The grant has more than one secret, and the call has no pick. | Use `vakhter://TOOL#SECRET` in the env. |
+| 403 `vakhter: TOOL/SECRET needs your approval, and an agent must say why: set VAKHTER_REASON to the reason and run the command again` | An agent used a marked grant with no reason. No request went to the phone. | `VAKHTER_REASON='why' CMD` |
+| 403 `vakhter: TOOL/SECRET needs your approval: it waits on your phone; try again after you approve` | Nobody approved in the 30 seconds that the gateway holds the call. | Approve on the phone, then run the command again in 60 seconds. |
+| 403 `vakhter: TOOL/SECRET needs your approval: the request ended with no answer; try again to send a new one` | The request ended with no approval. | Run the command again, and approve the new request. |
+| 403 `vakhter: TOOL/SECRET needs your approval: no approval can be asked: no passkey is enrolled (vakhter proof enroll)` | No passkey can approve a call on use. | `vakhter proof enroll` |
+| 503 `vakhter: the secret of this grant is not loaded` | The gateway restarted, and the secrets of a `read_by: owner` source are not loaded. | `vakhter secrets load` |
+| 403 `vakhter: this host is no longer a host of a tool; connect again` | The policy changed while the program kept its connection. | Run the program again. |
+| The program reports a TLS or certificate error. | The program does not trust the gateway CA. It runs with no `vakhter run` and no shim, or `vakhter run` started it before a new CA. | Run it as `vakhter run -- CMD`. Restart it after each new CA. `vakhter doctor` checks that you trust the CA. |
+| `restart each program that vakhter run started, ...` | `vakhter policy approve` made a new gateway CA. | Restart those programs, for example each agent session. |
+| `vakhter: the policy is approved, but the new gateway CA is not trusted: ...` | The keychain did not take the new CA. | `vakhter doctor` prints the command that trusts it. |
+| Connection refused on `127.0.0.1:7841` | The gateway does not run. | `sudo vakhter doctor --fix` |
+| `vakhter: the gateway does not answer at SOCKET: ...` | The gateway does not run, or its socket is not there. | `sudo vakhter doctor --fix` |
+| `vakhter: cannot get a coding token for agent session NAME: ...` | `vakhter run` in an agent session cannot reach the gateway. | `sudo vakhter doctor --fix` |
+| `vakhter: ERROR; NAME runs without the gateway` | A shim could not use the gateway, so it ran the command plain. | Read ERROR in this table. |
+| `vakhter: no proof can be given: ...` | No proof that the policy accepts can be given now. The rest of the message says why, for example that the approval page does not run. | `vakhter doctor`, then do its next step. |
+| `vakhter: no proof came in time; nothing was done` | Nobody approved on the phone in time. | Run the command again, and approve on the phone. |
+| `vakhter: policy: tool TOOL is in FILE and FILE` | `vakhter policy stage` refused the policy. The message names the file. The same form names a source, caller or gateway. | Fix the file, then `vakhter policy stage`. The old policy runs until then. |
+
+## When nothing here fits
+
+Run `vakhter doctor`. It checks each part of the gateway in order, stops at
+the first part that fails, and names the next step and who does it.
+
+```sh
+vakhter doctor
+```
+
+An agent runs `vakhter doctor --json`, does the `agent` steps, and gives
+each `sudo`, `phone` and `person` step to the person.
