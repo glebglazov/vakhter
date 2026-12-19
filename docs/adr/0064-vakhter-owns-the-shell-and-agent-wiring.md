@@ -14,6 +14,8 @@ The wiring around the gateway lived only in the owner's dotfiles: a launcher scr
 
 **The human token keeps its 30 days, with a warning 3 days before it ends.** `shell-init` asks the gateway for the end of the token, for at most one second, and prints on stderr when less than 3 days are left or the token has ended, with the command that gets a new one: `vakhter token issue --as NAME`. `vakhter doctor` warns in the same window with the same command. With the gateway down, `shell-init` says nothing.
 
+**`sudo vakhter setup` trusts the gateway CA and makes the shims, as the user who ran sudo.** It runs `security` with that user's ID and home, so the trust goes to the user's login keychain and macOS asks that user. The shims and the agent shims go to the user's folders, made by `vakhter shims sync` that runs as that user. A folder keeps the names that it has; an empty one gets `gh` and `npm`, or `claude`, `codex`, `opencode` and `pi`. A trust or a sync that fails prints the command and does not stop the setup. Its last message gives the profile line.
+
 ## Consequences
 
 - The owner's dotfiles keep one line, `eval "$(vakhter shell-init zsh)"`, and lose the launcher script and the PATH and token lines.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -111,16 +112,87 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	c.trustGatewayCA()
+	c.makeShims(owner)
 	if err := c.loadOwnerSecrets(ctx, f, owner); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.out, `
-Setup is done. To use your token in this shell:
+Setup is done. Add this line to your shell profile (~/.zshrc, or ~/.bashrc
+with bash in place of zsh): it puts the shims first on PATH and sets your
+token, except in an agent session:
+  eval "$(vakhter shell-init zsh)"
+To use your token in this shell now:
   export VAKHTER_TOKEN="$(cat '%s')"
 Then run a command through the gateway:
   vakhter run -- COMMAND
 `, token)
 	return c.sayWhatIsLeft(ctx, f)
+}
+
+// trustGatewayCA makes the owner trust the gateway CA, as ca renew does. The
+// keychain acts as the owner under sudo. A trust that fails does not undo the
+// setup: it prints the command that trusts the CA by hand.
+func (c *cli) trustGatewayCA() {
+	ca := filepath.Join(layout.At(layout.Public), "ca.pem")
+	step := "gateway CA trusted in " + userKeychain.Where()
+	if userKeychain.Verify(ca) == nil {
+		c.done(true, step)
+		return
+	}
+	if err := userKeychain.Trust(ca); err != nil {
+		fmt.Fprintf(c.errOut, "the gateway CA is not trusted: %v\n  run as yourself: %s\n", err, userKeychain.Fix(ca))
+		return
+	}
+	c.done(false, step)
+}
+
+// makeShims makes the shims and the agent shims in the owner's folders, as
+// the owner, so the owner can change them later. A folder keeps the names
+// that it has; an empty one gets the defaults. A failure is printed and the
+// setup goes on: a command with no shim still runs, without the gateway.
+func (c *cli) makeShims(owner account) {
+	self, err := selfPath()
+	if err != nil {
+		fmt.Fprintf(c.errOut, "the shims are not made: %v\n", err)
+		return
+	}
+	for _, set := range []struct {
+		what, dir string
+		defaults  []string
+	}{
+		{"shims", shimsDir(owner.dataDir()), defaultShims},
+		{"agent shims", agentShimsDir(owner.dataDir()), defaultAgentShims},
+	} {
+		names := shimNames(set.dir)
+		if len(names) == 0 {
+			names = set.defaults
+		}
+		step := fmt.Sprintf("%s %s in %s", set.what, strings.Join(names, ", "), set.dir)
+		if !slices.ContainsFunc(names, func(n string) bool { return resolved(filepath.Join(set.dir, n)) != self }) {
+			c.done(true, step)
+			continue
+		}
+		quiet := &cli{out: io.Discard, errOut: c.errOut, in: c.in}
+		if err := runAsOwner(owner, self, append([]string{"shims", "sync", "--dir", set.dir}, names...), quiet); err != nil {
+			fmt.Fprintf(c.errOut, "the %s are not made: %v\n", set.what, err)
+			continue
+		}
+		c.done(false, step)
+	}
+}
+
+// shimNames lists the links in dir that shims sync made: each points at a
+// file called vakhter.
+func shimNames(dir string) []string {
+	entries, _ := os.ReadDir(dir)
+	var names []string
+	for _, e := range entries {
+		if target, err := os.Readlink(filepath.Join(dir, e.Name())); err == nil && filepath.Base(target) == "vakhter" {
+			names = append(names, e.Name())
+		}
+	}
+	return names
 }
 
 // loadOwnerSecrets is the last step of setup: it loads the secrets of the
@@ -207,11 +279,19 @@ func (c *cli) sayWhatIsLeft(ctx context.Context, f socketFlags) error {
 	return nil
 }
 
-// loadAsOwner runs `vakhter secrets load` as the owner's user, with the
-// owner's home. It is a variable so that a test sees what would run.
+// loadAsOwner runs `vakhter secrets load` as the owner. It is a variable so
+// that a test sees what would run.
 var loadAsOwner = func(owner account, self, socket string, c *cli) error {
-	cmd := exec.Command(self, "secrets", "load", "--socket", socket)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(owner.uid), Gid: uint32(owner.gid)}}
+	return runAsOwner(owner, self, []string{"secrets", "load", "--socket", socket}, c)
+}
+
+// runAsOwner runs this program with args as the owner's user, with the
+// owner's home. A test swaps it to run the command in its own process.
+var runAsOwner = func(owner account, self string, args []string, c *cli) error {
+	cmd := exec.Command(self, args...)
+	if os.Geteuid() != owner.uid {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(owner.uid), Gid: uint32(owner.gid)}}
+	}
 	cmd.Env = append(withoutSudoEnv(os.Environ()), "HOME="+owner.home)
 	if name := os.Getenv("SUDO_USER"); name != "" {
 		cmd.Env = append(cmd.Env, "USER="+name, "LOGNAME="+name)
