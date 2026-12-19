@@ -174,7 +174,6 @@ func TestTokenCommandsCheckTheirFlags(t *testing.T) {
 		"revoke with a name arg": {"token", "revoke", "coding"},
 		"revoke both":            {"token", "revoke", "--as", "coding", "deadbeef"},
 		"unknown command":        {"token", "frob"},
-		"no command":             {},
 	} {
 		if _, _, err := g.vk("", args...); err == nil {
 			t.Errorf("%s: no error", name)
@@ -504,5 +503,15 @@ func TestRunWithNoReasonRegistersNothing(t *testing.T) {
 	env, _ := runWithIntent(t)
 	if len(*got) != 0 || !slices.Contains(env, "NR_KEY=vkt_abc#prod") {
 		t.Fatalf("gateway got %+v, env %q", *got, env)
+	}
+}
+
+func TestNoArgumentsPointsAtDoctorAndHelpListsTheCommands(t *testing.T) {
+	out, _, err := run0(t)
+	if err != nil || !strings.Contains(out, "vakhter doctor") {
+		t.Fatalf("%q %v", out, err)
+	}
+	if out, _, err := run0(t, "help"); err != nil || !strings.Contains(out, "usage:") {
+		t.Fatalf("%q %v", out, err)
 	}
 }

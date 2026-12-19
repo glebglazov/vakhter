@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -64,6 +65,34 @@ const (
 )
 
 func (v verdict) mark() string { return [...]string{"✓", "✗", "!", "–"}[v] }
+
+func (v verdict) String() string { return [...]string{"pass", "fail", "warn", "skip"}[v] }
+
+// Who must do a step. An agent loops on doctor --json: it runs the agent
+// steps and hands every other step to the person.
+const (
+	whoAgent  = "agent"  // a command an agent can run
+	whoSudo   = "sudo"   // the person types their password
+	whoPhone  = "phone"  // the person taps the approval device
+	whoPerson = "person" // the person does it by hand, with no password and no tap
+)
+
+var phoneFixes = []string{"policy approve", "token issue", "proof enroll", "proof device add", "secrets load", "tap the notice", "on the phone"}
+
+// whoOf says who must do the step that fix names, from what the fix needs.
+func whoOf(fix string) string {
+	switch {
+	case fix == "":
+		return ""
+	case strings.HasPrefix(fix, "sudo "):
+		return whoSudo
+	case slices.ContainsFunc(phoneFixes, func(p string) bool { return strings.Contains(fix, p) }):
+		return whoPhone
+	case strings.HasPrefix(fix, "vakhter "):
+		return whoAgent
+	}
+	return whoPerson
+}
 
 // fixKind is a fault that only root can fix by a mechanical step, the ⚙ of
 // the plan. Nothing here enrolls, issues a token or changes a proof: each of
@@ -127,8 +156,15 @@ type doctor struct {
 func (c *cli) doctor(ctx context.Context, args []string) error {
 	fs, f := newFlags("doctor")
 	fix := fs.Bool("fix", false, "root: fix the faults that only root can fix, then check again")
+	asJSON := fs.Bool("json", false, "print the checks and the next step as JSON")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *asJSON && *fix {
+		return errors.New("doctor: --json and --fix do not go together")
+	}
+	if *asJSON {
+		return c.reportJSON(c.newDoctor(ctx, f).run())
 	}
 	if !*fix {
 		return c.report(c.newDoctor(ctx, f).run())
@@ -173,6 +209,55 @@ func (d *doctor) run() []row {
 	return rows
 }
 
+func (f finding) who() string { return whoOf(f.fix) }
+
+// nextStep is the first row, in dependency order, that fails or warns and
+// names a fix: the one thing to do now. It is nil when nothing is left.
+func nextStep(rows []row) *row {
+	i := slices.IndexFunc(rows, func(r row) bool { return (r.verdict == fail || r.verdict == warn) && r.fix != "" })
+	if i < 0 {
+		return nil
+	}
+	return &rows[i]
+}
+
+// checkJSON is one check in doctor --json. fix and who are empty strings when
+// the check needs nothing.
+type checkJSON struct {
+	Name    string `json:"name"`
+	Verdict string `json:"verdict"` // pass, fail, warn or skip
+	Detail  string `json:"detail"`
+	Fix     string `json:"fix"`
+	Who     string `json:"who"` // agent, sudo, phone or person
+}
+
+// doctorJSON is the whole output of doctor --json. Next is the first step to
+// do, or null when no check needs a fix.
+type doctorJSON struct {
+	Checks []checkJSON `json:"checks"`
+	Next   *checkJSON  `json:"next"`
+}
+
+func (r row) json() checkJSON {
+	return checkJSON{Name: r.label(), Verdict: r.verdict.String(), Detail: r.detail, Fix: r.fix, Who: r.who()}
+}
+
+// reportJSON prints the checks as JSON. The verdicts are in the data, so a
+// failed check does not fail the command.
+func (c *cli) reportJSON(rows []row) error {
+	out := doctorJSON{Checks: []checkJSON{}}
+	for _, r := range rows {
+		out.Checks = append(out.Checks, r.json())
+	}
+	if n := nextStep(rows); n != nil {
+		j := n.json()
+		out.Next = &j
+	}
+	enc := json.NewEncoder(c.out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(out)
+}
+
 func (r row) label() string {
 	if r.name != "" {
 		return r.name
@@ -215,6 +300,9 @@ func (c *cli) report(rows []row) error {
 		}
 		fmt.Fprintf(c.out, "  %s %s: %s%s\n", r.verdict.mark(), r.label(), r.fix, note)
 	}
+	if n := nextStep(rows); n != nil {
+		fmt.Fprintf(c.out, "\nNext step (%s): %s\n", n.who(), n.fix)
+	}
 	if len(failed) > 0 {
 		return fmt.Errorf("%d check(s) failed", len(failed))
 	}
@@ -222,8 +310,12 @@ func (c *cli) report(rows []row) error {
 }
 
 func (d *doctor) checks() []check {
+	const installed = "gateway installed"
 	checks := []check{
-		{"state, public and socket folders", nil, (*doctor).checkFolders},
+		{"policy source", nil, (*doctor).checkPolicySource},
+		{installed, []string{"policy source"}, (*doctor).checkInstalled},
+		{"shell wiring", []string{installed}, (*doctor).checkShellWiring},
+		{"state, public and socket folders", []string{installed}, (*doctor).checkFolders},
 		{"daemon loaded", []string{"state, public and socket folders"}, (*doctor).checkLoaded},
 		{"certificate renewal job loaded", []string{"state, public and socket folders"}, (*doctor).checkRenewalLoaded},
 		{"daemon running", []string{"daemon loaded"}, (*doctor).checkPort},
@@ -235,15 +327,16 @@ func (d *doctor) checks() []check {
 		{"Touch ID can prove", []string{"socket answers this user"}, (*doctor).checkTouchID},
 		{"notice hub", []string{"socket answers this user"}, (*doctor).checkNoticeHub},
 		{"policy version", []string{"socket answers this user"}, (*doctor).checkPolicyVersion},
-		{"tailnet", nil, (*doctor).checkTailnet},
+		{"tailnet", []string{installed}, (*doctor).checkTailnet},
 		{"approval page answers", []string{"tailnet", "socket answers this user"}, (*doctor).checkPage},
 		{"approval certificate name", []string{"approval page answers"}, (*doctor).checkCertName},
 		{"approval certificate days left", []string{"approval certificate name"}, (*doctor).checkCertDays},
 		{"approver devices", []string{"a passkey can approve", "tailnet"}, (*doctor).checkDevices},
 		{"gateway CA trusted by this user", []string{"socket answers this user"}, (*doctor).checkCA},
-		{"VAKHTER_TOKEN is set", nil, (*doctor).checkTokenSet},
+		{"VAKHTER_TOKEN is set", []string{installed}, (*doctor).checkTokenSet},
 		{"token known to the gateway", []string{"VAKHTER_TOKEN is set", "socket answers this user"}, (*doctor).checkTokenKnown},
-		{"shims", nil, (*doctor).checkShims},
+		{"shims", []string{installed}, (*doctor).checkShims},
+		{"agent shims", []string{installed}, (*doctor).checkAgentShims},
 		{"no CA key in your folder", nil, (*doctor).checkOwnerCAKeys},
 	}
 	if layout.HasPromptProgram() {
@@ -272,9 +365,6 @@ func (d *doctor) checkLoaded() []finding {
 		return bad(err.Error(), layout.Manager.StatusCommand(name))
 	case loaded:
 		return ok(name)
-	}
-	if _, err := os.Stat(layout.At(layout.Daemon.File)); err != nil {
-		return bad("the daemon is not installed", "sudo vakhter setup")
 	}
 	return mechanical(layout.Manager.String()+" does not have "+name, fixRestart)
 }
@@ -696,11 +786,37 @@ func (d *doctor) checkTokenKnown() []finding {
 // and each shimmed command must meet its shim first on PATH, or the command
 // runs without the gateway.
 func (d *doctor) checkShims() []finding {
-	if isRoot() {
-		return []finding{{verdict: warn, detail: "not checked: sudo changes PATH", fix: "run vakhter doctor without sudo"}}
+	return checkShimFolder(shimsDir(defaultHome()), "shim for ", "vakhter shims sync", defaultShims)
+}
+
+// checkAgentShims is checkShims for the agent shims folder. A folder that
+// setup did not make is no fault: the person chose no agent shims.
+func (d *doctor) checkAgentShims() []finding {
+	dir := agentShimsDir(defaultHome())
+	if _, err := os.Stat(dir); err != nil {
+		return []finding{{verdict: skip, detail: "no agent shims folder at " + dir}}
 	}
-	dir := shimsDir(defaultHome())
-	syncFix := "vakhter shims sync " + strings.Join(defaultShims, " ")
+	return checkShimFolder(dir, "agent shim for ", "vakhter shims sync --agent", defaultAgentShims)
+}
+
+// shellInitLine is the profile line that puts the shims first on PATH.
+func shellInitLine() string {
+	return `eval "$(vakhter shell-init ` + profileShell() + `)"`
+}
+
+// profileShell is zsh or bash, from $SHELL; shell-init takes only those two.
+func profileShell() string {
+	if filepath.Base(os.Getenv("SHELL")) == "bash" {
+		return "bash"
+	}
+	return "zsh"
+}
+
+func checkShimFolder(dir, prefix, syncCmd string, defaults []string) []finding {
+	if isRoot() {
+		return []finding{{verdict: warn, detail: "not checked: sudo changes PATH"}}
+	}
+	syncFix := syncCmd + " " + strings.Join(defaults, " ")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return []finding{{verdict: warn, detail: "no shims folder at " + dir, fix: syncFix}}
@@ -720,9 +836,10 @@ func (d *doctor) checkShims() []finding {
 	if len(names) == 0 {
 		return []finding{{verdict: warn, detail: "no shims in " + dir, fix: syncFix}}
 	}
-	fix := "vakhter shims sync " + strings.Join(names, " ")
+	fix := syncCmd + " " + strings.Join(names, " ")
+	wire := "add " + shellInitLine() + " to your shell profile"
 	for _, name := range names {
-		label := "shim for " + name
+		label := prefix + name
 		link := filepath.Join(dir, name)
 		if resolved(link) != self {
 			out = append(out, finding{name: label, verdict: warn, detail: link + " does not point at this vakhter", fix: fix})
@@ -731,14 +848,67 @@ func (d *doctor) checkShims() []finding {
 		path, err := exec.LookPath(name)
 		switch {
 		case err != nil:
-			out = append(out, finding{name: label, verdict: warn, detail: dir + " is not on PATH", fix: "put " + dir + " first on PATH"})
+			out = append(out, finding{name: label, verdict: warn, detail: dir + " is not on PATH", fix: wire})
 		case resolved(filepath.Dir(path)) != resolved(dir):
-			out = append(out, finding{name: label, verdict: warn, detail: name + " on PATH is " + path + ", not the shim: " + dir + " must come first on PATH", fix: "put " + dir + " first on PATH"})
+			out = append(out, finding{name: label, verdict: warn, detail: name + " on PATH is " + path + ", not the shim: " + dir + " must come first on PATH", fix: wire})
 		default:
 			out = append(out, finding{name: label, verdict: pass, detail: link})
 		}
 	}
 	return out
+}
+
+// checkPolicySource is the first step of a new user: a policy that setup
+// copies into the gateway. A gateway that is installed has its own policy.
+func (d *doctor) checkPolicySource() []finding {
+	if gatewayInstalled() {
+		return ok("the gateway has its policy")
+	}
+	dir := defaultPolicyDir()
+	if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
+		return ok(dir)
+	}
+	return bad("no policy source at "+dir, "vakhter init")
+}
+
+func gatewayInstalled() bool {
+	_, err := os.Stat(layout.At(layout.Daemon.File))
+	return err == nil
+}
+
+func (d *doctor) checkInstalled() []finding {
+	if !gatewayInstalled() {
+		return bad("no gateway is installed on this machine", "sudo vakhter setup")
+	}
+	return ok("")
+}
+
+// checkShellWiring looks for the profile line that puts the shims first on
+// PATH. A shell that already has the shims folder on PATH needs no line.
+func (d *doctor) checkShellWiring() []finding {
+	if isRoot() {
+		return []finding{{verdict: warn, detail: "not checked: sudo is not your shell"}}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return []finding{{verdict: warn, detail: err.Error()}}
+	}
+	files := []string{".zshrc", ".zprofile", ".zshenv"}
+	if profileShell() == "bash" {
+		files = []string{".bashrc", ".bash_profile", ".profile"}
+	}
+	for _, f := range files {
+		if body, err := os.ReadFile(filepath.Join(home, f)); err == nil && strings.Contains(string(body), "vakhter shell-init") {
+			return ok("shell-init in ~/" + f)
+		}
+	}
+	shims := shimsDir(defaultHome())
+	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
+		if p == shims {
+			return ok(shims + " is on PATH")
+		}
+	}
+	return []finding{{verdict: warn, detail: "your shell profile does not run vakhter shell-init", fix: "add " + shellInitLine() + " to ~/" + files[0]}}
 }
 
 // fixOrder is the order of the mechanical fixes: the folders first, because
