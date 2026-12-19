@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/glebglazov/vakhter/internal/install"
 	"github.com/glebglazov/vakhter/internal/runenv"
 )
 
@@ -55,10 +54,10 @@ type gatewayOpts struct {
 func defaultGatewayOpts() gatewayOpts {
 	return gatewayOpts{
 		home:     defaultHome(),
-		public:   install.DefaultLayout().Public,
+		public:   layout.At(layout.Public),
 		socket:   defaultSocket(),
 		sessions: sessionDir(),
-		proxy:    install.ProxyAddr,
+		proxy:    proxyAddr,
 	}
 }
 

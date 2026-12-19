@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/glebglazov/vakhter/internal/install"
 	"github.com/glebglazov/vakhter/internal/proxy"
 	"github.com/glebglazov/vakhter/internal/runenv"
 	"github.com/glebglazov/vakhter/internal/secrets"
@@ -31,7 +30,7 @@ func (c *cli) awsCredentials(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("aws credentials", flag.ContinueOnError)
 	socket := fs.String("socket", defaultSocket(), "the gateway's control socket, for the token of an agent session")
 	sessions := fs.String("sessions", sessionDir(), "the folder where the tokens of agent sessions are kept")
-	gateway := fs.String("gateway", install.ProxyAddr, "address of the tool gateway")
+	gateway := fs.String("gateway", proxyAddr, "address of the tool gateway")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

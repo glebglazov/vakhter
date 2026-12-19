@@ -16,7 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/glebglazov/vakhter/internal/install"
 	"github.com/glebglazov/vakhter/internal/runenv"
 	"github.com/glebglazov/vakhter/internal/sshagent"
 )
@@ -32,7 +31,7 @@ func (c *cli) sshAgent(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("ssh-agent", flag.ContinueOnError)
 	socket := fs.String("socket", defaultSocket(), "the gateway's control socket, for the token of an agent session")
 	sessions := fs.String("sessions", sessionDir(), "the folder where the tokens of agent sessions are kept")
-	gateway := fs.String("gateway", install.ProxyAddr, "address of the tool gateway")
+	gateway := fs.String("gateway", proxyAddr, "address of the tool gateway")
 	withParent := fs.Bool("with-parent", false, "stop when the process that started this one ends, and use VAKHTER_TOKEN as it is")
 	if err := fs.Parse(args); err != nil {
 		return err
