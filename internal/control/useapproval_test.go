@@ -323,3 +323,17 @@ func TestIntentRegisterRefusesAnUnknownToken(t *testing.T) {
 		t.Fatalf("reply: %+v", rep)
 	}
 }
+
+func TestTheCommandLineNamesTheScriptAndNotItsInterpreter(t *testing.T) {
+	for argv, want := range map[string]string{
+		"/opt/homebrew/Cellar/python@3.14/3.14.8_2/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python /opt/homebrew/bin/aws eks get-token": "aws eks get-token",
+		"/usr/bin/node /usr/local/bin/npx tsc": "npx tsc",
+		"bash -c echo hi":                      "bash -c echo hi",
+		"/opt/homebrew/bin/kubectl get ns":     "/opt/homebrew/bin/kubectl get ns",
+		"python3":                              "python3",
+	} {
+		if got := commandLine(strings.Fields(argv)); got != want {
+			t.Errorf("commandLine(%q) = %q, want %q", argv, got, want)
+		}
+	}
+}

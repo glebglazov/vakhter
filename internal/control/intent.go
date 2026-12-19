@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -127,7 +129,21 @@ func peerArgs(pid int, parent bool) ([]string, bool) {
 	return argv, err == nil && len(argv) > 0
 }
 
-func commandLine(argv []string) string { return clean(strings.Join(argv, " "), commandLen) }
+// commandLine is the command as the owner knows it. A script runs as its
+// interpreter with the script's path after it, so the kernel gives
+// ".../Python /opt/homebrew/bin/aws eks get-token"; the owner typed "aws eks
+// get-token". The interpreter is dropped and the script is named by its file
+// name, so the cut at commandLen keeps the arguments.
+func commandLine(argv []string) string {
+	if len(argv) > 1 && interpreter.MatchString(filepath.Base(argv[0])) && !strings.HasPrefix(argv[1], "-") {
+		argv = append([]string{filepath.Base(argv[1])}, argv[2:]...)
+	}
+	return clean(strings.Join(argv, " "), commandLen)
+}
+
+// interpreter matches the programs that run a script named by their first
+// argument, with or without a version: python3.14, node, ruby, bash.
+var interpreter = regexp.MustCompile(`^(?i:python|node|ruby|perl|bun|deno|sh|bash|zsh|dash)[0-9.]*$`)
 
 // clean makes text of a caller safe to show: every character that is not
 // printable, a newline too, becomes a space, so the text cannot pass for more
