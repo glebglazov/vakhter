@@ -237,7 +237,7 @@ func (c *cli) stagePolicy(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(defaultHome(), "policy.d")
+	dir := defaultPolicyDir()
 	switch len(names) {
 	case 0:
 	case 1:

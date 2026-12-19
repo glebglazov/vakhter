@@ -53,6 +53,7 @@ const usage = `usage:
   vakhter doctor [--socket PATH]     (names the first thing that is broken, and the command that fixes it)
   vakhter run [--public DIR] [--proxy ADDR] [--socket PATH] -- CMD [ARGS...]
   vakhter aws credentials [--gateway ADDR] [--socket PATH] TOOL[/SECRET]   (the credential_process of an AWS profile: prints STS keys as JSON; with TOOL only, the gateway gives the one secret of TOOL that the caller has a grant for)
+  vakhter init [DIR]                 (writes a starter policy source into a new or empty folder; default is the folder that policy stage reads)
   vakhter shims sync [--dir DIR] NAME...   (makes a shim for each NAME: a link to vakhter that runs the real command through vakhter run, or plain when the gateway is down; removes the shims that it made earlier for other names; prints DIR, default is the shims folder of your vakhter home, to put first on PATH)
   vakhter ssh-agent [--gateway ADDR] [--socket PATH]   (an SSH agent for the keys that the gateway holds: prints SSH_AUTH_SOCK=PATH, then serves; run starts one by itself when the caller has an SSH key)
 Commands that talk to the gateway take --socket PATH (default $VAKHTER_SOCKET, else the installed socket).`
@@ -112,6 +113,8 @@ func run(ctx context.Context, args []string, c *cli) error {
 		return c.setSource(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "cert" && args[1] == "renew":
 		return c.renewCert(args[2:])
+	case len(args) >= 1 && args[0] == "init":
+		return c.initPolicy(args[1:])
 	case len(args) >= 1 && args[0] == "doctor":
 		return c.doctor(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "setup":
