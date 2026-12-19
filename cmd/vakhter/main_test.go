@@ -313,7 +313,7 @@ func TestRenewSaysToRestartTheProgramsThatHoldTheOldCA(t *testing.T) {
 		if err := c.trustRenewed(control.CARenewResult{CertPath: "/p/ca.pem", NewSHA1: "NEW", OldSHA1: "OLD"}); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(out.String(), "restart each program that vakhter run started") || !strings.Contains(out.String(), "claude-personal") {
+		if !strings.Contains(out.String(), "restart each program that vakhter run started") || !strings.Contains(out.String(), "such as each agent session") {
 			t.Errorf("%s: %q", name, out.String())
 		}
 	}

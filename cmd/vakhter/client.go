@@ -358,7 +358,7 @@ func (c *cli) trustRenewed(res control.CARenewResult) error {
 	}
 	// The gateway signs with the new CA at once, but a program reads the CA
 	// file only when it starts, and Node keeps it in memory.
-	fmt.Fprintln(c.out, "restart each program that vakhter run started, such as each claude-personal session: it trusts only the old CA, and its calls through the gateway fail TLS")
+	fmt.Fprintln(c.out, "restart each program that vakhter run started, such as each agent session: it trusts only the old CA, and its calls through the gateway fail TLS")
 	return nil
 }
 
