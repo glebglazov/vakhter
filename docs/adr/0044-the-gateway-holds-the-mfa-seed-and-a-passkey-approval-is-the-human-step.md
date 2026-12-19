@@ -10,7 +10,7 @@ This adds to [ADR 0042](0042-the-gateway-gives-aws-keys-from-sts-through-credent
 
 **A grant to a secret with `mfa` must have an approval on use.** Any mark other than none, for example `aws-admin/tds: 15m`. The load refuses a policy that breaks the rule, so keys that may call IAM never go out with no tap on the phone. The approval page does not change.
 
-**`mfa` is only for `GetSessionToken`.** The load refuses it on a secret with a `role_arn` or a `session_policy`. A caller of kind agent may have only a secret with a session policy, so an agent can never have a grant to a secret with `mfa`.
+**`mfa` is only for `GetSessionToken`.** The load refuses it on a secret with a `role_arn` or a `session_policy`. Since [ADR 0058](0058-an-approval-on-use-also-lets-an-agent-have-wide-aws-keys.md), a caller of kind agent may have a grant to a secret with `mfa`, because that grant always has an approval on use.
 
 **The seed is a 1Password one-time password field.** The gateway takes the `otpauth://totp/...?secret=...` URI that 1Password gives, or the bare base32 secret. A URI with another algorithm, number of digits or period is refused, because AWS takes only SHA1, 6 and 30. A seed that gives no code does not load, and the line names the seed's reference and the reason, never the value.
 

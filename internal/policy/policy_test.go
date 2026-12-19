@@ -690,18 +690,35 @@ func TestASessionPolicyRejectsEachBadStatement(t *testing.T) {
 	}
 }
 
-func TestAnAgentGetsOnlyAWSSecretsWithASessionPolicy(t *testing.T) {
+func TestAnAgentGetsAWSSecretsOnlyWithASessionPolicyOrAnApproval(t *testing.T) {
+	const want = "caller coding: grant aws/tds: a caller of kind agent may use an aws secret only with a session_policy or an approval on use"
 	for _, grant := range []string{"tds", "[agent, tds]"} {
 		doc := strings.Replace(awsAgentPolicy, "coding: {kind: agent, grants: {aws: [agent, admin]}}", "coding: {kind: agent, grants: {aws: "+grant+"}}", 1)
 		_, err := LoadFiles(map[string][]byte{"a.yaml": []byte(doc)})
-		if err == nil || !strings.Contains(err.Error(), "caller coding: grant aws/tds: a caller of kind agent may use an aws secret only with a session_policy") {
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "approvals: {aws/tds: 15m}") {
 			t.Fatalf("grant %s: %v", grant, err)
 		}
 	}
 	withRole := strings.Replace(awsAgentPolicy, "tds: {reference: op://TDS/aws/key, access_key_id: AKIAEXAMPLEKEYID0001}",
 		"tds: {reference: op://TDS/aws/key, access_key_id: AKIAEXAMPLEKEYID0001, role_arn: 'arn:aws:iam::123456789012:role/read'}", 1)
 	withRole = strings.Replace(withRole, "grants: {aws: [agent, admin]}", "grants: {aws: tds}", 1)
-	if _, err := LoadFiles(map[string][]byte{"a.yaml": []byte(withRole)}); err == nil || !strings.Contains(err.Error(), "grant aws/tds") {
-		t.Fatalf("an agent grant to a role with no session policy loads: %v", err)
+	if _, err := LoadFiles(map[string][]byte{"a.yaml": []byte(withRole)}); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("an agent grant to a role with no session policy and no approval loads: %v", err)
+	}
+
+	if _, err := LoadFiles(map[string][]byte{"a.yaml": []byte(awsAgentPolicy)}); err != nil {
+		t.Fatalf("an agent grant to secrets with a session policy and no approval does not load: %v", err)
+	}
+	for _, mark := range []string{"15m", "session"} {
+		approved := strings.Replace(awsAgentPolicy, "coding: {kind: agent, grants: {aws: [agent, admin]}}",
+			"coding: {kind: agent, grants: {aws: tds}, approvals: {aws/tds: "+mark+"}}", 1)
+		if _, err := LoadFiles(map[string][]byte{"a.yaml": []byte(approved)}); err != nil {
+			t.Fatalf("an agent grant with approval %s and no session policy does not load: %v", mark, err)
+		}
+		approvedRole := strings.Replace(withRole, "coding: {kind: agent, grants: {aws: tds}}",
+			"coding: {kind: agent, grants: {aws: tds}, approvals: {aws/tds: "+mark+"}}", 1)
+		if _, err := LoadFiles(map[string][]byte{"a.yaml": []byte(approvedRole)}); err != nil {
+			t.Fatalf("an agent grant to a role with approval %s and no session policy does not load: %v", mark, err)
+		}
 	}
 }

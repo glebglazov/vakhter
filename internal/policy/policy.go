@@ -952,10 +952,11 @@ func (p Policy) checkGrants(c Caller) error {
 			if _, ok := t.Secrets[secret]; !ok {
 				return fmt.Errorf("policy %s: caller %s: tool %s has no secret %s", c.File, c.Name, tool, secret)
 			}
-			// An agent gets AWS keys only with the rights that its work needs.
-			if c.Kind == Agent && t.Kind == ToolAWS && t.AWS[secret].SessionPolicy == "" {
-				return fmt.Errorf("policy %s: caller %s: grant %s/%s: a caller of kind agent may use an aws secret only with a session_policy, and secret %s of tool %s (%s) has none",
-					c.File, c.Name, tool, secret, secret, tool, t.File)
+			// An agent gets AWS keys only with the rights that its work needs, or
+			// with wider rights only after a person approves on the phone.
+			if c.Kind == Agent && t.Kind == ToolAWS && t.AWS[secret].SessionPolicy == "" && !c.Approvals[SecretID{Tool: tool, Name: secret}].Needed() {
+				return fmt.Errorf("policy %s: caller %s: grant %s/%s: a caller of kind agent may use an aws secret only with a session_policy or an approval on use, and secret %s of tool %s (%s) has no session_policy, and the grant has no approval, for example approvals: {%s/%s: 15m}",
+					c.File, c.Name, tool, secret, secret, tool, t.File, tool, secret)
 			}
 			// Keys that may call IAM go out only after a person approves on the phone.
 			if t.AWS[secret].HasMFA() && !c.Approvals[SecretID{Tool: tool, Name: secret}].Needed() {

@@ -62,7 +62,8 @@ func TestAnAWSSecretWithMFARejects(t *testing.T) {
 			"caller gleb: grant aws-admin/tds: secret tds of tool aws-admin (p.yaml) has mfa, so the grant needs an approval on use"},
 		"an approval of the seed": {[]string{"approvals: {aws-admin/tds: 15m}", "approvals: {aws-admin/tds: 15m, aws-admin/tds/mfa: 15m}"},
 			"aws-admin/tds/mfa is not a grant of this caller"},
-		"an agent": {[]string{"gleb: {kind: human,", "gleb: {kind: agent,"}, "a caller of kind agent may use an aws secret only with a session_policy"},
+		"an agent with no approval": {[]string{"gleb: {kind: human,", "gleb: {kind: agent,", ", approvals: {aws-admin/tds: 15m}", ""},
+			"a caller of kind agent may use an aws secret only with a session_policy or an approval on use"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -71,6 +72,9 @@ func TestAnAWSSecretWithMFARejects(t *testing.T) {
 				t.Fatalf("want an error with %q, got %v", c.want, err)
 			}
 		})
+	}
+	if _, err := LoadFiles(map[string][]byte{"p.yaml": []byte(edit(t, mfaPolicy, "gleb: {kind: human,", "gleb: {kind: agent,"))}); err != nil {
+		t.Fatalf("an agent grant to a secret with mfa and an approval on use does not load: %v", err)
 	}
 	http := "tools:\n a: {hosts: [x.com], header: Authorization, secrets: {s: {reference: op://a/b/c, mfa: {serial: 'arn:aws:iam::123456789012:mfa/x', reference: op://a/b/d}}}}\n"
 	if _, err := LoadFiles(map[string][]byte{"a.yaml": []byte(http)}); err == nil || !strings.Contains(err.Error(), "mfa is for tools of kind aws") {
