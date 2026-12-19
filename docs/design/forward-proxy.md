@@ -117,14 +117,17 @@ standard library: `gopkg.in/yaml.v3`.
 - `internal/gatewayca` owns the CA and the leaf cache. ECDSA P-256. The CA
   has `PermittedDNSDomains` = the policy hosts, marked critical. Its subject
   is `O=vakhter, OU=<user>@<host>, CN=vakhter gateway CA <date> <key id>`, so
-  a keychain with several CAs tells them apart. When the stored CA does not
-  cover a policy host, `serve` (or a policy change) fails, names the old CA and its
-  SHA-1, and says to run `vakhter ca renew`. That command asks the gateway,
-  with a proof. The gateway moves the old CA to `old-ca/<SHA-1>/`, makes a
-  new one for the hosts of the policy and of the staged policy, and writes
-  `public/ca.pem`. The CLI trusts the new CA in the login keychain (macOS
+  a keychain with several CAs tells them apart. When a staged policy adds a
+  host that the CA does not cover, `policy approve` makes a new CA under the
+  same proof, and its text says so (ADR 0063). A signed policy does the same on
+  each other gateway. `vakhter ca renew` makes a new CA on its own, with a
+  proof, for the hosts of the policy and of the staged policy. Both move the
+  old CA to `old-ca/<SHA-1>/` and write `public/ca.pem` only after the new
+  gateway state builds. The CLI trusts the new CA in the login keychain (macOS
   asks for a password or Touch ID), and removes the old one from the
-  keychain. A running `serve` uses the new CA at once. Leaves live 7 days and are
+  keychain. A running `serve` uses the new CA at once. When the stored CA
+  does not cover a policy host at start, `serve` fails, names the old CA and
+  its SHA-1, and says to run `vakhter ca renew`. Leaves live 7 days and are
   made again when less than 1 day is left.
   ```go
   func LoadOrCreate(dir string, hosts []string) (*CA, error)

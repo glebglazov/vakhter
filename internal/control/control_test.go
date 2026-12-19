@@ -350,6 +350,12 @@ func provedOps() []provedOp {
 			undone: func(t *testing.T, r *rig) bool { return len(r.tokens()) == 0 }},
 		{name: "policy.approve", op: "policy.approve", uid: ownerUID, before: withStaged,
 			undone: func(t *testing.T, r *rig) bool { return r.policyFile(t) == basePolicy }},
+		{name: "policy.approve that makes a new gateway CA", op: "policy.approve", uid: ownerUID,
+			before: func(t *testing.T, r *rig) { r.stage(map[string]string{"all.yaml": newHostPolicy}) },
+			undone: func(t *testing.T, r *rig) bool {
+				_, err := os.Stat(filepath.Join(r.state, "old-ca"))
+				return r.policyFile(t) == basePolicy && os.IsNotExist(err)
+			}},
 		{name: "ca.renew", op: "ca.renew", uid: ownerUID,
 			undone: func(t *testing.T, r *rig) bool {
 				_, err := os.Stat(filepath.Join(r.state, "old-ca"))

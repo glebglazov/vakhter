@@ -122,6 +122,9 @@ type StageResult struct {
 	// with policy.approve, or with a stage whose files a kept signed policy
 	// approved. 0: the version did not change.
 	Version uint64 `json:"version,omitempty"`
+	// CA is the new gateway CA that policy.approve made because the policy
+	// adds hosts that the old CA did not cover. The owner must trust it.
+	CA *CARenewResult `json:"ca,omitempty"`
 }
 
 // ApproveArgs are the arguments of policy.approve. Values are the owner's
