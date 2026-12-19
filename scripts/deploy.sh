@@ -19,6 +19,9 @@ DRY_RUN=${DRY_RUN:-}
 STEP=start
 
 [ $# -gt 0 ] || { echo "deploy: no gateways given" >&2; exit 2; }
+for g in "$@"; do
+	case $g in -*) echo "deploy: gateway $g starts with -: ssh would read it as an option" >&2; exit 2;; esac
+done
 
 trap '[ $? -eq 0 ] || echo "deploy: FAILED at step: $STEP" >&2' EXIT
 
@@ -40,6 +43,7 @@ deploy_local() {
 	run "$GO" build -trimpath -o bin/vakhter ./cmd/vakhter
 	step "local: install"
 	run install -m 755 bin/vakhter "$LOCAL_BINDIR/vakhter"
+	# sudo runs the binary that was just installed.
 	step "local: sudo vakhter setup"
 	run sudo "$LOCAL_BINDIR/vakhter" setup
 }
@@ -68,17 +72,22 @@ deploy_remote() {
 	step "$host: copy"
 	run scp -q "$out" "$host:$tmp"
 
-	step "$host: compare SHA-256"
+	# Root installs the copy first, then the installed file is checked, so
+	# root never runs a file that a user could change after the check.
+	step "$host: sudo install"
+	run ssh -t "$host" "sudo install -m 755 $tmp $REMOTE_BIN; s=\$?; rm -f $tmp; exit \$s"
+
+	step "$host: compare SHA-256 of the installed file"
 	if [ -n "$DRY_RUN" ]; then
-		echo "+ compare sha256 of $out with ssh $host sha256sum $tmp"
+		echo "+ compare sha256 of $out with ssh $host sha256sum $REMOTE_BIN"
 	else
 		want=$(sha_local "$out")
-		got=$(ssh "$host" "sha256sum $tmp" | cut -d' ' -f1)
-		[ "$want" = "$got" ] || { echo "deploy: SHA-256 mismatch on $host (local $want, remote $got)" >&2; return 1; }
+		got=$(ssh "$host" "sha256sum $REMOTE_BIN 2>/dev/null || shasum -a 256 $REMOTE_BIN" | cut -d' ' -f1)
+		[ "$want" = "$got" ] || { echo "deploy: the installed file $REMOTE_BIN on $host is wrong (local $want, installed $got); do not run it" >&2; return 1; }
 	fi
 
-	step "$host: sudo install and setup"
-	run ssh -t "$host" "sudo install -m 755 $tmp $REMOTE_BIN && sudo $REMOTE_BIN setup; s=\$?; rm -f $tmp; exit \$s"
+	step "$host: sudo vakhter setup"
+	run ssh -t "$host" "sudo $REMOTE_BIN setup"
 }
 
 for g in "$@"; do

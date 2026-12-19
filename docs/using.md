@@ -274,8 +274,10 @@ make deploy
 ```
 
 For each gateway, the script builds vakhter for its OS and architecture,
-installs it, and runs `sudo vakhter setup`. You type the sudo password of
-each machine. At the end it runs `vakhter status` on each one.
+installs it, and runs `sudo vakhter setup`. On an ssh host, root installs
+the copy first and the script then compares the SHA-256 of the installed file
+with the local build; setup runs only when they match. A gateway word cannot
+start with `-`. You type the sudo password of each machine. At the end it runs `vakhter status` on each one.
 
 - `local` is this machine. The command replaces the `vakhter` that is on
   your PATH. With none on PATH, it goes to `BINDIR` (`/usr/local/bin`). Set
