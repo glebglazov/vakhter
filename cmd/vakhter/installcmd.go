@@ -16,6 +16,9 @@ var (
 	tailscale      install.Tailscale = install.TailscaleCLI{}
 	layout                           = install.DefaultLayout()
 	isRoot                           = func() bool { return os.Geteuid() == 0 }
+	// proxyAddr is where serve listens and where run, aws and ssh-agent send
+	// the calls, unless a flag names another address.
+	proxyAddr = install.ProxyAddr
 )
 
 func (c *cli) uninstall(args []string) error {

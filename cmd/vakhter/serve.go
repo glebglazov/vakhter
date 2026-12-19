@@ -22,6 +22,16 @@ import (
 	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
+// Where serve meets the world. A test puts its fakes here: the upstream APIs
+// behind the tools (nil: the internet), the TLS listener of the approval page
+// on the tailnet address, and who is at the other end of the socket (nil: the
+// kernel says).
+var (
+	upstream     http.RoundTripper
+	serveApprove = approve.Serve
+	socketPeer   func(*net.UnixConn) (control.Peer, error)
+)
+
 // approveSettings is what the approval page needs from the flags of serve.
 type approveSettings struct {
 	// gateway is the gateway name: the first label of the page's tailnet
@@ -39,8 +49,8 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	state := fs.String("state", "", "the private folder: policy, tokens, CA key, secret zeros, audit log")
 	public := fs.String("public", "", "the public folder: ca.pem")
-	socket := fs.String("socket", filepath.Join(install.DefaultLayout().SocketDir, install.SocketName), "the control socket")
-	listen := fs.String("listen", install.ProxyAddr, "address of the proxy; must be a loopback address")
+	socket := fs.String("socket", filepath.Join(layout.At(layout.SocketDir), install.SocketName), "the control socket")
+	listen := fs.String("listen", proxyAddr, "address of the proxy; must be a loopback address")
 	approveName := fs.String("approve-name", "", "tailnet name of the approval page")
 	approveRPID := fs.String("approve-rp-id", "", "the passkey address: the approval page's name or a suffix of it after a dot, which several gateways can share; default: the name")
 	promptBinary := fs.String("prompt-binary", "", "the installed Touch ID prompt program; empty: no Touch ID")
@@ -74,7 +84,7 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 		return err
 	}
 	defer log.Close()
-	gw := &proxy.Gateway{Callers: callers.Open(filepath.Join(*state, "tokens.json")), Audit: log}
+	gw := &proxy.Gateway{Callers: callers.Open(filepath.Join(*state, "tokens.json")), Audit: log, Upstream: upstream}
 	// The file may be replaced while the daemon runs, so it is hashed now.
 	var binarySHA string
 	if self, err := selfPath(); err == nil {
@@ -84,7 +94,7 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 		BinarySHA256: binarySHA,
 		State:        *state, Public: *public, Socket: *socket, Gateway: gw, Audit: log,
 		PromptBinary: *promptBinary, PromptPlist: *promptPlist,
-		Resolve: resolve, Party: approveCfg.party, Name: approveCfg.gateway, Log: c.out,
+		Resolve: resolve, Peer: socketPeer, Party: approveCfg.party, Name: approveCfg.gateway, Log: c.out,
 	})
 	if err != nil {
 		return err
@@ -141,7 +151,7 @@ func (c *cli) keepApprove(ctx context.Context, srv *control.Server, a approveSet
 	last := ""
 	wait := time.Second
 	for {
-		err := approve.Serve(ctx, a.addr, a.certFile, a.keyFile, h)
+		err := serveApprove(ctx, a.addr, a.certFile, a.keyFile, h)
 		if ctx.Err() != nil {
 			return
 		}

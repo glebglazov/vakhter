@@ -158,5 +158,5 @@ func defaultSocket() string {
 	if s := os.Getenv("VAKHTER_SOCKET"); s != "" {
 		return s
 	}
-	return filepath.Join(install.DefaultLayout().SocketDir, install.SocketName)
+	return filepath.Join(layout.At(layout.SocketDir), install.SocketName)
 }
