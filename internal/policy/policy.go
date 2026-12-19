@@ -50,8 +50,7 @@ type SecretID = secrets.ID
 type ProofKind string
 
 const (
-	Passkey      ProofKind = "passkey"
-	SudoPassword ProofKind = "sudo_password"
+	Passkey ProofKind = "passkey"
 	// TouchID is a fingerprint at the Mac, shown by the root-owned prompt
 	// program. It is asked at the same time as the passkey, and the first
 	// proof wins.
@@ -531,9 +530,9 @@ func checkProofs(names []string) ([]ProofKind, error) {
 	for _, name := range names {
 		kind := ProofKind(name)
 		switch kind {
-		case Passkey, SudoPassword, TouchID:
+		case Passkey, TouchID:
 		default:
-			return nil, fmt.Errorf("proof must be passkey, touch_id or sudo_password, got %q", name)
+			return nil, fmt.Errorf("proof must be passkey or touch_id, got %q", name)
 		}
 		if slices.Contains(out, kind) {
 			return nil, fmt.Errorf("proof %s is listed twice", name)

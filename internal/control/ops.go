@@ -67,7 +67,6 @@ type prepared struct {
 //	touchid.enroll a proof that is not Touch ID: it makes the Mac's key in the
 //	             prompt program and keeps its public key
 //	proof.reset  root (sudo is its proof): removes every passkey, for a lost phone
-//	prove        root, with the nonce of an operation that waits for sudo_password
 var ops = map[string]op{
 	"status":          {prepare: prepareStatus},
 	"token.list":      {prepare: prepareTokenList},
@@ -95,7 +94,6 @@ var ops = map[string]op{
 	"vault.handoff":   {prepare: prepareVaultHandoff, rootOnly: true},
 	"vault.receive":   {prepare: prepareVaultReceive, rootOnly: true},
 	"source.set":      {prepare: prepareSourceSet, rootOnly: true},
-	"prove":           {prepare: prepareProve, rootOnly: true},
 }
 
 // immediate is an operation with no proof.
@@ -798,22 +796,6 @@ func prepareSourceSet(s *Server, _ Peer, args json.RawMessage) (prepared, error)
 		}
 		c.entry.Reason = "source " + a.Name
 		return map[string][]string{"not_loaded": v.notLoaded}, nil
-	})
-}
-
-// prove is the sudo proof: the CLI runs it as root with the nonce of an
-// operation that another connection waits on. It does nothing else, so what
-// this connection gets back is no result of that operation.
-func prepareProve(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
-	a, err := decode[ProveArgs](args)
-	if err != nil {
-		return prepared{}, err
-	}
-	return immediate(func(*call) (any, error) {
-		if err := s.proveAsRoot(a.Nonce); err != nil {
-			return nil, err
-		}
-		return map[string]bool{"proven": true}, nil
 	})
 }
 

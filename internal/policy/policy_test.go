@@ -326,7 +326,6 @@ func TestGatewayProofs(t *testing.T) {
 	}{
 		{"absent", "", []ProofKind{Passkey}, false},
 		{"passkey", "gateway: {proofs: [passkey]}\n", []ProofKind{Passkey}, true},
-		{"both, sorted", "gateway: {proofs: [sudo_password, passkey]}\n", []ProofKind{Passkey, SudoPassword}, true},
 		{"passkey and Touch ID", "gateway: {proofs: [touch_id, passkey]}\n", []ProofKind{Passkey, TouchID}, true},
 	}
 	for _, c := range cases {
@@ -357,10 +356,23 @@ func TestGatewayRejects(t *testing.T) {
 	}
 }
 
+func TestTheSudoPasswordIsNotAProof(t *testing.T) {
+	for name, gateway := range map[string]string{
+		"gateway": "gateway: {proofs: [passkey, sudo_password]}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := LoadFiles(map[string][]byte{"g.yaml": []byte(gateway + github)})
+			if err == nil || !strings.Contains(err.Error(), "proof must be passkey or touch_id, got \"sudo_password\"") {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+}
+
 func TestGatewayInTwoFilesNamesBoth(t *testing.T) {
 	_, err := LoadFiles(map[string][]byte{
 		"a.yaml": []byte("gateway: {proofs: [passkey]}\n" + github),
-		"b.yaml": []byte("gateway: {proofs: [sudo_password]}\n"),
+		"b.yaml": []byte("gateway: {proofs: [touch_id]}\n"),
 	})
 	if err == nil || !strings.Contains(err.Error(), "a.yaml") || !strings.Contains(err.Error(), "b.yaml") {
 		t.Fatalf("err = %v", err)

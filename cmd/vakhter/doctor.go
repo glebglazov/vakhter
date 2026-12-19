@@ -125,7 +125,7 @@ type doctor struct {
 }
 
 func (c *cli) doctor(ctx context.Context, args []string) error {
-	fs, f := newFlags("doctor", false)
+	fs, f := newFlags("doctor")
 	fix := fs.Bool("fix", false, "root: fix the faults that only root can fix, then check again")
 	if err := fs.Parse(args); err != nil {
 		return err

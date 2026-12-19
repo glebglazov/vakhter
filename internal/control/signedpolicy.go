@@ -53,8 +53,7 @@ func policyChallenge(version uint64, hash policy.FilesHash) []byte {
 // versionState is what state/policy-version.json keeps: the policy version
 // that runs, and the newest signed policy that this gateway took. Newest is
 // kept after it applies, so the gateway can send it to a gateway that was
-// down. Only a passkey proof moves the version: a stage, Touch ID and the
-// sudo password leave it.
+// down. Only a passkey proof moves the version: a stage and Touch ID leave it.
 type versionState struct {
 	Runs   uint64        `json:"runs"`
 	Newest *signedPolicy `json:"newest,omitempty"`

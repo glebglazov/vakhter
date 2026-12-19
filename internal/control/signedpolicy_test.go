@@ -23,6 +23,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/prompt"
 	"github.com/glebglazov/vakhter/internal/proof"
 )
 
@@ -348,20 +349,20 @@ func TestASignatureOfOneKindCannotApproveTheOtherKind(t *testing.T) {
 
 func TestAProofThatIsNotAPasskeyApprovesTheMacAlone(t *testing.T) {
 	p := newSignedPair(t)
-	p.before = strings.Replace(p.before, "macbook-tds-1: {key: "+p.macKey.Public().String()+"}", "macbook-tds-1: {key: "+p.macKey.Public().String()+", proofs: [passkey, sudo_password]}", 1)
+	p.before = strings.Replace(p.before, "macbook-tds-1: {key: "+p.macKey.Public().String()+"}", "macbook-tds-1: {key: "+p.macKey.Public().String()+", proofs: [passkey, touch_id]}", 1)
 	p.next = p.before + "  coding: {kind: agent, session_ttl: 8h, grants: {aws-state: agent}}\n"
-	p.mac = p.start("macbook-tds-1", "")
+	p.mac = p.start("macbook-tds-1", "", promptProgram(t))
 	p.hz = p.start("hetzner-workbench", "")
 	if got := p.hz.open(p.hz.owner, "status", nil); len(result[Status](t, got).Proofs) != 1 {
 		t.Fatal("the Mac's proofs reached hetzner-workbench")
 	}
+	m := p.mac.attach(t, p.mac.enrollMac(t))
 	p.mac.stage(map[string]string{"all.yaml": p.next})
 	p.hz.stage(map[string]string{"all.yaml": p.next})
 	s := p.mac.open(p.mac.owner, "policy.approve", nil)
-	ch := s.challenge()
-	if err := p.mac.srv.proveAsRoot(ch.Nonce); err != nil {
-		t.Fatal(err)
-	}
+	s.challenge()
+	ask := m.next()
+	m.send(m.signed(prompt.Proof, ask.Nonce, ask.Text))
 	if res := result[StageResult](t, s); !res.Applied || res.Version != 0 {
 		t.Fatalf("Mac: %+v", res)
 	}
@@ -370,6 +371,6 @@ func TestAProofThatIsNotAPasskeyApprovesTheMacAlone(t *testing.T) {
 	}
 	time.Sleep(100 * time.Millisecond)
 	if hasCaller(p.hz, "coding") {
-		t.Fatal("the sudo password approved hetzner-workbench")
+		t.Fatal("Touch ID approved hetzner-workbench")
 	}
 }

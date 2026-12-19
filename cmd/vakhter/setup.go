@@ -32,7 +32,7 @@ var (
 // that need the owner's phone come last: the passkey, then the proof for the
 // token.
 func (c *cli) setup(ctx context.Context, args []string) error {
-	fs, f := newFlags("setup", false)
+	fs, f := newFlags("setup")
 	as := fs.String("as", "", "the human caller of the policy that gets your token; needed when the policy has more than one")
 	passkey := fs.String("name", "phone", "a name for the passkey")
 	rpID := fs.String("approve-rp-id", "", "the passkey address: the tailnet name of this machine or a suffix of it, such as the tailnet, which every gateway can share; default: what the installed gateway has, else the machine's own name")

@@ -104,7 +104,7 @@ be grouped). The caller's kind comes from the policy.
 
 ## CLI
 
-- `vakhter token issue --as NAME [--ttl D] [--sudo]`: asks the gateway over
+- `vakhter token issue --as NAME [--ttl D]`: asks the gateway over
   the control socket, and the gateway writes `tokens.json`. For a human
   caller, the CLI writes the token to
   `~/Library/Application Support/vakhter/NAME.token` (mode 0600) and prints

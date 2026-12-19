@@ -118,13 +118,12 @@ func TestStatusPrintsTheTouchIDState(t *testing.T) {
 func TestTheChallengeSaysTheSensorWorksOnlyWhenThePolicyAcceptsTouchID(t *testing.T) {
 	var errOut strings.Builder
 	c := &cli{errOut: &errOut}
-	f := socketFlags{}
 	exp := time.Now().Add(time.Minute)
-	c.onChallenge(f)(control.Challenge{Nonce: "n", Text: "x", Expires: exp, Accepts: []policy.ProofKind{policy.Passkey}})
+	c.onChallenge()(control.Challenge{Nonce: "n", Text: "x", Expires: exp, Accepts: []policy.ProofKind{policy.Passkey}})
 	if strings.Contains(errOut.String(), "sensor") {
 		t.Fatal(errOut.String())
 	}
-	c.onChallenge(f)(control.Challenge{Nonce: "n", Text: "x", Expires: exp, Accepts: []policy.ProofKind{policy.Passkey, policy.TouchID}})
+	c.onChallenge()(control.Challenge{Nonce: "n", Text: "x", Expires: exp, Accepts: []policy.ProofKind{policy.Passkey, policy.TouchID}})
 	if !strings.Contains(errOut.String(), "touch the sensor at the Mac") {
 		t.Fatal(errOut.String())
 	}
