@@ -70,7 +70,9 @@ deploy_remote() {
 	fi
 
 	step "$host: copy"
-	run scp -q "$out" "$host:$tmp"
+	# scp starts /usr/bin/ssh by its full path; -S ssh makes it start the ssh
+	# on PATH, so a vakhter ssh shim signs the login as for the other steps.
+	run scp -q -S ssh "$out" "$host:$tmp"
 
 	# Root installs the copy first, then the installed file is checked, so
 	# root never runs a file that a user could change after the check.
