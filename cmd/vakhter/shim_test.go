@@ -301,7 +301,7 @@ func agentShimRun(t *testing.T, w *shimWorld, socket bool, env ...string) (path 
 	w.shim(t, other, "claude")
 	w.file(t, filepath.Join(w.bin, "claude"))
 	t.Setenv("PATH", strings.Join([]string{agents, other, w.bin}, ":"))
-	for _, v := range []string{"VAKHTER_TOKEN=vkt_owner", "VAKHTER_SESSION=", agentShimPID + "="} {
+	for _, v := range []string{"VAKHTER_TOKEN=vkt_owner", "VAKHTER_SESSION=", agentShimDepth + "="} {
 		k, val, _ := strings.Cut(v, "=")
 		t.Setenv(k, val)
 	}
@@ -366,18 +366,29 @@ func TestAgentShimRunsAHarnessThatReadsATokenReferenceThroughTheGateway(t *testi
 	}
 }
 
-func TestAgentShimThatAWrapperStartsAgainStops(t *testing.T) {
+func TestAgentShimThatAWrapperStartsAgainStopsAtTheDepthLimit(t *testing.T) {
 	w := newShimWorld(t)
 	var code int
 	msg := captureStderr(t, func() {
-		path, _, c := agentShimRun(t, w, false, agentShimPID+"="+strconv.Itoa(os.Getpid()))
+		path, _, c := agentShimRun(t, w, false, agentShimDepth+"="+strconv.Itoa(maxAgentShimDepth))
 		code = c
 		if path != "" {
 			t.Errorf("ran %q", path)
 		}
 	})
-	if code != 1 || !strings.Contains(msg, "started the agent shim again") {
+	if code != 1 || !strings.Contains(msg, "inside itself") || !strings.Contains(msg, "remove that wrapper") {
 		t.Fatalf("%d %q", code, msg)
+	}
+}
+
+func TestAgentShimRunsANestedHarnessOfTheSameName(t *testing.T) {
+	w := newShimWorld(t)
+	path, env, code := agentShimRun(t, w, false, agentShimDepth+"=1")
+	if code != 0 || path != filepath.Join(w.bin, "claude") {
+		t.Fatalf("code %d, ran %q", code, path)
+	}
+	if got := envValue(env, agentShimDepth); got != "2" {
+		t.Errorf("depth %q", got)
 	}
 }
 
