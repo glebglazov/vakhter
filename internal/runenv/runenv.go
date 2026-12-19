@@ -18,6 +18,7 @@ import (
 const (
 	// TokenVar is the env var that holds the caller's gateway token.
 	TokenVar    = "VAKHTER_TOKEN"
+	IntentVar   = "VAKHTER_INTENT"
 	refPrefix   = "vakhter://"
 	CAFile      = "ca.pem"
 	BundleFile  = "ca-bundle.pem"
@@ -32,11 +33,14 @@ type Options struct {
 	Proxy      string // host:port of the tool gateway
 	CAPath     string // the gateway CA, for NODE_EXTRA_CA_CERTS
 	BundlePath string // public roots plus the gateway CA, for SSL_CERT_FILE
+	// Intent is the ID of the command's intent, or empty. Each filled token
+	// carries it after a '~', and the SSH agent gets it in VAKHTER_INTENT.
+	Intent string
 }
 
 // Fill returns environ with each token reference replaced by the gateway
-// token (and the pick, when the reference has one), and with the proxy and CA
-// variables set. A value is a token reference only when all of it is one.
+// token (and the intent and the pick, when there are), and with the proxy and
+// CA variables set. A value is a token reference only when all of it is one.
 // Errors name a variable, never the token.
 func Fill(environ []string, o Options) ([]string, error) {
 	token := ""
@@ -58,11 +62,15 @@ func Fill(environ []string, o Options) ([]string, error) {
 		{"NODE_EXTRA_CA_CERTS", o.CAPath},
 		{sslCertFile, o.BundlePath},
 	}
+	if o.Intent != "" {
+		set = append(set, [2]string{IntentVar, o.Intent})
+	}
 
 	out := make([]string, 0, len(environ)+len(set))
 	for _, kv := range environ {
 		name, value, _ := strings.Cut(kv, "=")
-		if slices.ContainsFunc(set, func(p [2]string) bool { return p[0] == name }) {
+		// An intent of an outer command must not pass for this one's.
+		if name == IntentVar || slices.ContainsFunc(set, func(p [2]string) bool { return p[0] == name }) {
 			continue
 		}
 		if strings.HasPrefix(value, refPrefix) {
@@ -73,7 +81,11 @@ func Fill(environ []string, o Options) ([]string, error) {
 			if token == "" {
 				return nil, fmt.Errorf("%s is not set", TokenVar)
 			}
-			kv = name + "=" + prefix + token + suffix
+			word := token
+			if o.Intent != "" {
+				word += "~" + o.Intent
+			}
+			kv = name + "=" + prefix + word + suffix
 		}
 		out = append(out, kv)
 	}

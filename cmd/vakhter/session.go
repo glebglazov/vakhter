@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -74,7 +75,32 @@ func (g socketGateway) List(ctx context.Context) ([]control.TokenInfo, error) {
 }
 
 func (g socketGateway) Issue(ctx context.Context, as, session string) (control.IssueResult, error) {
-	return control.Call[control.IssueResult](ctx, g.socket, "token.issue", control.IssueArgs{As: as, Session: session}, nil)
+	args := control.IssueArgs{As: as, Session: session, Label: sessionLabel(ctx, os.Environ())}
+	return control.Call[control.IssueResult](ctx, g.socket, "token.issue", args, nil)
+}
+
+// labelVar names an agent session for the owner, in place of its tmux session.
+const labelVar = "VAKHTER_LABEL"
+
+// sessionLabel is the name that an approval on use shows for the agent
+// session: VAKHTER_LABEL, or else the name of the tmux session of the pane
+// where the harness runs, which Muxify names after the Topic. "" when neither
+// is there.
+func sessionLabel(ctx context.Context, environ []string) string {
+	if v := envValue(environ, labelVar); v != "" {
+		return v
+	}
+	pane := envValue(environ, "TMUX_PANE")
+	if pane == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "tmux", "display-message", "-p", "-t", pane, "#S").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // newGateway is a variable so that a test puts its own gateway in place of the socket.

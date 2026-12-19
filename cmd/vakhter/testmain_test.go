@@ -9,7 +9,7 @@ import (
 // that runs in an agent's shell would otherwise ask the real gateway for the
 // token of that agent's session.
 func TestMain(m *testing.M) {
-	for _, v := range []string{"VAKHTER_SESSION", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "VAKHTER_TOKEN"} {
+	for _, v := range []string{"VAKHTER_SESSION", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "VAKHTER_TOKEN", "VAKHTER_REASON", "VAKHTER_LABEL", "VAKHTER_INTENT"} {
 		os.Unsetenv(v)
 	}
 	os.Exit(m.Run())

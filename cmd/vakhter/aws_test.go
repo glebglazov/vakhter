@@ -10,6 +10,9 @@ import (
 
 const credentialsJSON = `{"Version":1,"AccessKeyId":"ASIAEXAMPLE","SecretAccessKey":"sts-secret","SessionToken":"sts-token","Expiration":"2026-12-04T15:00:00Z"}` + "\n"
 
+// lastIntent is the Vakhter-Intent header of the last call to awsGateway.
+var lastIntent string
+
 // awsGateway answers /credentials/aws/tds as the tool gateway does, and seen
 // holds the Authorization header and the path of the last call.
 func awsGateway(t *testing.T, status int, body string) (addr string, seen *[2]string) {
@@ -17,6 +20,7 @@ func awsGateway(t *testing.T, status int, body string) (addr string, seen *[2]st
 	seen = &[2]string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen[0], seen[1] = r.Header.Get("Authorization"), r.URL.Path
+		lastIntent = r.Header.Get("Vakhter-Intent")
 		w.WriteHeader(status)
 		w.Write([]byte(body))
 	}))
@@ -121,5 +125,18 @@ func TestAWSCredentialsUseTheTokenOfTheAgentSession(t *testing.T) {
 	token := strings.TrimPrefix(seen[0], "Bearer ")
 	if who, err := gw.store.Identify(token, time.Now()); err != nil || who.Name != "coding" || who.Session != "s-1" || token == "vkt_owner" {
 		t.Fatalf("gateway saw %q: %+v %v", seen[0], who, err)
+	}
+}
+
+func TestAWSCredentialsSendTheIntentOfTheAWSCommand(t *testing.T) {
+	t.Setenv("VAKHTER_TOKEN", "vkt_abc")
+	t.Setenv("VAKHTER_REASON", "find the logs")
+	got := fakeIntents(t, "i77", nil)
+	addr, _ := awsGateway(t, 200, credentialsJSON)
+	if _, _, err := run0(t, "aws", "credentials", "--gateway", addr, "aws/tds"); err != nil {
+		t.Fatal(err)
+	}
+	if lastIntent != "i77" || len(*got) != 1 || !(*got)[0].Parent || (*got)[0].Reason != "find the logs" || len((*got)[0].Command) == 0 {
+		t.Fatalf("header %q, gateway got %+v", lastIntent, *got)
 	}
 }

@@ -18,11 +18,11 @@ func TestIssueIdentifyAndExpiry(t *testing.T) {
 	if _, err := store.Identify("vkt_nope", now); !errors.Is(err, ErrUnknownToken) {
 		t.Fatalf("err = %v", err)
 	}
-	tok, err := Open(path).Issue("gleb", "", 0, now)
+	tok, err := Open(path).Issue("gleb", "", "", 0, now)
 	if err != nil || !strings.HasPrefix(tok, "vkt_") {
 		t.Fatalf("%q %v", tok, err)
 	}
-	short, err := Open(path).Issue("bot", "", time.Hour, now)
+	short, err := Open(path).Issue("bot", "", "", time.Hour, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestIssueIdentifyAndExpiry(t *testing.T) {
 
 func TestFileHoldsOnlyHashes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tokens.json")
-	tok, _ := Open(path).Issue("a", "", 0, time.Now())
+	tok, _ := Open(path).Issue("a", "", "", 0, time.Now())
 	data, _ := os.ReadFile(path)
 	if strings.Contains(string(data), tok) {
 		t.Fatal("token stored in the clear")
@@ -53,14 +53,14 @@ func TestFileHoldsOnlyHashes(t *testing.T) {
 
 func TestIssueRejectsEmptyName(t *testing.T) {
 	s := Open(filepath.Join(t.TempDir(), "t.json"))
-	if _, err := s.Issue("", "", 0, time.Now()); err == nil {
+	if _, err := s.Issue("", "", "", 0, time.Now()); err == nil {
 		t.Fatal("empty name accepted")
 	}
 }
 
 func TestFileHasNoKind(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tokens.json")
-	Open(path).Issue("a", "", 0, time.Now())
+	Open(path).Issue("a", "", "", 0, time.Now())
 	data, _ := os.ReadFile(path)
 	if strings.Contains(string(data), "kind") {
 		t.Fatalf("the policy owns the kind: %s", data)
@@ -70,7 +70,7 @@ func TestFileHasNoKind(t *testing.T) {
 func TestASessionNamesItsTokenAndIdentityHasNoToken(t *testing.T) {
 	store := Open(filepath.Join(t.TempDir(), "tokens.json"))
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	tok, err := store.Issue("coding", "s-1", time.Hour, now)
+	tok, err := store.Issue("coding", "s-1", "", time.Hour, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestASessionNamesItsTokenAndIdentityHasNoToken(t *testing.T) {
 func TestASessionTokenEndsOnlyAfterItsIdleTime(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tokens.json")
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	tok, err := Open(path).Issue("coding", "s-1", time.Hour, now)
+	tok, err := Open(path).Issue("coding", "s-1", "", time.Hour, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestASessionTokenEndsOnlyAfterItsIdleTime(t *testing.T) {
 func TestATokenWithNoSessionDoesNotSlide(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tokens.json")
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	tok, _ := Open(path).Issue("gleb", "", time.Hour, now)
+	tok, _ := Open(path).Issue("gleb", "", "", time.Hour, now)
 	store := Open(path)
 	if _, err := store.Identify(tok, now.Add(50*time.Minute)); err != nil {
 		t.Fatal(err)

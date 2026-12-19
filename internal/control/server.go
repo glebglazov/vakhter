@@ -121,7 +121,8 @@ type Server struct {
 	links   map[string]*deviceLink   // device links that wait for a signature
 	waiting map[string]*registration // registered, not yet confirmed
 
-	uses *useApprovals // approvals on use: given, and being asked
+	uses    *useApprovals // approvals on use: given, and being asked
+	intents *intents      // what the commands that call tools said about themselves
 
 	rmu   sync.Mutex // the relay: sends that wait for a proof, and open asks
 	relay relayState
@@ -188,9 +189,10 @@ func New(cfg Config) (*Server, error) {
 		keys:      proof.OpenKeys(filepath.Join(cfg.State, "proof-keys.json")),
 		approvers: proof.OpenApprovers(filepath.Join(cfg.State, "approvers.json")),
 		pending:   map[string]*pendingOp{}, enrolls: map[string]*enrollment{}, links: map[string]*deviceLink{}, waiting: map[string]*registration{},
-		uses:  newUseApprovals(),
-		relay: relayState{sends: map[string]*relaySend{}, asks: map[string]openAsk{}, seen: map[string]time.Time{}},
-		carry: make(chan struct{}, 1),
+		uses:    newUseApprovals(),
+		intents: newIntents(),
+		relay:   relayState{sends: map[string]*relaySend{}, asks: map[string]openAsk{}, seen: map[string]time.Time{}},
+		carry:   make(chan struct{}, 1),
 	}
 	dropped, err := proof.MigrateApprovers(s.keys, s.approvers)
 	if err != nil {

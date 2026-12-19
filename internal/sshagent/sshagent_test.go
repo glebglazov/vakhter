@@ -113,7 +113,7 @@ callers:
 	}
 	r.dir = t.TempDir()
 	tokens := callers.Open(filepath.Join(r.dir, "tokens.json"))
-	token, err := tokens.Issue("gleb", "", time.Hour, time.Now())
+	token, err := tokens.Issue("gleb", "", "", time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -191,7 +191,7 @@ func newRigFiles(t *testing.T, files map[string]string, resolver secrets.Resolve
 		t.Fatal(err)
 	}
 	store := callers.Open(filepath.Join(home, "tokens.json"))
-	token, err := store.Issue("gleb", "", time.Hour, time.Now())
+	token, err := store.Issue("gleb", "", "", time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func (r *rig) get(t *testing.T, token string) (*http.Response, string) {
 // issue makes a gateway token for a name, as `vakhter token issue` does.
 func (r *rig) issue(t *testing.T, name string) string {
 	t.Helper()
-	token, err := r.tokens.Issue(name, "", time.Hour, time.Now())
+	token, err := r.tokens.Issue(name, "", "", time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -693,7 +693,7 @@ func TestAMarkedGrantGoesOnWhenTheApproverSaysYes(t *testing.T) {
 	r := newRig(t, echoHandler)
 	ap := &fakeApprover{}
 	r.gw.Approver = ap
-	token, err := r.tokens.Issue("metered", "s-9", time.Hour, time.Now())
+	token, err := r.tokens.Issue("metered", "s-9", "", time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -727,6 +727,7 @@ func TestAMarkedGrantWithNoApprovalGets403AndNothingGoesUpstream(t *testing.T) {
 		{"expired", &fakeApprover{err: ErrExpired}, "github/agent needs your approval: the request ended with no answer", "approval expired"},
 		{"cannot ask", &fakeApprover{err: fmt.Errorf("%w: no passkey is enrolled", ErrCannotAsk)}, "no approval can be asked: no passkey is enrolled", "approval cannot be asked"},
 		{"no approver", nil, "no approval can be asked", "approval cannot be asked"},
+		{"no reason", &fakeApprover{err: ErrNoReason}, "github/agent needs your approval, and an agent must say why: set VAKHTER_REASON", "approval needs a reason"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, echoHandler)
@@ -821,5 +822,40 @@ func TestAConnectAddressDoesNotWeakenCertificateChecks(t *testing.T) {
 	}
 	if e := readAudit(t, r.auditLog); len(e) != 1 || e[0]["outcome"] != "error" {
 		t.Fatalf("audit %v", e)
+	}
+}
+
+func TestTheTokenWordCarriesTheIntentBeforeThePick(t *testing.T) {
+	for word, want := range map[string]tokenWord{
+		"vkt_a":             {Token: "vkt_a"},
+		"vkt_a#work":        {Token: "vkt_a", Pick: "work"},
+		"vkt_a~i12ab":       {Token: "vkt_a", Intent: "i12ab"},
+		"vkt_a~i12ab#work":  {Token: "vkt_a", Pick: "work", Intent: "i12ab"},
+		"vkt_a~i12ab#we~rd": {Token: "vkt_a", Pick: "we~rd", Intent: "i12ab"},
+	} {
+		if got := parseTokenWord(word); got != want {
+			t.Errorf("parseTokenWord(%q) = %+v, want %+v", word, got, want)
+		}
+	}
+}
+
+func TestTheIntentReachesTheApproverAndNotTheTool(t *testing.T) {
+	r := newRig(t, echoHandler)
+	ap := &fakeApprover{}
+	r.gw.Approver = ap
+	token, err := r.tokens.Issue("metered", "s-9", "pane 1", time.Hour, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, _ := r.get(t, token+"~i12ab"); resp.StatusCode != 200 {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if len(ap.seen) != 1 || ap.seen[0].Intent != "i12ab" || ap.seen[0].Label != "pane 1" || ap.seen[0].CallerKind != policy.Agent {
+		t.Fatalf("approver saw %+v", ap.seen)
+	}
+	for _, a := range r.upstream.all() {
+		if strings.Contains(a, "i12ab") || strings.Contains(a, "vkt_") {
+			t.Fatalf("the tool got %q", a)
+		}
 	}
 }

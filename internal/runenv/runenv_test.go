@@ -139,3 +139,19 @@ func TestWriteBundleWithoutCASaysRunServe(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestFillPutsTheIntentBeforeThePick(t *testing.T) {
+	in := []string{"VAKHTER_TOKEN=vkt_abc", "A=vakhter://github", "B=vakhter://newrelic#prod", "C=vakhter://me@github#work", "VAKHTER_INTENT=iold"}
+	out, err := Fill(in, Options{Proxy: "127.0.0.1:7841", Intent: "i12ab"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"A=vkt_abc~i12ab", "B=vkt_abc~i12ab#prod", "C=me:vkt_abc~i12ab%23work", "VAKHTER_TOKEN=vkt_abc", "VAKHTER_INTENT=i12ab"} {
+		if !slices.Contains(out, want) {
+			t.Errorf("missing %q in %q", want, out)
+		}
+	}
+	if slices.Contains(out, "VAKHTER_INTENT=iold") {
+		t.Error("the intent of an outer command is kept")
+	}
+}

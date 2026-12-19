@@ -212,7 +212,7 @@ A policy entry that lets one caller use one or more named secrets of one tool.
 _Avoid_: permission, scope, role
 
 **Pick**:
-The name of the secret that a call asks for, after `#` at the end of its gateway token: `vkt_…#nonprod`. The tool gateway allows a pick only from the caller's grant.
+The name of the secret that a call asks for, after `#` at the end of its gateway token: `vkt_…#nonprod`, or `vkt_…~i7f3a#nonprod` with an intent. The tool gateway allows a pick only from the caller's grant.
 _Avoid_: selector, choice
 
 **Token reference**:
@@ -230,6 +230,18 @@ _Avoid_: confirmation, consent
 **Approval on use**:
 A mark on a grant, written in the caller's `approvals` as `tool/secret: 15m` or `tool/secret: session`. A call of a token that uses a marked grant waits for an approval on the phone, unless the token holds a live one. The proxy holds the call up to 30 seconds. After the approval, the token holds that grant for the time of the mark, or for the rest of its life with `session`. With no answer the call gets 403, and the request stays open for its own 60 seconds, so a retry after the approval goes through. The mark applies to any token of the caller, a human's too. Making a mark weaker is an addition.
 _Avoid_: elevation, step-up, unlock
+
+**Intent**:
+What one command tells the tool gateway about itself before it calls a tool: its command line, its folder and its reason. `vakhter run` and `vakhter aws credentials` register it when `VAKHTER_REASON` is set, and the gateway gives an ID. Each call of the command carries the ID after a `~` in its gateway token (`vkt_…~i7f3a#work`), or in the header `Vakhter-Intent` for the gateway's own AWS and SSH endpoints. A request for an approval on use shows the intent. An intent is kept in memory for 8 hours, and only the token that registered it can use it.
+_Avoid_: context, justification
+
+**Reason**:
+Why a command runs, in the words of the agent: the value of `VAKHTER_REASON`. It is a claim, and the request for an approval on use shows it under "The agent says (not checked)". A call of an agent that uses a marked grant with no reason gets 403 at once, and no request goes to the phone. A human caller with no reason gets the request with "No reason given."
+_Avoid_: justification, purpose
+
+**Session label**:
+The name of an agent session that a request for an approval on use shows after its harness: `VAKHTER_LABEL`, or else the name of the tmux session of the harness's pane. `vakhter run` sends it when it gets the session's token, and the token store keeps it. It is a claim.
+_Avoid_: title, topic (for the label)
 
 **Audit log**:
 The record of each API call through the tool gateway: who called, which tool, which operation, and the result. It also records each change of the policy that the tool gateway applies, with the grants that changed, and each gateway token that was issued or revoked. It never holds a secret or a gateway token.

@@ -144,7 +144,7 @@ func TestCachedKeysEndFiveMinutesBeforeTheyExpire(t *testing.T) {
 func TestEachSessionAndCallerAsksSTSForItsOwnKeys(t *testing.T) {
 	r, sts := newAWSRig(t)
 	for _, session := range []string{"s-1", "s-2"} {
-		token, err := r.tokens.Issue("gleb", session, time.Hour, time.Now())
+		token, err := r.tokens.Issue("gleb", session, "", time.Hour, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -239,7 +239,7 @@ func TestAMarkedAWSGrantAsksTheApproverBeforeSTSOrTheCache(t *testing.T) {
 	r, sts := newAWSRig(t)
 	ap := &fakeApprover{err: ErrWaiting}
 	r.gw.Approver = ap
-	token, err := r.tokens.Issue("awsagent", "s-9", time.Hour, time.Now())
+	token, err := r.tokens.Issue("awsagent", "s-9", "", time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +315,7 @@ func TestASecretWithNoRoleGetsTheUsersOwnKeysFromGetSessionToken(t *testing.T) {
 func TestASecretWithASessionPolicyGetsFederationKeysNamedForTheCallerAndSession(t *testing.T) {
 	r, sts := newAWSRig(t)
 	const session = "5f1c9a2e-0b7d-4c1e-9a55-3f0f2d8e6b11"
-	token, err := r.tokens.Issue("awsagent", session, time.Hour, time.Now())
+	token, err := r.tokens.Issue("awsagent", session, "", time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +341,7 @@ func TestASecretWithASessionPolicyGetsFederationKeysNamedForTheCallerAndSession(
 
 	sts.fail = "AccessDenied"
 	r.gw.Approver = &fakeApprover{}
-	other, _ := r.tokens.Issue("awsagent", "another", time.Hour, time.Now())
+	other, _ := r.tokens.Issue("awsagent", "another", "", time.Hour, time.Now())
 	if resp, body := r.credentials(t, "/credentials/aws/agent", "Bearer "+other); resp.StatusCode != 502 || body != "vakhter: STS refused GetFederationToken: AccessDenied\n" {
 		t.Fatalf("%d %q", resp.StatusCode, body)
 	}
@@ -374,5 +374,26 @@ func TestAFederatedUserNameFitsIn32Characters(t *testing.T) {
 		if got != c.want || len(got) > 32 || len(got) < 2 {
 			t.Errorf("federatedUserName(%q, %q) = %q (%d), want %q", c.caller, c.session, got, len(got), c.want)
 		}
+	}
+}
+
+func TestTheAWSHelperSendsItsIntentInAHeader(t *testing.T) {
+	r, _ := newAWSRig(t)
+	ap := &fakeApprover{err: ErrWaiting}
+	r.gw.Approver = ap
+	token, err := r.tokens.Issue("awsagent", "s-9", "", time.Hour, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest("GET", r.gateway.URL+"/credentials/aws/agent", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set(IntentHeader, "i77")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if len(ap.seen) != 1 || ap.seen[0].Intent != "i77" {
+		t.Fatalf("approver saw %+v", ap.seen)
 	}
 }

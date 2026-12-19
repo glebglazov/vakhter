@@ -28,7 +28,7 @@ func TestMFAKeysSendTheDeviceAndANewCodeForEachSTSCall(t *testing.T) {
 
 	var codes []string
 	for _, session := range []string{"s-1", "s-2"} {
-		token, err := r.tokens.Issue("owner", session, time.Hour, time.Now())
+		token, err := r.tokens.Issue("owner", session, "", time.Hour, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,7 +71,7 @@ func TestMFAKeysFailWhenTheRequestEndsBeforeAnUnusedStep(t *testing.T) {
 	r.gw.Now = func() time.Time { return now }
 	r.gw.sleep = func(context.Context, time.Duration) error { return context.DeadlineExceeded }
 	for i, session := range []string{"s-1", "s-2"} {
-		token, _ := r.tokens.Issue("owner", session, time.Hour, time.Now())
+		token, _ := r.tokens.Issue("owner", session, "", time.Hour, time.Now())
 		resp, body := r.credentials(t, "/credentials/aws/admin", "Bearer "+token)
 		if i == 1 && (resp.StatusCode != 503 || !strings.Contains(body, "other keys used the MFA code of this 30-second step")) {
 			t.Fatalf("%d %q", resp.StatusCode, body)

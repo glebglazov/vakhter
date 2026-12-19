@@ -50,6 +50,25 @@ type IssueArgs struct {
 	// Session names the agent session that will hold the token, for an agent
 	// caller. The approval page and the audit log show it.
 	Session string `json:"session,omitempty"`
+	// Label is the name that the agent session gives itself, such as its tmux
+	// window. An approval on use shows it; it is not checked.
+	Label string `json:"label,omitempty"`
+}
+
+// IntentArgs registers the intent of one command: what it runs and why.
+type IntentArgs struct {
+	Token   string   `json:"token"` // the gateway token that the command uses
+	Command []string `json:"command,omitempty"`
+	Folder  string   `json:"folder,omitempty"`
+	Reason  string   `json:"reason,omitempty"`
+	// Parent: the command is the parent of the process that registers, as
+	// the AWS CLI is of vakhter aws credentials.
+	Parent bool `json:"parent,omitempty"`
+}
+
+// IntentResult gives the ID that the calls of the command carry.
+type IntentResult struct {
+	ID string `json:"id"`
 }
 
 type IssueResult struct {

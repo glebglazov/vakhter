@@ -51,6 +51,8 @@ type Entry struct {
 	Method     string
 	Path       string // without the query string
 	Namespace  string // the sshsig namespace of an SSH signature, such as git
+	Command    string // of an approval on use: the command line of the intent
+	Because    string // of an approval on use: the reason that the caller gave, not checked
 	Status     int
 	Outcome    Outcome
 	Reason     string
@@ -74,6 +76,8 @@ type line struct {
 	Method     string      `json:"method,omitempty"`
 	Path       string      `json:"path,omitempty"`
 	Namespace  string      `json:"namespace,omitempty"`
+	Command    string      `json:"command,omitempty"`
+	Because    string      `json:"because,omitempty"`
 	Status     int         `json:"status,omitempty"`
 	Outcome    Outcome     `json:"outcome"`
 	Reason     string      `json:"reason,omitempty"`
@@ -103,7 +107,7 @@ func Open(path string) (*Log, error) {
 func (l *Log) Write(e Entry) {
 	out := line{
 		Time: e.Time.UTC(), Caller: e.Caller, CallerKind: e.CallerKind, Secret: e.Secret, Token: e.Token, Session: e.Session, Tool: e.Tool,
-		Host: e.Host, Method: e.Method, Path: e.Path, Namespace: e.Namespace, Status: e.Status,
+		Host: e.Host, Method: e.Method, Path: e.Path, Namespace: e.Namespace, Command: e.Command, Because: e.Because, Status: e.Status,
 		Outcome: e.Outcome, Reason: e.Reason, DurationMS: e.Duration.Milliseconds(), Changes: e.Changes,
 		Peer: e.Peer, Op: e.Op,
 	}

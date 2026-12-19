@@ -54,6 +54,9 @@ func runCommand(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The calls of the command carry the ID of its intent, so an approval on
+	// use shows the owner what runs and why.
+	opts.Intent = registerIntent(ctx, *socket, environ, cmd, os.Stderr)
 	env, err := runenv.Fill(environ, opts)
 	if err != nil {
 		return err

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/install"
+	"github.com/glebglazov/vakhter/internal/proxy"
 	"github.com/glebglazov/vakhter/internal/runenv"
 	"github.com/glebglazov/vakhter/internal/secrets"
 )
@@ -68,6 +69,9 @@ func (c *cli) awsCredentials(ctx context.Context, args []string) error {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	if id := registerIntent(ctx, *socket, environ, nil, c.errOut); id != "" {
+		req.Header.Set(proxy.IntentHeader, id)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("cannot reach the tool gateway at %s", *gateway)

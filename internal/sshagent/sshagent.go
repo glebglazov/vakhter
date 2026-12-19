@@ -36,6 +36,9 @@ var errRefused = errors.New("the tool gateway holds the keys; this agent adds, r
 type Client struct {
 	Gateway string // host:port of the tool gateway
 	Token   string // the caller's gateway token
+	// Intent is the ID of the intent of the command that the agent serves,
+	// or empty. Each request carries it, for an approval on use.
+	Intent string
 	// Log gets one line for each request that the gateway refuses, in the
 	// gateway's own words, because the agent protocol carries no reason. nil:
 	// no line.
@@ -88,6 +91,9 @@ func (c *Client) call(ctx context.Context, method, path string, body, out any) e
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
+	if c.Intent != "" {
+		req.Header.Set(proxy.IntentHeader, c.Intent)
+	}
 	// No proxy: the gateway is the proxy, and this call is to the gateway itself.
 	resp, err := (&http.Client{Transport: &http.Transport{Proxy: nil}}).Do(req)
 	if err != nil {

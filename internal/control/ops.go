@@ -46,6 +46,8 @@ type prepared struct {
 //	audit.read   no proof (a revoke and a removal only take rights away; a
 //	             stage only ever adds to the waiting policy)
 //	token.issue  a proof for a human caller, none for an agent
+//	intent.register no proof: it takes a valid gateway token, and an intent
+//	             only adds text to the approval requests of that token
 //	policy.approve, ca.renew, proof.remove   a proof (policy.approve also takes
 //	             the owner's values for the staged policy's owner secrets)
 //	proof.enroll, proof.import a proof, or root when no passkey can approve
@@ -67,32 +69,33 @@ type prepared struct {
 //	proof.reset  root (sudo is its proof): removes every passkey, for a lost phone
 //	prove        root, with the nonce of an operation that waits for sudo_password
 var ops = map[string]op{
-	"status":         {prepare: prepareStatus},
-	"token.list":     {prepare: prepareTokenList},
-	"token.revoke":   {prepare: prepareTokenRevoke},
-	"token.issue":    {prepare: prepareTokenIssue},
-	"policy.show":    {prepare: preparePolicyShow},
-	"policy.stage":   {prepare: preparePolicyStage},
-	"policy.approve": {prepare: preparePolicyApprove},
-	"ca.renew":       {prepare: prepareCARenew},
-	"proof.enroll":   {prepare: prepareProofEnroll},
-	"proof.confirm":  {prepare: prepareProofConfirm},
-	"proof.remove":   {prepare: prepareProofRemove},
-	"proof.list":     {prepare: prepareProofList},
-	"proof.export":   {prepare: prepareProofExport},
-	"proof.import":   {prepare: prepareProofImport},
-	"proof.reset":    {prepare: prepareProofReset, rootOnly: true},
-	"device.add":     {prepare: prepareDeviceAdd},
-	"device.remove":  {prepare: prepareDeviceRemove},
-	"device.list":    {prepare: prepareDeviceList},
-	"touchid.enroll": {prepare: prepareTouchIDEnroll},
-	"audit.read":     {prepare: prepareAuditRead},
-	"secrets.needs":  {prepare: prepareSecretsNeeds},
-	"secrets.load":   {prepare: prepareSecretsLoad},
-	"vault.handoff":  {prepare: prepareVaultHandoff, rootOnly: true},
-	"vault.receive":  {prepare: prepareVaultReceive, rootOnly: true},
-	"source.set":     {prepare: prepareSourceSet, rootOnly: true},
-	"prove":          {prepare: prepareProve, rootOnly: true},
+	"status":          {prepare: prepareStatus},
+	"token.list":      {prepare: prepareTokenList},
+	"token.revoke":    {prepare: prepareTokenRevoke},
+	"token.issue":     {prepare: prepareTokenIssue},
+	"intent.register": {prepare: prepareIntentRegister},
+	"policy.show":     {prepare: preparePolicyShow},
+	"policy.stage":    {prepare: preparePolicyStage},
+	"policy.approve":  {prepare: preparePolicyApprove},
+	"ca.renew":        {prepare: prepareCARenew},
+	"proof.enroll":    {prepare: prepareProofEnroll},
+	"proof.confirm":   {prepare: prepareProofConfirm},
+	"proof.remove":    {prepare: prepareProofRemove},
+	"proof.list":      {prepare: prepareProofList},
+	"proof.export":    {prepare: prepareProofExport},
+	"proof.import":    {prepare: prepareProofImport},
+	"proof.reset":     {prepare: prepareProofReset, rootOnly: true},
+	"device.add":      {prepare: prepareDeviceAdd},
+	"device.remove":   {prepare: prepareDeviceRemove},
+	"device.list":     {prepare: prepareDeviceList},
+	"touchid.enroll":  {prepare: prepareTouchIDEnroll},
+	"audit.read":      {prepare: prepareAuditRead},
+	"secrets.needs":   {prepare: prepareSecretsNeeds},
+	"secrets.load":    {prepare: prepareSecretsLoad},
+	"vault.handoff":   {prepare: prepareVaultHandoff, rootOnly: true},
+	"vault.receive":   {prepare: prepareVaultReceive, rootOnly: true},
+	"source.set":      {prepare: prepareSourceSet, rootOnly: true},
+	"prove":           {prepare: prepareProve, rootOnly: true},
 }
 
 // immediate is an operation with no proof.
@@ -206,6 +209,10 @@ func prepareTokenIssue(s *Server, _ Peer, args json.RawMessage) (prepared, error
 	if a.Session != "" && (caller.Kind != policy.Agent || !sessionName.MatchString(a.Session)) {
 		return prepared{}, errors.New("a session is for an agent caller, and its name is 1 to 64 letters, digits, dots, dashes or underscores")
 	}
+	label := clean(a.Label, labelLen)
+	if label != "" && a.Session == "" {
+		return prepared{}, errors.New("a label is for the token of an agent session")
+	}
 	life, err := caller.TokenTTL(a.TTL)
 	if err != nil {
 		return prepared{}, err
@@ -216,7 +223,7 @@ func prepareTokenIssue(s *Server, _ Peer, args json.RawMessage) (prepared, error
 			return nil, fmt.Errorf("--as: the policy has no caller %q", caller.Name)
 		}
 		now := s.cfg.Now()
-		token, err := s.cfg.Gateway.Callers.Issue(caller.Name, a.Session, life, now)
+		token, err := s.cfg.Gateway.Callers.Issue(caller.Name, a.Session, label, life, now)
 		if err != nil {
 			return nil, err
 		}

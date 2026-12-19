@@ -48,7 +48,8 @@ func newUseApprovals() *useApprovals {
 // that comes late still serves the retry.
 func (s *Server) Require(ctx context.Context, r proxy.UseRequest) error {
 	key := useKey{token: r.Token, secret: r.Secret}
-	ask, err := s.askFor(key, r)
+	in, _ := s.intents.get(r.Intent, r.Token, s.cfg.Now())
+	ask, err := s.askFor(key, r, in)
 	if err != nil || ask == nil {
 		return err
 	}
@@ -69,8 +70,9 @@ func (s *Server) Require(ctx context.Context, r proxy.UseRequest) error {
 
 // askFor finds what a call must wait on: nothing (nil, nil) when the token
 // holds a live approval, else the open request for the key, which it starts
-// when there is none.
-func (s *Server) askFor(key useKey, r proxy.UseRequest) (*useAsk, error) {
+// when there is none. An agent must give a reason for a new request: without
+// one, the owner could not tell why to approve, so no request goes out.
+func (s *Server) askFor(key useKey, r proxy.UseRequest, in intent) (*useAsk, error) {
 	u := s.uses
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -84,6 +86,9 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest) (*useAsk, error) {
 	if ask, ok := u.asking[key]; ok {
 		return ask, nil
 	}
+	if r.CallerKind == policy.Agent && in.reason == "" {
+		return nil, proxy.ErrNoReason
+	}
 	if !slices.Contains(s.accepts(), policy.Passkey) {
 		return nil, fmt.Errorf("%w: the policy accepts no passkey or the approval page does not run", proxy.ErrCannotAsk)
 	}
@@ -94,21 +99,21 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest) (*useAsk, error) {
 	if slices.Contains(s.accepts(), policy.TouchID) {
 		kinds = append(kinds, policy.TouchID)
 	}
-	p, err := s.newPending(useText(r), kinds, s.cfg.ProofWait, nil)
+	p, err := s.newPending(useText(r, in), kinds, s.cfg.ProofWait, nil)
 	if err != nil {
 		return nil, err
 	}
 	ask := &useAsk{done: make(chan struct{})}
 	u.asking[key] = ask
 	s.dispatch(p)
-	s.auditUse(audit.Asked, r, "approval on use asked: "+r.Approval.String())
-	go s.finishAsk(key, r, p, ask)
+	s.auditUse(audit.Asked, r, in, "approval on use asked: "+r.Approval.String())
+	go s.finishAsk(key, r, in, p, ask)
 	return ask, nil
 }
 
 // finishAsk waits for the proof or the end of the pending operation, and then
 // records the approval and ends the request.
-func (s *Server) finishAsk(key useKey, r proxy.UseRequest, p *pendingOp, ask *useAsk) {
+func (s *Server) finishAsk(key useKey, r proxy.UseRequest, in intent, p *pendingOp, ask *useAsk) {
 	timer := time.NewTimer(s.cfg.ProofWait)
 	defer timer.Stop()
 	approved := false
@@ -128,32 +133,68 @@ func (s *Server) finishAsk(key useKey, r proxy.UseRequest, p *pendingOp, ask *us
 	u.mu.Unlock()
 	close(ask.done)
 	if approved {
-		s.auditUse(audit.Approved, r, "approved for "+r.Approval.String())
+		s.auditUse(audit.Approved, r, in, "approved for "+r.Approval.String())
 	} else {
-		s.auditUse(audit.Expired, r, "approval on use: no answer from the phone")
+		s.auditUse(audit.Expired, r, in, "approval on use: no answer from the phone")
 	}
 }
 
-func (s *Server) auditUse(outcome audit.Outcome, r proxy.UseRequest, reason string) {
+func (s *Server) auditUse(outcome audit.Outcome, r proxy.UseRequest, in intent, reason string) {
 	s.cfg.Audit.Write(audit.Entry{
-		Time: s.cfg.Now(), Caller: r.Caller, Session: r.Session, Token: r.TokenID, Tool: r.Secret.Tool, Secret: r.Secret.Name,
-		Host: r.Host, Method: r.Method, Path: r.Path, Outcome: outcome, Reason: reason,
+		Time: s.cfg.Now(), Caller: r.Caller, CallerKind: r.CallerKind, Session: r.Session, Token: r.TokenID, Tool: r.Secret.Tool, Secret: r.Secret.Name,
+		Host: r.Host, Method: r.Method, Path: r.Path, Command: in.command, Because: in.reason, Outcome: outcome, Reason: reason,
 	})
 }
 
-// useText is what the phone shows. Its first line goes into the notice, so it
-// names who, the secret, and the call.
-func useText(r proxy.UseRequest) string {
-	who := "Caller " + r.Caller
-	if r.Session != "" {
-		who = "Agent session " + r.Session + " of " + r.Caller
+// useText is what the phone and the Touch ID prompt show. Its first line goes
+// into the notice, so it names who asks and for which secret, and holds no
+// text that the caller chose freely. Then come the facts of the call, and last
+// the reason, under a heading that says nobody checked it.
+func useText(r proxy.UseRequest, in intent) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s asks for %s\n\n", asker(r), r.Secret)
+	if in.command != "" {
+		source := "the vakhter client says"
+		if in.seen {
+			source = "seen by the gateway"
+		}
+		fmt.Fprintf(&b, "Command (%s): %s\n", source, in.command)
 	}
-	hold := "for " + r.Approval.String()
+	if in.folder != "" {
+		fmt.Fprintf(&b, "Folder: %s\n", in.folder)
+	}
+	if r.Session != "" {
+		fmt.Fprintf(&b, "Session: %s\n", r.Session)
+	}
+	fmt.Fprintf(&b, "Call: %s %s%s\n", r.Method, r.Host, printable(r.Path, 60))
+	if in.reason != "" {
+		fmt.Fprintf(&b, "\nThe agent says (not checked): %s\n", in.reason)
+	} else if r.CallerKind != policy.Agent {
+		b.WriteString("\nNo reason given.\n")
+	}
+	who, hold := "this token", "for "+r.Approval.String()
+	if r.Session != "" {
+		who = "this session"
+	}
 	if r.Approval == policy.ApprovalSession {
 		hold = "until it ends"
 	}
-	return fmt.Sprintf("%s wants %s: %s %s%s\n\nApprove, and this token may use %s %s.",
-		who, r.Secret, r.Method, r.Host, printable(r.Path, 60), r.Secret, hold)
+	fmt.Fprintf(&b, "\nApprove, and %s may use %s %s.", who, r.Secret, hold)
+	return b.String()
+}
+
+// asker names who asks: the harness of an agent session and the label that
+// the session gave itself, or the caller. A launcher names a session
+// <harness>-<uuid>, such as claude-1f0c…; a bare UUID names no harness.
+func asker(r proxy.UseRequest) string {
+	who := r.Caller
+	if h, _, ok := strings.Cut(r.Session, "-"); ok && h != "" && strings.Trim(h, "abcdefghijklmnopqrstuvwxyz") == "" {
+		who = h
+	}
+	if r.Label != "" {
+		who += " · " + r.Label
+	}
+	return who
 }
 
 // printable keeps the visible ASCII of s and cuts it to n bytes. A path comes

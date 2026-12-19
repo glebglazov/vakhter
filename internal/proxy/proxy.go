@@ -435,7 +435,7 @@ func (g *Gateway) authorize(r *http.Request, state State, tool policy.Tool, word
 	if denied != nil {
 		return grant{}, denied
 	}
-	return g.useGrant(r.Context(), state, h, tool, word.Pick, useCall{Method: r.Method, Host: host, Path: path}, entry)
+	return g.useGrant(r.Context(), state, h, tool, word.Pick, useCall{Method: r.Method, Host: host, Path: path, Intent: word.Intent}, entry)
 }
 
 // holder is who holds a gateway token, and their entry in the policy.
@@ -445,8 +445,9 @@ type holder struct {
 	caller  policy.Caller
 }
 
-// useCall is what the owner sees of a call that waits for an approval on use.
-type useCall struct{ Method, Host, Path string }
+// useCall is what the owner sees of a call that waits for an approval on use:
+// the call, and the ID of the intent that the caller registered for it.
+type useCall struct{ Method, Host, Path, Intent string }
 
 // identify finds the caller of a gateway token in the policy. It fills the
 // caller, token and session of entry.
@@ -495,8 +496,9 @@ func (g *Gateway) useGrant(ctx context.Context, state State, h holder, tool poli
 	}
 	if approval := caller.Approvals[id]; approval.Needed() {
 		req := UseRequest{
-			Caller: who.Name, Session: who.Session, Token: who.Key, TokenID: h.tokenID, TokenEnds: who.Expires,
-			Secret: id, Approval: approval, Method: call.Method, Host: call.Host, Path: call.Path,
+			Caller: who.Name, CallerKind: caller.Kind, Session: who.Session, Label: who.Label,
+			Token: who.Key, TokenID: h.tokenID, TokenEnds: who.Expires,
+			Secret: id, Approval: approval, Method: call.Method, Host: call.Host, Path: call.Path, Intent: call.Intent,
 		}
 		if err := g.requireApproval(ctx, req); err != nil {
 			entry.Outcome, entry.Status = audit.Refused, http.StatusForbidden
@@ -524,6 +526,8 @@ func approvalRefusal(err error, id policy.SecretID) (reason, body string) {
 		return "approval pending", "vakhter: " + id.String() + " needs your approval: it waits on your phone; try again after you approve"
 	case errors.Is(err, ErrExpired):
 		return "approval expired", "vakhter: " + id.String() + " needs your approval: the request ended with no answer; try again to send a new one"
+	case errors.Is(err, ErrNoReason):
+		return "approval needs a reason", "vakhter: " + id.String() + " needs your approval, and an agent must say why: set " + ReasonVar + " to the reason and run the command again"
 	case errors.Is(err, ErrCannotAsk):
 		return "approval cannot be asked", "vakhter: " + id.String() + " needs your approval: " + err.Error()
 	}
@@ -619,19 +623,25 @@ func (c credential) with(secret string) (header, encoded string) {
 }
 
 // tokenWord is the last word of a tool's header as a caller sends it: a
-// gateway token and, after the last '#', the name of the secret it picks. A
-// token is base64url, so it never contains '#'. Pick is empty when none is sent.
+// gateway token, after a '~' the ID of the intent of the command that sends
+// it, and after the last '#' the name of the secret it picks:
+// "vkt_…~i7f3a#work", or "vkt_…~i7f3a" with no pick. A token is base64url,
+// so it never contains '~' or '#'. The ID comes before the pick because a
+// query parameter cannot hold a '#' (ADR 0054), and '~' is safe in a URL.
+// Pick and Intent are empty when none is sent.
 type tokenWord struct {
-	Token string
-	Pick  string
+	Token  string
+	Pick   string
+	Intent string
 }
 
 func parseTokenWord(word string) tokenWord {
-	i := strings.LastIndex(word, "#")
-	if i < 0 {
-		return tokenWord{Token: word}
+	var w tokenWord
+	if i := strings.LastIndex(word, "#"); i >= 0 {
+		word, w.Pick = word[:i], word[i+1:]
 	}
-	return tokenWord{Token: word[:i], Pick: word[i+1:]}
+	w.Token, w.Intent, _ = strings.Cut(word, "~")
+	return w
 }
 
 var hopByHop = []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade"}

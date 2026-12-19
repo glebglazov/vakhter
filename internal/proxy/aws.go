@@ -103,7 +103,7 @@ func (g *Gateway) credentials(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	granted, denied := g.authorize(r, state, tool, tokenWord{Token: token, Pick: pick}, stsHost, r.URL.Path, &entry)
+	granted, denied := g.authorize(r, state, tool, tokenWord{Token: token, Pick: pick, Intent: r.Header.Get(IntentHeader)}, stsHost, r.URL.Path, &entry)
 	if denied != nil {
 		http.Error(w, denied.body, denied.status)
 		return

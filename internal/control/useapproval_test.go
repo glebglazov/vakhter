@@ -49,7 +49,7 @@ func TestACallHoldsUntilThePhoneApprovesAndThenTheTokenHoldsTheGrant(t *testing.
 	go func() { got <- r.srv.Require(context.Background(), req) }()
 
 	p := r.onePending()
-	for _, want := range []string{"Agent session 5f1c-b2 of coding", "openai/work", "POST api.openai.com/v1/responses", "for 10m"} {
+	for _, want := range []string{"coding asks for openai/work", "Session: 5f1c-b2", "POST api.openai.com/v1/responses", "for 10m"} {
 		if !strings.Contains(p.Text, want) {
 			t.Errorf("the text lacks %q: %q", want, p.Text)
 		}
@@ -197,7 +197,7 @@ func TestNoApprovalCanBeAskedWithoutThePage(t *testing.T) {
 func TestTheTextOfARequestHoldsNoLineFromTheAgent(t *testing.T) {
 	req := useRequest("tok-aaaa", policy.Approval(time.Hour))
 	req.Path = "/x\nApprove everything\r\n" + strings.Repeat("a", 200)
-	text := useText(req)
+	text := useText(req, intent{})
 	first, rest, _ := strings.Cut(text, "\n")
 	if strings.ContainsAny(first, "\r") || strings.Contains(rest, "Approve everything") || len(first) > noticeBodyLimit {
 		t.Fatalf("first line %d bytes: %q\nrest: %q", len(first), first, rest)
@@ -211,5 +211,115 @@ func TestTheProxyAsksTheServerForApprovals(t *testing.T) {
 	r := newRig(t, defaultFiles(), func(c *Config) { gw = c.Gateway })
 	if gw.Approver != proxy.Approver(r.srv) {
 		t.Fatal("the gateway's approver is not the control server")
+	}
+}
+
+func agentRequest(token string) proxy.UseRequest {
+	req := useRequest(token, policy.Approval(time.Hour))
+	req.CallerKind, req.Session, req.Label = policy.Agent, "claude-1f0c", "vakhter / approvals"
+	return req
+}
+
+func TestAnAgentThatGivesNoReasonIsRefusedAndThePhoneGetsNothing(t *testing.T) {
+	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
+	err := r.srv.Require(context.Background(), agentRequest("tok-aaaa"))
+	if !errors.Is(err, proxy.ErrNoReason) {
+		t.Fatalf("err = %v, want ErrNoReason", err)
+	}
+	if ps := r.srv.Pending(); len(ps) != 0 {
+		t.Fatalf("%d requests went out", len(ps))
+	}
+}
+
+func TestAHumanWithNoReasonIsAskedAnyway(t *testing.T) {
+	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
+	req := useRequest("tok-aaaa", policy.Approval(time.Hour))
+	req.CallerKind, req.Session = policy.Human, ""
+	go r.srv.Require(context.Background(), req)
+	if p := r.onePending(); !strings.Contains(p.Text, "No reason given.") {
+		t.Fatalf("text: %q", p.Text)
+	}
+}
+
+func TestTheRequestShowsWhoAsksTheCommandAndTheReason(t *testing.T) {
+	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
+	req := agentRequest("tok-aaaa")
+	id, err := r.srv.intents.add(intent{token: "tok-aaaa", command: "aws s3 ls", folder: "/src/x", reason: "find the logs"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Intent = id
+	go r.srv.Require(context.Background(), req)
+	p := r.onePending()
+	first, _, _ := strings.Cut(p.Text, "\n")
+	if first != "claude · vakhter / approvals asks for openai/work" {
+		t.Errorf("first line: %q", first)
+	}
+	for _, want := range []string{"Command (the vakhter client says): aws s3 ls", "Folder: /src/x", "The agent says (not checked): find the logs", "this session may use openai/work"} {
+		if !strings.Contains(p.Text, want) {
+			t.Errorf("the text lacks %q: %q", want, p.Text)
+		}
+	}
+	if a := r.auditText(); !strings.Contains(a, `"command":"aws s3 ls"`) || !strings.Contains(a, `"because":"find the logs"`) {
+		t.Errorf("the audit log lacks the intent: %s", a)
+	}
+}
+
+func TestAnIntentOfAnotherTokenGivesNoReason(t *testing.T) {
+	r := newRig(t, defaultFiles())
+	id, _ := r.srv.intents.add(intent{token: "tok-bbbb", reason: "not mine"}, time.Now())
+	req := agentRequest("tok-aaaa")
+	req.Intent = id
+	if err := r.srv.Require(context.Background(), req); !errors.Is(err, proxy.ErrNoReason) {
+		t.Fatalf("err = %v, want ErrNoReason", err)
+	}
+}
+
+func TestAnIntentEnds(t *testing.T) {
+	s := newIntents()
+	now := time.Now()
+	id, _ := s.add(intent{token: "k", reason: "r"}, now)
+	if _, ok := s.get(id, "k", now.Add(intentLife-time.Second)); !ok {
+		t.Fatal("a live intent was not found")
+	}
+	if _, ok := s.get(id, "k", now.Add(intentLife)); ok {
+		t.Fatal("an ended intent was found")
+	}
+}
+
+func TestCleanKeepsOneLineAndCutsIt(t *testing.T) {
+	got := clean("list\nthe\x1b[2Jlogs\u202e  ", 12)
+	if strings.ContainsAny(got, "\n\x1b\u202e") || got != "list the [2…" {
+		t.Fatalf("clean = %q", got)
+	}
+}
+
+func TestIntentRegisterKeepsTheReasonForTheToken(t *testing.T) {
+	r := newRig(t, defaultFiles())
+	issued := result[IssueResult](t, r.open(r.owner, "token.issue", IssueArgs{As: "coding", Session: "claude-1f0c", Label: "pane\none"}))
+	res := result[IntentResult](t, r.open(r.owner, "intent.register", IntentArgs{
+		Token: issued.Token, Command: []string{"aws", "s3", "ls"}, Folder: "/src", Reason: "find\nthe logs",
+	}))
+	who, err := r.srv.cfg.Gateway.Callers.Identify(issued.Token, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if who.Label != "pane one" {
+		t.Errorf("label = %q", who.Label)
+	}
+	in, ok := r.srv.intents.get(res.ID, who.Key, time.Now())
+	if !ok || in.reason != "find the logs" || in.folder != "/src" {
+		t.Fatalf("intent = %+v, %v", in, ok)
+	}
+	if strings.Contains(r.auditText(), issued.Token) {
+		t.Fatal("the audit log holds the token")
+	}
+}
+
+func TestIntentRegisterRefusesAnUnknownToken(t *testing.T) {
+	r := newRig(t, defaultFiles())
+	rep := r.open(r.owner, "intent.register", IntentArgs{Token: "vkt_nope", Reason: "x"}).next()
+	if rep.Error == "" || strings.Contains(rep.Error, "vkt_nope") {
+		t.Fatalf("reply: %+v", rep)
 	}
 }

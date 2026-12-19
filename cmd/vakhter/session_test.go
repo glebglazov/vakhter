@@ -48,7 +48,7 @@ func (g *tokenGatewayDouble) Issue(_ context.Context, as, session string) (contr
 		return control.IssueResult{}, errors.New("wrong caller " + as)
 	}
 	g.issued = append(g.issued, session)
-	tok, err := g.store.Issue(as, session, g.life, time.Now())
+	tok, err := g.store.Issue(as, session, "", g.life, time.Now())
 	return control.IssueResult{Token: tok, Expires: time.Now().Add(g.life)}, err
 }
 

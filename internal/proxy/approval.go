@@ -11,17 +11,29 @@ import (
 // UseRequest is one call that uses a grant marked for approval on use, with
 // what the owner must see to decide: who asks, which secret, which call.
 type UseRequest struct {
-	Caller    string
-	Session   string // the agent session, or empty
-	Token     string // callers.Identity.Key: tells this token from the others
-	TokenID   string // callers.TokenID, for the audit log
-	TokenEnds time.Time
-	Secret    policy.SecretID
-	Approval  policy.Approval
-	Method    string
-	Host      string
-	Path      string // without the query string; for an SSH signature, its sshsig namespace
+	Caller     string
+	CallerKind policy.Kind
+	Session    string // the agent session, or empty
+	Label      string // the name the agent session gave itself at issue, or empty
+	Token      string // callers.Identity.Key: tells this token from the others
+	TokenID    string // callers.TokenID, for the audit log
+	TokenEnds  time.Time
+	Secret     policy.SecretID
+	Approval   policy.Approval
+	Method     string
+	Host       string
+	Path       string // without the query string; for an SSH signature, its sshsig namespace
+	Intent     string // the ID of the intent that the call carries, or empty
 }
+
+// IntentHeader carries the intent ID on a request that a vakhter client makes
+// to the gateway itself: the AWS credentials and the SSH signatures. A tool's
+// own call carries it in the token word instead.
+const IntentHeader = "Vakhter-Intent"
+
+// ReasonVar is the variable where a command says why it runs. vakhter run and
+// vakhter aws credentials send it when they register the intent.
+const ReasonVar = "VAKHTER_REASON"
 
 // Approver decides whether a token may use a marked grant now. It returns nil
 // when the token holds a live approval or gets one while it waits, and one of
@@ -36,6 +48,9 @@ var (
 	ErrWaiting = errors.New("the approval waits on the owner's phone")
 	// ErrExpired: the request ended with no approval.
 	ErrExpired = errors.New("the approval request ended with no answer")
+	// ErrNoReason: an agent asked with no reason, so no request went to the
+	// phone. The body tells the agent how to give one.
+	ErrNoReason = errors.New("an agent asked with no reason")
 	// ErrCannotAsk: no request can be sent, for example no passkey is enrolled.
 	ErrCannotAsk = errors.New("no approval can be asked")
 )

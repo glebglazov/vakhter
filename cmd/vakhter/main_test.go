@@ -457,3 +457,66 @@ func TestThePasskeyAddressIsTheNameOrASuffixOfItAndTheOriginStaysThePage(t *test
 		t.Error("--approve-rp-id with no approval page was accepted")
 	}
 }
+
+// fakeIntents answers intent.register with id, or with err, and keeps what it got.
+func fakeIntents(t *testing.T, id string, err error) *[]control.IntentArgs {
+	t.Helper()
+	var got []control.IntentArgs
+	old := newIntentGateway
+	newIntentGateway = func(string) func(context.Context, control.IntentArgs) (control.IntentResult, error) {
+		return func(_ context.Context, a control.IntentArgs) (control.IntentResult, error) {
+			got = append(got, a)
+			return control.IntentResult{ID: id}, err
+		}
+	}
+	t.Cleanup(func() { newIntentGateway = old })
+	return &got
+}
+
+func runWithIntent(t *testing.T) (env []string, errOut string) {
+	t.Helper()
+	home, public := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(public, "ca.pem"), []byte("CA\n"), 0o600)
+	t.Setenv("SSL_CERT_FILE", os.DevNull)
+	t.Setenv("VAKHTER_TOKEN", "vkt_abc")
+	t.Setenv("NR_KEY", "vakhter://newrelic#prod")
+	execCommand = func(_ string, _, e []string) error { env = e; return nil }
+	t.Cleanup(func() { execCommand = syscall.Exec })
+	fakeSSHAgent(t, "")
+	_, errOut, err := run0(t, "run", "--home", home, "--public", public, "--", "env", "-0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return env, errOut
+}
+
+func TestRunSendsTheReasonAndPutsTheIntentInEachToken(t *testing.T) {
+	t.Setenv("VAKHTER_REASON", "count the errors")
+	got := fakeIntents(t, "i12ab", nil)
+	env, _ := runWithIntent(t)
+	if len(*got) != 1 || !slices.Equal((*got)[0].Command, []string{"env", "-0"}) || (*got)[0].Reason != "count the errors" || (*got)[0].Parent || (*got)[0].Token != "vkt_abc" {
+		t.Fatalf("gateway got %+v", *got)
+	}
+	for _, want := range []string{"NR_KEY=vkt_abc~i12ab#prod", "VAKHTER_INTENT=i12ab"} {
+		if !slices.Contains(env, want) {
+			t.Errorf("env lacks %q", want)
+		}
+	}
+}
+
+func TestRunGoesOnWhenTheIntentCannotBeRegistered(t *testing.T) {
+	t.Setenv("VAKHTER_REASON", "count the errors")
+	fakeIntents(t, "", errors.New("no socket"))
+	env, _ := runWithIntent(t)
+	if !slices.Contains(env, "NR_KEY=vkt_abc#prod") || slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "VAKHTER_INTENT=") }) {
+		t.Fatal("the env has an intent that the gateway did not give")
+	}
+}
+
+func TestRunWithNoReasonRegistersNothing(t *testing.T) {
+	got := fakeIntents(t, "i12ab", nil)
+	env, _ := runWithIntent(t)
+	if len(*got) != 0 || !slices.Contains(env, "NR_KEY=vkt_abc#prod") {
+		t.Fatalf("gateway got %+v, env %q", *got, env)
+	}
+}

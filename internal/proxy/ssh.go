@@ -125,7 +125,7 @@ func (g *Gateway) sshSign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tool, _ := state.Policy.Tool(id.Tool)
-	granted, denied := g.useGrant(r.Context(), state, h, tool, id.Name, useCall{Method: use.method, Host: use.host, Path: use.namespace}, &entry)
+	granted, denied := g.useGrant(r.Context(), state, h, tool, id.Name, useCall{Method: use.method, Host: use.host, Path: use.namespace, Intent: r.Header.Get(IntentHeader)}, &entry)
 	if denied != nil {
 		http.Error(w, denied.body, denied.status)
 		return

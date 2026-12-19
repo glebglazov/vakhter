@@ -29,9 +29,12 @@ const slideStep = time.Minute
 
 // entry is one stored token. Only the SHA-256 of the token is kept.
 type entry struct {
-	Hash    string     `json:"sha256"`
-	Name    string     `json:"name"`
-	Session string     `json:"session,omitempty"`
+	Hash    string `json:"sha256"`
+	Name    string `json:"name"`
+	Session string `json:"session,omitempty"`
+	// Label is the name that the agent session gave itself at issue, such as
+	// its tmux window. It is a claim, shown in an approval on use.
+	Label   string     `json:"label,omitempty"`
 	Expires *time.Time `json:"expires,omitempty"`
 	// IdleSeconds is set on the token of an agent session: each use moves
 	// Expires to that many seconds after the use.
@@ -76,8 +79,9 @@ func readEntries(path string) ([]entry, error) {
 // Issue makes a new gateway token and stores its hash. ttl 0 means no expiry.
 // session names the agent session that holds the token, or is empty. The
 // token of a session slides: it ends ttl after its last use, so a harness
-// that holds it for its whole run keeps working while it works.
-func (s *Store) Issue(name, session string, ttl time.Duration, now time.Time) (string, error) {
+// that holds it for its whole run keeps working while it works. label is the
+// name that the session gave itself, or empty.
+func (s *Store) Issue(name, session, label string, ttl time.Duration, now time.Time) (string, error) {
 	if name == "" {
 		return "", errors.New("caller name is empty")
 	}
@@ -93,7 +97,7 @@ func (s *Store) Issue(name, session string, ttl time.Duration, now time.Time) (s
 	if err != nil {
 		return "", err
 	}
-	e := entry{Hash: hashOf(token), Name: name, Session: session}
+	e := entry{Hash: hashOf(token), Name: name, Session: session, Label: label}
 	if ttl > 0 {
 		exp := now.Add(ttl)
 		e.Expires = &exp
@@ -194,6 +198,7 @@ func TokenID(token string) string { return hashOf(token)[:8] }
 type Identity struct {
 	Name    string
 	Session string    // the agent session that holds the token, or empty
+	Label   string    // the name that the agent session gave itself, or empty
 	Key     string    // tells this token from every other; not the token, and not usable as it
 	Expires time.Time // zero: the token never ends
 }
@@ -210,7 +215,7 @@ func (s *Store) Identify(token string, now time.Time) (Identity, error) {
 	if !ok {
 		return Identity{}, ErrUnknownToken
 	}
-	id := Identity{Name: e.Name, Session: e.Session, Key: e.Hash}
+	id := Identity{Name: e.Name, Session: e.Session, Label: e.Label, Key: e.Hash}
 	if e.Expires != nil {
 		if !now.Before(*e.Expires) {
 			return Identity{}, ErrExpiredToken

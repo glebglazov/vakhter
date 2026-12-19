@@ -86,6 +86,11 @@ func (c *cli) sshAgent(ctx context.Context, args []string) error {
 	// the client's own line is enough.
 	log.SetOutput(io.Discard)
 	client := &sshagent.Client{Gateway: *gateway, Token: token, Log: c.errOut}
+	// The agent that vakhter run starts serves one command, so its requests
+	// carry that command's intent.
+	if *withParent {
+		client.Intent = envValue(environ, runenv.IntentVar)
+	}
 	return client.Serve(ln)
 }
 

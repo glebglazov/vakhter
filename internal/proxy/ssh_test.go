@@ -101,10 +101,10 @@ callers:
 	}
 	home := t.TempDir()
 	r.tokens = callers.Open(filepath.Join(home, "tokens.json"))
-	if r.gleb, err = r.tokens.Issue("gleb", "", time.Hour, time.Now()); err != nil {
+	if r.gleb, err = r.tokens.Issue("gleb", "", "", time.Hour, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if r.agent, err = r.tokens.Issue("coding", "s-1", time.Hour, time.Now()); err != nil {
+	if r.agent, err = r.tokens.Issue("coding", "s-1", "", time.Hour, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	r.auditLog = filepath.Join(home, "audit.log")

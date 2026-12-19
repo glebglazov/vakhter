@@ -1,0 +1,146 @@
+package control
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/glebglazov/vakhter/internal/proc"
+)
+
+// An intent is what a command says about itself before it calls a tool: the
+// command line, its folder and the reason. vakhter run and vakhter aws
+// credentials register one and put its ID in each call. When a call needs an
+// approval on use, the owner sees the intent, so they know what asks and why.
+// Everything in an intent is the caller's claim, except a command line that
+// the gateway read from the kernel itself.
+type intent struct {
+	token   string // callers.Identity.Key of the token that registered it
+	command string
+	seen    bool // the gateway read the command from the kernel
+	folder  string
+	reason  string
+	ends    time.Time
+}
+
+const (
+	// intentLife is how long an intent serves the calls of its command. A
+	// restart forgets every intent.
+	intentLife = 8 * time.Hour
+	// maxIntents keeps a caller that registers in a loop from filling memory.
+	maxIntents = 10000
+	// The longest reason, command and folder that an approval shows.
+	reasonLen, commandLen, folderLen, labelLen = 140, 200, 120, 60
+)
+
+type intents struct {
+	mu sync.Mutex
+	m  map[string]intent // by ID
+}
+
+func newIntents() *intents { return &intents{m: map[string]intent{}} }
+
+// add keeps in and gives its ID: "i" and 10 hex digits, which a token word
+// carries after its '~'.
+func (s *intents) add(in intent, now time.Time) (string, error) {
+	raw := make([]byte, 5)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	id := "i" + hex.EncodeToString(raw)
+	in.ends = now.Add(intentLife)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, v := range s.m {
+		if !now.Before(v.ends) {
+			delete(s.m, k)
+		}
+	}
+	if len(s.m) >= maxIntents {
+		return "", errors.New("too many intents: try again later")
+	}
+	s.m[id] = in
+	return id, nil
+}
+
+// get finds the intent id of the token token. An intent of another token is
+// not found, so an ID that leaks to another caller shows nothing.
+func (s *intents) get(id, token string, now time.Time) (intent, bool) {
+	if id == "" {
+		return intent{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	in, ok := s.m[id]
+	if !ok || in.token != token || !now.Before(in.ends) {
+		return intent{}, false
+	}
+	return in, true
+}
+
+// prepareIntentRegister keeps the intent of a command. The gateway token in
+// the arguments says whose intent it is; the arguments are never logged. The
+// command line comes from the kernel when the gateway may read it (Linux),
+// else from the client, which read it from its own kernel.
+func prepareIntentRegister(s *Server, peer Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[IntentArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	return immediate(func(*call) (any, error) {
+		now := s.cfg.Now()
+		who, err := s.cfg.Gateway.Callers.Identify(a.Token, now)
+		if err != nil {
+			return nil, errors.New("the gateway token is not valid")
+		}
+		in := intent{token: who.Key, command: commandLine(a.Command), folder: clean(a.Folder, folderLen), reason: clean(a.Reason, reasonLen)}
+		if argv, ok := peerArgs(peer.PID, a.Parent); ok {
+			in.command, in.seen = commandLine(argv), true
+		}
+		id, err := s.intents.add(in, now)
+		if err != nil {
+			return nil, err
+		}
+		return IntentResult{ID: id}, nil
+	})
+}
+
+// peerArgs reads the arguments of the peer, or of its parent when the peer is
+// a helper that the command started, such as vakhter aws credentials.
+func peerArgs(pid int, parent bool) ([]string, bool) {
+	if pid <= 0 {
+		return nil, false
+	}
+	if parent {
+		var err error
+		if pid, err = proc.Parent(pid); err != nil || pid <= 1 {
+			return nil, false
+		}
+	}
+	argv, err := proc.Args(pid)
+	return argv, err == nil && len(argv) > 0
+}
+
+func commandLine(argv []string) string { return clean(strings.Join(argv, " "), commandLen) }
+
+// clean makes text of a caller safe to show: every character that is not
+// printable, a newline too, becomes a space, so the text cannot pass for more
+// lines of the request; and it cuts the text to n characters.
+func clean(s string, n int) string {
+	s = strings.TrimSpace(strings.Map(func(c rune) rune {
+		if c == utf8.RuneError || !unicode.IsPrint(c) {
+			return ' '
+		}
+		return c
+	}, s))
+	if utf8.RuneCountInString(s) > n {
+		s = string([]rune(s)[:n-1]) + "…"
+	}
+	return s
+}

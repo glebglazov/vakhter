@@ -133,7 +133,7 @@ func (w *world) servePage(t *testing.T) {
 
 func (w *world) issueToken(t *testing.T, name string, ttl time.Duration) string {
 	t.Helper()
-	token, err := callers.Open(filepath.Join(w.g.state, "tokens.json")).Issue(name, "", ttl, time.Now())
+	token, err := callers.Open(filepath.Join(w.g.state, "tokens.json")).Issue(name, "", "", ttl, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
