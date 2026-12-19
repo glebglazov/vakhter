@@ -31,16 +31,9 @@ var endOwnerSessions = secrets.EndOwnerSessions
 func (c *cli) secretsLoad(ctx context.Context, args []string) error {
 	fs, f := newFlags("secrets load", true)
 	refresh := fs.Bool("refresh", false, "read every granted secret again, also the loaded ones, and replace the values")
-	var names []string
-	for { // a flag may come before or after a source name
-		if err := fs.Parse(args); err != nil {
-			return err
-		}
-		if fs.NArg() == 0 {
-			break
-		}
-		names = append(names, fs.Arg(0))
-		args = fs.Args()[1:]
+	names, err := parseMixed(fs, args)
+	if err != nil {
+		return err
 	}
 	return c.loadSecrets(ctx, f, names, *refresh)
 }

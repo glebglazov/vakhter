@@ -54,9 +54,6 @@ var (
 // asks for a new one 14 days before the end, so less means the job is stuck.
 const minCertDays = 14
 
-// wrappedTools are the tools whose calls the vakhter-wrap links send through the gateway.
-var wrappedTools = []string{"gh", "npm"}
-
 type verdict int
 
 const (
@@ -246,7 +243,7 @@ func (d *doctor) checks() []check {
 		{"gateway CA trusted by this user", []string{"socket answers this user"}, (*doctor).checkCA},
 		{"VAKHTER_TOKEN is set", nil, (*doctor).checkTokenSet},
 		{"token known to the gateway", []string{"VAKHTER_TOKEN is set", "socket answers this user"}, (*doctor).checkTokenKnown},
-		{"vakhter-wrap links", nil, (*doctor).checkWrapLinks},
+		{"shims", nil, (*doctor).checkShims},
 		{"no CA key in your folder", nil, (*doctor).checkOwnerCAKeys},
 	}
 	if layout.HasPromptProgram() {
@@ -696,24 +693,51 @@ func (d *doctor) checkTokenKnown() []finding {
 	return ok(fmt.Sprintf("%s, %d days left", t.Name, days))
 }
 
-// checkWrapLinks looks for the first gh and npm on PATH: each must be a link
-// to vakhter-wrap, or the tool runs without the gateway.
-func (d *doctor) checkWrapLinks() []finding {
+// checkShims looks at the shims folder: it must hold links to this vakhter,
+// and each shimmed command must meet its shim first on PATH, or the command
+// runs without the gateway.
+func (d *doctor) checkShims() []finding {
 	if isRoot() {
 		return []finding{{verdict: warn, detail: "not checked: sudo changes PATH", fix: "run vakhter doctor without sudo"}}
 	}
+	dir := filepath.Join(defaultHome(), "shims")
+	const syncFix = "vakhter shims sync gh npm"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return []finding{{verdict: warn, detail: "no shims folder at " + dir, fix: syncFix}}
+	}
+	self, err := vakhterBinary()
+	if err != nil {
+		return []finding{{verdict: warn, detail: err.Error()}}
+	}
 	var out []finding
-	for _, tool := range wrappedTools {
-		path, err := exec.LookPath(tool)
-		if err != nil {
-			out = append(out, finding{name: "vakhter-wrap link for " + tool, verdict: warn, detail: tool + " is not on PATH", fix: "chezmoi apply"})
+	var names []string
+	for _, e := range entries {
+		if e.Type()&os.ModeSymlink == 0 {
 			continue
 		}
-		if target, err := os.Readlink(path); err == nil && filepath.Base(target) == "vakhter-wrap" {
-			out = append(out, finding{name: "vakhter-wrap link for " + tool, verdict: pass, detail: path})
+		names = append(names, e.Name())
+	}
+	if len(names) == 0 {
+		return []finding{{verdict: warn, detail: "no shims in " + dir, fix: syncFix}}
+	}
+	fix := "vakhter shims sync " + strings.Join(names, " ")
+	for _, name := range names {
+		label := "shim for " + name
+		link := filepath.Join(dir, name)
+		if resolved(link) != self {
+			out = append(out, finding{name: label, verdict: warn, detail: link + " does not point at this vakhter", fix: fix})
 			continue
 		}
-		out = append(out, finding{name: "vakhter-wrap link for " + tool, verdict: warn, detail: tool + " on PATH is " + path + ", not a link to vakhter-wrap", fix: "chezmoi apply"})
+		path, err := exec.LookPath(name)
+		switch {
+		case err != nil:
+			out = append(out, finding{name: label, verdict: warn, detail: dir + " is not on PATH", fix: "put " + dir + " first on PATH"})
+		case resolved(filepath.Dir(path)) != resolved(dir):
+			out = append(out, finding{name: label, verdict: warn, detail: name + " on PATH is " + path + ", not the shim: " + dir + " must come first on PATH", fix: "put " + dir + " first on PATH"})
+		default:
+			out = append(out, finding{name: label, verdict: pass, detail: link})
+		}
 	}
 	return out
 }

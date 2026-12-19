@@ -87,13 +87,16 @@ func newWorld(t *testing.T, o worldOptions) *world {
 	w.token = w.issueToken(t, "gleb", 30*24*time.Hour)
 
 	home := t.TempDir()
-	bin := filepath.Join(home, ".local", "bin")
-	os.MkdirAll(bin, 0o755)
-	os.WriteFile(filepath.Join(bin, "vakhter-wrap"), []byte("#!/bin/sh\n"), 0o755)
-	for _, tool := range wrappedTools {
-		os.Symlink("vakhter-wrap", filepath.Join(bin, tool))
-	}
 	t.Setenv("HOME", home)
+	bin := filepath.Join(defaultHome(), "shims")
+	os.MkdirAll(bin, 0o755)
+	self, err := vakhterBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"gh", "npm"} {
+		os.Symlink(self, filepath.Join(bin, tool))
+	}
 	t.Setenv("PATH", bin)
 	return w
 }
@@ -172,7 +175,7 @@ func TestDoctorPassesEveryCheckOnAHealthyMacAndPrintsNoToken(t *testing.T) {
 		"✓ tailnet: mac.tail1234.ts.net, 100.64.0.1", "✓ approval page answers: TLS to 100.64.0.1:7843",
 		"✓ approval certificate name: mac.tail1234.ts.net", "✓ approval certificate days left: 8", // 89 days or 90
 		"✓ approver device phone (100.64.0.31): iphone is online", "✓ notice hub: none: this gateway sends its own notices", "✓ policy version: 0 (no passkey has signed a policy here yet)", "✓ gateway CA trusted by this user", "✓ VAKHTER_TOKEN is set",
-		"✓ token known to the gateway: gleb, 29 days left", "✓ vakhter-wrap link for gh", "✓ vakhter-wrap link for npm", "Every check passed.")
+		"✓ token known to the gateway: gleb, 29 days left", "✓ shim for gh", "✓ shim for npm", "Every check passed.")
 	if strings.Contains(out, w.token) {
 		t.Fatal("doctor printed the gateway token")
 	}
@@ -192,7 +195,7 @@ func TestDoctorStopsAChainAtItsFirstFailureAndStillRunsTheOtherChains(t *testing
 		"– approval page answers (skipped: daemon loaded failed)", "– approver devices (skipped: daemon loaded failed)",
 		"– token known to the gateway (skipped: daemon loaded failed)",
 		// Independent chains still run.
-		"✓ tailnet", "✓ VAKHTER_TOKEN is set", "✓ vakhter-wrap link for gh",
+		"✓ tailnet", "✓ VAKHTER_TOKEN is set", "✓ shim for gh",
 		"Root cause: daemon loaded: launchd does not have "+install.Label,
 		"✗ daemon loaded: "+doctorFixCommand+"  (⚙ mechanical")
 	if strings.Index(out, "Root cause") < strings.LastIndex(out, "–") {
@@ -377,16 +380,42 @@ func TestDoctorChecksTheTokenOfTheShell(t *testing.T) {
 	has(t, out, "! token known to the gateway: gleb: 36h0m0s left")
 }
 
-func TestDoctorWarnsWhenAToolOnPathIsNotAVakhterWrapLink(t *testing.T) {
+func TestDoctorWarnsWhenARealToolComesBeforeTheShimOnPath(t *testing.T) {
 	w := newWorld(t, worldOptions{})
-	bin := filepath.Dir(mustLookPath(t, "gh"))
-	os.Remove(filepath.Join(bin, "gh"))
-	os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n"), 0o755)
+	shims := filepath.Dir(mustLookPath(t, "gh"))
+	real := t.TempDir()
+	os.WriteFile(filepath.Join(real, "gh"), []byte("#!/bin/sh\n"), 0o755)
+	t.Setenv("PATH", real+string(os.PathListSeparator)+shims)
 	out, err := w.doctor(t)
 	if err != nil {
 		t.Fatalf("a warning must not fail doctor: %v", err)
 	}
-	has(t, out, "! vakhter-wrap link for gh: gh on PATH is "+filepath.Join(bin, "gh")+", not a link to vakhter-wrap", "chezmoi apply", "✓ vakhter-wrap link for npm")
+	has(t, out, "! shim for gh: gh on PATH is "+filepath.Join(real, "gh")+", not the shim", "put "+shims+" first on PATH", "✓ shim for npm")
+}
+
+func TestDoctorWarnsWhenAShimPointsAtAnotherProgramAndNamesTheSyncCommand(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	shims := filepath.Dir(mustLookPath(t, "gh"))
+	os.Remove(filepath.Join(shims, "gh"))
+	os.Symlink("/bin/sh", filepath.Join(shims, "gh"))
+	out, err := w.doctor(t)
+	if err != nil {
+		t.Fatalf("a warning must not fail doctor: %v", err)
+	}
+	has(t, out, "! shim for gh: "+filepath.Join(shims, "gh")+" does not point at this vakhter", "vakhter shims sync gh npm", "✓ shim for npm")
+	if strings.Contains(out, "chezmoi") {
+		t.Errorf("the fix must name a vakhter command:\n%s", out)
+	}
+}
+
+func TestDoctorWarnsWhenThereIsNoShimsFolder(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	os.RemoveAll(filepath.Join(defaultHome(), "shims"))
+	out, err := w.doctor(t)
+	if err != nil {
+		t.Fatalf("a warning must not fail doctor: %v", err)
+	}
+	has(t, out, "! shims: no shims folder at "+filepath.Join(defaultHome(), "shims"), "vakhter shims sync gh npm")
 }
 
 func TestDoctorUnderSudoDoesNotJudgeTheTokenOrThePathItCannotSee(t *testing.T) {
@@ -396,7 +425,7 @@ func TestDoctorUnderSudoDoesNotJudgeTheTokenOrThePathItCannotSee(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	has(t, out, "! VAKHTER_TOKEN is set: not checked: sudo clears your environment", "! vakhter-wrap links: not checked: sudo changes PATH")
+	has(t, out, "! VAKHTER_TOKEN is set: not checked: sudo clears your environment", "! shims: not checked: sudo changes PATH")
 }
 
 func TestDoctorFailsWhenAFolderBelongsToTheWrongUserAndSaysRootCanFixIt(t *testing.T) {
