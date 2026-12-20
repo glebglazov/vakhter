@@ -112,6 +112,9 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if layout.HasSSHAgent() {
+		c.installSSHAgent(owner, token, rep.BinaryChanged)
+	}
 	c.trustGatewayCA()
 	c.makeShims(owner)
 	if err := c.loadOwnerSecrets(ctx, f, owner); err != nil {

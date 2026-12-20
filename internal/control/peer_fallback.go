@@ -9,7 +9,7 @@ import (
 
 // The kernel's peer check is built for macOS and Linux only. A build for
 // another system compiles, and serve there answers nobody.
-func readPeer(*net.UnixConn) (Peer, error) {
+func ReadPeer(*net.UnixConn) (Peer, error) {
 	return Peer{}, errors.New("reading the peer of a socket is built for macOS and Linux only")
 }
 

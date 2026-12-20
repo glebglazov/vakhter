@@ -26,18 +26,32 @@ const authSockVar = "SSH_AUTH_SOCK"
 // sshAgent serves the ssh-agent protocol for the caller of the token. It
 // prints SSH_AUTH_SOCK=PATH as its first line of stdout, then serves until a
 // signal. With --with-parent it also stops when the process that started it
-// ends: vakhter run starts it so, and then becomes the command it runs.
+// ends: vakhter run starts it so, and then becomes the command it runs. With
+// --listen it is the owner SSH agent (see serveOwnerAgent).
 func (c *cli) sshAgent(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("ssh-agent", flag.ContinueOnError)
 	socket := fs.String("socket", defaultSocket(), "the gateway's control socket, for the token of an agent session")
 	sessions := fs.String("sessions", sessionDir(), "the folder where the tokens of agent sessions are kept")
 	gateway := fs.String("gateway", proxyAddr, "address of the tool gateway")
 	withParent := fs.Bool("with-parent", false, "stop when the process that started this one ends, and use VAKHTER_TOKEN as it is")
+	listen := fs.String("listen", "", "serve on this fixed socket, for the owner's apps, with the token in --token-file")
+	tokenFile := fs.String("token-file", "", "with --listen: the human token file, read again for each connection")
+	onlyUID := fs.Int("only-uid", -1, "with --listen: exit at once, with success, unless this process runs as this uid")
+	setenv := fs.Bool("launchd-setenv", false, "with --listen: set SSH_AUTH_SOCK in launchd for the apps that start after this")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
 		return errors.New(usage)
+	}
+	if *listen != "" {
+		if *tokenFile == "" || *withParent {
+			return errors.New("ssh-agent --listen takes --token-file, and not --with-parent")
+		}
+		return c.serveOwnerAgent(ctx, ownerAgentOptions{gateway: *gateway, listen: *listen, tokenFile: *tokenFile, onlyUID: *onlyUID, setenv: *setenv})
+	}
+	if *tokenFile != "" || *onlyUID >= 0 || *setenv {
+		return errors.New("ssh-agent: --token-file, --only-uid and --launchd-setenv go with --listen")
 	}
 	environ := os.Environ()
 	if !*withParent {

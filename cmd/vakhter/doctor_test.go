@@ -7,6 +7,8 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -72,8 +74,11 @@ func newWorld(t *testing.T, o worldOptions) *world {
 	os.WriteFile(l.Daemon.File, []byte("plist"), 0o644)
 	l.Renewal.File = filepath.Join(t.TempDir(), install.CertLabel+".plist")
 	os.WriteFile(l.Renewal.File, []byte("plist"), 0o644)
+	l.SSHAgentPlist = filepath.Join(t.TempDir(), install.SSHAgentLabel+".plist")
+	os.WriteFile(l.SSHAgentPlist, []byte("plist"), 0o644)
 	layout, w.l = l, l
 	sys.users["_vakhter"], sys.loaded[install.Label], sys.loaded[install.CertLabel], sys.proxyBusy = 301, true, true, true
+	sys.loaded[fmt.Sprintf("gui/%d/%s", os.Getuid(), install.SSHAgentLabel)] = true
 	oldOwner := pathOwner
 	pathOwner = func(string) (int, error) { return 301, nil }
 	t.Cleanup(func() { pathOwner = oldOwner })
@@ -88,8 +93,15 @@ func newWorld(t *testing.T, o worldOptions) *world {
 	}
 	w.token = w.issueToken(t, "gleb", 30*24*time.Hour)
 
-	home := t.TempDir()
+	// A short home: the socket of the owner SSH agent is in it, and a socket
+	// path has a limit of about 100 bytes.
+	home, err := os.MkdirTemp("/tmp", "vkh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
 	t.Setenv("HOME", home)
+	w.runOwnerAgent(t, install.OwnerAgentSocket(home))
 	bin := filepath.Join(defaultHome(), "shims")
 	os.MkdirAll(bin, 0o755)
 	self, err := vakhterBinary()
@@ -103,6 +115,40 @@ func newWorld(t *testing.T, o worldOptions) *world {
 	t.Setenv("SHELL", "/bin/zsh")
 	os.WriteFile(filepath.Join(home, ".zshrc"), []byte("eval \"$(vakhter shell-init zsh)\"\n"), 0o644)
 	return w
+}
+
+// runOwnerAgent listens on the socket of the owner SSH agent, and makes
+// launchd give apps that socket.
+func (w *world) runOwnerAgent(t *testing.T, sock string) {
+	t.Helper()
+	os.MkdirAll(filepath.Dir(sock), 0o700)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			conn.Close()
+		}
+	}()
+	useLaunchdEnv(t, sock)
+}
+
+// useLaunchdEnv makes launchd give apps SSH_AUTH_SOCK=sock.
+func useLaunchdEnv(t *testing.T, sock string) {
+	old := launchdGetenv
+	launchdGetenv = func(name string) (string, error) {
+		if name != "SSH_AUTH_SOCK" {
+			return "", nil
+		}
+		return sock, nil
+	}
+	t.Cleanup(func() { launchdGetenv = old })
 }
 
 // servePage serves the certificate that Tailscale made for the approval page
@@ -179,7 +225,7 @@ func TestDoctorPassesEveryCheckOnAHealthyMacAndPrintsNoToken(t *testing.T) {
 		"✓ tailnet: mac.tail1234.ts.net, 100.64.0.1", "✓ approval page answers: TLS to 100.64.0.1:7843",
 		"✓ approval certificate name: mac.tail1234.ts.net", "✓ approval certificate days left: 8", // 89 days or 90
 		"✓ approver device phone (100.64.0.31): iphone is online", "✓ notice hub: none: this gateway sends its own notices", "✓ policy version: 0 (no passkey has signed a policy here yet)", "✓ gateway CA trusted by this user", "✓ VAKHTER_TOKEN is set",
-		"✓ token known to the gateway: gleb, 29 days left", "✓ shim for gh", "✓ shim for npm", "Every check passed.")
+		"✓ token known to the gateway: gleb, 29 days left", "✓ shim for gh", "✓ shim for npm", "✓ owner SSH agent for apps", "Every check passed.")
 	if strings.Contains(out, w.token) {
 		t.Fatal("doctor printed the gateway token")
 	}
@@ -725,4 +771,28 @@ func TestDoctorInAnAgentSessionNeverOffersTheOwnerToken(t *testing.T) {
 	if seen != 2 {
 		t.Fatalf("saw %d token checks:\n%s", seen, out)
 	}
+}
+
+// Each part of the owner SSH agent that fails names its own fix, and says
+// that an app that runs must start again.
+func TestDoctorSaysWhyAppsDoNotGetTheOwnerSSHAgent(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	job := fmt.Sprintf("gui/%d/%s", os.Getuid(), install.SSHAgentLabel)
+
+	useLaunchdEnv(t, "/private/tmp/com.apple.launchd.x/Listeners")
+	out, err := w.doctor(t)
+	if err == nil {
+		t.Fatal("doctor passes while launchd gives apps another socket")
+	}
+	has(t, out, `✗ owner SSH agent for apps: launchd gives apps SSH_AUTH_SOCK="/private/tmp/com.apple.launchd.x/Listeners"`,
+		"Next step (person): launchctl kickstart -k "+job+", then quit and start again each app that uses ssh")
+
+	delete(w.sys.loaded, job)
+	out, _ = w.doctor(t)
+	has(t, out, "✗ owner SSH agent for apps: launchd does not run it in your session",
+		fmt.Sprintf("Next step (person): launchctl bootstrap gui/%d '%s'", os.Getuid(), w.l.SSHAgentPlist))
+
+	os.Remove(w.l.SSHAgentPlist)
+	out, _ = w.doctor(t)
+	has(t, out, "✗ owner SSH agent for apps: it is not installed, so apps cannot use your SSH keys", "Next step (sudo): sudo vakhter setup")
 }

@@ -79,7 +79,7 @@ func InstallPrompt(sys System, agents PromptAgents, l Layout, o PromptOptions) (
 
 	// The running program holds the old code: stop it before anything changes.
 	if changed || plistChanged {
-		if err := stopAgent(agents, o.Owner); err != nil {
+		if err := stopAgent(agents, o.Owner, PromptLabel); err != nil {
 			return rep, err
 		}
 	}
@@ -132,23 +132,36 @@ func shortHash(h string) string {
 	return h
 }
 
-// stopAgent unloads the agent from the owner's session, when it is loaded.
-func stopAgent(agents PromptAgents, owner int) error {
-	loaded, err := agents.AgentLoaded(owner, PromptLabel)
+// stopAgent unloads the LaunchAgent label from the owner's session, when it
+// is loaded.
+func stopAgent(agents PromptAgents, owner int, label string) error {
+	loaded, err := agents.AgentLoaded(owner, label)
 	if err != nil || !loaded {
 		return err
 	}
-	return agents.BootoutAgent(owner, PromptLabel)
+	return agents.BootoutAgent(owner, label)
+}
+
+// stateOwner is the uid in the owner file of the state, or 0 when there is
+// none: then no LaunchAgent of the owner can run.
+func stateOwner(l Layout) int {
+	data, err := os.ReadFile(l.on(filepath.Join(l.State, "owner")))
+	if err != nil {
+		return 0
+	}
+	owner, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || owner <= 0 {
+		return 0
+	}
+	return owner
 }
 
 // uninstallPrompt stops the agent and removes the program, its plist and the
-// pin. A state that has no owner file has no agent to stop.
+// pin.
 func uninstallPrompt(agents PromptAgents, l Layout) error {
-	if data, err := os.ReadFile(l.on(filepath.Join(l.State, "owner"))); err == nil {
-		if owner, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && owner > 0 {
-			if err := stopAgent(agents, owner); err != nil {
-				return err
-			}
+	if owner := stateOwner(l); owner > 0 {
+		if err := stopAgent(agents, owner, PromptLabel); err != nil {
+			return err
 		}
 	}
 	for _, path := range []string{l.PromptPlist, l.PromptBinary, filepath.Join(l.State, "prompt-pin")} {

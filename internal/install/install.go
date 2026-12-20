@@ -40,6 +40,9 @@ type Report struct {
 	// OldServe is true when a vakhter serve of the owner holds the proxy port,
 	// so the daemon cannot start until it stops.
 	OldServe bool
+	// BinaryChanged is true when this run put a new binary in place. A
+	// LaunchAgent that runs it holds the old one until it starts again.
+	BinaryChanged bool
 }
 
 func (r *Report) step(name string, already bool) { r.Steps = append(r.Steps, Step{name, already}) }
@@ -92,6 +95,7 @@ func Install(sys System, l Layout, o Options) (Report, error) {
 		return rep, err
 	}
 	rep.step("binary "+l.Binary, !binaryChanged)
+	rep.BinaryChanged = binaryChanged
 	dirsDone := !differs(l.on(filepath.Join(l.State, "owner")), []byte(strconv.Itoa(o.Owner)+"\n"))
 	if err := makeDirs(sys, l, id, o); err != nil {
 		return rep, err
@@ -127,7 +131,7 @@ func Install(sys System, l Layout, o Options) (Report, error) {
 }
 
 // Uninstall stops the daemon and removes its definition, the binary and the
-// user. Agents is nil when the layout has no prompt program. It keeps state and public files unless purge is set.
+// user. Agents is nil when the layout has no prompt program and no owner SSH agent. It keeps state and public files unless purge is set.
 func Uninstall(sys System, agents PromptAgents, l Layout, purge bool) error {
 	for _, svc := range []Service{l.Daemon, l.Renewal} {
 		if err := stopService(sys, svc.Name); err != nil {
@@ -136,6 +140,11 @@ func Uninstall(sys System, agents PromptAgents, l Layout, purge bool) error {
 	}
 	if l.HasPromptProgram() {
 		if err := uninstallPrompt(agents, l); err != nil {
+			return err
+		}
+	}
+	if l.HasSSHAgent() {
+		if err := uninstallSSHAgent(agents, l); err != nil {
 			return err
 		}
 	}

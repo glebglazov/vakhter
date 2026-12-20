@@ -64,6 +64,10 @@ _Avoid_: signing scope, purpose
 `vakhter ssh-agent`: a process that serves the ssh-agent protocol on a Unix socket, holds the gateway token of one caller, and sends each list and sign request to the tool gateway. It holds no key. `vakhter run` starts one for a caller that has a key, and sets `SSH_AUTH_SOCK` to its socket.
 _Avoid_: key agent, SSH proxy
 
+**Owner SSH agent**:
+`vakhter ssh-agent --listen`: the SSH agent of the owner's human caller on a fixed socket, for the owner's apps. A LaunchAgent runs it, and launchd gives its socket as `SSH_AUTH_SOCK` to each app that starts after it. It reads the token file at each connection. It refuses a process of another user, and a process that an agent session started.
+_Avoid_: login agent, app agent
+
 **Secret**:
 The real token of a tool. A tool can have several secrets, each with a name, for example a narrow one for agents and a broad one for you. A secret exists only in the memory of the tool gateway.
 _Avoid_: credentials, key, real token (in code)

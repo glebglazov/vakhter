@@ -26,7 +26,7 @@ func TestReadPeerNamesTheProcessThatConnected(t *testing.T) {
 	}
 	defer server.Close()
 
-	p, err := readPeer(server)
+	p, err := ReadPeer(server)
 	if err != nil {
 		t.Fatal(err)
 	}

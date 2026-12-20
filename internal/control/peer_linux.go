@@ -10,9 +10,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// readPeer asks the kernel who is at the other end: SO_PEERCRED gives the uid
+// ReadPeer asks the kernel who is at the other end of a Unix socket: SO_PEERCRED gives the uid
 // and the pid that the peer had when it connected. A client cannot forge either.
-func readPeer(c *net.UnixConn) (Peer, error) {
+func ReadPeer(c *net.UnixConn) (Peer, error) {
 	raw, err := c.SyscallConn()
 	if err != nil {
 		return Peer{}, err

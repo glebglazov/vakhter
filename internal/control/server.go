@@ -147,7 +147,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("%s does not hold a uid", filepath.Join(cfg.State, "owner"))
 	}
 	if cfg.Peer == nil {
-		cfg.Peer = readPeer
+		cfg.Peer = ReadPeer
 	}
 	if cfg.Code == nil {
 		cfg.Code = codeid.OfPeer

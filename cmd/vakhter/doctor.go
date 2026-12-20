@@ -338,12 +338,61 @@ func (d *doctor) checks() []check {
 		{"shims", []string{installed}, (*doctor).checkShims},
 		{"agent shims", []string{installed}, (*doctor).checkAgentShims},
 		{"no CA key in your folder", nil, (*doctor).checkOwnerCAKeys},
+		{"owner SSH agent for apps", []string{installed}, (*doctor).checkOwnerAgent},
 	}
-	if layout.HasPromptProgram() {
-		return checks
+	// A system with no prompt program has no Touch ID to check, and one with
+	// no LaunchAgents has no owner SSH agent.
+	return slices.DeleteFunc(checks, func(c check) bool {
+		return (c.name == "Touch ID can prove" && !layout.HasPromptProgram()) ||
+			(c.name == "owner SSH agent for apps" && !layout.HasSSHAgent())
+	})
+}
+
+// launchdGetenv reads a variable of launchd's environment for this user's
+// session, "" when it has none. A test puts its own.
+var launchdGetenv = func(name string) (string, error) {
+	out, err := exec.Command("launchctl", "getenv", name).Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// checkOwnerAgent looks at the owner SSH agent: launchd runs it in this
+// user's session, something answers on its socket, and launchd gives its
+// socket to the apps that start.
+func (d *doctor) checkOwnerAgent() []finding {
+	if isRoot() {
+		return []finding{{verdict: warn, detail: "not checked: sudo is not your session", fix: "run vakhter doctor without sudo"}}
 	}
-	// A system with no prompt program has no Touch ID to check.
-	return slices.DeleteFunc(checks, func(c check) bool { return c.name == "Touch ID can prove" })
+	if _, err := os.Stat(layout.At(layout.SSHAgentPlist)); err != nil {
+		return bad("it is not installed, so apps cannot use your SSH keys", "sudo vakhter setup")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return bad(err.Error(), "set HOME")
+	}
+	job := fmt.Sprintf("gui/%d/%s", os.Getuid(), install.SSHAgentLabel)
+	restart := "launchctl kickstart -k " + job
+	loaded, err := agents.AgentLoaded(os.Getuid(), install.SSHAgentLabel)
+	switch {
+	case err != nil:
+		return bad(err.Error(), "launchctl print "+job)
+	case !loaded:
+		return bad("launchd does not run it in your session", fmt.Sprintf("launchctl bootstrap gui/%d '%s'", os.Getuid(), layout.SSHAgentPlist))
+	}
+	sock := install.OwnerAgentSocket(home)
+	conn, err := net.DialTimeout("unix", sock, time.Second)
+	if err != nil {
+		return bad("nothing answers on "+sock+" (see "+install.OwnerAgentLog(home)+")", restart)
+	}
+	conn.Close()
+	got, err := launchdGetenv(authSockVar)
+	if err != nil {
+		return bad("launchctl getenv: "+err.Error(), restart)
+	}
+	if got != sock {
+		return bad(fmt.Sprintf("launchd gives apps %s=%q, not the socket of the agent", authSockVar, got),
+			restart+", then quit and start again each app that uses ssh")
+	}
+	return ok(sock + "; an app that started before the agent does not use it")
 }
 
 func (d *doctor) checkFolders() []finding {
