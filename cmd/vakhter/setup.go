@@ -18,6 +18,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/install"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/proof"
+	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
 // How long setup waits for the gateway and the approval page to come up after
@@ -36,6 +37,7 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 	fs, f := newFlags("setup")
 	as := fs.String("as", "", "the human caller of the policy that gets your token; needed when the policy has more than one")
 	passkey := fs.String("name", "phone", "a name for the passkey")
+	passwordSignIn := fs.Bool("password-signin", false, "load the secrets that you read with the op CLI and your 1Password account password, typed on this terminal, not with the 1Password app and Touch ID; for a terminal away from the Mac")
 	rpID := fs.String("approve-rp-id", "", "the passkey address: the tailnet name of this machine or a suffix of it, such as the tailnet, which every gateway can share; default: what the installed gateway has, else the machine's own name")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -117,7 +119,7 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 	}
 	c.trustGatewayCA()
 	c.makeShims(owner)
-	if err := c.loadOwnerSecrets(ctx, f, owner); err != nil {
+	if err := c.loadOwnerSecrets(ctx, f, owner, *passwordSignIn); err != nil {
 		return err
 	}
 	fmt.Fprintf(c.out, `
@@ -177,7 +179,7 @@ func (c *cli) makeShims(owner account) {
 			continue
 		}
 		quiet := &cli{out: io.Discard, errOut: c.errOut, in: c.in}
-		if err := runAsOwner(owner, self, append([]string{"shims", "sync", "--dir", set.dir}, names...), quiet); err != nil {
+		if err := runAsOwner(owner, self, append([]string{"shims", "sync", "--dir", set.dir}, names...), nil, quiet); err != nil {
 			fmt.Fprintf(c.errOut, "the %s are not made: %v\n", set.what, err)
 			continue
 		}
@@ -202,8 +204,9 @@ func shimNames(dir string) []string {
 // sources that the owner reads. Setup runs as root, and only the owner's own
 // user has the owner's 1Password session, so the load runs as the owner. A
 // load that fails does not undo the setup: it is printed, and left for the
-// owner to run again.
-func (c *cli) loadOwnerSecrets(ctx context.Context, f socketFlags, owner account) error {
+// owner to run again. With passwordSignIn, op signs in with the account
+// password on this terminal and not with the 1Password app.
+func (c *cli) loadOwnerSecrets(ctx context.Context, f socketFlags, owner account, passwordSignIn bool) error {
 	names, err := c.ownerSourcesWaiting(ctx, f)
 	if err != nil {
 		return err
@@ -217,7 +220,7 @@ func (c *cli) loadOwnerSecrets(ctx context.Context, f socketFlags, owner account
 		return err
 	}
 	fmt.Fprintf(c.out, "+ the secrets of %s are read by you: loading them as your user\n", strings.Join(names, ", "))
-	if err := loadAsOwner(owner, self, *f.socket, c); err != nil {
+	if err := loadAsOwner(owner, self, *f.socket, passwordSignIn, c); err != nil {
 		fmt.Fprintf(c.errOut, "the secrets are not loaded: %v\n", err)
 	}
 	return nil
@@ -282,15 +285,23 @@ func (c *cli) sayWhatIsLeft(ctx context.Context, f socketFlags) error {
 	return nil
 }
 
-// loadAsOwner runs `vakhter secrets load` as the owner. It is a variable so
-// that a test sees what would run.
-var loadAsOwner = func(owner account, self, socket string, c *cli) error {
-	return runAsOwner(owner, self, []string{"secrets", "load", "--socket", socket}, c)
+// loadAsOwner runs `vakhter secrets load` as the owner. With passwordSignIn
+// the 1Password app integration is off in its environment, so op asks for the
+// account password on this terminal. sudo drops the owner's own
+// OP_BIOMETRIC_UNLOCK_ENABLED, so setup sets it again here. It is a variable
+// so that a test sees what would run.
+var loadAsOwner = func(owner account, self, socket string, passwordSignIn bool, c *cli) error {
+	var env []string
+	if passwordSignIn {
+		env = []string{secrets.NoAppIntegrationEnv}
+	}
+	return runAsOwner(owner, self, []string{"secrets", "load", "--socket", socket}, env, c)
 }
 
 // runAsOwner runs this program with args as the owner's user, with the
-// owner's home. A test swaps it to run the command in its own process.
-var runAsOwner = func(owner account, self string, args []string, c *cli) error {
+// owner's home and env added to this process's environment. A test swaps it
+// to run the command in its own process.
+var runAsOwner = func(owner account, self string, args, env []string, c *cli) error {
 	cmd := exec.Command(self, args...)
 	if os.Geteuid() != owner.uid {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(owner.uid), Gid: uint32(owner.gid)}}
@@ -299,6 +310,7 @@ var runAsOwner = func(owner account, self string, args []string, c *cli) error {
 	if name := os.Getenv("SUDO_USER"); name != "" {
 		cmd.Env = append(cmd.Env, "USER="+name, "LOGNAME="+name)
 	}
+	cmd.Env = append(cmd.Env, env...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.out, c.errOut
 	return cmd.Run()
 }

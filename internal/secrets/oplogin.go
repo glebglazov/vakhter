@@ -15,6 +15,11 @@ import (
 const (
 	biometricEnv = "OP_BIOMETRIC_UNLOCK_ENABLED"
 	sessionEnv   = "OP_SESSION_"
+
+	// NoAppIntegrationEnv in the environment of a program that reads as the
+	// owner turns the 1Password app off for its op calls, so op signs in with
+	// the account password on the terminal.
+	NoAppIntegrationEnv = biometricEnv + "=false"
 )
 
 // AppIntegrationInUse says whether op can reach the owner's 1Password app, so
@@ -125,7 +130,7 @@ func (o *onePassword) env(account string) []string {
 	if !o.cliOnly {
 		return env
 	}
-	env = append(withoutEnv(env, biometricEnv), biometricEnv+"=false")
+	env = append(withoutEnv(env, biometricEnv), NoAppIntegrationEnv)
 	if tok := o.tokens[account]; tok != "" {
 		env = append(env, o.sessionVar(account)+"="+tok)
 	}

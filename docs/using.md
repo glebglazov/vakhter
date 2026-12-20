@@ -300,6 +300,20 @@ make deploy GATEWAYS="local alex@linux.tail1234.ts.net"
 make deploy DRY_RUN=1
 ```
 
+Setup loads the secrets that you read with 1Password. On a Mac, the
+1Password app asks for Touch ID in a window on the Mac screen. If you use the
+terminal from away from the Mac, for example from your phone, turn the app
+off for the deploy. Then op asks for your 1Password account password on the
+terminal:
+
+```sh
+OP_BIOMETRIC_UNLOCK_ENABLED=false make deploy
+```
+
+The script then runs `sudo vakhter setup --password-signin`, because sudo
+drops the variable. The session stays only in the memory of the load, and the
+load signs out at its end.
+
 To upgrade one gateway by hand, install the new command, then run
 `sudo vakhter setup` on it. Setup keeps the loaded secrets (the handoff).
 

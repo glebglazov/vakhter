@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,7 +24,7 @@ func useOwner(t *testing.T) account {
 	o := account{uid: os.Getuid(), gid: os.Getgid(), home: home}
 	old, oldSelf, oldLoad, oldRun, oldBin := sudoOwner, selfPath, loadAsOwner, runAsOwner, vakhterBinary
 	sudoOwner = func() (account, error) { return o, nil }
-	loadAsOwner = func(account, string, string, *cli) error {
+	loadAsOwner = func(account, string, string, bool, *cli) error {
 		t.Error("setup loaded secrets as the owner, and no secret waits for it")
 		return nil
 	}
@@ -34,7 +35,7 @@ func useOwner(t *testing.T) account {
 	// A command that setup runs as the owner runs here, as the program file
 	// that setup names.
 	vakhterBinary = selfPath
-	runAsOwner = func(_ account, _ string, args []string, c *cli) error { return run(context.Background(), args, c) }
+	runAsOwner = func(_ account, _ string, args, _ []string, c *cli) error { return run(context.Background(), args, c) }
 	useKeychain(t, &fakeKeychain{})
 	setupWait, setupPoll = 2*time.Second, time.Millisecond
 	t.Cleanup(func() {
@@ -290,8 +291,9 @@ func TestSetupLoadsTheSecretsOfASourceTheOwnerReadsAsTheOwnerAsItsLastStep(t *te
 	owner := useOwner(t)
 	var ranAs account
 	var ranSocket string
-	loadAsOwner = func(o account, self, socket string, c *cli) error {
-		ranAs, ranSocket = o, socket
+	var ranPassword bool
+	loadAsOwner = func(o account, self, socket string, passwordSignIn bool, c *cli) error {
+		ranAs, ranSocket, ranPassword = o, socket, passwordSignIn
 		return nil
 	}
 	state := &gatewayState{approvePg: true, humans: []string{"gleb"}, needs: personalNeeds}
@@ -300,8 +302,8 @@ func TestSetupLoadsTheSecretsOfASourceTheOwnerReadsAsTheOwnerAsItsLastStep(t *te
 	if err != nil {
 		t.Fatalf("%v\n%s\n%s", err, out, errOut)
 	}
-	if ranAs != owner || ranSocket != g.socket {
-		t.Errorf("the load ran as %+v on %q", ranAs, ranSocket)
+	if ranAs != owner || ranSocket != g.socket || ranPassword {
+		t.Errorf("the load ran as %+v on %q, password sign-in %v", ranAs, ranSocket, ranPassword)
 	}
 	if !strings.Contains(out, "the secrets of personal are read by you: loading them as your user") ||
 		strings.Index(out, "loading them") < strings.Index(out, "+ token for gleb") || strings.Index(out, "loading them") > strings.Index(out, "Setup is done") {
@@ -309,10 +311,53 @@ func TestSetupLoadsTheSecretsOfASourceTheOwnerReadsAsTheOwnerAsItsLastStep(t *te
 	}
 }
 
+func TestSetupWithPasswordSignInLoadsWithTheOpPasswordAndNotTheApp(t *testing.T) {
+	useMac(t)
+	useOwner(t)
+	var ranPassword bool
+	loadAsOwner = func(_ account, _, _ string, passwordSignIn bool, _ *cli) error {
+		ranPassword = passwordSignIn
+		return nil
+	}
+	state := &gatewayState{approvePg: true, humans: []string{"gleb"}, needs: personalNeeds}
+	g := startFakeGateway(t, state.answer)
+	if out, errOut, err := runSetup(t, g, "y\n", "--password-signin"); err != nil {
+		t.Fatalf("%v\n%s\n%s", err, out, errOut)
+	}
+	if !ranPassword {
+		t.Error("the load did not get password sign-in")
+	}
+}
+
+// sudo drops the owner's OP_BIOMETRIC_UNLOCK_ENABLED, so the load that setup
+// starts must get it from setup.
+func TestTheOwnersLoadWithPasswordSignInRunsWithTheAppIntegrationOff(t *testing.T) {
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "")
+	dir := t.TempDir()
+	envFile := filepath.Join(dir, "env")
+	self := filepath.Join(dir, "vakhter")
+	os.WriteFile(self, []byte("#!/bin/sh\n{ echo \"args=$*\"; env; } > "+envFile+"\n"), 0o755)
+	owner := account{uid: os.Getuid(), gid: os.Getgid(), home: dir}
+	for _, password := range []bool{true, false} {
+		c := &cli{out: io.Discard, errOut: io.Discard, in: strings.NewReader("")}
+		if err := loadAsOwner(owner, self, "/run/x.sock", password, c); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(envFile)
+		got := string(b)
+		if !strings.Contains(got, "args=secrets load --socket /run/x.sock\n") {
+			t.Errorf("the load ran with other args:\n%s", got)
+		}
+		if off := strings.Contains(got, "\nOP_BIOMETRIC_UNLOCK_ENABLED=false\n"); off != password {
+			t.Errorf("password sign-in %v: integration off is %v:\n%s", password, off, got)
+		}
+	}
+}
+
 func TestSetupWhoseLoadFailsStillFinishesAndNamesTheCommandThatLoads(t *testing.T) {
 	useMac(t)
 	useOwner(t)
-	loadAsOwner = func(account, string, string, *cli) error { return errors.New("op is not signed in") }
+	loadAsOwner = func(account, string, string, bool, *cli) error { return errors.New("op is not signed in") }
 	state := &gatewayState{approvePg: true, humans: []string{"gleb"}, needs: personalNeeds,
 		notLoaded: map[string][]string{"personal": {"github/you (op://Private/gh/token in personal): read by the owner"}, "work": {"x"}}, owner: []string{"personal"}}
 	g := startFakeGateway(t, state.answer)

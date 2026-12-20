@@ -8,8 +8,13 @@ import (
 
 func dryRun(t *testing.T, gateways ...string) (string, error) {
 	t.Helper()
+	return dryRunWith(t, nil, gateways...)
+}
+
+func dryRunWith(t *testing.T, env []string, gateways ...string) (string, error) {
+	t.Helper()
 	cmd := exec.Command("sh", append([]string{"deploy.sh"}, gateways...)...)
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp/nohome", "DRY_RUN=1", "DEPLOY_DRY_UNAME=Linux aarch64"}
+	cmd.Env = append([]string{"PATH=/usr/bin:/bin", "HOME=/tmp/nohome", "DRY_RUN=1", "DEPLOY_DRY_UNAME=Linux aarch64"}, env...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
@@ -57,5 +62,27 @@ func TestDeployRejectsAGatewayThatStartsWithADash(t *testing.T) {
 	out, err := dryRun(t, "-oProxyCommand=evil")
 	if err == nil || !strings.Contains(out, "starts with -") || strings.Contains(out, "+ ") {
 		t.Fatalf("want a refusal before any step, got err=%v\n%s", err, out)
+	}
+}
+
+func TestDeployWithTheAppIntegrationOffRunsSetupWithPasswordSignIn(t *testing.T) {
+	out, err := dryRunWith(t, []string{"OP_BIOMETRIC_UNLOCK_ENABLED=false"}, "local", "me@fake.example")
+	if err != nil {
+		t.Fatalf("deploy failed: %v\n%s", err, out)
+	}
+	for _, want := range []string{
+		"+ sudo /usr/local/bin/vakhter setup --password-signin\n",
+		"+ ssh -t me@fake.example sudo /usr/local/bin/vakhter setup --password-signin\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestDeployWithTheAppIntegrationOnRunsSetupWithNoFlag(t *testing.T) {
+	out, err := dryRun(t, "local")
+	if err != nil || !strings.Contains(out, "+ sudo /usr/local/bin/vakhter setup\n") {
+		t.Fatalf("err=%v\n%s", err, out)
 	}
 }
