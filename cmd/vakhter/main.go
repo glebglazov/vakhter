@@ -7,7 +7,8 @@
 // that command through run. shims sync makes the links; a link in the agent
 // shims folder starts its harness as a new agent session. shell-init prints
 // the profile code that puts the shims on PATH and sets the owner's token.
-// ssh-agent serves the SSH keys of the caller, which the gateway holds.
+// ssh-agent serves the SSH keys of the caller, which the gateway holds; with
+// --listen it is the owner SSH agent, for the owner's apps.
 package main
 
 import (
@@ -59,6 +60,7 @@ const usage = `usage:
   vakhter shell-init zsh|bash [--as NAME]   (prints the code for your profile: eval "$(vakhter shell-init zsh)" puts the agent shims and the shims first on PATH and sets VAKHTER_TOKEN from your token file, except in an agent session)
   vakhter shims sync [--agent] [--dir DIR] NAME...   (makes a shim for each NAME: a link to vakhter that runs the real command through vakhter run, or plain when the gateway is down; removes the shims that it made earlier for other names; prints DIR, default is the shims folder of your vakhter home, to put first on PATH. With --agent, each NAME is a harness such as claude, and its agent shim in the agent shims folder starts it as a new agent session with no VAKHTER_TOKEN)
   vakhter ssh-agent [--gateway ADDR] [--socket PATH]   (an SSH agent for the keys that the gateway holds: prints SSH_AUTH_SOCK=PATH, then serves; run starts one by itself when the caller has an SSH key)
+  vakhter ssh-agent --listen PATH --token-file FILE [--gateway ADDR] [--only-uid UID] [--launchd-setenv]   (the owner SSH agent: serves the keys of the token in FILE on PATH to the apps of this user, and refuses each process that an agent session started; setup runs it as a LaunchAgent on macOS)
 Commands that talk to the gateway take --socket PATH (default $VAKHTER_SOCKET, else the installed socket).`
 
 // cli is what a command writes to and reads from. serve uses resolve for its

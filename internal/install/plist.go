@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"text/template"
 )
 
@@ -238,5 +239,63 @@ var promptPlistTemplate = template.Must(template.New("promptplist").Funcs(templa
 func renderPromptPlist(l Layout) ([]byte, error) {
 	var b bytes.Buffer
 	err := promptPlistTemplate.Execute(&b, map[string]any{"Label": PromptLabel, "Program": l.PromptBinary})
+	return b.Bytes(), err
+}
+
+// SSHAgentLabel is the launchd label of the owner SSH agent.
+const SSHAgentLabel = Label + ".ssh-agent"
+
+var sshAgentPlistTemplate = template.Must(template.New("sshagentplist").Funcs(template.FuncMap{
+	"esc": func(s string) (string, error) {
+		var b bytes.Buffer
+		err := xml.EscapeText(&b, []byte(s))
+		return b.String(), err
+	},
+}).Parse(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>{{esc .Label}}</string>
+	<key>ProgramArguments</key>
+	<array>
+{{- range .Args}}
+		<string>{{esc .}}</string>
+{{- end}}
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>StandardOutPath</key>
+	<string>{{esc .Log}}</string>
+	<key>StandardErrorPath</key>
+	<string>{{esc .Log}}</string>
+</dict>
+</plist>
+`))
+
+// renderSSHAgentPlist is the LaunchAgent of the owner SSH agent. launchd
+// loads it in the graphical session of each user who logs in, so the agent
+// gets the owner's uid and exits with success for any other user; KeepAlive
+// then starts it again only after a failure.
+func renderSSHAgentPlist(l Layout, o SSHAgentOptions) ([]byte, error) {
+	var b bytes.Buffer
+	err := sshAgentPlistTemplate.Execute(&b, map[string]any{
+		"Label": SSHAgentLabel,
+		"Args": []string{
+			l.Binary, "ssh-agent",
+			"--listen", OwnerAgentSocket(o.OwnerHome),
+			"--token-file", o.TokenFile,
+			"--only-uid", strconv.Itoa(o.Owner),
+			"--launchd-setenv",
+		},
+		"Log": OwnerAgentLog(o.OwnerHome),
+	})
 	return b.Bytes(), err
 }

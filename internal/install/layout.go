@@ -43,6 +43,10 @@ type Layout struct {
 	// the program. Both are empty where there is no prompt program (Linux).
 	PromptBinary string // root:wheel 0755
 	PromptPlist  string // root:wheel 0644
+	// SSHAgentPlist is the LaunchAgent of the owner SSH agent, which serves
+	// the owner's SSH keys to the owner's apps. Root owns it, so no process of
+	// the owner can change what it runs. Empty where there is none (Linux).
+	SSHAgentPlist string // root:wheel 0644
 }
 
 // DefaultLayout is the production layout of the system that runs now.
@@ -74,11 +78,28 @@ func DefaultLayoutFor(goos string) Layout {
 
 		PromptBinary: "/usr/local/libexec/vakhter/vakhter-prompt",
 		PromptPlist:  "/Library/LaunchAgents/" + PromptLabel + ".plist",
+
+		SSHAgentPlist: "/Library/LaunchAgents/" + SSHAgentLabel + ".plist",
 	}
 }
 
 // HasPromptProgram says whether this system has the Touch ID prompt program.
 func (l Layout) HasPromptProgram() bool { return l.PromptBinary != "" }
+
+// HasSSHAgent says whether this system has the owner SSH agent.
+func (l Layout) HasSSHAgent() bool { return l.SSHAgentPlist != "" }
+
+// OwnerAgentSocket is the fixed socket of the owner SSH agent, in a folder of
+// the owner's vakhter home that only the owner may enter.
+func OwnerAgentSocket(home string) string {
+	return filepath.Join(OwnerDataDir(home), "ssh-agent", "agent.sock")
+}
+
+// OwnerAgentLog is where the owner SSH agent writes, for example each
+// connection that it refuses.
+func OwnerAgentLog(home string) string {
+	return filepath.Join(home, "Library", "Logs", "vakhter-ssh-agent.log")
+}
 
 // OwnerDataDir is the folder of the owner's own vakhter files under the
 // owner's home: the policy folder, the token files, the CA bundle that run

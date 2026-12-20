@@ -127,9 +127,9 @@ func (f *fakeTailscale) Cert(name, certFile, keyFile string) error {
 // real ones, and makes the process root.
 func useMac(t *testing.T) (*fakeSystem, *fakeTailscale, install.Layout) {
 	t.Helper()
-	oldSys, oldTS, oldLayout, oldRoot, oldPrompt := system, tailscale, layout, isRoot, promptInstaller
+	oldSys, oldAgents, oldTS, oldLayout, oldRoot, oldPrompt := system, agents, tailscale, layout, isRoot, promptInstaller
 	t.Cleanup(func() {
-		system, tailscale, layout, isRoot, promptInstaller = oldSys, oldTS, oldLayout, oldRoot, oldPrompt
+		system, agents, tailscale, layout, isRoot, promptInstaller = oldSys, oldAgents, oldTS, oldLayout, oldRoot, oldPrompt
 	})
 	// The real one needs swiftc. A Mac without it must still set up.
 	promptInstaller = func(context.Context, int) (install.PromptReport, error) {
@@ -144,7 +144,9 @@ func useMac(t *testing.T) (*fakeSystem, *fakeTailscale, install.Layout) {
 	ts := &fakeTailscale{tn: install.Tailnet{Name: "mac.tail1234.ts.net", IP: netip.MustParseAddr("100.64.0.1")}}
 	l := install.DefaultLayoutFor("darwin")
 	l.Root = root
-	system, tailscale, layout, isRoot = f, ts, l, func() bool { return true }
+	// The LaunchAgents load in the fake: never in the session of the person
+	// who runs the tests.
+	system, agents, tailscale, layout, isRoot = f, f, ts, l, func() bool { return true }
 	return f, ts, l
 }
 

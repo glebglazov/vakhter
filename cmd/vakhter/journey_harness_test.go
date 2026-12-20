@@ -204,6 +204,8 @@ func (j *Journey) AddMachine(name string, ip netip.Addr) *machine {
 	// The Touch ID prompt program needs swiftc and a GUI session: the journey
 	// has no Touch ID, as a Mac without the program.
 	m.layout.PromptBinary, m.layout.PromptPlist = "", ""
+	// The owner SSH agent is a LaunchAgent of a GUI session too.
+	m.layout.SSHAgentPlist = ""
 	m.proxyAddr, m.pageAddr = freeAddr(t), freeAddr(t)
 	m.Keychain = &journeyKeychain{trusted: map[string]bool{}}
 	m.ts = &fakeTailscale{tn: install.Tailnet{Name: name + "." + journeyTailnet, IP: ip}}

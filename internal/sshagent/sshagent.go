@@ -124,11 +124,15 @@ func (c *Client) Serve(ln net.Listener) error {
 			}
 			return err
 		}
-		go func() {
-			defer conn.Close()
-			agent.ServeAgent(&connection{client: c}, conn)
-		}()
+		go c.ServeConn(conn)
 	}
+}
+
+// ServeConn answers the requests of one client connection until the client
+// closes it, then closes it.
+func (c *Client) ServeConn(conn net.Conn) {
+	defer conn.Close()
+	agent.ServeAgent(&connection{client: c}, conn)
 }
 
 // connection is the agent of one client connection. OpenSSH binds a
