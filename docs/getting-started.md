@@ -294,16 +294,33 @@ Give yourself a grant for it, in `callers/alex.yaml`:
 +    grants: { github: you, example: you }
 ```
 
-Stage the change. An addition of rights waits for a proof:
+Stage the change. An addition of rights waits for a proof. vakhter prints
+what waits as a diff of your policy files, as `git diff` prints it:
 
 ```sh
 vakhter policy stage
 ```
 
 ```output
-waiting: +caller alex: grant example/you
-waiting: +tool example: host api.example.test
-waiting: +tool example: secret you reads op://Dev/Example/token in personal (my.1password.com)
+waiting:
+--- a/callers/alex.yaml
++++ b/callers/alex.yaml
+...
++      example:
++        - you
+...
+--- /dev/null
++++ b/tools/example.yaml
+@@ -0,0 +1,{{n}} @@
++tools:
++  example:
++    hosts:
++      - api.example.test
++    header: Authorization
++    secrets:
++      you:
++        source: personal
++        reference: op://Dev/Example/token
 run vakhter policy approve to apply what waits
 ```
 
@@ -315,15 +332,28 @@ new gateway CA that covers the new host:
 vakhter policy approve
 ```
 
-The phone shows:
+The phone shows the same diff. After it come two files that are not in the
+policy folder: `loads`, the secrets that the tap loads, and `gateway-ca`,
+the CA that the tap makes. The SHA-1 of the new CA does not exist before the
+tap:
 
 ```phone
-Approve the policy change:
-+caller alex: grant example/you
-+tool example: host api.example.test
-+tool example: secret you reads op://Dev/Example/token in personal (my.1password.com)
-and load 1 secret: personal 1
-and make a new gateway CA that covers api.example.test, api.github.com, because the CA that runs does not cover api.example.test. The old CA stops being used: you must trust the new CA again.
+policy approve: version {{n}}, files {{hex}}
+...
++++ b/tools/example.yaml
+...
+--- /dev/null
++++ b/loads
+@@ -0,0 +1,1 @@
++example/you: personal
+--- a/gateway-ca
++++ b/gateway-ca
+@@ -1,3 +1,4 @@
+-sha1: {{id}}
++sha1: (made after the tap)
+ covers:
++  - api.example.test
+   - api.github.com
 ...
 ```
 

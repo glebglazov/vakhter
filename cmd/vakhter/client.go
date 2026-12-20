@@ -128,9 +128,7 @@ func (c *cli) status(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "notice hub for: %s\n", strings.Join(st.NoticesFor, ", "))
 	}
 	fmt.Fprintf(c.out, "policy version: %s\n", policyVersionLine(st.PolicyVersion))
-	for _, w := range st.Waiting {
-		fmt.Fprintf(c.out, "waiting for approval: %s\n", w)
-	}
+	printDiff(c.out, "waiting for approval:", st.Waiting)
 	for _, n := range st.NotLoaded {
 		fmt.Fprintf(c.out, "secret not loaded: %s\n", n)
 	}
@@ -262,9 +260,7 @@ func (c *cli) stagePolicy(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	for _, r := range res.Removals {
-		fmt.Fprintf(c.out, "applied: %s\n", r)
-	}
+	printDiff(c.out, "applied:", res.Removals)
 	if res.Version > 0 {
 		fmt.Fprintf(c.out, "the signed policy version %d approved these files\n", res.Version)
 	}
@@ -272,9 +268,7 @@ func (c *cli) stagePolicy(ctx context.Context, args []string) error {
 		fmt.Fprintln(c.out, "the policy is applied")
 		return nil
 	}
-	for _, a := range res.Additions {
-		fmt.Fprintf(c.out, "waiting: %s\n", a)
-	}
+	printDiff(c.out, "waiting:", res.Additions)
 	fmt.Fprintln(c.out, "run vakhter policy approve to apply what waits")
 	return nil
 }
@@ -304,10 +298,20 @@ func (c *cli) showPolicy(ctx context.Context, args []string) error {
 	}
 	printPolicy(shown.Running, c.out)
 	fmt.Fprintf(c.out, "policy version: %s\n", policyVersionLine(shown.Version))
-	for _, w := range shown.Waiting {
-		fmt.Fprintf(c.out, "waiting for approval: %s\n", w)
-	}
+	printDiff(c.out, "waiting for approval:", shown.Waiting)
 	return nil
+}
+
+// printDiff prints title and then the lines of a diff of the policy files as
+// they are, so that they read as git diff prints them. No diff prints nothing.
+func printDiff(w io.Writer, title string, diff []string) {
+	if len(diff) == 0 {
+		return
+	}
+	fmt.Fprintln(w, title)
+	for _, l := range diff {
+		fmt.Fprintln(w, l)
+	}
 }
 
 // policyVersionLine says which signed policy version runs, and which signed

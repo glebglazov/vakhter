@@ -10,14 +10,14 @@ func connectPairs(t *testing.T) []pair {
 	viaPort := edit(t, base, "    header: Authorization\n", "    header: Authorization\n    connect: va.example.net:8443\n")
 	return []pair{
 		{name: "connect added", old: base, next: via,
-			additions: []string{"~tool github: connect none -> va.example.net:443"}},
+			adds: true},
 		{name: "connect changed", old: via, next: viaPort,
-			additions: []string{"~tool github: connect va.example.net:443 -> va.example.net:8443"}},
+			adds: true},
 		{name: "connect removed", old: via, next: base,
-			additions: []string{"~tool github: connect va.example.net:443 -> none"}},
+			adds: true},
 		{name: "default port written out is no change", old: via, next: edit(t, via, "va.example.net", "va.example.net:443")},
 		{name: "new tool with connect", old: base, next: edit(t, base, "callers:", strings.Replace(newrelic, "    header", "    connect: va.example.net\n    header", 1)+"callers:"),
-			additions: []string{"+tool newrelic: connect va.example.net:443", "+tool newrelic: host api.newrelic.com", "+tool newrelic: secret default reads op://Gateway/newrelic/key"}},
+			adds: true},
 	}
 }
 

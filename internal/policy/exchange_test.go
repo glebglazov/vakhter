@@ -90,9 +90,8 @@ func TestWithIsRefusedOnAnAWSToolSecret(t *testing.T) {
 func TestAChangeOfTheExchangeIsAnAdditionAndMeetKeepsTheOldOne(t *testing.T) {
 	old := mustLoad(t, driveDoc)
 	other := mustLoad(t, strings.Replace(driveDoc, "grant_type: refresh_token,", "grant_type: refresh_token, audience: x,", 1))
-	d := Compare(old, other)
-	if len(d.Removals) != 0 || len(d.Additions) != 1 || !strings.HasPrefix(d.Additions[0], "~tool drive: exchange https://oauth2.googleapis.com/token with form") || !strings.Contains(d.Additions[0], "audience=x") {
-		t.Fatalf("%+v", d)
+	if d := waits(t, old, other); !hasLines(d, "+        audience: x") || len(applied(t, old, other)) != 0 {
+		t.Fatalf("diff:\n%s", strings.Join(d, "\n"))
 	}
 	if m := Meet(old, other); m.Tools[0].Token.Exchange.Form["audience"] != "" {
 		t.Fatalf("meet took the exchange: %+v", m.Tools[0].Token)
@@ -113,11 +112,8 @@ func TestDroppingTheExchangeIsAnAdditionToo(t *testing.T) {
 callers:
   gleb: {kind: human, grants: {drive: you}}
 `)
-	d := Compare(old, bare)
-	if !slices.ContainsFunc(d.Additions, func(l string) bool {
-		return strings.HasPrefix(l, "~tool drive: exchange https://") && strings.HasSuffix(l, "-> (none)")
-	}) {
-		t.Fatalf("%+v", d)
+	if d := waits(t, old, bare); !hasLines(d, "-    exchange:", "-      url: https://oauth2.googleapis.com/token") {
+		t.Fatalf("diff:\n%s", strings.Join(d, "\n"))
 	}
 	if m := Meet(old, bare); m.Tools[0].Token.Exchange.IsZero() {
 		t.Fatal("meet dropped the exchange")
@@ -127,16 +123,15 @@ callers:
 func TestAChangeOfAWithValueIsAnAdditionAndMeetKeepsTheOldReference(t *testing.T) {
 	old := mustLoad(t, driveDoc)
 	moved := mustLoad(t, strings.Replace(driveDoc, "op://Gateway/drive/id", "op://Gateway/other/id", 1))
-	d := Compare(old, moved)
-	if !slices.Equal(d.Additions, []string{"~tool drive: secret you with client_id now reads op://Gateway/other/id"}) || len(d.Removals) != 0 {
-		t.Fatalf("%+v", d)
+	if d := waits(t, old, moved); !hasLines(d, "-          client_id: op://Gateway/drive/id", "+          client_id: op://Gateway/other/id") || len(applied(t, old, moved)) != 0 {
+		t.Fatalf("diff:\n%s", strings.Join(d, "\n"))
 	}
 	if ref := Meet(old, moved).Tools[0].With["you"]["client_id"]; ref != "op://Gateway/drive/id" {
 		t.Fatalf("meet took %s", ref)
 	}
 	dropped := mustLoad(t, strings.Replace(strings.Replace(driveDoc, `, client_id: "{client_id}"`, "", 1), "client_id: op://Gateway/drive/id, ", "", 1))
-	if d := Compare(old, dropped); !slices.Contains(d.Additions, "~tool drive: secret you with client_id dropped") {
-		t.Fatalf("%+v", d)
+	if d := waits(t, old, dropped); !hasLines(d, "-          client_id: op://Gateway/drive/id") {
+		t.Fatalf("diff:\n%s", strings.Join(d, "\n"))
 	}
 	if m := Meet(old, dropped); len(m.Tools[0].With["you"]) != 2 {
 		t.Fatalf("meet dropped a with value: %v", m.Tools[0].With)
@@ -146,11 +141,10 @@ func TestAChangeOfAWithValueIsAnAdditionAndMeetKeepsTheOldReference(t *testing.T
 func TestANewToolWithAnExchangeShowsItsExchangeAndWithValues(t *testing.T) {
 	tool := strings.TrimPrefix(strings.SplitN(driveDoc, "callers:", 2)[0], "tools:\n")
 	next := strings.Replace(base, "callers:", tool+"callers:", 1)
-	text := strings.Join(Compare(mustLoad(t, base), mustLoad(t, next)).Additions, "\n")
-	for _, want := range []string{"+tool drive: exchange at https://oauth2.googleapis.com/token", "+tool drive: secret you reads op://Gateway/drive/refresh, with client_id reads op://Gateway/drive/id, with client_secret reads op://Gateway/drive/secret"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("missing %q in\n%s", want, text)
-		}
+	d := waits(t, mustLoad(t, base), mustLoad(t, next))
+	if !hasLines(d, "+      url: https://oauth2.googleapis.com/token", "+        reference: op://Gateway/drive/refresh",
+		"+          client_id: op://Gateway/drive/id", "+          client_secret: op://Gateway/drive/secret") {
+		t.Errorf("diff:\n%s", strings.Join(d, "\n"))
 	}
 }
 

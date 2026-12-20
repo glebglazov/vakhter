@@ -295,7 +295,7 @@ func TestApproveLoadsTheOwnersNewSecretsUnderTheOneProof(t *testing.T) {
 	}
 
 	res, ch := r.approve(t, ApproveArgs{Values: ownerValues[1:]})
-	if !strings.Contains(ch.Text, "+caller gleb: grant github/you") || !strings.Contains(ch.Text, "\nand load 1 secret: personal 1") {
+	if !strings.Contains(ch.Text, "+        - you\n") || !strings.Contains(ch.Text, "\n--- /dev/null\n+++ b/loads\n@@ -0,0 +1,1 @@\n+github/you: personal\n") {
 		t.Errorf("challenge: %q", ch.Text)
 	}
 	if !res.Applied || res.Loaded["personal"] != 1 {

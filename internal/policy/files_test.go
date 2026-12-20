@@ -3,9 +3,9 @@ package policy
 import "testing"
 
 func TestFilesLoadBackAsTheSamePolicy(t *testing.T) {
-	for _, c := range pairs(t) {
+	for _, c := range allPairs(t) {
 		t.Run(c.name, func(t *testing.T) {
-			old, next := parse(t, c.old), parse(t, c.next)
+			old, next := c.load(t)
 			for _, p := range []Policy{old, next, Meet(old, next)} {
 				files, err := Files(p)
 				if err != nil {

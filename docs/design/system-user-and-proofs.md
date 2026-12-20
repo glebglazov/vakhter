@@ -518,7 +518,8 @@ Without `sudo`, `doctor --fix` stops and says to use `sudo`.
   tailnet. The Secure
   Enclave code that runs as you stays apart from the gateway.
 - `internal/policy`: the `gateway.proofs` key, and a diff of two policies
-  that splits removals from additions, in words for the challenge text.
+  that splits removals from additions. The challenge text is a unified diff
+  of the policy files (ADR 0067).
 - `internal/callers`: no change. Only the gateway writes `tokens.json` now.
 - `internal/secrets`: a service account token in place of your `op`
   session (`OP_SERVICE_ACCOUNT_TOKEN` for each `op read`, one source at a

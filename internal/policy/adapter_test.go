@@ -2,7 +2,6 @@ package policy
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -105,12 +104,9 @@ func TestANewAdapterShowsItsTextAndWaits(t *testing.T) {
 	old := mustLoad(t, toolDoc("header: A"))
 	next := adapterPolicy(t, adapterDoc(""), script)
 	next.Tools = append(old.Tools, next.Tools...)
-	d := Compare(old, next)
-	joined := strings.Join(d.Additions, "\n")
-	for _, want := range []string{"+adapter sig (4 lines):", "    def find_token(req):", "+tool signed: token by adapter sig"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("missing %q in\n%s", want, joined)
-		}
+	d := waits(t, old, next)
+	if !hasLines(d, "--- /dev/null", "+++ b/adapters/sig.star", "+def find_token(req):", "+    pass", "+    adapter: sig") {
+		t.Errorf("the new script is not in the diff:\n%s", strings.Join(d, "\n"))
 	}
 	if Equal(Meet(old, next), next) {
 		t.Fatal("a new adapter applied with no proof")
@@ -121,10 +117,9 @@ func TestAChangedAdapterIsAnAdditionWithALineDiffAndMeetKeepsTheOldScript(t *tes
 	old := adapterPolicy(t, adapterDoc(""), script)
 	changed := strings.Replace(script, "    pass\n", "    req.headers['X'] = secret.value\n", 1)
 	next := adapterPolicy(t, adapterDoc(""), changed)
-	d := Compare(old, next)
-	if len(d.Additions) != 1 || !strings.HasPrefix(d.Additions[0], "~adapter sig changed:") ||
-		!strings.Contains(d.Additions[0], "    - "+"    pass") || !strings.Contains(d.Additions[0], "    + "+"    req.headers['X'] = secret.value") {
-		t.Fatalf("additions %q", d.Additions)
+	d := waits(t, old, next)
+	if !hasLines(d, "--- a/adapters/sig.star", "+++ b/adapters/sig.star", "-    pass", "+    req.headers['X'] = secret.value", " def apply(req, secret):") {
+		t.Fatalf("diff:\n%s", strings.Join(d, "\n"))
 	}
 	met := Meet(old, next)
 	if a, _ := met.Adapter("sig"); a.Source != script {
@@ -133,8 +128,8 @@ func TestAChangedAdapterIsAnAdditionWithALineDiffAndMeetKeepsTheOldScript(t *tes
 	if Equal(met, next) {
 		t.Fatal("changed script applied with no proof")
 	}
-	if got := Compare(old, old); len(got.Additions)+len(got.Removals) != 0 {
-		t.Fatalf("same policy differs: %+v", got)
+	if got := changes(t, old, old); len(got) != 0 {
+		t.Fatalf("same policy differs: %q", got)
 	}
 }
 
@@ -144,9 +139,8 @@ func TestARemovedAdapterIsARemovalAndAnUnusedOneIsDroppedFromTheMeet(t *testing.
 	next.Tools = append(next.Tools[:0:0], old.Tools...) // keeps the tool on the adapter
 	next.Tools[0].Token = Token{Place: Place{InHeader, "Authorization"}}
 	next.Adapters = nil
-	d := Compare(old, next)
-	if !slices.Contains(d.Removals, "-adapter sig") {
-		t.Fatalf("removals %q", d.Removals)
+	if d := changes(t, old, next); !hasLines(d, "--- a/adapters/sig.star", "+++ /dev/null") {
+		t.Fatalf("diff:\n%s", strings.Join(d, "\n"))
 	}
 	// The tool moves to a header: an addition, so the meet keeps its adapter.
 	met := Meet(old, next)
@@ -178,9 +172,8 @@ func mustFiles(t *testing.T, p Policy) map[string][]byte {
 func TestAnAdapterToolMovingToAnotherAdapterOrBodyIsAnAddition(t *testing.T) {
 	old := adapterPolicy(t, adapterDoc(""), script)
 	next := adapterPolicy(t, adapterDoc("    adapter_body: true\n"), script)
-	d := Compare(old, next)
-	if len(d.Additions) != 1 || !strings.Contains(d.Additions[0], "~tool signed: token adapter sig -> adapter sig (reads the body)") {
-		t.Fatalf("additions %q", d.Additions)
+	if d := waits(t, old, next); !hasLines(d, "+    adapter_body: true") || len(applied(t, old, next)) != 0 {
+		t.Fatalf("diff:\n%s", strings.Join(d, "\n"))
 	}
 	met := Meet(old, next)
 	if tool, _ := met.Tool("signed"); tool.Token.Adapter.Body {

@@ -281,6 +281,7 @@ func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 		if err != nil {
 			return nil, err
 		}
+		appliedNow := changes
 		signedChanges, version, err := s.applyWaiting(c.ctx)
 		if err != nil {
 			return nil, fmt.Errorf("a signed policy waits for these files, but it did not apply: %w", err)
@@ -294,18 +295,19 @@ func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 		if len(changes) > 0 {
 			c.entry.Outcome = audit.Reloaded
 		}
-		res := StageResult{Applied: !v.hasStaged(), Removals: policy.Compare(before.approved, staged).Removals, Additions: v.waiting(), Version: version}
+		res := StageResult{Applied: !v.hasStaged(), Removals: appliedNow, Additions: v.waiting(), Version: version}
 		return res, nil
 	})
 }
 
-// policy.approve needs a proof, and the text is the additions that wait. It
-// applies the bytes that it reads here, not what the staged folder holds when
-// the proof comes. The owner may send values for the secrets of the staged
+// policy.approve needs a proof, and the text is the diff of what waits
+// (ADR 0067). It applies the bytes that it reads here, not what the staged
+// folder holds when the proof comes. The owner may send values for the secrets of the staged
 // policy that the owner reads, as secrets.load takes them; they load in the
 // same step, so one proof covers the policy and its secrets, and the text
-// counts them. When the staged policy adds hosts that the gateway CA does not
-// cover, the same proof makes a new CA, and the text says so.
+// lists them in its loads file. When the staged policy adds hosts that the
+// gateway CA does not cover, the same proof makes a new CA, and the text has
+// its gateway-ca file.
 func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
 	a, err := decode[ApproveArgs](args)
 	if err != nil {
@@ -315,9 +317,12 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 	v := s.view.Load()
 	var ws []want
 	var caHosts, caMissing []string
+	var caOld string
 	if v.hasStaged() {
 		ws = s.stagedWants(v)
-		caHosts, caMissing = s.caRenewal(v.staged)
+		if caHosts, caMissing = s.caRenewal(v.staged); len(caMissing) > 0 {
+			caOld = caText(s.cur.CA.SHA1(), s.cur.CA.Hosts())
+		}
 	}
 	version := s.signed.next()
 	s.mu.Unlock()
@@ -333,15 +338,14 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 	}
 	base, captured, staged := v.approvedFiles, v.stagedFiles, v.staged
 	hash := policy.HashFiles(captured)
-	text := "Approve the policy change:\n" + strings.Join(v.waiting(), "\n")
+	lines := append([]string{approvalHeader(version, hash.Short())}, v.waiting()...)
 	if len(covered) > 0 {
-		text += "\nand load " + describeCounts(len(covered), countBySource(covered))
+		lines = append(lines, fileDiff(loadsFile, "", loadsText(covered))...)
 	}
 	if len(caMissing) > 0 {
-		text += fmt.Sprintf("\nand make a new gateway CA that covers %s, because the CA that runs does not cover %s. The old CA stops being used: you must trust the new CA again.",
-			strings.Join(caHosts, ", "), strings.Join(caMissing, ", "))
+		lines = append(lines, fileDiff(caFile, caOld, caText(madeAfterTheTap, caHosts))...)
 	}
-	text += fmt.Sprintf("\nA passkey approves it as policy version %d (files %s) on each gateway that stages the same files.", version, hash.Short())
+	text := strings.Join(lines, "\n")
 	return prepared{text: text, challenge: policyChallenge(version, hash), run: func(c *call) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -374,7 +378,7 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 		}
 		res := StageResult{Applied: !s.view.Load().hasStaged(), Additions: s.view.Load().waiting(), CA: s.renewed(plan)}
 		if res.CA != nil {
-			changes = append(changes, "new gateway CA "+res.CA.NewSHA1)
+			changes = append(changes, fileDiff(caFile, caOld, caText(res.CA.NewSHA1, caHosts))...)
 		}
 		c.entry.Outcome, c.entry.Changes = audit.Reloaded, changes
 		if signed {
@@ -397,9 +401,12 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 // ca.renew needs a proof. The new CA covers the hosts of the staged policy
 // too, so that approving it later does not need a second renew.
 func prepareCARenew(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
+	s.mu.Lock()
 	v := s.view.Load()
 	hosts := s.hostsOf(v.approved, v.staged)
-	text := "Make a new gateway CA that covers " + strings.Join(hosts, ", ") + ". The old CA stops being used. You must trust the new CA again."
+	old := caText(s.cur.CA.SHA1(), s.cur.CA.Hosts())
+	s.mu.Unlock()
+	text := strings.Join(append([]string{"ca renew"}, fileDiff(caFile, old, caText(madeAfterTheTap, hosts))...), "\n")
 	return prepared{text: text, run: func(c *call) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -412,7 +419,7 @@ func prepareCARenew(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 			return nil, err
 		}
 		res := s.renewed(l)
-		c.entry.Outcome, c.entry.Changes = audit.Reloaded, []string{"new gateway CA " + res.NewSHA1}
+		c.entry.Outcome, c.entry.Changes = audit.Reloaded, fileDiff(caFile, old, caText(res.NewSHA1, hosts))
 		return *res, nil
 	}}, nil
 }

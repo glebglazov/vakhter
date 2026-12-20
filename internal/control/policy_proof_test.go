@@ -1,7 +1,6 @@
 package control
 
 import (
-	"slices"
 	"strings"
 	"testing"
 )
@@ -23,7 +22,7 @@ func TestARemovalCannotComeBackWithNoProof(t *testing.T) {
 		t.Fatalf("the removal did not apply: %v", g)
 	}
 	res := r.stage(map[string]string{"all.yaml": basePolicy})
-	if res.Applied || !slices.Contains(res.Additions, "+caller gleb: grant github/you") {
+	if res.Applied || !strings.Contains(strings.Join(res.Additions, "\n"), "   gleb:\n     kind: human\n+    grants:\n+      github:\n+        - you") {
 		t.Fatalf("staging the old policy again gave the grant back with no proof: %+v", res)
 	}
 	if g := grantsOf(t, r, "gleb"); len(g) != 0 {
@@ -55,10 +54,10 @@ func TestTheApproveTextShowsTheReferenceOfANewTool(t *testing.T) {
 	swapped := strings.Replace(basePolicy, "agent: op://Gateway/github-agent/token", "agent: op://Gateway/github-you/token", 1)
 	r.stage(map[string]string{"all.yaml": swapped})
 	ch := r.open(r.owner, "policy.approve", nil).challenge()
-	if !strings.Contains(ch.Text, "+tool github: secret agent reads op://Gateway/github-you/token") {
+	if !strings.Contains(ch.Text, "+      agent:\n+        reference: op://Gateway/github-you/token\n") {
 		t.Fatalf("the text hides the reference:\n%s", ch.Text)
 	}
-	if !strings.Contains(ch.Text, "Asked by") {
+	if !strings.Contains(ch.Text, "\n\nAsked-by: pid ") {
 		t.Fatalf("the text does not name who asked:\n%s", ch.Text)
 	}
 }

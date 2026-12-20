@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -262,6 +263,11 @@ func (ca *CA) Uncovered(hosts []string) []string {
 		}
 	}
 	return missing
+}
+
+// Hosts are the hosts that the name constraints permit, sorted.
+func (ca *CA) Hosts() []string {
+	return slices.Sorted(slices.Values(ca.cert.PermittedDNSDomains))
 }
 
 func (ca *CA) CertPath() string { return filepath.Join(ca.certDir, certFile) }

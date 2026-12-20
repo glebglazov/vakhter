@@ -206,55 +206,6 @@ func meetMembers(old, next Policy) []Member {
 	return out
 }
 
-func (d *Diff) compareMembers(old, next Policy) {
-	for _, om := range old.Members {
-		if _, ok := next.Member(om.Name); !ok {
-			d.remove("-gateway %s", om.Name)
-		}
-	}
-	for _, nm := range next.Members {
-		om, ok := old.Member(nm.Name)
-		if !ok {
-			d.add("+gateway %s (key %s)", nm.Name, nm.Key)
-			continue
-		}
-		if !om.Key.Equal(nm.Key) {
-			d.add("~gateway %s: key %s -> %s", nm.Name, om.Key, nm.Key)
-		}
-		switch {
-		case om.SecretsFrom == nm.SecretsFrom:
-		case nm.SecretsFrom == "":
-			d.remove("~gateway %s: secrets_from %s -> none", nm.Name, om.SecretsFrom)
-		default:
-			d.add("~gateway %s: secrets_from %s -> %s", nm.Name, orNone(om.SecretsFrom), nm.SecretsFrom)
-		}
-		// A hub gets the first line of the text of each operation of this
-		// gateway, and the right to show it on the owner's phone, so a new or
-		// changed hub is an addition.
-		switch {
-		case om.NoticesTo == nm.NoticesTo:
-		case nm.NoticesTo == "":
-			d.remove("~gateway %s: notices_to %s -> none", nm.Name, om.NoticesTo)
-		default:
-			d.add("~gateway %s: notices_to %s -> %s", nm.Name, orNone(om.NoticesTo), nm.NoticesTo)
-		}
-		switch {
-		case om.OwnerLoad == nm.OwnerLoad:
-		case nm.OwnerLoad == OwnerLoadRefused:
-			d.remove("~gateway %s: owner_load %s -> %s", nm.Name, om.OwnerLoad, nm.OwnerLoad)
-		default:
-			d.add("~gateway %s: owner_load %s -> %s", nm.Name, om.OwnerLoad, nm.OwnerLoad)
-		}
-	}
-}
-
-func orNone(s string) string {
-	if s == "" {
-		return "none"
-	}
-	return s
-}
-
 func sortMembers(ms []Member) {
 	sort.Slice(ms, func(i, j int) bool { return ms[i].Name < ms[j].Name })
 }

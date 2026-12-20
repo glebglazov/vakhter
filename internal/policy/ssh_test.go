@@ -61,36 +61,30 @@ func sshPairs(t *testing.T) []pair {
 	_, other := testSSHKey(12)
 	_, signing := testSSHKey(2)
 	_, rotated := testSSHKey(3)
-	fp := func(text string) string { return keyFingerprint(text) }
 	noGitlab := edit(t, doc, "          gitlab.com: [\""+mustKey(11)+"\"]\n", "")
 	unlimited := edit(t, doc, "        namespaces: [git]\n", "")
 	return []pair{
 		{name: "ssh tool same", old: doc, next: doc},
-		{name: "ssh tool added", old: base, next: doc, additions: []string{
-			"+caller gleb: grant ssh/github",
-			"+caller gleb: grant ssh/signing",
-			"+tool ssh: secret github reads op://Private/github-ssh/private_key, key " + fp(mustKey(1)) + ", signs logins to github.com, gitlab.com",
-			"+tool ssh: secret signing reads op://Private/signing/private_key, key " + fp(signing) + ", signs sshsig in namespace git",
-		}},
+		{name: "ssh tool added", old: base, next: doc, adds: true},
 		{name: "ssh host removed", old: doc, next: noGitlab,
-			removals: []string{"-tool ssh: secret github no longer signs logins to gitlab.com (host key " + fp(mustKey(11)) + ")"}},
+			removes: true},
 		{name: "ssh host added", old: noGitlab, next: doc,
-			additions: []string{"+tool ssh: secret github signs logins to gitlab.com (host key " + fp(mustKey(11)) + ")"}},
+			adds: true},
 		{name: "ssh host key swapped", old: doc, next: edit(t, doc, host, other),
-			removals:  []string{"-tool ssh: secret github no longer signs logins to github.com (host key " + fp(host) + ")"},
-			additions: []string{"+tool ssh: secret github signs logins to github.com (host key " + fp(other) + ")"}},
+			removes: true,
+			adds:    true},
 		{name: "ssh limits dropped", old: doc, next: unlimited,
-			additions: []string{"+tool ssh: secret signing loses its limits, so it signs logins to any host and sshsig in any namespace"}},
+			adds: true},
 		{name: "ssh limits set", old: unlimited, next: doc,
-			removals: []string{"-tool ssh: secret signing gets limits, so it signs only sshsig in namespace git"}},
+			removes: true},
 		{name: "ssh namespace added", old: doc, next: edit(t, doc, "[git]", "[file, git]"),
-			additions: []string{"+tool ssh: secret signing signs sshsig in namespace file"}},
+			adds: true},
 		{name: "ssh login limit becomes a namespace limit", old: doc,
-			next:      edit(t, doc, "        hosts:\n          github.com: [\""+host+"\"]\n          gitlab.com: [\""+mustKey(11)+"\"]\n", "        namespaces: [git]\n", "grants: {github: [agent, work], ssh: [github, signing]}}", "grants: {github: [agent, work], ssh: github}}"),
-			removals:  []string{"-caller gleb: grant ssh/signing", "-tool ssh: secret github no longer signs logins to github.com (host key " + fp(host) + ")", "-tool ssh: secret github no longer signs logins to gitlab.com (host key " + fp(mustKey(11)) + ")"},
-			additions: []string{"+tool ssh: secret github signs sshsig in namespace git"}},
+			next:    edit(t, doc, "        hosts:\n          github.com: [\""+host+"\"]\n          gitlab.com: [\""+mustKey(11)+"\"]\n", "        namespaces: [git]\n", "grants: {github: [agent, work], ssh: [github, signing]}}", "grants: {github: [agent, work], ssh: github}}"),
+			removes: true,
+			adds:    true},
 		{name: "ssh key rotated", old: doc, next: edit(t, doc, signing, rotated),
-			additions: []string{"~tool ssh: secret signing public_key " + fp(signing) + " -> " + fp(rotated)}},
+			adds: true},
 	}
 }
 

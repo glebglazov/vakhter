@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"bytes"
 	"fmt"
 
 	"gopkg.in/yaml.v3"
@@ -62,6 +63,10 @@ func Files(p Policy) (map[string][]byte, error) {
 		if e := t.Token.Exchange; !e.IsZero() {
 			ft.Exchange = &fileExchange{URL: e.URL, Form: e.Form, Token: e.Token}
 		}
+		if !t.Connect.IsZero() {
+			c := t.Connect.String()
+			ft.Connect = &c
+		}
 		if t.Kind != ToolHTTP {
 			ft.Kind = string(t.Kind)
 		}
@@ -98,7 +103,7 @@ func Files(p Policy) (map[string][]byte, error) {
 	for _, c := range p.Callers {
 		fc := fileCaller{Kind: string(c.Kind)}
 		if c.Kind == Agent {
-			fc.SessionTTL = c.SessionTTL.String()
+			fc.SessionTTL = shortDuration(c.SessionTTL)
 		}
 		if c.Proof != ProofNone {
 			fc.Proof = string(c.Proof)
@@ -127,11 +132,16 @@ func Files(p Policy) (map[string][]byte, error) {
 	out := make(map[string][]byte, len(byPath))
 	adapterFiles(p, out)
 	for path, f := range byPath {
-		data, err := yaml.Marshal(f)
-		if err != nil {
+		var buf bytes.Buffer
+		enc := yaml.NewEncoder(&buf)
+		enc.SetIndent(2)
+		if err := enc.Encode(f); err != nil {
 			return nil, fmt.Errorf("write policy %s: %w", path, err)
 		}
-		out[path] = data
+		if err := enc.Close(); err != nil {
+			return nil, fmt.Errorf("write policy %s: %w", path, err)
+		}
+		out[path] = buf.Bytes()
 	}
 	return out, nil
 }

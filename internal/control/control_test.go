@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -529,7 +530,7 @@ func TestStageAppliesARemovalAtOnce(t *testing.T) {
 	// Now remove gleb's grant and the new caller: the removal applies, the rest is as before.
 	removed := strings.Replace(basePolicy, "    grants: {github: you}\n", "    grants: {}\n", 1)
 	res := r.stage(map[string]string{"all.yaml": removed})
-	if !res.Applied || len(res.Removals) != 1 || res.Removals[0] != "-caller gleb: grant github/you" {
+	if !res.Applied || !hasLines(res.Removals, "-    grants:", "-      github:", "-        - you") || hasPlus(res.Removals) {
 		t.Fatalf("%+v", res)
 	}
 	if r.policyFile(t) != removed {
@@ -569,7 +570,7 @@ func TestStageHoldsBackEachAdditionAndAppliesTheRemovalsAmongThem(t *testing.T) 
 		next := strings.Replace(basePolicy, "grants: {github: you}", "grants: {}", 1)
 		next = strings.Replace(next, "grants: {github: agent}", "grants: {github: [agent, you]}", 1)
 		res := r.stage(map[string]string{"all.yaml": next})
-		if res.Applied || len(res.Removals) != 1 || len(res.Additions) != 1 {
+		if res.Applied || !hasLines(res.Removals, "-        - you") || hasPlus(res.Removals) || !hasLines(res.Additions, "+        - you") {
 			t.Fatalf("%+v", res)
 		}
 		gleb, _ := r.show().Running.Caller("gleb")
@@ -614,10 +615,10 @@ func TestASecondStageReplacesTheWaitingAdditions(t *testing.T) {
 	second := strings.Replace(basePolicy, "hosts: [api.github.com]", "hosts: [api.github.com, uploads.github.com]", 1)
 	r.stage(map[string]string{"all.yaml": first})
 	res := r.stage(map[string]string{"all.yaml": second})
-	if len(res.Additions) != 1 || !strings.Contains(res.Additions[0], "uploads.github.com") {
+	if !slices.Equal(plusLines(res.Additions), []string{"+      - uploads.github.com"}) {
 		t.Fatalf("%+v", res)
 	}
-	if w := r.show().Waiting; len(w) != 1 || !strings.Contains(w[0], "uploads.github.com") {
+	if w := r.show().Waiting; !slices.Equal(plusLines(w), []string{"+      - uploads.github.com"}) {
 		t.Fatalf("%v", w)
 	}
 	// Staging the approved policy again clears what waits.
@@ -639,7 +640,7 @@ func TestApproveAppliesTheBytesReadAtPrepare(t *testing.T) {
 	r.stage(map[string]string{"all.yaml": first})
 	s := r.open(r.owner, "policy.approve", nil)
 	ch := s.challenge()
-	if !strings.Contains(ch.Text, "+caller coding: grant github/you") {
+	if !strings.Contains(ch.Text, "         - agent\n+        - you\n") {
 		t.Fatalf("the text does not list the addition: %q", ch.Text)
 	}
 	// The staged folder changes after the prepare step.
@@ -656,7 +657,7 @@ func TestApproveAppliesTheBytesReadAtPrepare(t *testing.T) {
 		t.Fatalf("the approved grant does not run: %+v (%+v)", coding.Grants, res)
 	}
 	// What was staged later waits, as it did before.
-	if res.Applied || len(r.show().Waiting) != 1 || !strings.Contains(r.show().Waiting[0], "session_ttl 12h -> 24h") {
+	if res.Applied || !hasLines(r.show().Waiting, "-    session_ttl: 12h", "+    session_ttl: 24h") {
 		t.Fatalf("%+v %v", res, r.show().Waiting)
 	}
 }
@@ -674,7 +675,7 @@ func TestAChangeToTheProofsIsApprovedWithTheOldProofs(t *testing.T) {
 	r.stage(map[string]string{"all.yaml": basePolicy}) // narrows the proofs to the passkey
 	s := r.open(r.owner, "policy.approve", nil)
 	ch := s.challenge()
-	if len(ch.Accepts) != 2 || !strings.Contains(ch.Text, "~gateway: proofs") {
+	if len(ch.Accepts) != 2 || !strings.Contains(ch.Text, "-gateway:\n-  proofs:\n-    - passkey\n-    - touch_id") {
 		t.Fatalf("the change is not approved with the old proofs: %+v", ch)
 	}
 	if err := r.srv.Prove(ch.Nonce, r.assertion(ch.Nonce)); err != nil {
@@ -1014,7 +1015,7 @@ func TestAnAdapterIsStagedShownApprovedAndKeptOnDisk(t *testing.T) {
 	r := newRig(t, defaultFiles())
 	files := map[string]string{"all.yaml": adapterPolicy, "adapters/sig.star": adapterScript, "adapters/spare.star": adapterScript, "notes.star": "not a policy file", "adapters/readme.txt": "x"}
 	res := r.stage(files)
-	if !strings.Contains(strings.Join(res.Additions, "\n"), "+adapter sig (4 lines):") {
+	if !strings.Contains(strings.Join(res.Additions, "\n"), "--- /dev/null\n+++ b/adapters/sig.star\n@@ -0,0 +1,4 @@\n+def find_token(req):") {
 		t.Fatalf("additions %q", res.Additions)
 	}
 	// The files that are not policy files are not kept, and the script is.
@@ -1029,7 +1030,7 @@ func TestAnAdapterIsStagedShownApprovedAndKeptOnDisk(t *testing.T) {
 	}
 	s := r.open(r.owner, "policy.approve", nil)
 	ch := s.challenge()
-	if !strings.Contains(ch.Text, "+adapter sig (4 lines):") || !strings.Contains(ch.Text, "req.headers['X-Key'] = secret.value") {
+	if !strings.Contains(ch.Text, "+++ b/adapters/sig.star\n@@ -0,0 +1,4 @@\n+def find_token(req):") || !strings.Contains(ch.Text, "+    req.headers['X-Key'] = secret.value\n") {
 		t.Fatalf("the approval text lacks the script: %q", ch.Text)
 	}
 	if err := r.srv.Prove(ch.Nonce, r.assertion(ch.Nonce)); err != nil {
@@ -1047,7 +1048,7 @@ func TestAnAdapterIsStagedShownApprovedAndKeptOnDisk(t *testing.T) {
 	changed := strings.Replace(adapterScript, "secret.value", "secret.value + 'x'", 1)
 	files["adapters/sig.star"] = changed
 	res = r.stage(files)
-	if len(res.Additions) != 1 || !strings.Contains(res.Additions[0], "~adapter sig changed:") || !strings.Contains(res.Additions[0], "+     req.headers['X-Key'] = secret.value + 'x'") {
+	if !strings.Contains(strings.Join(res.Additions, "\n"), "--- a/adapters/sig.star\n+++ b/adapters/sig.star\n@@ -1,4 +1,4 @@\n def find_token(req):\n     return req.headers.get('x-gw')\n def apply(req, secret):\n-    req.headers['X-Key'] = secret.value\n+    req.headers['X-Key'] = secret.value + 'x'") {
 		t.Fatalf("%+v", res)
 	}
 	if a, _ := r.show().Running.Adapter("sig"); a.Source != adapterScript {
@@ -1058,10 +1059,34 @@ func TestAnAdapterIsStagedShownApprovedAndKeptOnDisk(t *testing.T) {
 	delete(files, "adapters/spare.star")
 	files["adapters/sig.star"] = adapterScript
 	res = r.stage(files)
-	if !res.Applied || !strings.Contains(strings.Join(res.Removals, "\n"), "-adapter spare") {
+	if !res.Applied || !strings.Contains(strings.Join(res.Removals, "\n"), "--- a/adapters/spare.star\n+++ /dev/null") {
 		t.Fatalf("%+v", res)
 	}
 	if _, err := os.Stat(filepath.Join(r.state, "policy.d", "adapters", "spare.star")); err == nil {
 		t.Fatal("the removed adapter is still on disk")
 	}
 }
+
+// hasLines reports whether diff has each of want as a whole line.
+func hasLines(diff []string, want ...string) bool {
+	for _, w := range want {
+		if !slices.Contains(diff, w) {
+			return false
+		}
+	}
+	return true
+}
+
+// plusLines are the added lines of a diff, without its +++ headers.
+func plusLines(diff []string) []string {
+	var out []string
+	for _, l := range diff {
+		if strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++ ") {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// hasPlus reports whether a diff adds a line.
+func hasPlus(diff []string) bool { return len(plusLines(diff)) > 0 }

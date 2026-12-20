@@ -246,10 +246,10 @@ func TestPolicyStageSaysWhatWaitsForApproval(t *testing.T) {
 	more := strings.Replace(testPolicy, "hosts: [api.github.com]", "hosts: [api.github.com, uploads.github.com]", 1)
 	os.WriteFile(filepath.Join(dir, "all.yaml"), []byte(more), 0o600)
 	out, _, err := g.vk("", "policy", "stage", dir)
-	if err != nil || !strings.Contains(out, "waiting: ") || !strings.Contains(out, "vakhter policy approve") {
+	if err != nil || !strings.Contains(out, "waiting:\n--- a/all.yaml\n+++ b/all.yaml\n") || !strings.Contains(out, "\n+      - uploads.github.com\n") || !strings.Contains(out, "vakhter policy approve") {
 		t.Fatalf("%q %v", out, err)
 	}
-	if shown, _, _ := g.vk("", "policy", "show"); !strings.Contains(shown, "waiting for approval: ") {
+	if shown, _, _ := g.vk("", "policy", "show"); !strings.Contains(shown, "waiting for approval:\n--- a/all.yaml\n") {
 		t.Fatalf("%s", shown)
 	}
 }

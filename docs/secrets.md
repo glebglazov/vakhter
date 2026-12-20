@@ -225,8 +225,17 @@ vakhter policy stage
 ```
 
 ```output
-waiting: +gateway mac (key {{any}})
-waiting: +gateway server (key {{any}})
+waiting:
+--- /dev/null
++++ b/gateways.yaml
+@@ -0,0 +1,{{n}} @@
++gateways:
++  mac:
++    key: {{any}}
++  server:
++    key: {{any}}
++    secrets_from: mac
++    owner_load: refused
 run vakhter policy approve to apply what waits
 ```
 
@@ -238,10 +247,9 @@ vakhter policy approve
 The phone shows:
 
 ```phone
-Approve the policy change:
-+gateway mac (key {{any}})
-+gateway server (key {{any}})
-A passkey approves it as policy version 1 (files {{hex}}) on each gateway that stages the same files.
+policy approve: version 1, files {{hex}}
+--- /dev/null
++++ b/gateways.yaml
 ...
 ```
 
@@ -261,8 +269,17 @@ vakhter policy stage
 ```
 
 ```output
-waiting: +gateway mac (key {{any}})
-waiting: +gateway server (key {{any}})
+waiting:
+--- /dev/null
++++ b/gateways.yaml
+@@ -0,0 +1,{{n}} @@
++gateways:
++  mac:
++    key: {{any}}
++  server:
++    key: {{any}}
++    secrets_from: mac
++    owner_load: refused
 run vakhter policy approve to apply what waits
 ```
 

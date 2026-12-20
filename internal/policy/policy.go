@@ -239,7 +239,7 @@ func (g *grantNames) UnmarshalYAML(n *yaml.Node) error {
 // fileSecret is a secret in a policy file: a reference alone, or
 // {source: work, reference: op://…}.
 type fileSecret struct {
-	Source    string `yaml:"source"`
+	Source    string `yaml:"source,omitempty"`
 	Reference string `yaml:"reference"`
 	// The next five are for the secrets of an aws tool.
 	AccessKeyID   string    `yaml:"access_key_id,omitempty"`
@@ -312,16 +312,16 @@ type fileToken struct {
 
 type fileSource struct {
 	Kind    string `yaml:"kind"`
-	Account string `yaml:"account"`
-	ReadBy  string `yaml:"read_by"`
+	Account string `yaml:"account,omitempty"`
+	ReadBy  string `yaml:"read_by,omitempty"`
 }
 
 type fileCaller struct {
 	Kind       string                `yaml:"kind"`
-	SessionTTL string                `yaml:"session_ttl"`
-	Proof      string                `yaml:"proof"`
-	Grants     map[string]grantNames `yaml:"grants"`
-	Approvals  map[string]string     `yaml:"approvals"`
+	SessionTTL string                `yaml:"session_ttl,omitempty"`
+	Proof      string                `yaml:"proof,omitempty"`
+	Grants     map[string]grantNames `yaml:"grants,omitempty"`
+	Approvals  map[string]string     `yaml:"approvals,omitempty"`
 }
 
 type fileGateway struct {
@@ -329,11 +329,11 @@ type fileGateway struct {
 }
 
 type file struct {
-	Gateway *fileGateway          `yaml:"gateway"`
-	Members map[string]fileMember `yaml:"gateways"`
-	Sources map[string]fileSource `yaml:"sources"`
-	Tools   map[string]fileTool   `yaml:"tools"`
-	Callers map[string]fileCaller `yaml:"callers"`
+	Gateway *fileGateway          `yaml:"gateway,omitempty"`
+	Members map[string]fileMember `yaml:"gateways,omitempty"`
+	Sources map[string]fileSource `yaml:"sources,omitempty"`
+	Tools   map[string]fileTool   `yaml:"tools,omitempty"`
+	Callers map[string]fileCaller `yaml:"callers,omitempty"`
 }
 
 var (

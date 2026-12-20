@@ -66,13 +66,12 @@ func TestAddingAGatewayToASecretWaitsOnlyOnThatGateway(t *testing.T) {
 	if !Equal(mac, next.OnGateway("macbook-tds-1")) {
 		t.Fatal("on the Mac the change gives no right, so it must apply at once")
 	}
-	hz := Compare(old.OnGateway("hetzner-workbench"), next.OnGateway("hetzner-workbench"))
-	if !slices.ContainsFunc(hz.Additions, func(a string) bool { return strings.Contains(a, "tool aws") }) {
-		t.Fatalf("on hetzner-workbench the aws secret must wait for a proof: %+v", hz)
+	hzOld, hzNext := old.OnGateway("hetzner-workbench"), next.OnGateway("hetzner-workbench")
+	if hz := waits(t, hzOld, hzNext); !hasLines(hz, "+  aws:", "+        reference: op://TDS/aws/secret_access_key") {
+		t.Fatalf("on hetzner-workbench the aws secret must wait for a proof:\n%s", strings.Join(hz, "\n"))
 	}
-	back := Compare(next.OnGateway("hetzner-workbench"), old.OnGateway("hetzner-workbench"))
-	if len(back.Additions) != 0 || len(back.Removals) == 0 {
-		t.Fatalf("taking hetzner-workbench out is a removal there: %+v", back)
+	if back := waits(t, hzNext, hzOld); len(back) != 0 || len(applied(t, hzNext, hzOld)) == 0 {
+		t.Fatalf("taking hetzner-workbench out is a removal there:\n%s", strings.Join(back, "\n"))
 	}
 }
 

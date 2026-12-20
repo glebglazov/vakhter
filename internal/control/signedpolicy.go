@@ -158,8 +158,11 @@ func (s *Server) applyWaiting(ctx context.Context) ([]string, uint64, error) {
 		// CA that their hosts need here, as policy.approve makes one on the
 		// gateway where the passkey signed.
 		l := &load{}
-		if hosts, _ := s.caRenewal(v.staged); hosts != nil {
-			if err := s.renewCA(l, hosts); err != nil {
+		var caOld string
+		caHosts, _ := s.caRenewal(v.staged)
+		if caHosts != nil {
+			caOld = caText(s.cur.CA.SHA1(), s.cur.CA.Hosts())
+			if err := s.renewCA(l, caHosts); err != nil {
 				return nil, 0, err
 			}
 		}
@@ -168,7 +171,7 @@ func (s *Server) applyWaiting(ctx context.Context) ([]string, uint64, error) {
 			return nil, 0, err
 		}
 		if ca := s.renewed(l); ca != nil {
-			changes = append(changes, "new gateway CA "+ca.NewSHA1)
+			changes = append(changes, fileDiff(caFile, caOld, caText(ca.NewSHA1, caHosts))...)
 			s.logf("made the new gateway CA %s (%s) for the hosts of the signed policy version %d: vakhter doctor on this machine checks that you trust it, and each program that vakhter run started must start again", ca.NewSHA1, ca.CertPath, w.Version)
 		}
 	case !v.hasStaged() && policy.HashFiles(v.approvedFiles) == w.Hash:

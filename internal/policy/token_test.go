@@ -2,7 +2,6 @@ package policy
 
 import (
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -75,21 +74,21 @@ func TestAChangeOfTheTokenPlaceIsAnAdditionAndWaitsForAProof(t *testing.T) {
 	other := mustLoad(t, toolDoc("token: {query: key}"))
 	for _, c := range []struct {
 		old, next Policy
-		line      string
+		lines     []string
 	}{
-		{header, query, "~tool weather: token header Authorization -> query parameter api_key"},
-		{query, header, "~tool weather: token query parameter api_key -> header Authorization"},
-		{query, other, "~tool weather: token query parameter api_key -> query parameter key"},
+		{header, query, []string{"-    header: Authorization", "+    token:", "+      query: api_key"}},
+		{query, header, []string{"+    header: Authorization", "-    token:", "-      query: api_key"}},
+		{query, other, []string{"-      query: api_key", "+      query: key"}},
 	} {
-		d := Compare(c.old, c.next)
-		if !slices.Equal(d.Additions, []string{c.line}) || len(d.Removals) != 0 {
-			t.Errorf("diff %+v, want addition %q", d, c.line)
+		d := waits(t, c.old, c.next)
+		if !hasLines(d, c.lines...) || len(applied(t, c.old, c.next)) != 0 {
+			t.Errorf("diff:\n%s\nwant the lines %q", strings.Join(d, "\n"), c.lines)
 		}
 		if m := Meet(c.old, c.next); !reflect.DeepEqual(m.Tools[0].Token, c.old.Tools[0].Token) {
 			t.Errorf("meet took the new place: %+v", m.Tools[0].Token)
 		}
 	}
-	if d := Compare(query, query); len(d.Additions)+len(d.Removals) != 0 {
-		t.Errorf("no change, diff %+v", d)
+	if d := changes(t, query, query); len(d) != 0 {
+		t.Errorf("no change, diff %q", d)
 	}
 }

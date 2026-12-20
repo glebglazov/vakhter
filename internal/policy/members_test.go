@@ -22,27 +22,28 @@ var withMembers = `gateways:
 func memberPairs(t *testing.T) []pair {
 	return []pair{
 		{name: "gateways added", old: base, next: withMembers,
-			additions: []string{"+gateway hetzner-workbench (key " + key2 + ")", "+gateway macbook-tds-1 (key " + key1 + ")"}},
+			adds: true},
 		{name: "gateways removed", old: withMembers, next: base,
-			removals: []string{"-gateway hetzner-workbench", "-gateway macbook-tds-1"}},
+			removes: true},
 		{name: "key changed", old: withMembers, next: edit(t, withMembers, key2, key3),
-			additions: []string{"~gateway hetzner-workbench: key " + key2 + " -> " + key3}},
+			adds: true},
 		{name: "secrets_from taken away", old: withMembers, next: edit(t, withMembers, ", secrets_from: macbook-tds-1", ""),
-			removals: []string{"~gateway hetzner-workbench: secrets_from macbook-tds-1 -> none"}},
+			removes: true},
 		{name: "secrets_from given", old: edit(t, withMembers, ", secrets_from: macbook-tds-1", ""), next: withMembers,
-			additions: []string{"~gateway hetzner-workbench: secrets_from none -> macbook-tds-1"}},
+			adds: true},
 		{name: "owner load refused", old: withMembers, next: edit(t, withMembers, "secrets_from: macbook-tds-1", "secrets_from: macbook-tds-1, owner_load: refused"),
-			removals: []string{"~gateway hetzner-workbench: owner_load allowed -> refused"}},
+			removes: true},
 		{name: "owner load allowed again", old: edit(t, withMembers, "secrets_from: macbook-tds-1", "secrets_from: macbook-tds-1, owner_load: refused"), next: withMembers,
-			additions: []string{"~gateway hetzner-workbench: owner_load refused -> allowed"}},
+			adds: true},
 		{name: "a notice hub given", old: withMembers, next: withHub(t),
-			additions: []string{"~gateway macbook-tds-1: notices_to none -> hetzner-workbench"}},
+			adds: true},
 		{name: "a notice hub taken away", old: withHub(t), next: withMembers,
-			removals: []string{"~gateway macbook-tds-1: notices_to hetzner-workbench -> none"}},
+			removes: true},
+		{name: "proofs of one gateway given", old: withMembers, next: edit(t, withMembers, "macbook-tds-1: {key: "+key1+"}", "macbook-tds-1: {key: "+key1+", proofs: [passkey, touch_id]}"), adds: true},
 		{name: "the source of secrets leaves the gateways", old: withMembers,
-			next:      edit(t, withMembers, "  macbook-tds-1: {key: "+key1+"}\n", "  zavod: {key: "+key1+"}\n", "secrets_from: macbook-tds-1", "secrets_from: zavod"),
-			removals:  []string{"-gateway macbook-tds-1"},
-			additions: []string{"+gateway zavod (key " + key1 + ")", "~gateway hetzner-workbench: secrets_from macbook-tds-1 -> zavod"}},
+			next:    edit(t, withMembers, "  macbook-tds-1: {key: "+key1+"}\n", "  zavod: {key: "+key1+"}\n", "secrets_from: macbook-tds-1", "secrets_from: zavod"),
+			removes: true,
+			adds:    true},
 	}
 }
 
@@ -169,8 +170,8 @@ func TestAGatewayTakesItsProofsFromItsOwnEntryAndNoOtherGatewaySeesThem(t *testi
 		t.Fatalf("hetzner-workbench runs with %v", hz.Gateway.Proofs)
 	}
 	other := parse(t, edit(t, doc, "secrets_from: macbook-tds-1}", "secrets_from: macbook-tds-1, proofs: [touch_id]}"))
-	if d := Compare(mac, other.Holds("macbook-tds-1")); len(d.Additions)+len(d.Removals) != 0 {
-		t.Fatalf("the proofs of another gateway change the Mac: %+v", d)
+	if d := changes(t, mac, other.Holds("macbook-tds-1")); len(d) != 0 {
+		t.Fatalf("the proofs of another gateway change the Mac:\n%s", strings.Join(d, "\n"))
 	}
 	files, err := Files(p)
 	if err != nil {

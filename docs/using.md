@@ -165,10 +165,15 @@ vakhter policy stage
 The gateway compares the staged policy with the one that runs:
 
 - A removal applies at once: a removed grant, tool, or secret, or a narrower
-  rule. The output shows each one as `applied: ...`.
+  rule. The output shows them after `applied:`, as a diff of your policy
+  files.
 - An addition waits: a new grant or caller, a new host, a changed reference
-  or header, a wider rule, or a weaker approval mark. The output shows each
-  one as `waiting: ...`.
+  or header, a wider rule, or a weaker approval mark. The output shows them
+  after `waiting:`, as a diff of your policy files.
+
+The diff is the one that `git diff` prints. The phone shows the same diff
+before you approve
+([ADR 0067](adr/0067-the-approval-text-is-a-diff-of-the-policy-files.md)).
 
 Approve what waits with one tap on the phone:
 

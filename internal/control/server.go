@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/glebglazov/vakhter/internal/textdiff"
 	"io"
 	"net"
 	"net/http"
@@ -383,16 +384,18 @@ func readLine(br *bufio.Reader) ([]byte, error) {
 }
 
 // askedBy names the process that asked, so that the person can tell their own
-// request from an agent's request that has the same text.
+// request from an agent's request that has the same text. It is a trailer, as
+// in a git commit, after the text of the operation.
 func askedBy(p Peer) string {
 	who := "uid " + strconv.Itoa(p.UID)
 	if p.UID == 0 {
 		who = "root"
 	}
 	if name := processName(p.PID); name != "" {
-		return fmt.Sprintf("Asked by %s (pid %d, %s).", name, p.PID, who)
+		// A process names itself, so its name is escaped as a diff line is.
+		return fmt.Sprintf("Asked-by: %s (pid %d, %s)", textdiff.Escape(name), p.PID, who)
 	}
-	return fmt.Sprintf("Asked by pid %d (%s).", p.PID, who)
+	return fmt.Sprintf("Asked-by: pid %d (%s)", p.PID, who)
 }
 
 // pendingOp is a prepared operation that waits for a proof.

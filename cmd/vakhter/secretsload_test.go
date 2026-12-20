@@ -179,7 +179,7 @@ func approveGateway(t *testing.T, needs control.NeedsResult) *fakeGateway {
 				res.Loaded = map[string]int{"personal": len(a.Values)}
 			}
 			return []control.Reply{
-				{Challenge: &control.Challenge{Nonce: "n", Text: "Approve the policy change.", Expires: time.Now().Add(time.Minute)}},
+				{Challenge: &control.Challenge{Nonce: "n", Text: "policy approve: version 1, files 0123456789ab", Expires: time.Now().Add(time.Minute)}},
 				result(res),
 			}
 		}
@@ -249,7 +249,7 @@ func TestPolicyApproveThatMadeANewCATrustsItAndRemovesTheOldOne(t *testing.T) {
 			return []control.Reply{result(control.NeedsResult{})}
 		case "policy.approve":
 			return []control.Reply{
-				{Challenge: &control.Challenge{Nonce: "n", Text: "Approve the policy change.", Expires: time.Now().Add(time.Minute)}},
+				{Challenge: &control.Challenge{Nonce: "n", Text: "policy approve: version 1, files 0123456789ab", Expires: time.Now().Add(time.Minute)}},
 				result(control.StageResult{Applied: true, CA: &control.CARenewResult{CertPath: "/p/ca.pem", NewSHA1: "NEW", OldSHA1: "OLD", OldKept: "/k/old-ca/OLD"}}),
 			}
 		}

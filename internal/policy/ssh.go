@@ -257,63 +257,6 @@ func meetSSH(old, next SSHKey) (SSHKey, bool) {
 	return k, k.Limited() || !old.Limited() && !next.Limited()
 }
 
-// compareSSH covers the ssh fields of a secret that both policies have. A
-// new public key is an addition. A use that only next gives is an addition,
-// and a use that only old gives is a removal; no limits is every use.
-func (d *Diff) compareSSH(tool, secret string, old, next SSHKey) {
-	if old.PublicKey != next.PublicKey {
-		d.add("~tool %s: secret %s public_key %s -> %s", tool, secret, old.Fingerprint(), next.Fingerprint())
-	}
-	switch {
-	case !old.Limited() && !next.Limited():
-	case !next.Limited():
-		d.add("+tool %s: secret %s loses its limits, so it signs %s", tool, secret, next.UsesText())
-	case !old.Limited():
-		d.remove("-tool %s: secret %s gets limits, so it signs only %s", tool, secret, next.UsesText())
-	default:
-		for _, line := range hostKeysNotIn(next.Hosts, old.Hosts) {
-			d.add("+tool %s: secret %s signs logins to %s", tool, secret, line)
-		}
-		for _, line := range hostKeysNotIn(old.Hosts, next.Hosts) {
-			d.remove("-tool %s: secret %s no longer signs logins to %s", tool, secret, line)
-		}
-		for _, ns := range next.Namespaces {
-			if !slices.Contains(old.Namespaces, ns) {
-				d.add("+tool %s: secret %s signs sshsig in namespace %s", tool, secret, ns)
-			}
-		}
-		for _, ns := range old.Namespaces {
-			if !slices.Contains(next.Namespaces, ns) {
-				d.remove("-tool %s: secret %s no longer signs sshsig in namespace %s", tool, secret, ns)
-			}
-		}
-	}
-}
-
-// hostKeysNotIn names each host key of a that b does not give for the same
-// host name, as "github.com (host key ssh-ed25519 SHA256:…)".
-func hostKeysNotIn(a, b []SSHHost) []string {
-	var out []string
-	for _, h := range a {
-		i := slices.IndexFunc(b, func(o SSHHost) bool { return o.Name == h.Name })
-		for _, key := range h.Keys {
-			if i < 0 || !slices.Contains(b[i].Keys, key) {
-				out = append(out, fmt.Sprintf("%s (host key %s)", h.Name, keyFingerprint(key)))
-			}
-		}
-	}
-	return out
-}
-
-// sshNote tells the person who approves which key a new ssh secret is and
-// what it signs. It is empty for a secret of another kind.
-func sshNote(k SSHKey) string {
-	if k.PublicKey == "" {
-		return ""
-	}
-	return fmt.Sprintf(", key %s, signs %s", k.Fingerprint(), k.UsesText())
-}
-
 // fileHosts is the hosts: of an ssh secret as a policy file writes it.
 func (k SSHKey) fileHosts() map[string][]string {
 	if len(k.Hosts) == 0 {

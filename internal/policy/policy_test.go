@@ -428,8 +428,8 @@ func TestAnApprovedPolicyWithNoReadByEqualsTheStagedOneThatNamesGateway(t *testi
 		t.Fatal(err)
 	}
 	next := parse(t, "sources:\n  work: {kind: 1password, account: w.1password.eu, read_by: gateway}\n"+tool)
-	if d := Compare(old, next); len(d.Additions)+len(d.Removals) != 0 || !Equal(old, next) {
-		t.Errorf("diff = %+v", d)
+	if d := changes(t, old, next); len(d) != 0 || !Equal(old, next) {
+		t.Errorf("diff = %q", d)
 	}
 }
 
@@ -504,8 +504,8 @@ func TestAnApprovedPolicyOfAnOlderVersionHasNoApprovalsAndStagingThemTakesEffect
 		t.Fatalf("an older policy has approvals: %v", c.Approvals)
 	}
 	next := parse(t, markedPolicy)
-	if d := Compare(old, next); len(d.Additions) != 0 || len(d.Removals) != 3 {
-		t.Fatalf("marking grants must only take rights away: %+v", d)
+	if d := waits(t, old, next); len(d) != 0 || len(applied(t, old, next)) == 0 {
+		t.Fatalf("marking grants must only take rights away:\n%s", strings.Join(d, "\n"))
 	}
 	if !Equal(Meet(old, next), next) {
 		t.Fatal("marking grants does not apply at once")

@@ -243,6 +243,10 @@ _Avoid_: tenant, zone
 A person's yes or no on one marked operation, given on the phone while the tool gateway holds the request.
 _Avoid_: confirmation, consent
 
+**Approval diff**:
+The text of `vakhter policy approve`: a unified diff from the policy that runs to the staged policy, of the owner's own files, with the `loads` and `gateway-ca` files after them. Each line of it is a line of a file. It is empty exactly when nothing waits.
+_Avoid_: change list, summary
+
 **Approval on use**:
 A mark on a grant, written in the caller's `approvals` as `tool/secret: 15m`, `tool/secret: session` or `tool/secret: command`. A call of a token that uses a marked grant waits for an approval on the phone, unless the token holds a live one. The proxy holds the call up to 30 seconds. After the approval, the token holds that grant for the time of the mark, or for the rest of its life with `session`. With `command`, only the calls that carry the same intent hold it, until the intent ends; each other command asks again, and a call with no intent asks each time. With no answer the call gets 403, and the request stays open for its own 60 seconds, so a retry after the approval goes through. The mark applies to any token of the caller, a human's too. Making a mark weaker is an addition.
 _Avoid_: elevation, step-up, unlock

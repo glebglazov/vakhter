@@ -1,5 +1,7 @@
 # policy approve makes the new gateway CA under the same proof
 
+> **Changed by [ADR 0067](0067-the-approval-text-is-a-diff-of-the-policy-files.md)**: the text shows the new CA as the file `gateway-ca` in the diff.
+
 > **Changes [ADR 0023](0023-vakhter-ca-renew-makes-and-trusts-a-new-ca-with-no-restart.md)**: a new host no longer needs `vakhter ca renew` first. That command stays for a renew on its own.
 
 When the staged policy adds a host that the gateway CA does not cover, `policy approve` makes a new gateway CA in the same step. Its text says so: it names the hosts that the new CA covers, the hosts that the old CA does not cover, and that the owner must trust the new CA again. One proof approves the policy and the new CA. The CLI then trusts the new CA in the login keychain and removes the old one, with the same code as `vakhter ca renew`. Before, a new host cost three proofs: an approve that failed, a `ca renew`, and the approve again.

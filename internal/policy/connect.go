@@ -48,11 +48,3 @@ func (c Connect) IsZero() bool { return c == Connect{} }
 
 // String is HOST:PORT.
 func (c Connect) String() string { return fmt.Sprintf("%s:%d", c.Host, c.Port) }
-
-// Text is String, or "none" for the zero value, for a line of a diff.
-func (c Connect) Text() string {
-	if c.IsZero() {
-		return "none"
-	}
-	return c.String()
-}

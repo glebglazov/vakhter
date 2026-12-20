@@ -27,18 +27,25 @@ const readByOwnerReason = "read by the owner: run vakhter secrets load"
 type view struct {
 	approvedFiles, stagedFiles map[string][]byte // stagedFiles nil: nothing waits
 	approved, staged           policy.Policy
+	waits                      []string            // the approval diff of staged over approved
 	notLoaded                  []string            // secrets of the running policy that did not load
 	notLoadedSources           map[string][]string // the same lines, by the name of their source
 }
 
 func (v *view) hasStaged() bool { return v.stagedFiles != nil }
 
-// waiting lists what the staged policy adds, in words.
-func (v *view) waiting() []string {
-	if !v.hasStaged() {
-		return nil
+// waiting is what the staged policy adds: the lines of a unified diff from the
+// policy that runs to the staged one. The removals are in the policy that runs
+// already, so each line of it waits for a proof.
+func (v *view) waiting() []string { return v.waits }
+
+// setWaits writes the diff that waiting returns.
+func (v *view) setWaits() (err error) {
+	v.waits = nil
+	if v.hasStaged() {
+		v.waits, err = policy.Changes(v.approved, v.staged)
 	}
-	return policy.Compare(v.approved, v.staged).Additions
+	return err
 }
 
 // loadPolicy reads policy files as the part that this gateway holds: what it
@@ -100,6 +107,9 @@ func (s *Server) Load(ctx context.Context) error {
 		} else {
 			v.stagedFiles, v.staged = stagedFiles, staged
 		}
+	}
+	if err := v.setWaits(); err != nil {
+		return fmt.Errorf("write the diff of the staged policy: %w", err)
 	}
 	state, err := s.build(ctx, v, &load{})
 	if err != nil {
@@ -299,7 +309,7 @@ func (s *Server) reload(ctx context.Context) (*view, error) {
 // policy that adds nothing becomes the approved one. It builds the new state
 // first and writes the files only when that works; then it swaps the state
 // in. l carries the values that the owner sent, for the build. It returns the
-// new view and the changes of the running policy. With l.newCA, it also
+// new view and the changes of the running policy, as the lines of a diff. With l.newCA, it also
 // writes that CA, which then runs.
 func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[string][]byte, l *load) (*view, []string, error) {
 	approved, err := s.loadPolicy(approvedFiles, true)
@@ -330,7 +340,14 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[stri
 			v.stagedFiles, v.staged = stagedFiles, staged
 		}
 	}
+	if err := v.setWaits(); err != nil {
+		return nil, nil, fmt.Errorf("write the diff of the staged policy: %w", err)
+	}
 	before := s.view.Load()
+	changes, err := policy.Changes(before.approved, v.approved)
+	if err != nil {
+		return nil, nil, fmt.Errorf("write the diff of the running policy: %w", err)
+	}
 	state, err := s.build(ctx, v, l)
 	if err != nil {
 		return nil, nil, err
@@ -353,9 +370,8 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[stri
 			return nil, nil, fmt.Errorf("write the staged policy: %w", err)
 		}
 	}
-	changes := policy.Compare(before.approved, v.approved)
 	s.commit(v, state)
-	return v, slices.Concat(changes.Removals, changes.Additions), nil
+	return v, changes, nil
 }
 
 // writeStaged makes state/staged hold the staged policy of v, or removes it.

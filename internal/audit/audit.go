@@ -58,7 +58,7 @@ type Entry struct {
 	Reason     string
 	Duration   time.Duration
 	Expires    time.Time // of an issued token; zero: none
-	Changes    []string  // of a reload, for example "+caller gleb: grant newrelic/nonprod"
+	Changes    []string  // of a reload: the lines of a unified diff of the policy files (ADR 0067)
 	Peer       *Peer     // of a socket request; an API call has none
 	Op         string    // the socket operation; its arguments are never logged
 }

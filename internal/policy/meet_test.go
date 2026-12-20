@@ -1,10 +1,13 @@
 package policy
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/glebglazov/vakhter/internal/textdiff"
 )
 
 const base = `tools:
@@ -81,11 +84,32 @@ func parse(t *testing.T, doc string) Policy {
 	return p
 }
 
+// pair is a staged change: next staged over old. removes says that some of
+// it takes rights away and applies at once, and adds that some of it gives
+// rights and waits for a proof. oldStar and nextStar are the scripts of the
+// adapter sig, when the pair has one.
 type pair struct {
-	name      string
-	old, next string
-	removals  []string
-	additions []string
+	name              string
+	old, next         string
+	oldStar, nextStar string
+	removes, adds     bool
+}
+
+// load parses both sides of c.
+func (c pair) load(t *testing.T) (old, next Policy) {
+	t.Helper()
+	side := func(doc, star string) Policy {
+		files := map[string][]byte{"p.yaml": []byte(doc)}
+		if star != "" {
+			files["adapters/sig.star"] = []byte(star)
+		}
+		p, err := LoadFiles(files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	return side(c.old, c.oldStar), side(c.next, c.nextStar)
 }
 
 func pairs(t *testing.T) []pair {
@@ -104,156 +128,205 @@ func pairs(t *testing.T) []pair {
 	withMFA := edit(t, userKeys, "        duration: 1h\n", "        duration: 1h\n"+mfa)
 	return append(sshPairs(t), []pair{
 		{name: "aws mfa added", old: userKeys, next: withMFA,
-			additions: []string{"+tool aws: secret tds gets MFA arn:aws:iam::412041701469:mfa/1Password (seed op://TDS/aws-mfa/one-time password), so its keys may call IAM"}},
+			adds: true},
 		{name: "aws mfa removed", old: withMFA, next: userKeys,
-			removals: []string{"-tool aws: secret tds loses MFA arn:aws:iam::412041701469:mfa/1Password, so its keys may not call IAM"}},
+			removes: true},
 		{name: "aws mfa serial changed", old: withMFA, next: edit(t, withMFA, "mfa/1Password", "mfa/other"),
-			additions: []string{"~tool aws: secret tds mfa arn:aws:iam::412041701469:mfa/1Password (seed op://TDS/aws-mfa/one-time password) -> arn:aws:iam::412041701469:mfa/other (seed op://TDS/aws-mfa/one-time password)"}},
+			adds: true},
 		{name: "aws mfa seed reference changed", old: withMFA, next: edit(t, withMFA, "aws-mfa", "aws-mfa2"),
-			additions: []string{"~tool aws: secret tds mfa arn:aws:iam::412041701469:mfa/1Password (seed op://TDS/aws-mfa/one-time password) -> arn:aws:iam::412041701469:mfa/1Password (seed op://TDS/aws-mfa2/one-time password)"}},
+			adds: true},
 		{name: "aws tool with mfa added", old: base, next: withMFA,
-			additions: []string{
-				"+caller agent2 (human)",
-				"+caller agent2: grant aws/tds (approval on use: 15m)",
-				"+tool aws: secret tds reads op://TDS/aws/secret_access_key, gets the IAM user's own keys (GetSessionToken) with access key ID AKIAEXAMPLEKEYID0001 for 1h, with MFA arn:aws:iam::412041701469:mfa/1Password (seed op://TDS/aws-mfa/one-time password), so the keys may call IAM",
-			}},
+			adds: true},
 		{name: "same", old: base, next: base},
 		{name: "aws tool same", old: withAWS, next: withAWS},
 		{name: "aws tool added", old: base, next: withAWS,
-			additions: []string{
-				"+caller agent2 (human)",
-				"+caller agent2: grant aws/tds",
-				"+tool aws: secret tds reads op://TDS/aws/secret_access_key, assumes arn:aws:iam::123456789012:role/agent with access key ID AKIAEXAMPLEKEYID0001 for 1h",
-			}},
+			adds: true},
 		{name: "aws tool removed", old: withAWS, next: base,
-			removals: []string{"-caller agent2", "-tool aws"}},
+			removes: true},
 		{name: "aws access key ID changed", old: withAWS, next: awsNext("AKIAEXAMPLEKEYID0001", "AKIAEXAMPLEKEYID0002"),
-			additions: []string{"~tool aws: secret tds access_key_id AKIAEXAMPLEKEYID0001 -> AKIAEXAMPLEKEYID0002"}},
+			adds: true},
 		{name: "aws role removed", old: withAWS, next: awsNext("        role_arn: arn:aws:iam::123456789012:role/agent\n", ""),
-			additions: []string{"~tool aws: secret tds role_arn arn:aws:iam::123456789012:role/agent -> (none)"}},
+			adds: true},
 		{name: "aws role added", old: awsNext("        role_arn: arn:aws:iam::123456789012:role/agent\n", ""), next: withAWS,
-			additions: []string{"~tool aws: secret tds role_arn (none) -> arn:aws:iam::123456789012:role/agent"}},
+			adds: true},
 		{name: "aws role changed", old: withAWS, next: awsNext("role/agent", "role/admin"),
-			additions: []string{"~tool aws: secret tds role_arn arn:aws:iam::123456789012:role/agent -> arn:aws:iam::123456789012:role/admin"}},
+			adds: true},
 		{name: "aws duration longer", old: withAWS, next: awsNext("duration: 1h", "duration: 12h"),
-			additions: []string{"~tool aws: secret tds duration 1h -> 12h"}},
+			adds: true},
 		{name: "aws duration shorter", old: withAWS, next: awsNext("duration: 1h", "duration: 15m"),
-			removals: []string{"~tool aws: secret tds duration 1h -> 15m"}},
+			removes: true},
 		{name: "aws tool with a session policy added", old: base, next: edit(t, withPolicy, "        role_arn: arn:aws:iam::123456789012:role/agent\n", ""),
-			additions: []string{
-				"+caller agent2 (human)",
-				"+caller agent2: grant aws/tds",
-				"+tool aws: secret tds reads op://TDS/aws/secret_access_key, gets federation keys (GetFederationToken) with access key ID AKIAEXAMPLEKEYID0001 for 1h, session policy (2 statements): " +
-					"Allow s3:GetObject on arn:aws:s3:::state/github/*; Allow s3:ListBucket on arn:aws:s3:::state if {\"StringLike\":{\"s3:prefix\":[\"github/*\"]}}",
-			}},
+			adds: true},
 		{name: "aws session policy added", old: withAWS, next: withPolicy,
-			removals: []string{"-tool aws: secret tds gets a session policy (2 statements), so its rights get smaller: " +
-				"Allow s3:GetObject on arn:aws:s3:::state/github/*; Allow s3:ListBucket on arn:aws:s3:::state if {\"StringLike\":{\"s3:prefix\":[\"github/*\"]}}"}},
+			removes: true},
 		{name: "aws session policy removed", old: withPolicy, next: withAWS,
-			additions: []string{"+tool aws: secret tds loses its session policy (2 statements), so its rights get larger"}},
+			adds: true},
 		{name: "aws session policy statement added", old: withPolicy,
-			next:      edit(t, withPolicy, "            Action: s3:GetObject\n", "            Action: [s3:GetObject, s3:PutObject]\n"),
-			additions: []string{"~tool aws: secret tds session_policy changed: + Allow s3:GetObject, s3:PutObject on arn:aws:s3:::state/github/*; - Allow s3:GetObject on arn:aws:s3:::state/github/*"}},
+			next: edit(t, withPolicy, "            Action: s3:GetObject\n", "            Action: [s3:GetObject, s3:PutObject]\n"),
+			adds: true},
 		{name: "aws session policy statement removed", old: withPolicy,
-			next:      edit(t, withPolicy, "            Condition: {StringLike: {s3:prefix: [github/*]}}\n", "", "            Action: s3:ListBucket\n            Resource: arn:aws:s3:::state\n", "            Action: s3:GetObject\n            Resource: arn:aws:s3:::state/github/*\n"),
-			additions: []string{"~tool aws: secret tds session_policy changed: - Allow s3:ListBucket on arn:aws:s3:::state if {\"StringLike\":{\"s3:prefix\":[\"github/*\"]}}"}},
+			next: edit(t, withPolicy, "            Condition: {StringLike: {s3:prefix: [github/*]}}\n", "", "            Action: s3:ListBucket\n            Resource: arn:aws:s3:::state\n", "            Action: s3:GetObject\n            Resource: arn:aws:s3:::state/github/*\n"),
+			adds: true},
 		{name: "aws secret reference changed", old: withAWS, next: awsNext("secret_access_key", "other"),
-			additions: []string{"~tool aws: secret tds now reads op://TDS/aws/other"}},
+			adds: true},
 		{name: "http tool becomes aws", old: edit(t, base, "callers:", newrelic+"callers:"),
-			next:      edit(t, base, "callers:", "  newrelic:\n    kind: aws\n    secrets:\n      default:\n        reference: op://Gateway/newrelic/key\n        access_key_id: AKIAEXAMPLEKEYID0001\n        role_arn: arn:aws:iam::123456789012:role/agent\ncallers:"),
-			additions: []string{"~tool newrelic: kind http -> aws"}},
+			next: edit(t, base, "callers:", "  newrelic:\n    kind: aws\n    secrets:\n      default:\n        reference: op://Gateway/newrelic/key\n        access_key_id: AKIAEXAMPLEKEYID0001\n        role_arn: arn:aws:iam::123456789012:role/agent\ncallers:"),
+			// The http tool goes at once, and the aws tool of the same name waits.
+			removes: true, adds: true},
 		{name: "approval on use marked", old: base, next: marked,
-			removals: []string{"~caller gleb: approval of github/work none -> 15m"}},
+			removes: true},
 		{name: "approval on use unmarked", old: marked, next: base,
-			additions: []string{"~caller gleb: approval of github/work 15m -> none"}},
+			adds: true},
 		{name: "approval on use longer", old: marked, next: markedHour,
-			additions: []string{"~caller gleb: approval of github/work 15m -> 1h"}},
+			adds: true},
 		{name: "approval on use shorter", old: markedHour, next: marked,
-			removals: []string{"~caller gleb: approval of github/work 1h -> 15m"}},
+			removes: true},
 		{name: "approval on use becomes the session", old: marked, next: markedSession,
-			additions: []string{"~caller gleb: approval of github/work 15m -> session"}},
+			adds: true},
 		{name: "approval on use leaves the session", old: markedSession, next: marked,
-			removals: []string{"~caller gleb: approval of github/work session -> 15m"}},
+			removes: true},
 		{name: "approval on use narrows to one command", old: marked, next: markedCommand,
-			removals: []string{"~caller gleb: approval of github/work 15m -> command"}},
+			removes: true},
 		{name: "approval on use widens from one command", old: markedCommand, next: markedSession,
-			additions: []string{"~caller gleb: approval of github/work command -> session"}},
+			adds: true},
 		{name: "caller added with a marked grant", old: base, next: withMarkedOps,
-			additions: []string{"+caller ops (human)", "+caller ops: grant github/work (approval on use: session)"}},
-		{name: "grant removed", old: base, next: narrow, removals: []string{"-caller gleb: grant github/work"}},
-		{name: "grant added", old: narrow, next: base, additions: []string{"+caller gleb: grant github/work"}},
-		{name: "caller added", old: base, next: withOps, additions: []string{"+caller ops (human)", "+caller ops: grant github/work"}},
-		{name: "caller removed", old: withOps, next: base, removals: []string{"-caller ops"}},
-		{name: "host added", old: base, next: twoHosts, additions: []string{"+tool github: host uploads.github.com"}},
-		{name: "host removed", old: twoHosts, next: base, removals: []string{"-tool github: host uploads.github.com"}},
+			adds: true},
+		{name: "grant removed", old: base, next: narrow, removes: true},
+		{name: "grant added", old: narrow, next: base, adds: true},
+		{name: "caller added", old: base, next: withOps, adds: true},
+		{name: "caller removed", old: withOps, next: base, removes: true},
+		{name: "host added", old: base, next: twoHosts, adds: true},
+		{name: "host removed", old: twoHosts, next: base, removes: true},
 		{name: "hosts reordered", old: twoHosts, next: edit(t, twoHosts, "[api.github.com, uploads.github.com]", "[uploads.github.com, api.github.com]")},
 		{name: "hosts swapped", old: base, next: edit(t, base, "[api.github.com]", "[other.github.com]"),
-			removals: []string{"-tool github: host api.github.com"}, additions: []string{"+tool github: host other.github.com"}},
-		{name: "tool added", old: base, next: withTool, additions: []string{"+tool newrelic: host api.newrelic.com", "+tool newrelic: secret default reads op://Gateway/newrelic/key"}},
-		{name: "tool removed", old: withTool, next: base, removals: []string{"-tool newrelic"}},
+			removes: true, adds: true},
+		{name: "tool added", old: base, next: withTool, adds: true},
+		{name: "tool removed", old: withTool, next: base, removes: true},
 		{name: "reference changed", old: base, next: edit(t, base, "github-agent", "github-broad"),
-			additions: []string{"~tool github: secret agent now reads op://Gateway/github-broad/token"}},
+			adds: true},
 		{name: "header changed", old: base, next: edit(t, base, "Authorization", "X-Api-Key"),
-			additions: []string{"~tool github: header Authorization -> X-Api-Key"}},
+			adds: true},
 		{name: "secret added", old: base, next: edit(t, base, "      work:", "      spare: op://Gateway/github-spare/token\n      work:"),
-			additions: []string{"+tool github: secret spare reads op://Gateway/github-spare/token"}},
+			adds: true},
 		{name: "secret removed", old: base,
-			next:     edit(t, base, "      work: op://Gateway/github-work/token\n", "", "[agent, work]", "agent"),
-			removals: []string{"-caller gleb: grant github/work", "-tool github: secret work"}},
+			next:    edit(t, base, "      work: op://Gateway/github-work/token\n", "", "[agent, work]", "agent"),
+			removes: true},
 		{name: "ttl longer", old: base, next: edit(t, base, "8h", "12h"),
-			additions: []string{"~caller coding: session_ttl 8h -> 12h"}},
+			adds: true},
 		{name: "ttl shorter", old: base, next: edit(t, base, "8h", "90m"),
-			removals: []string{"~caller coding: session_ttl 8h -> 1h30m"}},
+			removes: true},
 		{name: "agent becomes human", old: base,
-			next:      edit(t, base, "kind: agent, session_ttl: 8h,", "kind: human,"),
-			additions: []string{"~caller coding: kind agent -> human"}},
+			next: edit(t, base, "kind: agent, session_ttl: 8h,", "kind: human,"),
+			adds: true},
 		{name: "human becomes agent", old: base,
-			next:      edit(t, base, "gleb: {kind: human,", "gleb: {kind: agent,"),
-			additions: []string{"~caller gleb: kind human -> agent"}},
+			next: edit(t, base, "gleb: {kind: human,", "gleb: {kind: agent,"),
+			adds: true},
 		{name: "approval dropped", old: approval, next: base,
-			additions: []string{"~caller coding: proof approval -> none"}},
+			adds: true},
 		{name: "approval added", old: base, next: approval,
-			removals: []string{"~caller coding: proof none -> approval"}},
+			removes: true},
 		{name: "Touch ID added", old: base, next: "gateway: {proofs: [passkey, touch_id]}\n" + base,
-			additions: []string{"~gateway: proofs [passkey] -> [passkey touch_id]"}},
+			adds: true},
 		{name: "proofs narrowed", old: "gateway: {proofs: [passkey, touch_id]}\n" + base, next: base,
-			additions: []string{"~gateway: proofs [passkey touch_id] -> [passkey]"}},
+			adds: true},
 		{name: "source account changed", old: withSource,
 			next: edit(t, withSource, "work.1password.com", "other.1password.com"),
-			additions: []string{
-				"~source work: account work.1password.com -> other.1password.com",
-				"~tool github: secret agent now reads op://Gateway/github-agent/token in work (other.1password.com)",
-				"~tool github: secret work now reads op://Gateway/github-work/token in work (other.1password.com)",
-			}},
+			adds: true},
 		{name: "source read by the owner instead of the gateway", old: withSource,
-			next:      edit(t, withSource, "read_by: gateway", "read_by: owner"),
-			additions: []string{"~source work: read_by gateway -> owner"}},
+			next: edit(t, withSource, "read_by: gateway", "read_by: owner"),
+			adds: true},
 	}...)
 }
 
-func TestCompareAndMeetOverPolicyPairs(t *testing.T) {
-	for _, c := range append(append(pairs(t), memberPairs(t)...), connectPairs(t)...) {
+// TestTheApprovalDiffOverPolicyPairs checks Meet and Changes together. What
+// applies at once is the diff from old to the meet, and what waits is the diff
+// from the meet to next. Each diff, applied as a patch, gives the other side,
+// so the text that the owner reads holds the whole change and nothing else.
+func TestTheApprovalDiffOverPolicyPairs(t *testing.T) {
+	for _, c := range allPairs(t) {
 		t.Run(c.name, func(t *testing.T) {
-			old, next := parse(t, c.old), parse(t, c.next)
-			d := Compare(old, next)
-			if !slices.Equal(d.Removals, c.removals) || !slices.Equal(d.Additions, c.additions) {
-				t.Fatalf("removals %q additions %q", d.Removals, d.Additions)
-			}
+			old, next := c.load(t)
 			m := Meet(old, next)
-			if (len(d.Additions) == 0) != Equal(m, next) {
-				t.Fatalf("%d additions, but Equal(Meet, next) is %v", len(d.Additions), Equal(m, next))
+			applied, waits := changes(t, old, m), changes(t, m, next)
+			if (len(applied) > 0) != c.removes || (len(waits) > 0) != c.adds {
+				t.Fatalf("applied at once:\n%s\nwaits:\n%s", strings.Join(applied, "\n"), strings.Join(waits, "\n"))
 			}
+			if (len(waits) == 0) != Equal(m, next) {
+				t.Fatalf("the diff of what waits has %d lines, but Equal(Meet, next) is %v", len(waits), Equal(m, next))
+			}
+			assertPatch(t, old, m, applied)
+			assertPatch(t, m, next, waits)
 			for _, p := range []Policy{old, next} {
 				if !Equal(Meet(p, p), p) {
 					t.Fatalf("Meet(p, p) is not p: %+v", Meet(p, p))
 				}
 			}
-			if d := Compare(m, m); len(d.Additions)+len(d.Removals) != 0 {
-				t.Fatalf("meet differs from itself: %+v", d)
+			if d := changes(t, m, m); len(d) != 0 {
+				t.Fatalf("meet differs from itself: %q", d)
 			}
 			assertNothingNew(t, old, m)
 			assertGrantsServable(t, m)
 		})
+	}
+}
+
+// waits is the approval diff of next staged over old: what the owner reads
+// before the proof.
+func waits(t *testing.T, old, next Policy) []string {
+	t.Helper()
+	return changes(t, Meet(old, next), next)
+}
+
+// applied is the diff of what applies at once when next is staged over old.
+func applied(t *testing.T, old, next Policy) []string {
+	t.Helper()
+	return changes(t, old, Meet(old, next))
+}
+
+// hasLines reports whether diff has each of want as a whole line.
+func hasLines(diff []string, want ...string) bool {
+	for _, w := range want {
+		if !slices.Contains(diff, w) {
+			return false
+		}
+	}
+	return true
+}
+
+func changes(t *testing.T, old, next Policy) []string {
+	t.Helper()
+	d, err := Changes(old, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// assertPatch checks that diff, applied to the text of old, gives the text of
+// next, line for line.
+func assertPatch(t *testing.T, old, next Policy, diff []string) {
+	t.Helper()
+	from, err := Text(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to, err := Text(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if Equal(old, next) {
+		return // Changes is empty, though the file names may differ
+	}
+	got, err := textdiff.Apply(from, diff)
+	if err != nil {
+		t.Fatalf("the diff does not apply: %v\n%s", err, strings.Join(diff, "\n"))
+	}
+	want, err := textdiff.Apply(to, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("the diff gives\n%q\nwant\n%q\ndiff:\n%s", got, want, strings.Join(diff, "\n"))
 	}
 }
 

@@ -3,6 +3,7 @@ package control
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,7 +63,7 @@ func TestOneProofApprovesANewHostAndMakesTheCAThatCoversIt(t *testing.T) {
 			approved = l
 		}
 	}
-	if approved == nil || !strings.Contains(strings.Join(anyStrings(approved["changes"]), "\n"), "new gateway CA "+ca.SHA1()) {
+	if approved == nil || !slices.Contains(anyStrings(approved["changes"]), "+sha1: "+ca.SHA1()) {
 		t.Fatalf("the audit does not name the new CA: %v", approved)
 	}
 }
@@ -81,15 +82,14 @@ func TestTheApproveTextNamesTheNewCAOnlyWhenTheChangeNeedsOne(t *testing.T) {
 	r := newRig(t, defaultFiles())
 	r.stage(map[string]string{"all.yaml": newHostPolicy})
 	text := r.open(r.owner, "policy.approve", nil).challenge().Text
-	for _, want := range []string{"make a new gateway CA that covers api.github.com, uploads.github.com", "does not cover uploads.github.com", "you must trust the new CA again"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("the text does not say %q:\n%s", want, text)
-		}
+	want := "--- a/gateway-ca\n+++ b/gateway-ca\n@@ -1,3 +1,4 @@\n-sha1: " + r.srv.cur.CA.SHA1() + "\n+sha1: (made after the tap)\n covers:\n   - api.github.com\n+  - uploads.github.com"
+	if !strings.Contains(text, want) {
+		t.Fatalf("the text does not have the diff of the CA:\n%s", text)
 	}
 
 	r = newRig(t, defaultFiles())
 	r.stage(map[string]string{"all.yaml": strings.Replace(basePolicy, "grants: {github: agent}", "grants: {github: [agent, you]}", 1)})
-	if text := r.open(r.owner, "policy.approve", nil).challenge().Text; strings.Contains(text, "CA") {
+	if text := r.open(r.owner, "policy.approve", nil).challenge().Text; strings.Contains(text, "gateway-ca") {
 		t.Fatalf("a change with no new host names a CA:\n%s", text)
 	}
 }
@@ -122,7 +122,7 @@ func TestASignedPolicyWithANewHostRenewsTheCAOfEachGateway(t *testing.T) {
 			taken = l
 		}
 	}
-	if taken == nil || !strings.Contains(strings.Join(anyStrings(taken["changes"]), "\n"), "new gateway CA "+runningCA(p.hz.srv)) {
+	if taken == nil || !slices.Contains(anyStrings(taken["changes"]), "+sha1: "+runningCA(p.hz.srv)) {
 		t.Fatalf("the audit of hetzner-workbench does not name its new CA: %v", taken)
 	}
 }

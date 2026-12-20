@@ -176,9 +176,7 @@ func (c *cli) approveWithSecrets(ctx context.Context, f socketFlags) error {
 	if res.Applied {
 		fmt.Fprintln(c.out, "the policy is applied")
 	}
-	for _, a := range res.Additions {
-		fmt.Fprintf(c.out, "still waiting: %s\n", a)
-	}
+	printDiff(c.out, "still waiting:", res.Additions)
 	if len(res.Loaded) > 0 {
 		loaded := 0
 		for _, n := range res.Loaded {
