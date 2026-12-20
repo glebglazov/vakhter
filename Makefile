@@ -10,6 +10,8 @@
 #                             status`. You type sudo passwords where asked.
 #   make deploy GATEWAYS="local user@host"
 #   make deploy DRY_RUN=1     print each command, run nothing
+#   OP_BIOMETRIC_UNLOCK_ENABLED=false make deploy
+#                             type the 1Password password here, not Touch ID
 #
 # GATEWAYS is `local` (this machine) and ssh hosts. Its default is the
 # words in the untracked file deploy.hosts, else $$VAKHTER_GATEWAYS, else

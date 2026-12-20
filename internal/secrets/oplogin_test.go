@@ -173,3 +173,23 @@ func TestASessionThatTheOwnerHadBeforeStays(t *testing.T) {
 		t.Fatalf("the owner's own session was ended: %v", got)
 	}
 }
+
+// A local terminal that the owner drives from away from the Mac: the app could
+// ask for Touch ID, but the integration is off, so op asks for the password.
+func TestOwnerReadWithTheIntegrationOffSignsInOnTheTerminalWithNoSSH(t *testing.T) {
+	calls := fakeOpAccount(t, oneAccount)
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "false")
+	var prompt strings.Builder
+	o := &onePassword{ownerSession{stdin: strings.NewReader("password\n"), stderr: &prompt}}
+	got, err := o.ReadAsOwner(context.Background(), personal, "op://V/a/f")
+	if err != nil || got != "the-value" {
+		t.Fatalf("%q, %v", got, err)
+	}
+	if log := strings.Join(calls(), " "); !strings.Contains(log, "signin biometric=[false]") || !strings.Contains(log, "read biometric=[false]") {
+		t.Errorf("op did not sign in with the integration off: %v", calls())
+	}
+	if !strings.Contains(prompt.String(), "password:") {
+		t.Errorf("the password prompt did not reach the terminal: %q", prompt.String())
+	}
+}

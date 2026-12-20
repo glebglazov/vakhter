@@ -2,6 +2,9 @@
 # Upgrade gateways: build for each machine's OS/arch, install, run
 # `sudo vakhter setup`, then `vakhter status`. Usage: deploy.sh GATEWAY...
 # A GATEWAY is `local` or an ssh host. DRY_RUN=1 prints each command only.
+# OP_BIOMETRIC_UNLOCK_ENABLED=false gives setup --password-signin: the
+# owner's 1Password secrets load with the account password on this terminal,
+# not with a Touch ID window on the Mac.
 set -eu
 
 GO=${GO:-go}
@@ -17,6 +20,9 @@ fi
 REMOTE_BIN=${REMOTE_BIN:-/usr/local/bin/vakhter}
 DRY_RUN=${DRY_RUN:-}
 STEP=start
+# sudo drops OP_BIOMETRIC_UNLOCK_ENABLED, so it reaches setup as a flag.
+SETUP_ARGS=
+[ "${OP_BIOMETRIC_UNLOCK_ENABLED:-}" != false ] || SETUP_ARGS=" --password-signin"
 
 [ $# -gt 0 ] || { echo "deploy: no gateways given" >&2; exit 2; }
 for g in "$@"; do
@@ -44,8 +50,8 @@ deploy_local() {
 	step "local: install"
 	run install -m 755 bin/vakhter "$LOCAL_BINDIR/vakhter"
 	# sudo runs the binary that was just installed.
-	step "local: sudo vakhter setup"
-	run sudo "$LOCAL_BINDIR/vakhter" setup
+	step "local: sudo vakhter setup$SETUP_ARGS"
+	run sudo "$LOCAL_BINDIR/vakhter" setup $SETUP_ARGS
 }
 
 deploy_remote() {
@@ -88,8 +94,8 @@ deploy_remote() {
 		[ "$want" = "$got" ] || { echo "deploy: the installed file $REMOTE_BIN on $host is wrong (local $want, installed $got); do not run it" >&2; return 1; }
 	fi
 
-	step "$host: sudo vakhter setup"
-	run ssh -t "$host" "sudo $REMOTE_BIN setup"
+	step "$host: sudo vakhter setup$SETUP_ARGS"
+	run ssh -t "$host" "sudo $REMOTE_BIN setup$SETUP_ARGS"
 }
 
 for g in "$@"; do

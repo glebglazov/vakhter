@@ -284,8 +284,8 @@ func (j *Journey) useSeams() {
 	vakhterBinary = selfPath
 	setupWait, setupPoll = 10*time.Second, 5*time.Millisecond
 	// Setup runs a command as the owner: a new process with the owner's env.
-	runAsOwner = func(owner account, self string, args []string, c *cli) error {
-		env := append(withoutSudoEnv(os.Environ()), "HOME="+owner.home, "USER="+j.User, "LOGNAME="+j.User)
+	runAsOwner = func(owner account, self string, args, extra []string, c *cli) error {
+		env := append(append(withoutSudoEnv(os.Environ()), "HOME="+owner.home, "USER="+j.User, "LOGNAME="+j.User), extra...)
 		f := &frame{j: j, args: append([]string{self}, args...), env: env, stdin: c.in, stdout: c.out, stderr: c.errOut}
 		if code := j.exec(self, f); code != 0 {
 			return fmt.Errorf("exit status %d", code)
