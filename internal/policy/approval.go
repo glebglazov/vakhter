@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -25,6 +26,9 @@ const (
 	// ScopeCommand: the calls of the one command that asked, as its intent
 	// names it, until the intent ends.
 	ScopeCommand
+	// ScopeReason: the calls of every command of the token that gives the
+	// same reason as the command that asked.
+	ScopeReason
 	// ScopeToken: every call of the token.
 	ScopeToken
 )
@@ -36,6 +40,11 @@ var (
 	ApprovalCommand = Approval{scope: ScopeCommand}
 )
 
+// ApprovalForReason holds for the commands of the token that give the reason
+// of the command that asked, for d after the approval, or until the token
+// ends when d is 0.
+func ApprovalForReason(d time.Duration) Approval { return Approval{scope: ScopeReason, hold: d} }
+
 // ApprovalFor holds for every call of the token for d after the approval.
 func ApprovalFor(d time.Duration) Approval { return Approval{scope: ScopeToken, hold: d} }
 
@@ -43,10 +52,18 @@ const (
 	noneWord    = "none"
 	sessionWord = "session"
 	commandWord = "command"
+	reasonWord  = "reason" // and "reason <duration>"
 )
 
 // Needed says whether a use of the grant waits for an approval.
 func (a Approval) Needed() bool { return a.scope != ScopeNone }
+
+// Hold is how long the approval holds after the owner gives it. 0 is until
+// the token ends, or for a command approval, until the command's intent ends.
+func (a Approval) Hold() time.Duration { return a.hold }
+
+// HoldText is the hold as the policy files write it, such as 30m.
+func (a Approval) HoldText() string { return shortDuration(a.hold) }
 
 // Scope is which calls of the token the approval covers.
 func (a Approval) Scope() Scope { return a.scope }
@@ -57,6 +74,10 @@ func (a Approval) String() string {
 		return noneWord
 	case a.scope == ScopeCommand:
 		return commandWord
+	case a.scope == ScopeReason && a.hold == 0:
+		return reasonWord
+	case a.scope == ScopeReason:
+		return reasonWord + " " + shortDuration(a.hold)
 	case a.hold == 0:
 		return sessionWord
 	}
@@ -69,10 +90,20 @@ func parseApproval(s string) (Approval, error) {
 		return ApprovalSession, nil
 	case commandWord:
 		return ApprovalCommand, nil
+	case reasonWord:
+		return ApprovalForReason(0), nil
+	}
+	bad := fmt.Errorf("%q must be command, reason, reason with a positive duration such as reason 30m, session, or a positive duration such as 15m", s)
+	if rest, ok := strings.CutPrefix(s, reasonWord+" "); ok {
+		d, err := time.ParseDuration(strings.TrimSpace(rest))
+		if err != nil || d <= 0 {
+			return Approval{}, bad
+		}
+		return ApprovalForReason(d), nil
 	}
 	d, err := time.ParseDuration(s)
 	if err != nil || d <= 0 {
-		return Approval{}, fmt.Errorf("%q must be %s, %s or a positive duration such as 15m", s, commandWord, sessionWord)
+		return Approval{}, bad
 	}
 	return ApprovalFor(d), nil
 }

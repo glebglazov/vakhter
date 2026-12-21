@@ -380,3 +380,82 @@ func TestACommandApprovalWithNoIntentHoldsForNoLaterCall(t *testing.T) {
 	go func() { done <- r.srv.Require(context.Background(), req) }()
 	r.onePending()
 }
+
+func TestAReasonApprovalLetsThroughEachCommandWithTheSameReason(t *testing.T) {
+	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
+	add := func(command, reason string) string {
+		id, err := r.srv.intents.add(intent{token: "tok-aaaa", command: command, reason: reason}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	req := agentRequest("tok-aaaa")
+	req.Approval, req.Intent = policy.ApprovalForReason(30*time.Minute), add("kubectl get pods", "Debug the payments worker")
+
+	done := make(chan error, 1)
+	go func() { done <- r.srv.Require(context.Background(), req) }()
+	p := r.onePending()
+	if !strings.Contains(p.Text, "each command of this session that gives this reason may use openai/work for 30m") {
+		t.Errorf("text: %q", p.Text)
+	}
+	r.approveOnPhone(p)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	// Another command with the same reason, in other case and spaces, needs no
+	// new tap.
+	req.Intent = add("kubectl logs worker-1", "debug the  payments worker")
+	if err := r.srv.Require(context.Background(), req); err != nil {
+		t.Fatalf("a command with the same reason: %v", err)
+	}
+	// A command with another reason asks again and shows that reason.
+	req.Intent = add("kubectl delete pod worker-1", "Restart the payments worker")
+	go func() { done <- r.srv.Require(context.Background(), req) }()
+	if p := r.onePending(); !strings.Contains(p.Text, "Restart the payments worker") {
+		t.Fatalf("text: %q", p.Text)
+	}
+	// The approval is the token's: another session with the same reason asks.
+	other := agentRequest("tok-bbbb")
+	other.Approval = req.Approval
+	other.Intent, _ = r.srv.intents.add(intent{token: "tok-bbbb", reason: "Debug the payments worker"}, time.Now())
+	go r.srv.Require(context.Background(), other)
+	for deadline := time.Now().Add(3 * time.Second); len(r.srv.Pending()) < 2; time.Sleep(2 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the other session got no request of its own")
+		}
+	}
+}
+
+func TestAReasonApprovalEndsWhenItsHoldEnds(t *testing.T) {
+	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
+	req := agentRequest("tok-aaaa")
+	req.Approval = policy.ApprovalForReason(150 * time.Millisecond)
+	req.Intent, _ = r.srv.intents.add(intent{token: "tok-aaaa", reason: "find the logs"}, time.Now())
+	done := make(chan error, 1)
+	go func() { done <- r.srv.Require(context.Background(), req) }()
+	r.approveOnPhone(r.onePending())
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := r.srv.Require(context.Background(), req); err != nil {
+		t.Fatalf("within the hold: %v", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	go func() { done <- r.srv.Require(context.Background(), req) }()
+	r.onePending()
+}
+
+func TestAReasonApprovalWithNoReasonHoldsForNoLaterCall(t *testing.T) {
+	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
+	req := useRequest("tok-aaaa", policy.ApprovalForReason(time.Hour))
+	req.CallerKind, req.Session = policy.Human, ""
+	done := make(chan error, 1)
+	go func() { done <- r.srv.Require(context.Background(), req) }()
+	r.approveOnPhone(r.onePending())
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	go func() { done <- r.srv.Require(context.Background(), req) }()
+	r.onePending()
+}

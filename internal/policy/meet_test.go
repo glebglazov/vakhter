@@ -122,6 +122,9 @@ func pairs(t *testing.T) []pair {
 	markedSession := edit(t, marked, "15m", "session")
 	markedCommand := edit(t, marked, "15m", "command")
 	markedHour := edit(t, marked, "15m", "1h")
+	markedReason := edit(t, marked, "15m", "reason 15m")
+	markedReasonHour := edit(t, marked, "15m", "reason 1h")
+	markedReasonSession := edit(t, marked, "15m", "reason")
 	withMarkedOps := base + "  ops: {kind: human, grants: {github: work}, approvals: {github/work: session}}\n"
 	awsNext := func(pairs ...string) string { return edit(t, withAWS, pairs...) }
 	userKeys := awsNext("        role_arn: arn:aws:iam::123456789012:role/agent\n", "", "grants: {aws: tds}}", "grants: {aws: tds}, approvals: {aws/tds: 15m}}")
@@ -188,6 +191,20 @@ func pairs(t *testing.T) []pair {
 		{name: "approval on use narrows to one command", old: marked, next: markedCommand,
 			removes: true},
 		{name: "approval on use widens from one command", old: markedCommand, next: markedSession,
+			adds: true},
+		{name: "approval on use narrows to one reason", old: marked, next: markedReason,
+			removes: true},
+		{name: "approval on use widens from one reason", old: markedReason, next: marked,
+			adds: true},
+		{name: "approval on use for one reason holds longer", old: markedReason, next: markedReasonHour,
+			adds: true},
+		{name: "approval on use for one reason holds shorter", old: markedReasonHour, next: markedReason,
+			removes: true},
+		{name: "approval on use for one reason holds until the session ends", old: markedReason, next: markedReasonSession,
+			adds: true},
+		{name: "approval on use narrows from one reason to one command", old: markedReasonSession, next: markedCommand,
+			removes: true},
+		{name: "approval on use widens from one command to one reason", old: markedCommand, next: markedReason,
 			adds: true},
 		{name: "caller added with a marked grant", old: base, next: withMarkedOps,
 			adds: true},
@@ -427,6 +444,10 @@ func TestMeetKeepsTheStricterApprovalOnUse(t *testing.T) {
 	}{
 		{"dropped", marked, plain, ApprovalFor(15 * time.Minute)},
 		{"added", plain, marked, ApprovalFor(15 * time.Minute)},
+		// Neither holds less than the other: the meet takes the one reason
+		// and the shorter hold.
+		{"one reason for longer", marked, parse(t, edit(t, base, "grants: {github: [agent, work]}}", "grants: {github: [agent, work]}, approvals: {github/work: reason 1h}}")), ApprovalForReason(15 * time.Minute)},
+		{"one command", parse(t, edit(t, base, "grants: {github: [agent, work]}}", "grants: {github: [agent, work]}, approvals: {github/work: command}}")), parse(t, edit(t, base, "grants: {github: [agent, work]}}", "grants: {github: [agent, work]}, approvals: {github/work: reason 1h}}")), ApprovalCommand},
 	} {
 		got, _ := Meet(c.old, c.next).Caller("gleb")
 		if got.Approvals[id] != c.want {
