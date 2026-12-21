@@ -425,8 +425,8 @@ func TestMeetKeepsTheStricterApprovalOnUse(t *testing.T) {
 		old, next Policy
 		want      Approval
 	}{
-		{"dropped", marked, plain, Approval(15 * time.Minute)},
-		{"added", plain, marked, Approval(15 * time.Minute)},
+		{"dropped", marked, plain, ApprovalFor(15 * time.Minute)},
+		{"added", plain, marked, ApprovalFor(15 * time.Minute)},
 	} {
 		got, _ := Meet(c.old, c.next).Caller("gleb")
 		if got.Approvals[id] != c.want {

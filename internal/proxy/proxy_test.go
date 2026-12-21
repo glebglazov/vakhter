@@ -706,7 +706,7 @@ func TestAMarkedGrantGoesOnWhenTheApproverSaysYes(t *testing.T) {
 	}
 	got := ap.seen[0]
 	if got.Caller != "metered" || got.Session != "s-9" || got.Secret != (policy.SecretID{Tool: "github", Name: "agent"}) ||
-		got.Method != "GET" || got.Path != "/issues" || got.Host != "api.github.com" || got.Approval != policy.Approval(15*time.Minute) ||
+		got.Method != "GET" || got.Path != "/issues" || got.Host != "api.github.com" || got.Approval != policy.ApprovalFor(15*time.Minute) ||
 		got.TokenID != callers.TokenID(token) || got.Token == token || got.Token == "" {
 		t.Fatalf("approver saw %+v", got)
 	}
