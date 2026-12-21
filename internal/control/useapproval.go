@@ -22,10 +22,34 @@ import (
 
 // useKey is one token's use of one grant. For a grant with the mark command it
 // is also one intent, so the approval of one command lets no other through.
+// For a grant with the mark reason it is also one reason, so the commands that
+// give the reason the owner approved go through, and a new reason asks again.
 type useKey struct {
 	token  string // callers.Identity.Key
 	secret policy.SecretID
 	intent string // the intent ID, for the mark command only
+	reason string // the reason as reasonKey gives it, for the mark reason only
+}
+
+// lasts says whether the approval for the key may serve later calls. A command
+// or reason approval whose call named no command or no reason cannot tell the
+// next call from this one, so only the calls that wait on its request get
+// through.
+func (k useKey) lasts(a policy.Approval) bool {
+	switch a.Scope() {
+	case policy.ScopeCommand:
+		return k.intent != ""
+	case policy.ScopeReason:
+		return k.reason != ""
+	}
+	return true
+}
+
+// reasonKey is the form of a reason that the mark reason compares: the case
+// and the spaces of the agent's words do not count, every other change does.
+// A loose match would let an agent stretch one approval over other work.
+func reasonKey(reason string) string {
+	return strings.ToLower(strings.Join(strings.Fields(reason), " "))
 }
 
 // useAsk is the request for one useKey. done closes when the request ends, and
@@ -51,8 +75,13 @@ func newUseApprovals() *useApprovals {
 func (s *Server) Require(ctx context.Context, r proxy.UseRequest) error {
 	key := useKey{token: r.Token, secret: r.Secret}
 	in, ok := s.intents.get(r.Intent, r.Token, s.cfg.Now())
-	if ok && r.Approval == policy.ApprovalCommand {
-		key.intent = r.Intent
+	switch r.Approval.Scope() {
+	case policy.ScopeCommand:
+		if ok {
+			key.intent = r.Intent
+		}
+	case policy.ScopeReason:
+		key.reason = reasonKey(in.reason)
 	}
 	ask, err := s.askFor(key, r, in)
 	if err != nil || ask == nil {
@@ -130,9 +159,7 @@ func (s *Server) finishAsk(key useKey, r proxy.UseRequest, in intent, p *pending
 	s.dropPending(p)
 	u := s.uses
 	u.mu.Lock()
-	// A command approval with no intent cannot tell the next command from
-	// this one, so only the calls that wait on this request get through.
-	if approved && (r.Approval != policy.ApprovalCommand || key.intent != "") {
+	if approved && key.lasts(r.Approval) {
 		u.given[key] = s.cfg.Now()
 	}
 	delete(u.asking, key)
@@ -179,15 +206,18 @@ func useText(r proxy.UseRequest, in intent) string {
 	} else if r.CallerKind != policy.Agent {
 		b.WriteString("\nNo reason given.\n")
 	}
-	who, hold := "this token", "for "+r.Approval.String()
+	who, hold := "this token", "until it ends"
 	if r.Session != "" {
 		who = "this session"
 	}
-	switch r.Approval {
-	case policy.ApprovalSession:
-		hold = "until it ends"
-	case policy.ApprovalCommand:
+	if r.Approval.Hold() > 0 {
+		hold = "for " + r.Approval.HoldText()
+	}
+	switch r.Approval.Scope() {
+	case policy.ScopeCommand:
 		who, hold = "this command", "until it ends"
+	case policy.ScopeReason:
+		who = "each command of " + who + " that gives this reason"
 	}
 	fmt.Fprintf(&b, "\nApprove, and %s may use %s %s.", who, r.Secret, hold)
 	return b.String()

@@ -114,6 +114,7 @@ callers:
     approvals:
       github/you: 15m
       github/work: command
+      aws/admin: reason 30m
 ```
 
 The marks are:
@@ -124,6 +125,17 @@ The marks are:
 - `command`: only the calls of the same command hold the grant. Each other
   command asks again. A call with no `VAKHTER_REASON` has no intent, so it
   asks each time.
+- `reason`, or `reason` with a duration, for example `reason 30m`: the
+  commands of the token that give the same reason hold the grant, until the
+  token ends or for that time. A command with another reason asks again.
+  Case and spaces do not count, and any other change of the words does. A
+  call with no `VAKHTER_REASON` asks each time.
+
+Use `command` or `reason` for wide grants. With `reason`, you approve a
+purpose, not a command: tell the agent to give the purpose of its task as
+the reason, with the same words for each command of the task. The reason is
+a claim, so the mark keeps the agent in line with what you approved, and
+does not stop an agent that lies.
 
 The mark applies to every token of the caller, a human token too.
 
@@ -334,7 +346,7 @@ never holds a secret or a token.
 | 403 `vakhter: this caller has no grant for this tool` | The policy gives the caller no grant for the tool. | Add the grant, then `vakhter policy stage` and `vakhter policy approve`. |
 | 403 `vakhter: this caller has no grant for secret SECRET of tool TOOL` | The pick after `#` is not in the grant. | Fix the pick, or add the secret to the grant. `vakhter policy show --as NAME` lists the grants. |
 | 403 `vakhter: this caller may use several secrets of tool TOOL; add one to the gateway token: #SECRET or #SECRET` | The grant has more than one secret, and the call has no pick. | Use `vakhter://TOOL#SECRET` in the env. |
-| 403 `vakhter: TOOL/SECRET needs your approval, and an agent must say why: set VAKHTER_REASON to the reason and run the command again` | An agent used a marked grant with no reason. No request went to the phone. | `VAKHTER_REASON='why' CMD` |
+| 403 `vakhter: TOOL/SECRET needs your approval, and an agent must say why: set VAKHTER_REASON to the purpose of your task, with the same words for each command of that task, and run the command again` | An agent used a marked grant with no reason. No request went to the phone. | `VAKHTER_REASON='<purpose of the task>' CMD` |
 | 403 `vakhter: TOOL/SECRET needs your approval: it waits on your phone; try again after you approve` | Nobody approved in the 30 seconds that the gateway holds the call. | Approve on the phone, then run the command again in 60 seconds. |
 | 403 `vakhter: TOOL/SECRET needs your approval: the request ended with no answer; try again to send a new one` | The request ended with no approval. | Run the command again, and approve the new request. |
 | 403 `vakhter: TOOL/SECRET needs your approval: no approval can be asked: no passkey is enrolled (vakhter proof enroll)` | No passkey can approve a call on use. | `vakhter proof enroll` |

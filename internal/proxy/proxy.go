@@ -527,7 +527,7 @@ func approvalRefusal(err error, id policy.SecretID) (reason, body string) {
 	case errors.Is(err, ErrExpired):
 		return "approval expired", "vakhter: " + id.String() + " needs your approval: the request ended with no answer; try again to send a new one"
 	case errors.Is(err, ErrNoReason):
-		return "approval needs a reason", "vakhter: " + id.String() + " needs your approval, and an agent must say why: set " + ReasonVar + " to the reason and run the command again"
+		return "approval needs a reason", "vakhter: " + id.String() + " needs your approval, and an agent must say why: set " + ReasonVar + " to the purpose of your task, with the same words for each command of that task, and run the command again"
 	case errors.Is(err, ErrCannotAsk):
 		return "approval cannot be asked", "vakhter: " + id.String() + " needs your approval: " + err.Error()
 	}
