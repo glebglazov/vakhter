@@ -452,7 +452,7 @@ func TestApprovalsOnUseLoadAndRoundTrip(t *testing.T) {
 	}
 	c, _ := p.Caller("coding")
 	want := map[SecretID]Approval{
-		{Tool: "openai", Name: "work"}:  Approval(15 * time.Minute),
+		{Tool: "openai", Name: "work"}:  ApprovalFor(15 * time.Minute),
 		{Tool: "openai", Name: "spare"}: ApprovalSession,
 		{Tool: "openai", Name: "once"}:  ApprovalCommand,
 	}

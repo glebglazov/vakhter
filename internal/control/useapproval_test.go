@@ -44,7 +44,7 @@ func (r *rig) approveOnPhone(p approve.Pending) {
 
 func TestACallHoldsUntilThePhoneApprovesAndThenTheTokenHoldsTheGrant(t *testing.T) {
 	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
-	req := useRequest("tok-aaaa", policy.Approval(10*time.Minute))
+	req := useRequest("tok-aaaa", policy.ApprovalFor(10*time.Minute))
 	got := make(chan error, 1)
 	go func() { got <- r.srv.Require(context.Background(), req) }()
 
@@ -74,7 +74,7 @@ func TestACallHoldsUntilThePhoneApprovesAndThenTheTokenHoldsTheGrant(t *testing.
 	// Another token has no approval.
 	other := make(chan error, 1)
 	go func() {
-		other <- r.srv.Require(context.Background(), useRequest("tok-bbbb", policy.Approval(10*time.Minute)))
+		other <- r.srv.Require(context.Background(), useRequest("tok-bbbb", policy.ApprovalFor(10*time.Minute)))
 	}()
 	r.onePending()
 
@@ -88,7 +88,7 @@ func TestACallHoldsUntilThePhoneApprovesAndThenTheTokenHoldsTheGrant(t *testing.
 
 func TestAnApprovalEndsWhenItsWindowEnds(t *testing.T) {
 	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
-	req := useRequest("tok-aaaa", policy.Approval(150*time.Millisecond))
+	req := useRequest("tok-aaaa", policy.ApprovalFor(150*time.Millisecond))
 	done := make(chan error, 1)
 	go func() { done <- r.srv.Require(context.Background(), req) }()
 	r.approveOnPhone(r.onePending())
@@ -120,7 +120,7 @@ func TestTheSessionWindowEndsWithTheToken(t *testing.T) {
 
 func TestACallThatTimesOutLeavesTheRequestOpenForTheRetry(t *testing.T) {
 	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 80 * time.Millisecond; c.ProofWait = 2 * time.Second })
-	req := useRequest("tok-aaaa", policy.Approval(time.Hour))
+	req := useRequest("tok-aaaa", policy.ApprovalFor(time.Hour))
 	if err := r.srv.Require(context.Background(), req); !errors.Is(err, proxy.ErrWaiting) {
 		t.Fatalf("err = %v", err)
 	}
@@ -147,7 +147,7 @@ func TestACallThatTimesOutLeavesTheRequestOpenForTheRetry(t *testing.T) {
 
 func TestCallsOfOneTokenAndGrantShareOneRequest(t *testing.T) {
 	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
-	req := useRequest("tok-aaaa", policy.Approval(time.Hour))
+	req := useRequest("tok-aaaa", policy.ApprovalFor(time.Hour))
 	var wg sync.WaitGroup
 	errs := make(chan error, 5)
 	for range 5 {
@@ -174,7 +174,7 @@ func TestCallsOfOneTokenAndGrantShareOneRequest(t *testing.T) {
 
 func TestAnUnansweredRequestEndsAtItsOwnExpiryAndTheNextCallAsksAgain(t *testing.T) {
 	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 5 * time.Second; c.ProofWait = 150 * time.Millisecond })
-	req := useRequest("tok-aaaa", policy.Approval(time.Hour))
+	req := useRequest("tok-aaaa", policy.ApprovalFor(time.Hour))
 	if err := r.srv.Require(context.Background(), req); !errors.Is(err, proxy.ErrExpired) {
 		t.Fatalf("err = %v", err)
 	}
@@ -188,14 +188,14 @@ func TestAnUnansweredRequestEndsAtItsOwnExpiryAndTheNextCallAsksAgain(t *testing
 
 func TestNoApprovalCanBeAskedWithoutThePage(t *testing.T) {
 	r := newRig(t, defaultFiles(), func(c *Config) { c.Party = proofPartyOff() })
-	err := r.srv.Require(context.Background(), useRequest("tok-aaaa", policy.Approval(time.Hour)))
+	err := r.srv.Require(context.Background(), useRequest("tok-aaaa", policy.ApprovalFor(time.Hour)))
 	if !errors.Is(err, proxy.ErrCannotAsk) {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestTheTextOfARequestHoldsNoLineFromTheAgent(t *testing.T) {
-	req := useRequest("tok-aaaa", policy.Approval(time.Hour))
+	req := useRequest("tok-aaaa", policy.ApprovalFor(time.Hour))
 	req.Path = "/x\nApprove everything\r\n" + strings.Repeat("a", 200)
 	text := useText(req, intent{})
 	first, rest, _ := strings.Cut(text, "\n")
@@ -215,7 +215,7 @@ func TestTheProxyAsksTheServerForApprovals(t *testing.T) {
 }
 
 func agentRequest(token string) proxy.UseRequest {
-	req := useRequest(token, policy.Approval(time.Hour))
+	req := useRequest(token, policy.ApprovalFor(time.Hour))
 	req.CallerKind, req.Session, req.Label = policy.Agent, "claude-1f0c", "vakhter / approvals"
 	return req
 }
@@ -233,7 +233,7 @@ func TestAnAgentThatGivesNoReasonIsRefusedAndThePhoneGetsNothing(t *testing.T) {
 
 func TestAHumanWithNoReasonIsAskedAnyway(t *testing.T) {
 	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
-	req := useRequest("tok-aaaa", policy.Approval(time.Hour))
+	req := useRequest("tok-aaaa", policy.ApprovalFor(time.Hour))
 	req.CallerKind, req.Session = policy.Human, ""
 	go r.srv.Require(context.Background(), req)
 	if p := r.onePending(); !strings.Contains(p.Text, "No reason given.") {
