@@ -112,5 +112,7 @@ func (c Caller) servedBy(p Policy) Caller {
 	}
 	kept.Approvals = maps.Clone(c.Approvals)
 	maps.DeleteFunc(kept.Approvals, func(id SecretID, _ Approval) bool { return !has(id.Tool, id.Name) })
+	kept.Deny = maps.Clone(c.Deny)
+	maps.DeleteFunc(kept.Deny, func(id SecretID, _ []Rule) bool { return !has(id.Tool, id.Name) })
 	return kept
 }

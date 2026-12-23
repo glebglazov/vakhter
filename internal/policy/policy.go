@@ -208,7 +208,10 @@ type Caller struct {
 	// Approvals marks the grants whose use waits for an approval on the phone,
 	// and for how long one approval holds. Each key is a granted secret.
 	Approvals map[SecretID]Approval
-	File      string
+	// Deny lists, for a granted secret of an http tool, the operation rules
+	// whose calls the gateway refuses with that secret (ADR 0069), sorted.
+	Deny map[SecretID][]Rule
+	File string
 }
 
 // Refusal says why a call gets no secret. Empty means it gets one.
@@ -322,6 +325,14 @@ type fileCaller struct {
 	Proof      string                `yaml:"proof,omitempty"`
 	Grants     map[string]grantNames `yaml:"grants,omitempty"`
 	Approvals  map[string]string     `yaml:"approvals,omitempty"`
+	// Operations has the operation rules of each grant, by tool/secret.
+	Operations map[string]fileOperations `yaml:"operations,omitempty"`
+}
+
+// fileOperations is the operation rules of one grant. deny is the one kind
+// today; a list of the operations a grant allows (ADR 0033) would sit next to it.
+type fileOperations struct {
+	Deny []string `yaml:"deny"`
 }
 
 type fileGateway struct {
@@ -916,6 +927,23 @@ func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
 		}
 		c.Approvals[id] = a
 	}
+	for ref, ops := range fc.Operations {
+		id, err := secrets.ParseID(ref)
+		if err != nil {
+			return Caller{}, fmt.Errorf("policy %s: caller %s: operations: %w", path, name, err)
+		}
+		if id.Part != "" || !slices.Contains(c.Grants[id.Tool], id.Name) {
+			return Caller{}, fmt.Errorf("policy %s: caller %s: operations: %s is not a grant of this caller", path, name, id)
+		}
+		rules, err := parseRules(ops.Deny)
+		if err != nil {
+			return Caller{}, fmt.Errorf("policy %s: caller %s: operations: %s: %w", path, name, id, err)
+		}
+		if c.Deny == nil {
+			c.Deny = map[SecretID][]Rule{}
+		}
+		c.Deny[id] = rules
+	}
 	switch c.Proof {
 	case "":
 		c.Proof = ProofNone
@@ -947,6 +975,10 @@ func (p Policy) checkGrants(c Caller) error {
 		for _, secret := range names {
 			if _, ok := t.Secrets[secret]; !ok {
 				return fmt.Errorf("policy %s: caller %s: tool %s has no secret %s", c.File, c.Name, tool, secret)
+			}
+			// A rule matches a method and a path, which only an http tool has.
+			if _, ok := c.Deny[SecretID{Tool: tool, Name: secret}]; ok && t.Kind != ToolHTTP {
+				return fmt.Errorf("policy %s: caller %s: operations: %s/%s: tool %s is of kind %s, and operation rules are for http tools only", c.File, c.Name, tool, secret, tool, t.Kind)
 			}
 			// An agent gets AWS keys only with the rights that its work needs, or
 			// with wider rights only after a person approves on the phone.

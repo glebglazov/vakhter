@@ -435,7 +435,7 @@ func (g *Gateway) authorize(r *http.Request, state State, tool policy.Tool, word
 	if denied != nil {
 		return grant{}, denied
 	}
-	return g.useGrant(r.Context(), state, h, tool, word.Pick, useCall{Method: r.Method, Host: host, Path: path, Intent: word.Intent}, entry)
+	return g.useGrant(r.Context(), state, h, tool, word.Pick, useCall{Method: r.Method, Host: host, Path: path, Intent: word.Intent, req: r}, entry)
 }
 
 // holder is who holds a gateway token, and their entry in the policy.
@@ -446,8 +446,13 @@ type holder struct {
 }
 
 // useCall is what the owner sees of a call that waits for an approval on use:
-// the call, and the ID of the intent that the caller registered for it.
-type useCall struct{ Method, Host, Path, Intent string }
+// the call, and the ID of the intent that the caller registered for it. req is
+// the HTTP call itself, which the deny rules of the grant check; it is nil for
+// an SSH signature.
+type useCall struct {
+	Method, Host, Path, Intent string
+	req                        *http.Request
+}
 
 // identify finds the caller of a gateway token in the policy. It fills the
 // caller, token and session of entry.
@@ -486,6 +491,13 @@ func (g *Gateway) useGrant(ctx context.Context, state State, h holder, tool poli
 		return grant{}, &denial{http.StatusForbidden, refusalMessage(refusal, caller, tool, pick)}
 	}
 	entry.Secret = id.Name
+	// A denied call never asks the phone, and never gets the secret.
+	if rules := caller.Deny[id]; len(rules) > 0 && call.req != nil {
+		if why, denied := deniedBy(call.req, rules); denied {
+			entry.Outcome, entry.Reason, entry.Status = audit.Refused, why, http.StatusForbidden
+			return grant{}, &denial{http.StatusForbidden, "vakhter: caller " + who.Name + " may not use " + id.String() + " for this call: " + why}
+		}
+	}
 
 	held, ok := state.Vault[id]
 	if !ok {

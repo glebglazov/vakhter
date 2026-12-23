@@ -175,7 +175,7 @@ The value that srt masking puts in a sandbox in place of a secret. A gateway tok
 ### Control
 
 **Policy**:
-The folder of files that lists the tools, the callers and their grants, and later the rules for the operations that each caller may do. The tool gateway keeps the policy that runs in its own state folder. You change it only through staging.
+The folder of files that lists the tools, the callers and their grants, and the deny rules of each grant. The tool gateway keeps the policy that runs in its own state folder. You change it only through staging.
 _Avoid_: config, ACL, allowlist
 
 **Staging**:
@@ -226,6 +226,10 @@ _Avoid_: local load, direct load
 **Grant**:
 A policy entry that lets one caller use one or more named secrets of one tool.
 _Avoid_: permission, scope, role
+
+**Deny rule**:
+An operation rule under `operations: {TOOL/SECRET: {deny: [...]}}` of a caller. It names a call that the grant may not make: an HTTP method and a path pattern, `POST /orgs/*/repos`, and for a GraphQL endpoint a field, `POST /graphql createRepository`. The tool gateway refuses a call that it matches with 403, before any approval on use. A new deny rule is a removal; a dropped one is an addition (ADR 0069).
+_Avoid_: block rule, denylist entry, blacklist
 
 **Pick**:
 The name of the secret that a call asks for, after `#` at the end of its gateway token: `vkt_…#nonprod`, or `vkt_…~i7f3a#nonprod` with an intent. The tool gateway allows a pick only from the caller's grant.

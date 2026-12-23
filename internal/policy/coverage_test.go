@@ -10,7 +10,7 @@ import (
 // allPairs is every fixture pair of the policy tests. The round trip through
 // Files, the approval diff and the field coverage all run over it.
 func allPairs(t *testing.T) []pair {
-	return slices.Concat(pairs(t), memberPairs(t), connectPairs(t), morePairs(t))
+	return slices.Concat(pairs(t), memberPairs(t), connectPairs(t), morePairs(t), operationPairs(t))
 }
 
 // morePairs covers the fields that the other pairs do not set: an exchange,
@@ -135,5 +135,24 @@ func markSet(v reflect.Value, set map[string]bool) {
 			}
 			markSet(v.Field(i), set)
 		}
+	}
+}
+
+// operationPairs covers the deny rules of a grant. A new deny rule takes a
+// right away, so it applies at once; a dropped one gives a right back, so it
+// waits.
+func operationPairs(t *testing.T) []pair {
+	deny := func(rules string) string {
+		return edit(t, base, "grants: {github: agent}}", "grants: {github: agent}, operations: {github/agent: {deny: ["+rules+"]}}}")
+	}
+	one := deny("POST /orgs/*/repos")
+	two := deny("POST /orgs/*/repos, POST /graphql createRepository")
+	return []pair{
+		{name: "deny rules added", old: base, next: two, removes: true},
+		{name: "deny rule added", old: one, next: two, removes: true},
+		{name: "deny rule dropped", old: two, next: one, adds: true},
+		{name: "deny rules dropped", old: two, next: base, adds: true},
+		{name: "deny rule changed", old: one, next: deny("POST /user/repos"), removes: true, adds: true},
+		{name: "deny rules same", old: two, next: deny("POST /graphql createRepository, POST /orgs/*/repos")},
 	}
 }

@@ -32,9 +32,9 @@ import (
 //     is for that gateway in both, so the list gives it no right.
 //   - A caller in both keeps the grants of both that the meet can still serve,
 //     the shorter session_ttl, the proof "approval" when either asks for it,
-//     and for each grant the stricter of the two approvals on use. A kind
-//     that differs stays old's, with old's session_ttl. A caller only in old or
-//     only in next is absent.
+//     for each grant the stricter of the two approvals on use, and the deny
+//     rules of both. A kind that differs stays old's, with old's session_ttl.
+//     A caller only in old or only in next is absent.
 //   - A source keeps old's account and read_by when they differ. A source only in
 //     old stays while a location of the meet uses it.
 //   - The gateway is old's.
@@ -158,6 +158,14 @@ func meetCaller(m Policy, old, next Caller) Caller {
 					}
 					c.Approvals[id] = a
 				}
+				// A deny rule only takes rights away, so the meet keeps the
+				// rules of both: a new one applies at once, and a dropped one waits.
+				if rules := unionRules(old.Deny[id], next.Deny[id]); len(rules) > 0 {
+					if c.Deny == nil {
+						c.Deny = map[SecretID][]Rule{}
+					}
+					c.Deny[id] = rules
+				}
 			}
 		}
 	}
@@ -242,6 +250,9 @@ func meaning(p Policy) Policy {
 		}
 		if len(p.Callers[i].Approvals) == 0 {
 			p.Callers[i].Approvals = nil
+		}
+		if len(p.Callers[i].Deny) == 0 {
+			p.Callers[i].Deny = nil
 		}
 	}
 	if len(p.Sources) == 0 {

@@ -93,6 +93,15 @@ func printPolicy(pol policy.Policy, stdout io.Writer) {
 				fmt.Fprintf(stdout, "      %s: %s\n", id, approvalNames(c.Approvals)[id])
 			}
 		}
+		if len(c.Deny) > 0 {
+			fmt.Fprintln(stdout, "    deny:")
+			for _, id := range sortedKeys(denyRules(c.Deny)) {
+				fmt.Fprintf(stdout, "      %s:\n", id)
+				for _, r := range denyRules(c.Deny)[id] {
+					fmt.Fprintf(stdout, "        %s\n", r)
+				}
+			}
+		}
 	}
 }
 
@@ -100,6 +109,14 @@ func approvalNames(m map[policy.SecretID]policy.Approval) map[string]string {
 	out := make(map[string]string, len(m))
 	for id, a := range m {
 		out[id.String()] = a.String()
+	}
+	return out
+}
+
+func denyRules(m map[policy.SecretID][]policy.Rule) map[string][]policy.Rule {
+	out := make(map[string][]policy.Rule, len(m))
+	for id, rules := range m {
+		out[id.String()] = rules
 	}
 	return out
 }
@@ -123,9 +140,9 @@ func showPolicyAs(pol policy.Policy, name string, stdout io.Writer) error {
 		hosts := strings.Join(t.Hosts, ", ") + connectText(t)
 		switch {
 		case ok && len(names) == 1:
-			fmt.Fprintf(stdout, "%s: gateway token %s → %s/%s%s%s\n", hosts, placeText(t.Token), t.Name, names[0], exchangeText(t), needsApproval(caller, t.Name, names[:1]))
+			fmt.Fprintf(stdout, "%s: gateway token %s → %s/%s%s%s\n", hosts, placeText(t.Token), t.Name, names[0], exchangeText(t), needsApproval(caller, t.Name, names[:1])+denyText(caller, t.Name, names[:1]))
 		case ok:
-			fmt.Fprintf(stdout, "%s: gateway token %s → %s/<pick>, pick #%s%s%s\n", hosts, placeText(t.Token), t.Name, strings.Join(names, " or #"), exchangeText(t), needsApproval(caller, t.Name, names))
+			fmt.Fprintf(stdout, "%s: gateway token %s → %s/<pick>, pick #%s%s%s\n", hosts, placeText(t.Token), t.Name, strings.Join(names, " or #"), exchangeText(t), needsApproval(caller, t.Name, names)+denyText(caller, t.Name, names))
 		default:
 			fmt.Fprintf(stdout, "%s: 403, no grant\n", hosts)
 		}
@@ -221,6 +238,26 @@ func needsApproval(c policy.Caller, tool string, names []string) string {
 		return ""
 	}
 	return "; approval on use: " + strings.Join(marks, ", ")
+}
+
+// denyText lists, for each pick, the calls that its deny rules refuse.
+func denyText(c policy.Caller, tool string, names []string) string {
+	var parts []string
+	for _, n := range names {
+		rules := c.Deny[policy.SecretID{Tool: tool, Name: n}]
+		if len(rules) == 0 {
+			continue
+		}
+		texts := make([]string, len(rules))
+		for i, r := range rules {
+			texts[i] = r.String()
+		}
+		parts = append(parts, n+" refuses "+strings.Join(texts, ", "))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "; deny: " + strings.Join(parts, "; ")
 }
 
 func sortedKeys[V any](m map[string]V) []string {
