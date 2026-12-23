@@ -13,14 +13,13 @@ var denyPolicy = strings.NewReplacer(
 	"  coding:\n    kind: agent\n    grants: {github: agent}\n", `  coding:
     kind: agent
     grants: {github: agent}
-    operations:
+    deny:
       github/agent:
-        deny:
           - POST /orgs/*/repos
           - POST /user/repos
           - POST /graphql createRepository
 `,
-	"    approvals: {github/agent: 15m}\n", "    approvals: {github/agent: 15m}\n    operations: {github/agent: {deny: [POST /orgs/*/repos]}}\n",
+	"    ask: {github/agent: 15m}\n", "    ask: {github/agent: 15m}\n    deny: {github/agent: [POST /orgs/*/repos]}\n",
 ).Replace(policyFile)
 
 // bodyEcho answers with the body that it got, so a test sees that a checked

@@ -7,7 +7,7 @@ import (
 
 func TestADenyRuleThatCannotBeReadIsAPolicyError(t *testing.T) {
 	deny := func(rules string) string {
-		return edit(t, base, "grants: {github: agent}}", "grants: {github: agent}, operations: {github/agent: {deny: ["+rules+"]}}}")
+		return edit(t, base, "grants: {github: agent}}", "grants: {github: agent}, deny: {github/agent: ["+rules+"]}}")
 	}
 	for _, c := range []struct{ doc, want string }{
 		{deny("post /user/repos"), `rule "post /user/repos": the method must be an HTTP method in capitals`},
@@ -20,9 +20,9 @@ func TestADenyRuleThatCannotBeReadIsAPolicyError(t *testing.T) {
 		{deny("POST /graphql create-repository"), `"create-repository" is not a GraphQL field name`},
 		{deny(""), "deny lists no rule"},
 		{deny("POST /user/repos, POST /user/repos"), `rule "POST /user/repos" is listed twice`},
-		{edit(t, base, "grants: {github: agent}}", "grants: {github: agent}, operations: {github/work: {deny: [POST /user/repos]}}}"), "operations: github/work is not a grant of this caller"},
-		{edit(t, base, "grants: {github: agent}}", "grants: {github: agent}, operations: {github/agent: {allow: [GET /user]}}}"), "allow"},
-		{edit(t, withAWS, "agent2: {kind: human, grants: {aws: tds}}", "agent2: {kind: human, grants: {aws: tds}, operations: {aws/tds: {deny: [POST /]}}}"), "tool aws is of kind aws, and operation rules are for http tools only"},
+		{edit(t, base, "grants: {github: agent}}", "grants: {github: agent}, deny: {github/work: [POST /user/repos]}}"), "deny: github/work is not a grant of this caller"},
+		{edit(t, base, "grants: {github: agent}}", "grants: {github: agent}, operations: {github/agent: {deny: [POST /user/repos]}}}"), "field operations not found"},
+		{edit(t, withAWS, "agent2: {kind: human, grants: {aws: tds}}", "agent2: {kind: human, grants: {aws: tds}, deny: {aws/tds: [POST /]}}"), "tool aws is of kind aws, and operation rules are for http tools only"},
 	} {
 		_, err := LoadFiles(map[string][]byte{"p.yaml": []byte(c.doc)})
 		if err == nil || !strings.Contains(err.Error(), c.want) {

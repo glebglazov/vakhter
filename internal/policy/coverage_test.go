@@ -10,7 +10,7 @@ import (
 // allPairs is every fixture pair of the policy tests. The round trip through
 // Files, the approval diff and the field coverage all run over it.
 func allPairs(t *testing.T) []pair {
-	return slices.Concat(pairs(t), memberPairs(t), connectPairs(t), morePairs(t), operationPairs(t))
+	return slices.Concat(pairs(t), memberPairs(t), connectPairs(t), morePairs(t), operationPairs(t), askPairs(t))
 }
 
 // morePairs covers the fields that the other pairs do not set: an exchange,
@@ -143,7 +143,7 @@ func markSet(v reflect.Value, set map[string]bool) {
 // waits.
 func operationPairs(t *testing.T) []pair {
 	deny := func(rules string) string {
-		return edit(t, base, "grants: {github: agent}}", "grants: {github: agent}, operations: {github/agent: {deny: ["+rules+"]}}}")
+		return edit(t, base, "grants: {github: agent}}", "grants: {github: agent}, deny: {github/agent: ["+rules+"]}}")
 	}
 	one := deny("POST /orgs/*/repos")
 	two := deny("POST /orgs/*/repos, POST /graphql createRepository")

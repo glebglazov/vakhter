@@ -152,11 +152,28 @@ func meetCaller(m Policy, old, next Caller) Caller {
 				}
 				c.Grants[tool] = append(c.Grants[tool], name)
 				id := SecretID{Tool: tool, Name: name}
-				if a := stricterOf(old.Approvals[id], next.Approvals[id]); a.Needed() {
+				// An ask only takes rights away: the meet keeps the stricter
+				// mark of the whole grant and every ask rule of both, so a new
+				// rule or a stricter mark applies at once, and the rest waits.
+				a := stricterOf(old.Approvals[id], next.Approvals[id])
+				asks := unionAskRules(old.AskRules[id], next.AskRules[id])
+				if a.Needed() && len(asks) > 0 {
+					// The grant moves between the two forms of an ask. One
+					// file holds one form, so the grant keeps the ask it has,
+					// and the move waits whole for an approval.
+					a, asks = old.Approvals[id], old.AskRules[id]
+				}
+				if a.Needed() {
 					if c.Approvals == nil {
 						c.Approvals = map[SecretID]Approval{}
 					}
 					c.Approvals[id] = a
+				}
+				if len(asks) > 0 {
+					if c.AskRules == nil {
+						c.AskRules = map[SecretID][]AskRule{}
+					}
+					c.AskRules[id] = asks
 				}
 				// A deny rule only takes rights away, so the meet keeps the
 				// rules of both: a new one applies at once, and a dropped one waits.
@@ -250,6 +267,9 @@ func meaning(p Policy) Policy {
 		}
 		if len(p.Callers[i].Approvals) == 0 {
 			p.Callers[i].Approvals = nil
+		}
+		if len(p.Callers[i].AskRules) == 0 {
+			p.Callers[i].AskRules = nil
 		}
 		if len(p.Callers[i].Deny) == 0 {
 			p.Callers[i].Deny = nil

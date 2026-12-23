@@ -260,6 +260,7 @@ func (c *cli) stagePolicy(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	printDeprecations(c.errOut, res.Deprecations)
 	printDiff(c.out, "applied:", res.Removals)
 	if res.Version > 0 {
 		fmt.Fprintf(c.out, "the signed policy version %d approved these files\n", res.Version)
@@ -293,6 +294,7 @@ func (c *cli) showPolicy(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	printDeprecations(c.errOut, shown.Deprecations)
 	if *as != "" {
 		return showPolicyAs(shown.Running, *as, c.out)
 	}
@@ -300,6 +302,14 @@ func (c *cli) showPolicy(ctx context.Context, args []string) error {
 	fmt.Fprintf(c.out, "policy version: %s\n", policyVersionLine(shown.Version))
 	printDiff(c.out, "waiting for approval:", shown.Waiting)
 	return nil
+}
+
+// printDeprecations warns of the old words in the policy files, which work
+// today and go away in a later version.
+func printDeprecations(w io.Writer, deprecations []string) {
+	for _, d := range deprecations {
+		fmt.Fprintln(w, "warning: "+d)
+	}
 }
 
 // printDiff prints title and then the lines of a diff of the policy files as

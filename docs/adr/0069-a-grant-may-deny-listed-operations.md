@@ -1,6 +1,8 @@
 # A grant may deny listed operations
 
 > Builds the deny half of [ADR 0033](0033-operation-rules-limit-each-grant-to-listed-methods-and-paths.md). The allow list of ADR 0033 is not built yet.
+>
+> **Superseded by [ADR 0070](0070-a-grant-may-ask-before-the-calls-that-its-rules-name.md) for the shape:** the deny rules of a grant are in the `deny` of the caller, `deny: {github/work: [POST /orgs/*/repos]}`, and `operations` is gone. The rules, their order before the ask, and their staging stay as below.
 
 A broad secret can do more than an agent needs. A classic GitHub token of an org owner can make a repository in the org, and no scope of the token takes that away without also taking away the owner's work in other orgs. A fine-grained token has one owner, so it cannot replace the classic token for work across owners. The owner wants agents to use the same token for all their work and to be unable to make a repository. A list of the few calls to refuse fits this better than a list of every call to allow.
 

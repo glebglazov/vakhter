@@ -442,7 +442,7 @@ callers:
   coding:
     kind: agent
     grants: {openai: [work, spare, once, task, job]}
-    approvals: {openai/work: 15m, openai/spare: session, openai/once: command, openai/task: reason 30m, openai/job: reason}
+    ask: {openai/work: 15m, openai/spare: session, openai/once: command, openai/task: reason 30m, openai/job: reason}
 `
 
 func TestApprovalsOnUseLoadAndRoundTrip(t *testing.T) {
@@ -499,7 +499,7 @@ func TestApprovalsOnUseRejects(t *testing.T) {
 }
 
 func TestAnApprovedPolicyOfAnOlderVersionHasNoApprovalsAndStagingThemTakesEffectAtOnce(t *testing.T) {
-	older := strings.Replace(markedPolicy, "    approvals: {openai/work: 15m, openai/spare: session, openai/once: command, openai/task: reason 30m, openai/job: reason}\n", "", 1)
+	older := strings.Replace(markedPolicy, "    ask: {openai/work: 15m, openai/spare: session, openai/once: command, openai/task: reason 30m, openai/job: reason}\n", "", 1)
 	old, err := LoadApprovedFiles(map[string][]byte{"p.yaml": []byte(older)})
 	if err != nil {
 		t.Fatal(err)
@@ -712,7 +712,7 @@ func TestAnAgentGetsAWSSecretsOnlyWithASessionPolicyOrAnApproval(t *testing.T) {
 	for _, grant := range []string{"tds", "[agent, tds]"} {
 		doc := strings.Replace(awsAgentPolicy, "coding: {kind: agent, grants: {aws: [agent, admin]}}", "coding: {kind: agent, grants: {aws: "+grant+"}}", 1)
 		_, err := LoadFiles(map[string][]byte{"a.yaml": []byte(doc)})
-		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "approvals: {aws/tds: 15m}") {
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "ask: {aws/tds: 15m}") {
 			t.Fatalf("grant %s: %v", grant, err)
 		}
 	}
@@ -728,12 +728,12 @@ func TestAnAgentGetsAWSSecretsOnlyWithASessionPolicyOrAnApproval(t *testing.T) {
 	}
 	for _, mark := range []string{"15m", "session"} {
 		approved := strings.Replace(awsAgentPolicy, "coding: {kind: agent, grants: {aws: [agent, admin]}}",
-			"coding: {kind: agent, grants: {aws: tds}, approvals: {aws/tds: "+mark+"}}", 1)
+			"coding: {kind: agent, grants: {aws: tds}, ask: {aws/tds: "+mark+"}}", 1)
 		if _, err := LoadFiles(map[string][]byte{"a.yaml": []byte(approved)}); err != nil {
 			t.Fatalf("an agent grant with approval %s and no session policy does not load: %v", mark, err)
 		}
 		approvedRole := strings.Replace(withRole, "coding: {kind: agent, grants: {aws: tds}}",
-			"coding: {kind: agent, grants: {aws: tds}, approvals: {aws/tds: "+mark+"}}", 1)
+			"coding: {kind: agent, grants: {aws: tds}, ask: {aws/tds: "+mark+"}}", 1)
 		if _, err := LoadFiles(map[string][]byte{"a.yaml": []byte(approvedRole)}); err != nil {
 			t.Fatalf("an agent grant to a role with approval %s and no session policy does not load: %v", mark, err)
 		}

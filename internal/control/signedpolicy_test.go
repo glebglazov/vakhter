@@ -60,7 +60,7 @@ tools:
           serial: arn:aws:iam::412041701469:mfa/1Password
           reference: op://TDS/aws-mfa/one-time password
 callers:
-  gleb: {kind: human, grants: {aws-admin: tds}, approvals: {aws-admin/tds: 15m}}
+  gleb: {kind: human, grants: {aws-admin: tds}, ask: {aws-admin/tds: 15m}}
 `
 }
 

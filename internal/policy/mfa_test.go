@@ -22,7 +22,7 @@ tools:
           serial: arn:aws:iam::412041701469:mfa/1Password
           reference: op://TDS/aws-mfa/one-time password
 callers:
-  gleb: {kind: human, grants: {aws-admin: tds}, approvals: {aws-admin/tds: 15m}}
+  gleb: {kind: human, grants: {aws-admin: tds}, ask: {aws-admin/tds: 15m}}
 `
 
 func TestAnAWSSecretWithMFALoadsItsSeedFromTheSecretsSource(t *testing.T) {
@@ -58,11 +58,11 @@ func TestAnAWSSecretWithMFARejects(t *testing.T) {
 		"a short account":    {[]string{"412041701469", "4120"}, "mfa: serial: must be the ARN"},
 		"no seed reference":  {[]string{"          reference: op://TDS/aws-mfa/one-time password\n", ""}, "mfa: reference: is required"},
 		"not a 1P reference": {[]string{"op://TDS/aws-mfa", "TDS/aws-mfa"}, "secret tds: mfa: reference: a 1Password reference starts with op://"},
-		"no approval": {[]string{", approvals: {aws-admin/tds: 15m}", ""},
+		"no approval": {[]string{", ask: {aws-admin/tds: 15m}", ""},
 			"caller gleb: grant aws-admin/tds: secret tds of tool aws-admin (p.yaml) has mfa, so the grant needs an approval on use"},
-		"an approval of the seed": {[]string{"approvals: {aws-admin/tds: 15m}", "approvals: {aws-admin/tds: 15m, aws-admin/tds/mfa: 15m}"},
+		"an approval of the seed": {[]string{"ask: {aws-admin/tds: 15m}", "ask: {aws-admin/tds: 15m, aws-admin/tds/mfa: 15m}"},
 			"aws-admin/tds/mfa is not a grant of this caller"},
-		"an agent with no approval": {[]string{"gleb: {kind: human,", "gleb: {kind: agent,", ", approvals: {aws-admin/tds: 15m}", ""},
+		"an agent with no approval": {[]string{"gleb: {kind: human,", "gleb: {kind: agent,", ", ask: {aws-admin/tds: 15m}", ""},
 			"a caller of kind agent may use an aws secret only with a session_policy or an approval on use"},
 	}
 	for name, c := range cases {

@@ -242,7 +242,15 @@ func prepareTokenIssue(s *Server, _ Peer, args json.RawMessage) (prepared, error
 func preparePolicyShow(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 	return immediate(func(*call) (any, error) {
 		v := s.view.Load()
-		return PolicyShow{Running: v.approved.OnGateway(s.cfg.Name), Waiting: v.waiting(), Version: s.policyVersion(v)}, nil
+		deprecations := policy.Deprecations(v.approvedFiles)
+		if v.hasStaged() {
+			for _, d := range policy.Deprecations(v.stagedFiles) {
+				if !slices.Contains(deprecations, d) {
+					deprecations = append(deprecations, d)
+				}
+			}
+		}
+		return PolicyShow{Running: v.approved.OnGateway(s.cfg.Name), Waiting: v.waiting(), Version: s.policyVersion(v), Deprecations: deprecations}, nil
 	})
 }
 
@@ -295,7 +303,7 @@ func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 		if len(changes) > 0 {
 			c.entry.Outcome = audit.Reloaded
 		}
-		res := StageResult{Applied: !v.hasStaged(), Removals: appliedNow, Additions: v.waiting(), Version: version}
+		res := StageResult{Applied: !v.hasStaged(), Removals: appliedNow, Additions: v.waiting(), Version: version, Deprecations: policy.Deprecations(files)}
 		return res, nil
 	})
 }

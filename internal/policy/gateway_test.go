@@ -14,7 +14,7 @@ func gatewaysPolicy(t *testing.T, awsGateways string) string {
 	return edit(t, withAWS,
 		"        duration: 1h\n", "        duration: 1h\n        gateways: "+awsGateways+"\n",
 		"      work: op://Gateway/github-work/token\n", "      work: {reference: op://Gateway/github-work/token, gateways: [macbook-tds-1, hetzner-workbench]}\n",
-		"grants: {aws: tds}}", "grants: {aws: tds, github: work}, approvals: {aws/tds: 15m}}",
+		"grants: {aws: tds}}", "grants: {aws: tds, github: work}, ask: {aws/tds: 15m}}",
 	)
 }
 
