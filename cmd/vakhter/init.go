@@ -48,7 +48,7 @@ callers:
     kind: agent
     session_ttl: 8h
     grants: { github: you }
-    approvals:
+    ask:
       github/you: 15m
 `,
 }

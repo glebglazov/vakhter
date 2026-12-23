@@ -12,38 +12,72 @@ import (
 )
 
 // maxCheckedBody is the largest body that a rule with a GraphQL field reads.
-// A larger body cannot be checked, so the rule refuses it.
+// A larger body cannot be checked, so a deny rule refuses it, and an ask
+// rule asks.
 const maxCheckedBody = 1 << 20
 
 // deniedBy finds the first deny rule of a grant that a call matches, so the
 // call is refused before it asks for an approval or gets the secret. why is
-// the audit reason, and names the rule. A rule with a field reads the body,
-// and puts it back for the call to go on. When the body cannot be read as a
+// the audit reason, and names the rule. When the body cannot be read as a
 // GraphQL document, a rule with a field refuses the call: the gateway cannot
 // tell that the field is not in it.
 func deniedBy(r *http.Request, rules []policy.Rule) (why string, denied bool) {
-	var names map[string]bool
-	var unreadable string
-	read := false
+	c := checkedCall{req: r}
 	for _, rule := range rules {
-		if !rule.MatchesCall(r.Method, r.URL.Path) {
-			continue
-		}
-		if rule.Field == "" {
-			return "deny rule " + rule.String(), true
-		}
-		if !read {
-			read = true
-			names, unreadable = graphQLNamesOf(r)
-		}
-		if unreadable != "" {
-			return "deny rule " + rule.String() + ": " + unreadable, true
-		}
-		if names[rule.Field] {
+		if matched, unreadable := c.matches(rule); matched {
+			if unreadable != "" {
+				return "deny rule " + rule.String() + ": " + unreadable, true
+			}
 			return "deny rule " + rule.String(), true
 		}
 	}
 	return "", false
+}
+
+// askedBy finds the ask rule of a grant that a call must get an approval for
+// (ADR 0070). When several rules match, the strictest mark asks, and of two
+// equal marks the first rule in sorted order, so the pick does not depend on
+// the order of the file. When the body cannot be read as a GraphQL document,
+// a rule with a field asks: the owner sees the call and decides.
+func askedBy(r *http.Request, rules []policy.AskRule) (policy.AskRule, bool) {
+	c := checkedCall{req: r}
+	var picked policy.AskRule
+	found := false
+	for _, rule := range rules {
+		if matched, _ := c.matches(rule.Rule); matched && (!found || rule.Approval.Stricter(picked.Approval)) {
+			picked, found = rule, true
+		}
+	}
+	return picked, found
+}
+
+// checkedCall is one call that rules are checked against. It reads the body
+// once, at the first rule with a field whose method and path match.
+type checkedCall struct {
+	req        *http.Request
+	read       bool
+	names      map[string]bool
+	unreadable string
+}
+
+// matches says whether the call matches rule. A rule with a field that cannot
+// be checked, because the body cannot be read, matches, and unreadable says
+// why: each caller decides what an unknown body means for it.
+func (c *checkedCall) matches(rule policy.Rule) (matched bool, unreadable string) {
+	if !rule.MatchesCall(c.req.Method, c.req.URL.Path) {
+		return false, ""
+	}
+	if rule.Field == "" {
+		return true, ""
+	}
+	if !c.read {
+		c.read = true
+		c.names, c.unreadable = graphQLNamesOf(c.req)
+	}
+	if c.unreadable != "" {
+		return true, c.unreadable
+	}
+	return c.names[rule.Field], ""
 }
 
 // graphQLNamesOf reads the body of a GraphQL call, puts it back, and gives the

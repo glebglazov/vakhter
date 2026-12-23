@@ -96,7 +96,7 @@ operation of each request.
 | `token.revoke` | none: a revoke only takes rights away | writing `tokens.json` |
 | `token.issue` for a human, or for a caller with a broad grant | yes | writing `tokens.json` |
 | `token.issue` for an agent caller with base grants | none (ADR 0030); the token lasts the caller's `session_ttl` (8 h by default), and `vakhter run` asks for it itself (ADR 0038) | writing `tokens.json` |
-| a call that uses a grant marked with `approvals` | a passkey on the phone, once for each token and grant for the time of the mark (ADR 0038) | — |
+| a call that a grant's `ask` covers (a mark, or an ask rule that the call matches) | a passkey on the phone, once for each token and grant for the time of the mark (ADR 0038) | — |
 | `policy.stage` | none: a removal applies at once, an addition waits | writing `policy.d/` |
 | `policy.approve` | yes: applies every waiting addition | — |
 | `secrets.needs` | none: it lists references, which are pointers | — |

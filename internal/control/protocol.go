@@ -94,6 +94,8 @@ type PolicyShow struct {
 	Running policy.Policy `json:"running"`
 	Waiting []string      `json:"waiting,omitempty"` // the additions of the staged policy
 	Version PolicyVersion `json:"version"`
+	// Deprecations lists the old words in the approved and the staged files.
+	Deprecations []string `json:"deprecations,omitempty"`
 }
 
 // PolicyVersion is the signed policy version that the gateway runs, and the
@@ -113,9 +115,11 @@ type StageArgs struct {
 // StageResult says what a staged policy did. Applied is true when nothing
 // waits: every change was a removal, or the policy equals the approved one.
 type StageResult struct {
-	Applied   bool     `json:"applied"`
-	Removals  []string `json:"removals,omitempty"`
-	Additions []string `json:"additions,omitempty"` // the ones that wait
+	Applied bool `json:"applied"`
+	// Deprecations lists the old words in the staged files.
+	Deprecations []string `json:"deprecations,omitempty"`
+	Removals     []string `json:"removals,omitempty"`
+	Additions    []string `json:"additions,omitempty"` // the ones that wait
 	// Loaded counts, by source, the secrets that policy.approve took values for.
 	Loaded map[string]int `json:"loaded,omitempty"`
 	// Version is the policy version that runs now when a passkey signed it:

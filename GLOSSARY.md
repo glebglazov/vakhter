@@ -228,8 +228,12 @@ A policy entry that lets one caller use one or more named secrets of one tool.
 _Avoid_: permission, scope, role
 
 **Deny rule**:
-An operation rule under `operations: {TOOL/SECRET: {deny: [...]}}` of a caller. It names a call that the grant may not make: an HTTP method and a path pattern, `POST /orgs/*/repos`, and for a GraphQL endpoint a field, `POST /graphql createRepository`. The tool gateway refuses a call that it matches with 403, before any approval on use. A new deny rule is a removal; a dropped one is an addition (ADR 0069).
+An operation rule in the `deny` of a caller: `deny: {TOOL/SECRET: [...]}`. It names a call that the grant may not make: an HTTP method and a path pattern, `POST /orgs/*/repos`, and for a GraphQL endpoint a field, `POST /graphql createRepository`. The tool gateway refuses a call that it matches with 403, before any approval on use. A new deny rule is a removal; a dropped one is an addition (ADR 0069).
 _Avoid_: block rule, denylist entry, blacklist
+
+**Ask rule**:
+An operation rule in the `ask` of a caller, with a mark: `ask: {TOOL/SECRET: {"POST /orgs/*/repos": command}}`. A call of the grant that it matches waits for an approval on use with that mark; the other calls of the grant go through with no approval. Its approval holds only for that rule. The deny rules come first. When a call matches several ask rules, the strictest mark asks. A GraphQL ask rule asks also when the gateway cannot read the body. A new ask rule is a removal; a dropped one is an addition (ADR 0070).
+_Avoid_: approval rule, confirm rule, gated operation
 
 **Pick**:
 The name of the secret that a call asks for, after `#` at the end of its gateway token: `vkt_…#nonprod`, or `vkt_…~i7f3a#nonprod` with an intent. The tool gateway allows a pick only from the caller's grant.
@@ -252,7 +256,7 @@ The text of `vakhter policy approve`: a unified diff from the policy that runs t
 _Avoid_: change list, summary
 
 **Approval on use**:
-A mark on a grant, written in the caller's `approvals` as `tool/secret: 15m`, `tool/secret: session`, `tool/secret: command`, `tool/secret: reason` or `tool/secret: reason 30m`. A call of a token that uses a marked grant waits for an approval on the phone, unless the token holds a live one. The proxy holds the call up to 30 seconds. After the approval, the token holds that grant for the time of the mark, or for the rest of its life with `session`. With `command`, only the calls that carry the same intent hold it, until the intent ends; each other command asks again, and a call with no intent asks each time. With `reason`, the calls of each command of the token that gives the same reason hold it, until the token ends or for the time after `reason`; case and spaces of the reason do not count, a command with another reason asks again, and a call with no reason asks each time. With no answer the call gets 403, and the request stays open for its own 60 seconds, so a retry after the approval goes through. The mark applies to any token of the caller, a human's too. Making a mark weaker is an addition.
+A mark on a grant or on an ask rule, written in the caller's `ask` (old name `approvals`, which goes away) as `tool/secret: 15m`, `tool/secret: session`, `tool/secret: command`, `tool/secret: reason` or `tool/secret: reason 30m`. A call of a token that uses a marked grant waits for an approval on the phone, unless the token holds a live one. The proxy holds the call up to 30 seconds. After the approval, the token holds that grant for the time of the mark, or for the rest of its life with `session`. With `command`, only the calls that carry the same intent hold it, until the intent ends; each other command asks again, and a call with no intent asks each time. With `reason`, the calls of each command of the token that gives the same reason hold it, until the token ends or for the time after `reason`; case and spaces of the reason do not count, a command with another reason asks again, and a call with no reason asks each time. With no answer the call gets 403, and the request stays open for its own 60 seconds, so a retry after the approval goes through. The mark applies to any token of the caller, a human's too. Making a mark weaker is an addition.
 _Avoid_: elevation, step-up, unlock
 
 **Intent**:

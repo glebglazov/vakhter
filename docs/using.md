@@ -102,20 +102,30 @@ An agent cannot:
 
 ## Approve a call on use (you: phone)
 
-A grant can need your approval each time a token uses it. You mark it in the
-`approvals` of the caller:
+A grant can ask for your approval before a token uses it. You write it in the
+`ask` of the caller, in one of two forms for each grant:
+
+- a mark: each call of the grant asks.
+- a map from rule to mark: only the calls that a rule matches ask, and the
+  other calls of the grant go through with no approval.
 
 ```yaml
 callers:
   coding:
     kind: agent
     session_ttl: 8h
-    grants: { github: [you, work] }
-    approvals:
+    grants: { github: [you, work], aws: admin }
+    ask:
       github/you: 15m
-      github/work: command
       aws/admin: reason 30m
+      github/work:
+        POST /orgs/*/repos: command
+        POST /graphql createRepository: command
 ```
+
+A rule has the form of a deny rule (see "Refuse some calls of a grant"
+below). One grant has a mark or a map, never both. Rules are for `http` tools
+only.
 
 The marks are:
 
@@ -138,6 +148,12 @@ a claim, so the mark keeps the agent in line with what you approved, and
 does not stop an agent that lies.
 
 The mark applies to every token of the caller, a human token too.
+
+An approval of a rule holds only for the calls of that rule, for the time of
+its mark. A call of another rule of the grant asks again. When a call matches
+more than one rule, the rule with the strictest mark asks, so one call asks
+once. A GraphQL rule also asks when the gateway cannot read the body: larger
+than 1 MiB, compressed, or not JSON. You see the call on the phone and decide.
 
 The phone shows who asks, the secret, the command, the folder, the call, and
 the reason:
@@ -167,8 +183,8 @@ given."
 ## Refuse some calls of a grant (you: phone)
 
 A grant can refuse the calls that its secret could make but the caller must
-not. List them as deny rules under `operations` of the caller. The key is the
-secret of the grant, as in `approvals`. This keeps an agent from making a
+not. List them as deny rules in the `deny` of the caller. The key is the
+secret of the grant, as in `ask`. This keeps an agent from transferring a
 GitHub repository with the same token that it uses for all other work:
 
 ```yaml
@@ -176,12 +192,9 @@ callers:
   coding:
     kind: agent
     grants: { github: work }
-    operations:
+    deny:
       github/work:
-        deny:
-          - POST /orgs/*/repos
-          - POST /user/repos
-          - POST /graphql createRepository
+        - POST /repos/*/*/transfer
 ```
 
 A rule is `METHOD /path`, or `METHOD /path field` for a GraphQL endpoint:
@@ -195,14 +208,23 @@ A rule is `METHOD /path`, or `METHOD /path field` for a GraphQL endpoint:
   compressed, or not JSON.
 
 A refused call gets 403 and a line in `vakhter audit`, and it does not go
-upstream or to your phone. Rules are for `http` tools only. A new rule
+upstream or to your phone: the gateway checks the deny rules before the ask. Rules are for `http` tools only. A new rule
 applies at once when you stage it. A dropped rule waits for
 `vakhter policy approve`. `vakhter policy show` lists the rules, and
 `vakhter policy show --as coding` shows them on the line of each host.
 
-A deny list refuses only what it names. When an API has another way to do the
-same thing, add a rule for it too
-([ADR 0069](adr/0069-a-grant-may-deny-listed-operations.md)).
+A new ask rule and a stricter mark apply at once, too. A dropped ask rule and
+a weaker mark wait. A grant that changes from a mark to a map, or back, waits
+whole: until you approve, it keeps the ask that it has.
+
+A deny list or an ask list covers only what it names. When an API has another
+way to do the same thing, add a rule for it too
+([ADR 0069](adr/0069-a-grant-may-deny-listed-operations.md),
+[ADR 0070](adr/0070-a-grant-may-ask-before-the-calls-that-its-rules-name.md)).
+
+`approvals` is the old name of `ask`. It still works for marks, and
+`vakhter policy stage` and `vakhter policy show` warn when a file uses it.
+Rename it to `ask`: a later version will not read it.
 
 ## Change the policy (agent, you: phone)
 
@@ -273,7 +295,7 @@ before the approval. It trusts only the old CA.
 ### Add a grant
 
 Add the tool and its secret to `grants` of the caller, then stage and
-approve. To mark it for approval on use, add it to `approvals` in the same
+approve. To make it ask for an approval on use, add it to `ask` in the same
 change.
 
 ## Renew your token (you: phone)

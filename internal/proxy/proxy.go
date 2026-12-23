@@ -506,19 +506,40 @@ func (g *Gateway) useGrant(ctx context.Context, state State, h holder, tool poli
 		entry.Outcome, entry.Reason, entry.Status = audit.Error, "secret not loaded", http.StatusServiceUnavailable
 		return grant{}, &denial{http.StatusServiceUnavailable, "vakhter: the secret of this grant is not loaded"}
 	}
-	if approval := caller.Approvals[id]; approval.Needed() {
-		req := UseRequest{
-			Caller: who.Name, CallerKind: caller.Kind, Session: who.Session, Label: who.Label,
-			Token: who.Key, TokenID: h.tokenID, TokenEnds: who.Expires,
-			Secret: id, Approval: approval, Method: call.Method, Host: call.Host, Path: call.Path, Intent: call.Intent,
+	// A call asks for each ask that covers it: the ask rule that it matches,
+	// and the mark of the whole grant. A grant has one of the two in its file;
+	// it has both only while a staged move between them waits.
+	var asks []UseRequest
+	ask := UseRequest{
+		Caller: who.Name, CallerKind: caller.Kind, Session: who.Session, Label: who.Label,
+		Token: who.Key, TokenID: h.tokenID, TokenEnds: who.Expires,
+		Secret: id, Method: call.Method, Host: call.Host, Path: call.Path, Intent: call.Intent,
+	}
+	if rules := caller.AskRules[id]; len(rules) > 0 && call.req != nil {
+		if rule, asked := askedBy(call.req, rules); asked {
+			r := ask
+			r.Approval, r.Rule = rule.Approval, rule.Rule.String()
+			asks = append(asks, r)
 		}
-		if err := g.requireApproval(ctx, req); err != nil {
+	}
+	if approval := caller.Approvals[id]; approval.Needed() {
+		r := ask
+		r.Approval = approval
+		asks = append(asks, r)
+	}
+	for _, r := range asks {
+		if err := g.requireApproval(ctx, r); err != nil {
 			entry.Outcome, entry.Status = audit.Refused, http.StatusForbidden
 			var body string
-			entry.Reason, body = approvalRefusal(err, id)
+			entry.Reason, body = approvalRefusal(err, r)
 			return grant{}, &denial{http.StatusForbidden, body}
 		}
+	}
+	if len(asks) > 0 {
 		entry.Reason = "approval on use"
+		if asks[0].Rule != "" {
+			entry.Reason += " for ask rule " + asks[0].Rule
+		}
 	}
 	return grant{who: who, id: id, secret: held}, nil
 }
@@ -532,18 +553,22 @@ func (g *Gateway) requireApproval(ctx context.Context, r UseRequest) error {
 
 // approvalRefusal gives the audit reason and the body for a call that no
 // approval covers.
-func approvalRefusal(err error, id policy.SecretID) (reason, body string) {
+func approvalRefusal(err error, r UseRequest) (reason, body string) {
+	what := r.Secret.String()
+	if r.Rule != "" {
+		what += " (ask rule " + r.Rule + ")"
+	}
 	switch {
 	case errors.Is(err, ErrWaiting):
-		return "approval pending", "vakhter: " + id.String() + " needs your approval: it waits on your phone; try again after you approve"
+		return "approval pending", "vakhter: " + what + " needs your approval: it waits on your phone; try again after you approve"
 	case errors.Is(err, ErrExpired):
-		return "approval expired", "vakhter: " + id.String() + " needs your approval: the request ended with no answer; try again to send a new one"
+		return "approval expired", "vakhter: " + what + " needs your approval: the request ended with no answer; try again to send a new one"
 	case errors.Is(err, ErrNoReason):
-		return "approval needs a reason", "vakhter: " + id.String() + " needs your approval, and an agent must say why: set " + ReasonVar + " to the purpose of your task, with the same words for each command of that task, and run the command again"
+		return "approval needs a reason", "vakhter: " + what + " needs your approval, and an agent must say why: set " + ReasonVar + " to the purpose of your task, with the same words for each command of that task, and run the command again"
 	case errors.Is(err, ErrCannotAsk):
-		return "approval cannot be asked", "vakhter: " + id.String() + " needs your approval: " + err.Error()
+		return "approval cannot be asked", "vakhter: " + what + " needs your approval: " + err.Error()
 	}
-	return "approval failed", "vakhter: " + id.String() + " needs your approval, and the request failed"
+	return "approval failed", "vakhter: " + what + " needs your approval, and the request failed"
 }
 
 // refusalMessage tells the caller why it got 403. It names secrets, never

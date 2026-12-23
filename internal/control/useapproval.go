@@ -24,9 +24,12 @@ import (
 // is also one intent, so the approval of one command lets no other through.
 // For a grant with the mark reason it is also one reason, so the commands that
 // give the reason the owner approved go through, and a new reason asks again.
+// For an ask rule it is also the rule: the approval of one rule lets no call
+// of another rule through, and no call that only the whole grant's ask covers.
 type useKey struct {
 	token  string // callers.Identity.Key
 	secret policy.SecretID
+	rule   string // the ask rule, or empty for the ask of the whole grant
 	intent string // the intent ID, for the mark command only
 	reason string // the reason as reasonKey gives it, for the mark reason only
 }
@@ -73,7 +76,7 @@ func newUseApprovals() *useApprovals {
 // request outlives that wait, for the pending proof's own time, so an approval
 // that comes late still serves the retry.
 func (s *Server) Require(ctx context.Context, r proxy.UseRequest) error {
-	key := useKey{token: r.Token, secret: r.Secret}
+	key := useKey{token: r.Token, secret: r.Secret, rule: r.Rule}
 	in, ok := s.intents.get(r.Intent, r.Token, s.cfg.Now())
 	switch r.Approval.Scope() {
 	case policy.ScopeCommand:
@@ -140,7 +143,7 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest, in intent) (*useAsk, err
 	ask := &useAsk{done: make(chan struct{})}
 	u.asking[key] = ask
 	s.dispatch(p)
-	s.auditUse(audit.Asked, r, in, "approval on use asked: "+r.Approval.String())
+	s.auditUse(audit.Asked, r, in, "approval on use asked: "+r.Approval.String()+forRule(r))
 	go s.finishAsk(key, r, in, p, ask)
 	return ask, nil
 }
@@ -167,10 +170,18 @@ func (s *Server) finishAsk(key useKey, r proxy.UseRequest, in intent, p *pending
 	u.mu.Unlock()
 	close(ask.done)
 	if approved {
-		s.auditUse(audit.Approved, r, in, "approved for "+r.Approval.String())
+		s.auditUse(audit.Approved, r, in, "approved for "+r.Approval.String()+forRule(r))
 	} else {
-		s.auditUse(audit.Expired, r, in, "approval on use: no answer from the phone")
+		s.auditUse(audit.Expired, r, in, "approval on use: no answer from the phone"+forRule(r))
 	}
+}
+
+// forRule names the ask rule of a request in its audit reason.
+func forRule(r proxy.UseRequest) string {
+	if r.Rule == "" {
+		return ""
+	}
+	return " for ask rule " + r.Rule
 }
 
 func (s *Server) auditUse(outcome audit.Outcome, r proxy.UseRequest, in intent, reason string) {
@@ -201,6 +212,9 @@ func useText(r proxy.UseRequest, in intent) string {
 		fmt.Fprintf(&b, "Session: %s\n", r.Session)
 	}
 	fmt.Fprintf(&b, "Call: %s %s%s\n", r.Method, r.Host, printable(r.Path, 60))
+	if r.Rule != "" {
+		fmt.Fprintf(&b, "Ask rule: %s\n", r.Rule)
+	}
 	if in.reason != "" {
 		fmt.Fprintf(&b, "\nThe agent says (not checked): %s\n", in.reason)
 	} else if r.CallerKind != policy.Agent {
@@ -219,7 +233,11 @@ func useText(r proxy.UseRequest, in intent) string {
 	case policy.ScopeReason:
 		who = "each command of " + who + " that gives this reason"
 	}
-	fmt.Fprintf(&b, "\nApprove, and %s may use %s %s.", who, r.Secret, hold)
+	what := r.Secret.String()
+	if r.Rule != "" {
+		what += " for the calls of this rule"
+	}
+	fmt.Fprintf(&b, "\nApprove, and %s may use %s %s.", who, what, hold)
 	return b.String()
 }
 

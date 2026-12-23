@@ -92,7 +92,7 @@ func (t Tool) keep(keep func(gateways []string, loc secrets.Location) bool) (Too
 	return kept, len(kept.Secrets) > 0
 }
 
-// servedBy keeps the grants and the approvals of c that name a secret of p.
+// servedBy keeps the grants, the asks and the deny rules of c that name a secret of p.
 func (c Caller) servedBy(p Policy) Caller {
 	has := func(tool, secret string) bool {
 		t, ok := p.Tool(tool)
@@ -112,6 +112,8 @@ func (c Caller) servedBy(p Policy) Caller {
 	}
 	kept.Approvals = maps.Clone(c.Approvals)
 	maps.DeleteFunc(kept.Approvals, func(id SecretID, _ Approval) bool { return !has(id.Tool, id.Name) })
+	kept.AskRules = maps.Clone(c.AskRules)
+	maps.DeleteFunc(kept.AskRules, func(id SecretID, _ []AskRule) bool { return !has(id.Tool, id.Name) })
 	kept.Deny = maps.Clone(c.Deny)
 	maps.DeleteFunc(kept.Deny, func(id SecretID, _ []Rule) bool { return !has(id.Tool, id.Name) })
 	return kept

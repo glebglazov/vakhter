@@ -83,7 +83,7 @@ callers:
   awsagent:
     kind: agent
     grants: {aws: [agent, scoped]}
-    approvals: {aws/agent: session}
+    ask: {aws/agent: session}
   tfagent:
     kind: agent
     grants: {aws: agent}
@@ -96,11 +96,11 @@ callers:
   metered:
     kind: agent
     grants: {github: agent}
-    approvals: {github/agent: 15m}
+    ask: {github/agent: 15m}
   owner:
     kind: human
     grants: {aws: admin}
-    approvals: {aws/admin: 15m}
+    ask: {aws/admin: 15m}
 `
 
 // resolve is the 1Password double. It fails the test when the gateway loads

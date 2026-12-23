@@ -205,9 +205,14 @@ type Caller struct {
 	SessionTTL time.Duration // agents only
 	Proof      Proof
 	Grants     map[string][]string // tool name -> secret names, sorted
-	// Approvals marks the grants whose use waits for an approval on the phone,
-	// and for how long one approval holds. Each key is a granted secret.
+	// Approvals marks the grants whose every use waits for an approval on the
+	// phone, and for how long one approval holds: the ask of a whole grant.
+	// Each key is a granted secret.
 	Approvals map[SecretID]Approval
+	// AskRules lists, for a granted secret of an http tool, the rules whose
+	// calls wait for an approval on the phone, each with its own mark, sorted
+	// (ADR 0070). A grant has Approvals or AskRules in its file, never both.
+	AskRules map[SecretID][]AskRule
 	// Deny lists, for a granted secret of an http tool, the operation rules
 	// whose calls the gateway refuses with that secret (ADR 0069), sorted.
 	Deny map[SecretID][]Rule
@@ -324,15 +329,14 @@ type fileCaller struct {
 	SessionTTL string                `yaml:"session_ttl,omitempty"`
 	Proof      string                `yaml:"proof,omitempty"`
 	Grants     map[string]grantNames `yaml:"grants,omitempty"`
-	Approvals  map[string]string     `yaml:"approvals,omitempty"`
-	// Operations has the operation rules of each grant, by tool/secret.
-	Operations map[string]fileOperations `yaml:"operations,omitempty"`
-}
-
-// fileOperations is the operation rules of one grant. deny is the one kind
-// today; a list of the operations a grant allows (ADR 0033) would sit next to it.
-type fileOperations struct {
-	Deny []string `yaml:"deny"`
+	// Ask has, by tool/secret, a mark for the whole grant or a map from rule
+	// to mark (ADR 0070).
+	Ask map[string]fileAsk `yaml:"ask,omitempty"`
+	// Approvals is the old name of ask, with marks for whole grants only. It
+	// goes away; Files never writes it.
+	Approvals map[string]string `yaml:"approvals,omitempty"`
+	// Deny has the deny rules of each grant, by tool/secret (ADR 0069).
+	Deny map[string][]string `yaml:"deny,omitempty"`
 }
 
 type fileGateway struct {
@@ -910,34 +914,61 @@ func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
 	default:
 		return Caller{}, fmt.Errorf("policy %s: caller %s: kind must be human or agent, got %q", path, name, fc.Kind)
 	}
-	for ref, text := range fc.Approvals {
-		id, err := secrets.ParseID(ref)
-		if err != nil {
-			return Caller{}, fmt.Errorf("policy %s: caller %s: approvals: %w", path, name, err)
-		}
-		if id.Part != "" || !slices.Contains(c.Grants[id.Tool], id.Name) {
-			return Caller{}, fmt.Errorf("policy %s: caller %s: approvals: %s is not a grant of this caller", path, name, id)
-		}
-		a, err := parseApproval(text)
-		if err != nil {
-			return Caller{}, fmt.Errorf("policy %s: caller %s: approvals: %s: %w", path, name, id, err)
-		}
-		if c.Approvals == nil {
-			c.Approvals = map[SecretID]Approval{}
-		}
-		c.Approvals[id] = a
+	if len(fc.Ask) > 0 && len(fc.Approvals) > 0 {
+		return Caller{}, fmt.Errorf("policy %s: caller %s: ask and approvals are one key with two names; move the marks of approvals into ask", path, name)
 	}
-	for ref, ops := range fc.Operations {
+	grant := func(key, ref string) (SecretID, error) {
 		id, err := secrets.ParseID(ref)
 		if err != nil {
-			return Caller{}, fmt.Errorf("policy %s: caller %s: operations: %w", path, name, err)
+			return SecretID{}, fmt.Errorf("policy %s: caller %s: %s: %w", path, name, key, err)
 		}
 		if id.Part != "" || !slices.Contains(c.Grants[id.Tool], id.Name) {
-			return Caller{}, fmt.Errorf("policy %s: caller %s: operations: %s is not a grant of this caller", path, name, id)
+			return SecretID{}, fmt.Errorf("policy %s: caller %s: %s: %s is not a grant of this caller", path, name, key, id)
 		}
-		rules, err := parseRules(ops.Deny)
+		return id, nil
+	}
+	asks := fc.Ask
+	key := "ask"
+	if len(fc.Approvals) > 0 {
+		key = "approvals"
+		asks = make(map[string]fileAsk, len(fc.Approvals))
+		for ref, text := range fc.Approvals {
+			asks[ref] = fileAsk{Mark: text}
+		}
+	}
+	for ref, fa := range asks {
+		id, err := grant(key, ref)
 		if err != nil {
-			return Caller{}, fmt.Errorf("policy %s: caller %s: operations: %s: %w", path, name, id, err)
+			return Caller{}, err
+		}
+		if !fa.ByRule {
+			a, err := parseApproval(fa.Mark)
+			if err != nil {
+				return Caller{}, fmt.Errorf("policy %s: caller %s: %s: %s: %w", path, name, key, id, err)
+			}
+			if c.Approvals == nil {
+				c.Approvals = map[SecretID]Approval{}
+			}
+			c.Approvals[id] = a
+			continue
+		}
+		rules, err := parseAskRules(fa.Rules)
+		if err != nil {
+			return Caller{}, fmt.Errorf("policy %s: caller %s: %s: %s: %w", path, name, key, id, err)
+		}
+		if c.AskRules == nil {
+			c.AskRules = map[SecretID][]AskRule{}
+		}
+		c.AskRules[id] = rules
+	}
+	for ref, texts := range fc.Deny {
+		id, err := grant("deny", ref)
+		if err != nil {
+			return Caller{}, err
+		}
+		rules, err := parseRules(texts)
+		if err != nil {
+			return Caller{}, fmt.Errorf("policy %s: caller %s: deny: %s: %w", path, name, id, err)
 		}
 		if c.Deny == nil {
 			c.Deny = map[SecretID][]Rule{}
@@ -978,17 +1009,20 @@ func (p Policy) checkGrants(c Caller) error {
 			}
 			// A rule matches a method and a path, which only an http tool has.
 			if _, ok := c.Deny[SecretID{Tool: tool, Name: secret}]; ok && t.Kind != ToolHTTP {
-				return fmt.Errorf("policy %s: caller %s: operations: %s/%s: tool %s is of kind %s, and operation rules are for http tools only", c.File, c.Name, tool, secret, tool, t.Kind)
+				return fmt.Errorf("policy %s: caller %s: deny: %s/%s: tool %s is of kind %s, and operation rules are for http tools only", c.File, c.Name, tool, secret, tool, t.Kind)
+			}
+			if _, ok := c.AskRules[SecretID{Tool: tool, Name: secret}]; ok && t.Kind != ToolHTTP {
+				return fmt.Errorf("policy %s: caller %s: ask: %s/%s: tool %s is of kind %s, and operation rules are for http tools only; give the whole grant a mark, such as %s/%s: 15m", c.File, c.Name, tool, secret, tool, t.Kind, tool, secret)
 			}
 			// An agent gets AWS keys only with the rights that its work needs, or
 			// with wider rights only after a person approves on the phone.
 			if c.Kind == Agent && t.Kind == ToolAWS && t.AWS[secret].SessionPolicy == "" && !c.Approvals[SecretID{Tool: tool, Name: secret}].Needed() {
-				return fmt.Errorf("policy %s: caller %s: grant %s/%s: a caller of kind agent may use an aws secret only with a session_policy or an approval on use, and secret %s of tool %s (%s) has no session_policy, and the grant has no approval, for example approvals: {%s/%s: 15m}",
+				return fmt.Errorf("policy %s: caller %s: grant %s/%s: a caller of kind agent may use an aws secret only with a session_policy or an approval on use, and secret %s of tool %s (%s) has no session_policy, and the grant has no approval, for example ask: {%s/%s: 15m}",
 					c.File, c.Name, tool, secret, secret, tool, t.File, tool, secret)
 			}
 			// Keys that may call IAM go out only after a person approves on the phone.
 			if t.AWS[secret].HasMFA() && !c.Approvals[SecretID{Tool: tool, Name: secret}].Needed() {
-				return fmt.Errorf("policy %s: caller %s: grant %s/%s: secret %s of tool %s (%s) has mfa, so the grant needs an approval on use, for example approvals: {%s/%s: 15m}",
+				return fmt.Errorf("policy %s: caller %s: grant %s/%s: secret %s of tool %s (%s) has mfa, so the grant needs an approval on use, for example ask: {%s/%s: 15m}",
 					c.File, c.Name, tool, secret, secret, tool, t.File, tool, secret)
 			}
 		}

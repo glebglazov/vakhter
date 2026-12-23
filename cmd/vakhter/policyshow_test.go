@@ -13,11 +13,11 @@ import (
 const awsPolicy = testPolicy + `  awshuman:
     kind: human
     grants: {aws: [tds, other, user]}
-    approvals: {aws/tds: session}
+    ask: {aws/tds: session}
   awsagent:
     kind: agent
     grants: {aws: [agent, scoped]}
-    approvals: {aws/agent: session}
+    ask: {aws/agent: session}
   none:
     kind: human
 `
@@ -78,7 +78,7 @@ func TestPolicyShowPrintsAnAWSToolWithNoHost(t *testing.T) {
 	}
 	got := as("awshuman")
 	for _, want := range []string{
-		"aws/tds: credential_process → STS AssumeRole arn:aws:iam::123456789012:role/agent, 1h; approval on use: tds (session)\n",
+		"aws/tds: credential_process → STS AssumeRole arn:aws:iam::123456789012:role/agent, 1h; ask: tds (session)\n",
 		"aws/other: credential_process → STS AssumeRole arn:aws:iam::123456789012:role/read, 15m\n",
 		"aws/user: credential_process → STS GetSessionToken, 1h\n",
 	} {
@@ -88,7 +88,7 @@ func TestPolicyShowPrintsAnAWSToolWithNoHost(t *testing.T) {
 	}
 	got = as("awsagent")
 	for _, want := range []string{
-		"aws/agent: credential_process → STS GetFederationToken with a session policy (2 statements), 1h; approval on use: agent (session)\n",
+		"aws/agent: credential_process → STS GetFederationToken with a session policy (2 statements), 1h; ask: agent (session)\n",
 		"aws/scoped: credential_process → STS AssumeRole arn:aws:iam::123456789012:role/admin with a session policy (1 statement), 1h\n",
 	} {
 		if !strings.Contains(got, want) {
@@ -113,7 +113,7 @@ func TestPolicyShowNamesTheMFADeviceAndItsSeedReference(t *testing.T) {
           serial: arn:aws:iam::412041701469:mfa/1Password
           reference: op://TDS/aws-mfa/one-time password
 callers:
-  gleb: {kind: human, grants: {aws-admin: tds}, approvals: {aws-admin/tds: 15m}}
+  gleb: {kind: human, grants: {aws-admin: tds}, ask: {aws-admin/tds: 15m}}
 `)})
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +126,7 @@ callers:
 	if err := showPolicyAs(p, "gleb", &as); err != nil {
 		t.Fatal(err)
 	}
-	if want := "aws-admin/tds: credential_process → STS GetSessionToken with MFA arn:aws:iam::412041701469:mfa/1Password, 15m; approval on use: tds (15m)\n"; !strings.Contains(as.String(), want) {
+	if want := "aws-admin/tds: credential_process → STS GetSessionToken with MFA arn:aws:iam::412041701469:mfa/1Password, 15m; ask: tds (15m)\n"; !strings.Contains(as.String(), want) {
 		t.Errorf("missing %q in\n%s", want, as.String())
 	}
 }
@@ -163,7 +163,7 @@ func TestPolicyShowPrintsTheKeyAndTheLimitsOfAnSSHTool(t *testing.T) {
 	doc := strings.Replace(testPolicy+`  sshuser:
     kind: human
     grants: {ssh: [github, signing]}
-    approvals: {ssh/signing: 15m}
+    ask: {ssh/signing: 15m}
 `, "callers:", `  ssh:
     kind: ssh
     secrets:
@@ -195,7 +195,7 @@ callers:`, 1)
 	}
 	for _, want := range []string{
 		"ssh/github: SSH agent → key " + githubFP + ", logins to github.com\n",
-		"ssh/signing: SSH agent → key " + signingFP + ", sshsig in namespace git; approval on use: signing (15m)\n",
+		"ssh/signing: SSH agent → key " + signingFP + ", sshsig in namespace git; ask: signing (15m)\n",
 	} {
 		if !strings.Contains(as.String(), want) {
 			t.Errorf("show --as lacks %q:\n%s", want, as.String())
@@ -310,7 +310,7 @@ func TestPolicyShowNamesTheConnectAddressOnTheHostsLine(t *testing.T) {
 }
 
 func TestPolicyShowListsTheDenyRulesOfAGrant(t *testing.T) {
-	doc := strings.Replace(testPolicy, "    grants: {github: agent}\n", "    grants: {github: agent}\n    operations:\n      github/agent:\n        deny: [POST /user/repos, POST /graphql createRepository, POST /orgs/*/repos]\n", 1)
+	doc := strings.Replace(testPolicy, "    grants: {github: agent}\n", "    grants: {github: agent}\n    deny:\n      github/agent: [POST /user/repos, POST /graphql createRepository, POST /orgs/*/repos]\n", 1)
 	p, err := policy.LoadFiles(map[string][]byte{"all.yaml": []byte(doc)})
 	if err != nil {
 		t.Fatal(err)
@@ -330,5 +330,24 @@ func TestPolicyShowListsTheDenyRulesOfAGrant(t *testing.T) {
 	showPolicyAs(p, "gleb", &as)
 	if strings.Contains(as.String(), "deny") {
 		t.Fatalf("--as gleb:\n%s", as.String())
+	}
+}
+
+func TestPolicyShowListsTheAskRulesOfAGrant(t *testing.T) {
+	doc := strings.Replace(testPolicy, "    grants: {github: agent}\n", "    grants: {github: agent}\n    ask:\n      github/agent: {POST /orgs/*/repos: command, POST /graphql createRepository: reason 30m}\n    deny:\n      github/agent: [POST /repos/*/*/transfer]\n", 1)
+	p, err := policy.LoadFiles(map[string][]byte{"all.yaml": []byte(doc)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all, as bytes.Buffer
+	printPolicy(p, &all)
+	if want := "    ask:\n      github/agent:\n        POST /graphql createRepository: reason 30m\n        POST /orgs/*/repos: command\n    deny:\n"; !strings.Contains(all.String(), want) {
+		t.Fatalf("policy show:\n%s\nwant\n%s", all.String(), want)
+	}
+	if err := showPolicyAs(p, "coding", &as); err != nil {
+		t.Fatal(err)
+	}
+	if want := "api.github.com: gateway token in Authorization → github/agent; ask: agent asks before POST /graphql createRepository (reason 30m), POST /orgs/*/repos (command); deny: agent refuses POST /repos/*/*/transfer\n"; !strings.Contains(as.String(), want) {
+		t.Fatalf("--as coding:\n%s\nwant\n%s", as.String(), want)
 	}
 }

@@ -87,10 +87,17 @@ func printPolicy(pol policy.Policy, stdout io.Writer) {
 		for _, tool := range sortedKeys(c.Grants) {
 			fmt.Fprintf(stdout, "      %s: %s\n", tool, strings.Join(c.Grants[tool], ", "))
 		}
-		if len(c.Approvals) > 0 {
-			fmt.Fprintln(stdout, "    approval on use:")
-			for _, id := range sortedKeys(approvalNames(c.Approvals)) {
-				fmt.Fprintf(stdout, "      %s: %s\n", id, approvalNames(c.Approvals)[id])
+		if len(c.Approvals) > 0 || len(c.AskRules) > 0 {
+			fmt.Fprintln(stdout, "    ask:")
+			marks, rules := approvalNames(c.Approvals), askRules(c.AskRules)
+			for _, id := range sortedKeys(marks) {
+				fmt.Fprintf(stdout, "      %s: %s\n", id, marks[id])
+			}
+			for _, id := range sortedKeys(rules) {
+				fmt.Fprintf(stdout, "      %s:\n", id)
+				for _, r := range rules[id] {
+					fmt.Fprintf(stdout, "        %s\n", r)
+				}
 			}
 		}
 		if len(c.Deny) > 0 {
@@ -109,6 +116,14 @@ func approvalNames(m map[policy.SecretID]policy.Approval) map[string]string {
 	out := make(map[string]string, len(m))
 	for id, a := range m {
 		out[id.String()] = a.String()
+	}
+	return out
+}
+
+func askRules(m map[policy.SecretID][]policy.AskRule) map[string][]policy.AskRule {
+	out := make(map[string][]policy.AskRule, len(m))
+	for id, rules := range m {
+		out[id.String()] = rules
 	}
 	return out
 }
@@ -226,18 +241,27 @@ func stsCallText(key policy.AWSKey) string {
 	return text
 }
 
-// needsApproval says which of the picks wait for an approval on the phone.
+// needsApproval says which of the picks wait for an approval on the phone:
+// each call, by the mark of the whole grant, or the calls of its ask rules.
 func needsApproval(c policy.Caller, tool string, names []string) string {
 	var marks []string
 	for _, n := range names {
-		if a := c.Approvals[policy.SecretID{Tool: tool, Name: n}]; a.Needed() {
+		id := policy.SecretID{Tool: tool, Name: n}
+		if a := c.Approvals[id]; a.Needed() {
 			marks = append(marks, fmt.Sprintf("%s (%s)", n, a))
+		}
+		if rules := c.AskRules[id]; len(rules) > 0 {
+			texts := make([]string, len(rules))
+			for i, r := range rules {
+				texts[i] = fmt.Sprintf("%s (%s)", r.Rule, r.Approval)
+			}
+			marks = append(marks, n+" asks before "+strings.Join(texts, ", "))
 		}
 	}
 	if len(marks) == 0 {
 		return ""
 	}
-	return "; approval on use: " + strings.Join(marks, ", ")
+	return "; ask: " + strings.Join(marks, "; ")
 }
 
 // denyText lists, for each pick, the calls that its deny rules refuse.

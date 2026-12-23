@@ -57,7 +57,7 @@ type sshRig struct {
 
 const sshRigCallers = `
 callers:
-  gleb: {kind: human, grants: {ssh: [github, signing]}, approvals: {ssh/signing: 15m}}
+  gleb: {kind: human, grants: {ssh: [github, signing]}, ask: {ssh/signing: 15m}}
   coding: {kind: agent, grants: {ssh: bot}}
 `
 
@@ -357,7 +357,7 @@ func encode(b []byte) string {
 func TestTheGatewaySignsWhenAnyGrantOfTheKeyAllowsIt(t *testing.T) {
 	r := newSSHRigWith(t, `
 callers:
-  gleb: {kind: human, grants: {ssh: [github, hetzner, wide]}, approvals: {ssh/wide: 15m}}
+  gleb: {kind: human, grants: {ssh: [github, hetzner, wide]}, ask: {ssh/wide: 15m}}
 `)
 	ap := &fakeApprover{err: ErrWaiting}
 	r.gw.Approver = ap

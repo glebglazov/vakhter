@@ -8,7 +8,8 @@ import (
 	"github.com/glebglazov/vakhter/internal/policy"
 )
 
-// UseRequest is one call that uses a grant marked for approval on use, with
+// UseRequest is one call that a grant's ask covers (a mark of the whole
+// grant, or an ask rule), with
 // what the owner must see to decide: who asks, which secret, which call.
 type UseRequest struct {
 	Caller     string
@@ -24,6 +25,9 @@ type UseRequest struct {
 	Host       string
 	Path       string // without the query string; for an SSH signature, its sshsig namespace
 	Intent     string // the ID of the intent that the call carries, or empty
+	// Rule is the ask rule that the call matched, or empty for the ask of the
+	// whole grant. An approval holds for one rule, or for the whole grant.
+	Rule string
 }
 
 // IntentHeader carries the intent ID on a request that a vakhter client makes

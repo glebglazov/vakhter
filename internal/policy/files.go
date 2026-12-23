@@ -115,20 +115,34 @@ func Files(p Policy) (map[string][]byte, error) {
 			}
 		}
 		for id, a := range c.Approvals {
-			if fc.Approvals == nil {
-				fc.Approvals = map[string]string{}
+			if fc.Ask == nil {
+				fc.Ask = map[string]fileAsk{}
 			}
-			fc.Approvals[id.String()] = a.String()
+			fc.Ask[id.String()] = fileAsk{Mark: a.String()}
+		}
+		for id, rules := range c.AskRules {
+			if fc.Ask == nil {
+				fc.Ask = map[string]fileAsk{}
+			}
+			if _, both := fc.Ask[id.String()]; both {
+				// A met policy can hold both forms for one grant; a file cannot.
+				return nil, fmt.Errorf("write policy: caller %s: %s has a mark for the whole grant and ask rules", c.Name, id)
+			}
+			fa := fileAsk{ByRule: true}
+			for _, r := range rules {
+				fa.Rules = append(fa.Rules, fileAskRule{Rule: r.Rule.String(), Mark: r.Approval.String()})
+			}
+			fc.Ask[id.String()] = fa
 		}
 		for id, rules := range c.Deny {
-			if fc.Operations == nil {
-				fc.Operations = map[string]fileOperations{}
+			if fc.Deny == nil {
+				fc.Deny = map[string][]string{}
 			}
 			texts := make([]string, len(rules))
 			for i, r := range rules {
 				texts[i] = r.String()
 			}
-			fc.Operations[id.String()] = fileOperations{Deny: texts}
+			fc.Deny[id.String()] = texts
 		}
 		f := at(c.File)
 		if f.Callers == nil {
