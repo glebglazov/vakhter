@@ -164,6 +164,46 @@ An agent with no `VAKHTER_REASON` gets 403 at once, and the phone gets
 nothing. A human caller with no reason gets a request that says "No reason
 given."
 
+## Refuse some calls of a grant (you: phone)
+
+A grant can refuse the calls that its secret could make but the caller must
+not. List them as deny rules under `operations` of the caller. The key is the
+secret of the grant, as in `approvals`. This keeps an agent from making a
+GitHub repository with the same token that it uses for all other work:
+
+```yaml
+callers:
+  coding:
+    kind: agent
+    grants: { github: work }
+    operations:
+      github/work:
+        deny:
+          - POST /orgs/*/repos
+          - POST /user/repos
+          - POST /graphql createRepository
+```
+
+A rule is `METHOD /path`, or `METHOD /path field` for a GraphQL endpoint:
+
+- METHOD is an HTTP method in capitals, such as `POST`, or `*` for any.
+- Each `*` in the path is one whole segment: `/orgs/*/repos` matches
+  `/orgs/acme/repos`, and not `/orgs/acme/repos/x`. Case does not count.
+- The field is a GraphQL field name. The rule refuses each call whose
+  document names it anywhere, also as an alias or in a fragment. It also
+  refuses a call whose body the gateway cannot read: larger than 1 MiB,
+  compressed, or not JSON.
+
+A refused call gets 403 and a line in `vakhter audit`, and it does not go
+upstream or to your phone. Rules are for `http` tools only. A new rule
+applies at once when you stage it. A dropped rule waits for
+`vakhter policy approve`. `vakhter policy show` lists the rules, and
+`vakhter policy show --as coding` shows them on the line of each host.
+
+A deny list refuses only what it names. When an API has another way to do the
+same thing, add a rule for it too
+([ADR 0069](adr/0069-a-grant-may-deny-listed-operations.md)).
+
 ## Change the policy (agent, you: phone)
 
 The policy source is the folder that `vakhter init` wrote,
@@ -347,6 +387,7 @@ never holds a secret or a token.
 | 403 `vakhter: this caller has no grant for secret SECRET of tool TOOL` | The pick after `#` is not in the grant. | Fix the pick, or add the secret to the grant. `vakhter policy show --as NAME` lists the grants. |
 | 403 `vakhter: this caller may use several secrets of tool TOOL; add one to the gateway token: #SECRET or #SECRET` | The grant has more than one secret, and the call has no pick. | Use `vakhter://TOOL#SECRET` in the env. |
 | 403 `vakhter: TOOL/SECRET needs your approval, and an agent must say why: set VAKHTER_REASON to the purpose of your task, with the same words for each command of that task, and run the command again` | An agent used a marked grant with no reason. No request went to the phone. | `VAKHTER_REASON='<purpose of the task>' CMD` |
+| 403 `vakhter: caller NAME may not use TOOL/SECRET for this call: deny rule RULE` | A deny rule of the grant refuses the call. | Do the work in another way, or as another caller. To allow the call, remove the rule, then stage and approve. |
 | 403 `vakhter: TOOL/SECRET needs your approval: it waits on your phone; try again after you approve` | Nobody approved in the 30 seconds that the gateway holds the call. | Approve on the phone, then run the command again in 60 seconds. |
 | 403 `vakhter: TOOL/SECRET needs your approval: the request ended with no answer; try again to send a new one` | The request ended with no approval. | Run the command again, and approve the new request. |
 | 403 `vakhter: TOOL/SECRET needs your approval: no approval can be asked: no passkey is enrolled (vakhter proof enroll)` | No passkey can approve a call on use. | `vakhter proof enroll` |

@@ -308,3 +308,27 @@ func TestPolicyShowNamesTheConnectAddressOnTheHostsLine(t *testing.T) {
 		t.Errorf("--as line %q", as.String())
 	}
 }
+
+func TestPolicyShowListsTheDenyRulesOfAGrant(t *testing.T) {
+	doc := strings.Replace(testPolicy, "    grants: {github: agent}\n", "    grants: {github: agent}\n    operations:\n      github/agent:\n        deny: [POST /user/repos, POST /graphql createRepository, POST /orgs/*/repos]\n", 1)
+	p, err := policy.LoadFiles(map[string][]byte{"all.yaml": []byte(doc)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all, as bytes.Buffer
+	printPolicy(p, &all)
+	if want := "    deny:\n      github/agent:\n        POST /graphql createRepository\n        POST /orgs/*/repos\n        POST /user/repos\n"; !strings.Contains(all.String(), want) {
+		t.Fatalf("policy show:\n%s\nwant\n%s", all.String(), want)
+	}
+	if err := showPolicyAs(p, "coding", &as); err != nil {
+		t.Fatal(err)
+	}
+	if want := "api.github.com: gateway token in Authorization → github/agent; deny: agent refuses POST /graphql createRepository, POST /orgs/*/repos, POST /user/repos\n"; !strings.Contains(as.String(), want) {
+		t.Fatalf("--as coding:\n%s\nwant\n%s", as.String(), want)
+	}
+	as.Reset()
+	showPolicyAs(p, "gleb", &as)
+	if strings.Contains(as.String(), "deny") {
+		t.Fatalf("--as gleb:\n%s", as.String())
+	}
+}

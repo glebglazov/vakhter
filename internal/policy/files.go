@@ -120,6 +120,16 @@ func Files(p Policy) (map[string][]byte, error) {
 			}
 			fc.Approvals[id.String()] = a.String()
 		}
+		for id, rules := range c.Deny {
+			if fc.Operations == nil {
+				fc.Operations = map[string]fileOperations{}
+			}
+			texts := make([]string, len(rules))
+			for i, r := range rules {
+				texts[i] = r.String()
+			}
+			fc.Operations[id.String()] = fileOperations{Deny: texts}
+		}
 		f := at(c.File)
 		if f.Callers == nil {
 			f.Callers = map[string]fileCaller{}
