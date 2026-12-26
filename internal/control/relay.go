@@ -111,14 +111,6 @@ type relayState struct {
 	seen  map[string]time.Time  // on a notice hub: used nonces, until when a message with them is too old
 }
 
-// self is this gateway's entry in the running policy.
-func (s *Server) self() (policy.Member, bool) {
-	if s.cfg.Name == "" {
-		return policy.Member{}, false
-	}
-	return s.view.Load().approved.Member(s.cfg.Name)
-}
-
 // openRelay checks a message of another gateway: it is for this gateway, of
 // kind, recent, from a gateway of the running policy that may send it as allowed says, and
 // signed with that gateway's key. The reason of a refusal goes to the log, and
@@ -132,7 +124,7 @@ func (s *Server) openRelay(signed gatewaykey.Signed, kind string, allowed func(f
 	if !ok {
 		return relayMessage{}, fmt.Errorf("this gateway %q is not in the gateways of the policy", s.cfg.Name)
 	}
-	from, ok := s.view.Load().approved.Member(claim.From)
+	from, ok := s.gateway(claim.From)
 	if !ok {
 		return relayMessage{}, fmt.Errorf("a relay message from %q, which is not in the gateways of the policy", claim.From)
 	}
@@ -147,7 +139,7 @@ func (s *Server) openRelay(signed gatewaykey.Signed, kind string, allowed func(f
 		return relayMessage{}, fmt.Errorf("a relay message from %s for %q", from.Name, claim.To)
 	case claim.Time.Before(now.Add(-relaySkew)) || claim.Time.After(now.Add(relaySkew)):
 		return relayMessage{}, fmt.Errorf("a relay message from %s with the time %s, too far from now", from.Name, claim.Time.Format(time.RFC3339))
-	case !allowed(from, me):
+	case !allowed(from.links, me):
 		return relayMessage{}, fmt.Errorf("the policy does not let %s send %s to %s", from.Name, kind, me.Name)
 	}
 	return claim, nil
@@ -313,14 +305,6 @@ func (s *Server) postRelay(ctx context.Context, to, path string, m gatewaykey.Si
 		return fmt.Errorf("%s refused it (HTTP %d); its log says why", to, res.StatusCode)
 	}
 	return nil
-}
-
-// gatewayURL is the approval page of another gateway.
-func (s *Server) gatewayURL(name string) (string, error) {
-	if s.cfg.GatewayURL != nil {
-		return s.cfg.GatewayURL(name), nil
-	}
-	return s.memberOrigin(name)
 }
 
 // RelayValues is the asker side: it takes the values of a send that answers

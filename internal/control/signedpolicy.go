@@ -8,11 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/audit"
@@ -262,37 +260,14 @@ func (s *Server) takeSigned(signed gatewaykey.Signed) (string, []string, error) 
 // from this gateway's own page.
 func (s *Server) policyOrigins() ([]string, error) {
 	origins := []string{s.cfg.Party.Origin}
-	for _, m := range s.view.Load().approved.Members {
-		if m.Name == s.cfg.Name {
-			continue
-		}
-		o, err := s.memberOrigin(m.Name)
+	for _, g := range s.otherGateways() {
+		o, err := s.memberOrigin(g.Name)
 		if err != nil {
 			return nil, err
 		}
 		origins = append(origins, o)
 	}
 	return origins, nil
-}
-
-// memberOrigin is the approval page of another gateway: its name in the
-// tailnet domain of this gateway's page, at the same port.
-func (s *Server) memberOrigin(name string) (string, error) {
-	// The passkey address may be the tailnet itself, so the domain comes
-	// from the page's own name.
-	u, err := url.Parse(s.cfg.Party.Origin)
-	if err != nil || s.cfg.Party.Origin == "" {
-		return "", errors.New("this gateway has no approval page, so it cannot reach another gateway")
-	}
-	_, domain, ok := strings.Cut(u.Hostname(), ".")
-	if !ok {
-		return "", errors.New("this gateway has no approval page, so it cannot reach another gateway")
-	}
-	host := name + "." + domain
-	if port := u.Port(); port != "" {
-		host += ":" + port
-	}
-	return "https://" + host, nil
 }
 
 // carryLoop sends the newest signed policy to each other gateway of the
@@ -323,22 +298,22 @@ func (s *Server) carryLoop(ctx context.Context) {
 func (s *Server) carryOnce(ctx context.Context, took map[string]uint64) bool {
 	s.mu.Lock()
 	newest := s.signed.Newest
-	members := s.view.Load().approved.Members
+	others := s.otherGateways()
 	s.mu.Unlock()
 	if newest == nil || s.cfg.Name == "" || s.cfg.Party.Origin == "" {
 		return true
 	}
 	all := true
-	for _, m := range members {
-		if m.Name == s.cfg.Name || took[m.Name] >= newest.Version {
+	for _, g := range others {
+		if took[g.Name] >= newest.Version {
 			continue
 		}
-		if err := s.sendSigned(ctx, m.Name, newest); err != nil {
-			s.logf("signed policy: send version %d to %s: %v", newest.Version, m.Name, err)
+		if err := s.sendSigned(ctx, g.Name, newest); err != nil {
+			s.logf("signed policy: send version %d to %s: %v", newest.Version, g.Name, err)
 			all = false
 			continue
 		}
-		took[m.Name] = newest.Version
+		took[g.Name] = newest.Version
 	}
 	return all
 }
