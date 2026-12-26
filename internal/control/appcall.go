@@ -34,12 +34,13 @@ const (
 // appCalls is what the calls of apps share.
 type appCalls struct {
 	mu      sync.Mutex
-	seen    map[string]time.Time // used nonces, until when a call with them is too old
-	changed chan struct{}        // closed at the next change that a pull shows
+	seen    map[string]time.Time         // used nonces, until when a call with them is too old
+	changed chan struct{}                // closed at the next change that a pull shows
+	ends    map[approval.KeyID]time.Time // by read key: when the app said that it stops
 }
 
 func newAppCalls() appCalls {
-	return appCalls{seen: map[string]time.Time{}, changed: make(chan struct{})}
+	return appCalls{seen: map[string]time.Time{}, changed: make(chan struct{}), ends: map[approval.KeyID]time.Time{}}
 }
 
 // wake ends the wait of each open pull, which then looks for what is new.
@@ -54,6 +55,13 @@ func (a *appCalls) next() <-chan struct{} {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.changed
+}
+
+// endOf is when the app with this read key stops; zero: it did not say.
+func (a *appCalls) endOf(by approval.KeyID) time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.ends[by]
 }
 
 // firstUse refuses a nonce that the app used before.
@@ -136,6 +144,11 @@ func (s *Server) pull(ctx context.Context, by approval.KeyID, body json.RawMessa
 		return approve.PullAnswer{}, err
 	}
 	slices.Sort(has.Requests)
+	if has.Ends > 0 {
+		s.apps.mu.Lock()
+		s.apps.ends[by] = time.Unix(has.Ends, 0)
+		s.apps.mu.Unlock()
+	}
 	timer := time.NewTimer(s.cfg.PullWait)
 	defer timer.Stop()
 	for waited := false; ; {

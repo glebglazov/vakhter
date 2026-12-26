@@ -3,6 +3,7 @@ package control
 import (
 	"bytes"
 	"context"
+	"encoding/base32"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -120,17 +121,12 @@ func noPasskey(c *Config) {
 	c.UseWait, c.ProofWait = 3*time.Second, 3*time.Second
 }
 
-// startWithApps starts a gateway whose address serves the app routes too, as a
-// later version of the approval page does.
+// startWithApps starts a gateway and gives its address.
 func (p *signedPair) startWithApps(name string, tweak ...func(*Config)) (*rig, string) {
 	r := p.start(name, "", tweak...)
-	page, apps := approve.Handler(r.srv), approve.AppHandler(r.srv)
+	page := approve.Handler(r.srv)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		req.RemoteAddr = "100.100.1.2:40000"
-		if strings.HasPrefix(req.URL.Path, "/app/") || req.URL.Path == "/relay/roster" {
-			apps.ServeHTTP(w, req)
-			return
-		}
 		page.ServeHTTP(w, req)
 	}))
 	p.t.Cleanup(srv.Close)
@@ -457,22 +453,74 @@ func TestAPullWithNothingNewAnswersInTime(t *testing.T) {
 	}
 }
 
-func TestThePageDoesNotServeTheAppsYet(t *testing.T) {
+func TestTheAppRoutesAreForTheTailnetOnly(t *testing.T) {
 	r := newRig(t, defaultFiles())
-	for _, route := range []string{approve.AppPull, approve.AppApprove, "/app/pair", "/relay/roster"} {
+	for _, route := range []string{approve.AppPull, approve.AppApprove, "/app/invite", "/app/pair", "/relay/roster"} {
 		req := httptest.NewRequest("POST", route, strings.NewReader("{}"))
-		req.RemoteAddr = "100.100.1.2:40000"
+		req.RemoteAddr = "192.168.1.5:40000"
 		w := httptest.NewRecorder()
 		approve.Handler(r.srv).ServeHTTP(w, req)
-		if w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
+		if w.Code != http.StatusForbidden {
 			t.Errorf("%s: %d", route, w.Code)
 		}
 	}
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/app/pair", strings.NewReader("{}"))
-	req.RemoteAddr = "192.168.1.5:40000"
-	approve.AppHandler(r.srv).ServeHTTP(w, req)
-	if w.Code != http.StatusForbidden {
-		t.Errorf("an address outside the tailnet: %d", w.Code)
+}
+
+func TestSudoVakhterPairOverTheSocket(t *testing.T) {
+	p := newSignedPair(t)
+	r, url := p.startWithApps("macbook-tds-1")
+	a := newApp(p)
+	a.sign(p.listed("macbook-tds-1"))
+	if got := r.open(r.owner, "pair.start", nil).errorText(); !strings.Contains(got, "sudo") {
+		t.Errorf("the owner without root: %q", got)
+	}
+	s := r.open(0, "pair.start", nil)
+	inv := s.challenge().Invite
+	if inv == nil {
+		t.Fatal("no invite")
+	}
+	// The phone reads the code, or the owner types the host and the secret.
+	f := strings.Fields(inv.Code)
+	if len(f) != 4 || f[0] != "VAKHTER-GATEWAY/1" || f[1] != inv.Host || f[2] != p.macKey.Public().String() || f[3] != inv.Secret || len(inv.Secret) != 26 {
+		t.Fatalf("the code: %q", inv.Code)
+	}
+	raw, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(inv.Secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := approval.Invite{Host: inv.Host, Key: p.macKey.Public(), Secret: [16]byte(raw)}
+	status, body := a.post(url+"/app/invite", struct{}{})
+	var offer approval.KeyOffer
+	if err := json.Unmarshal(body, &offer); err != nil || status != 200 || !bytes.Equal(offer.Check, seen.Offer().Check) {
+		t.Errorf("the key for a typed secret: %d %s", status, body)
+	}
+	if status, _ := a.post(url+"/app/pair", welcome(seen, a.versions)); status != 200 {
+		t.Fatalf("pair: %d", status)
+	}
+	result[PairOffer](t, s)
+	got := result[RosterStatus](t, r.open(0, "pair.confirm", PairConfirmArgs{Digits: a.now.Hash().Digits()}))
+	if got.Version != 1 || !got.Listed || len(got.Approvers) != 1 {
+		t.Errorf("paired: %+v", got)
+	}
+	if status, _ := a.post(url+"/app/invite", struct{}{}); status != http.StatusForbidden {
+		t.Errorf("the key with no invite: %d", status)
+	}
+}
+
+func TestALeftPairCommandClosesItsInvite(t *testing.T) {
+	r := newRig(t, defaultFiles(), func(c *Config) { c.Name = "macbook-tds-1" })
+	s := r.open(0, "pair.start", nil)
+	s.challenge()
+	s.conn.Close()
+	eventually(t, "the invite is closed", func() bool { _, err := r.srv.OfferKey(); return err != nil })
+}
+
+func TestStatusSaysWhenAnAppStops(t *testing.T) {
+	p, r, url, a := pairedMac(t)
+	ends := time.Now().Add(20 * 24 * time.Hour).Unix()
+	a.pull(url, p.macKey.Public(), approve.PullRequest{Requests: []string{}, Ends: ends})
+	st := result[Status](t, r.open(r.owner, "status", nil))
+	if st.Roster == nil || len(st.Roster.Approvers) != 1 || st.Roster.Approvers[0].Ends.Unix() != ends {
+		t.Errorf("roster: %+v", st.Roster)
 	}
 }

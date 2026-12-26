@@ -385,5 +385,6 @@ Check: `vakhter doctor`.
 ## Next
 
 - [Using vakhter](using.md): daily use, and what to do on each error.
+- [The vakhter app](app.md): approve on an iPhone or iPad.
 - [Secrets](secrets.md): how a secret gets to a gateway.
 - `vakhter help` lists every command.

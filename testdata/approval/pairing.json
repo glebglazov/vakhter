@@ -1,0 +1,41 @@
+{
+  "code": "VAKHTER-GATEWAY/1 laptop.example.ts.net:7843 ed25519:+NylUED9cJdXzd0HjOg7y49C61JzPnCNQ92wshfK7D8= GAYTEMZUGU3DOOBZMFRGGZDFMY",
+  "host": "laptop.example.ts.net:7843",
+  "key": "ed25519:+NylUED9cJdXzd0HjOg7y49C61JzPnCNQ92wshfK7D8=",
+  "secret": "MDEyMzQ1Njc4OWFiY2RlZg==",
+  "typed": "GAYTEMZUGU3DOOBZMFRGGZDFMY",
+  "offer": {
+    "key": "ed25519:+NylUED9cJdXzd0HjOg7y49C61JzPnCNQ92wshfK7D8=",
+    "check": "aqSs1EQIYHVLDiHG2Ig8ASHo+QPvWA3U6UWgECJJSYA="
+  },
+  "welcome": {
+    "roster": [
+      {
+        "kind": "roster",
+        "body": "eyJ2ZXJzaW9uIjoxfQ==",
+        "by": "6ddb921cd9bcca99d7b81f2faf59ebb0ca7d1cf53ee184f8ba999d9e0d9ab508",
+        "sig": "MEQCIEjqhMsuldC1hDWZlpM63FKxJQ5fJNt5wfipILTlUA4/AiAn9oMYaxj3lermhhPcd/AepputQ0i9f27zbSydz2/5Gw=="
+      },
+      {
+        "kind": "roster",
+        "body": "eyJ2ZXJzaW9uIjoyfQ==",
+        "by": "6ddb921cd9bcca99d7b81f2faf59ebb0ca7d1cf53ee184f8ba999d9e0d9ab508",
+        "sig": "MEUCICr3ntXoRzii+5NX9Bet48rKVqCCITlrxj4LmLo1CsZ1AiEAruQfuW8VHvwTCpcu6iNLo1noVQuEpi1k/Z/E2VUIiLw="
+      }
+    ],
+    "check": "+5RL2DYQ3ohWXVzlB/KcP6xbZ1af1Niko9VqkJxJAA0="
+  },
+  "hash": "92dd2a14142b6c663395538e04dcd0ce21e62131f0894a0e20651ba4f1fd1283",
+  "digits": "636262",
+  "answer": {
+    "payload": "eyJraW5kIjoidmFraHRlci9hcHAtYW5zd2VyLzEiLCJub25jZSI6IjkyZGQyYTE0MTQyYjZjNjYzMzk1NTM4ZTA0ZGNkMGNlMjFlNjIxMzFmMDg5NGEwZTIwNjUxYmE0ZjFmZDEyODMifQ==",
+    "sig": "32yEcZ2ERzoJVHiTTXgCXZ2crlRvlnlaDT6Xev9M567TGUm1y42pP8/MofVlTG8OMtGdrvVCF7kBHbCdF4Y7CQ=="
+  },
+  "read": "p256:BE9EUgfAs2mZsfd59wjVoUmYPW7dZCdbywgZIKZ5Towu6U7+AUL8/yOTdtnOou9bAuAaDNNGYSpYuTirHJDKrQs=",
+  "call": {
+    "payload": "eyJnYXRld2F5IjoiZWQyNTUxOTorTnlsVUVEOWNKZFh6ZDBIak9nN3k0OUM2MUp6UG5DTlE5MndzaGZLN0Q4PSIsInJvdXRlIjoiL2FwcC9wdWxsIiwidGltZSI6MTgwMDAwMDAwMCwibm9uY2UiOiJibTl1WTJVIiwiYm9keSI6eyJyZXF1ZXN0cyI6W119fQ==",
+    "by": "6ddb921cd9bcca99d7b81f2faf59ebb0ca7d1cf53ee184f8ba999d9e0d9ab508",
+    "sig": "MEQCIBaAhc0Y1pdPdEm6R16cTdyHGJJSLzbHPB6uknDuN7hTAiAaYwPSqVvZs4viAc4y3bXxGyY/yZYY6rrJPZvirEJOGQ=="
+  },
+  "message": "dmFraHRlciBhcHAgY2FsbCAxCnsiZ2F0ZXdheSI6ImVkMjU1MTk6K055bFVFRDljSmRYemQwSGpPZzd5NDlDNjFKelBuQ05ROTJ3c2hmSzdEOD0iLCJyb3V0ZSI6Ii9hcHAvcHVsbCIsInRpbWUiOjE4MDAwMDAwMDAsIm5vbmNlIjoiYm05dVkyVSIsImJvZHkiOnsicmVxdWVzdHMiOltdfX0="
+}

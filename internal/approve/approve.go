@@ -49,6 +49,7 @@ type DeviceLink struct {
 
 // Backend is the gateway side of the page. The control server implements it.
 type Backend interface {
+	AppBackend
 	Party() proof.Party
 	Pending() []Pending                          // operations waiting for a passkey
 	Prove(nonce string, a proof.Assertion) error // one use per nonce
@@ -144,6 +145,7 @@ func Handler(b Backend) http.Handler {
 	mux.HandleFunc("POST /relay/values", s.gate(onTailnet, s.relay(s.b.RelayValues)))
 	mux.HandleFunc("POST /relay/notice", s.gate(onTailnet, s.relay(s.b.Notice)))
 	mux.HandleFunc("POST /relay/policy", s.gate(onTailnet, s.relay(s.b.SignedPolicy)))
+	s.appRoutes(mux)
 	mux.Handle("GET /app.js", asset("web/app.js", "text/javascript; charset=utf-8"))
 	mux.Handle("GET /notices.js", asset("web/notices.js", "text/javascript; charset=utf-8"))
 	// The service worker is at the root so that its scope holds /op/*.

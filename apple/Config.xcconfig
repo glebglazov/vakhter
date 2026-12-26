@@ -1,0 +1,6 @@
+// Your Apple team and app ID are in Local.xcconfig, which git does not have:
+//   DEVELOPMENT_TEAM = ABCDE12345
+//   PRODUCT_BUNDLE_IDENTIFIER = com.example.vakhter
+// A simulator build works without it.
+PRODUCT_BUNDLE_IDENTIFIER = dev.vakhter.app
+#include? "Local.xcconfig"

@@ -32,7 +32,7 @@ BIN     := bin/vakhter
 # Every file, not only Go: the approval page embeds its web files.
 SOURCES := $(shell find cmd internal -type f -not -name '*_test.go') go.mod go.sum
 
-.PHONY: all build install uninstall deploy test vet clean
+.PHONY: all build install uninstall deploy test app-test vet clean
 
 all: build
 
@@ -53,6 +53,9 @@ deploy:
 
 test:
 	$(GO) test ./...
+
+app-test:
+	swift test --package-path apple/VakhterKit
 
 vet:
 	$(GO) vet ./...

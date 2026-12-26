@@ -326,6 +326,7 @@ func (d *doctor) checks() []check {
 		{"a passkey can approve", []string{"socket answers this user"}, (*doctor).checkPasskeys},
 		{"Touch ID can prove", []string{"socket answers this user"}, (*doctor).checkTouchID},
 		{"notice hub", []string{"socket answers this user"}, (*doctor).checkNoticeHub},
+		{"roster", []string{"socket answers this user"}, (*doctor).checkRoster},
 		{"policy version", []string{"socket answers this user"}, (*doctor).checkPolicyVersion},
 		{"tailnet", []string{installed}, (*doctor).checkTailnet},
 		{"approval page answers", []string{"tailnet", "socket answers this user"}, (*doctor).checkPage},
@@ -667,6 +668,28 @@ func (d *doctor) checkNoticeHub() []finding {
 	}
 	return out
 }
+
+// checkRoster shows the roster, so that a person can compare the gateways. A
+// gateway works with no roster, so none is no fault.
+func (d *doctor) checkRoster() []finding {
+	r := d.status.Roster
+	if r != nil && !r.Listed {
+		return []finding{{verdict: warn, detail: "this gateway is not on its own roster, so no app can approve here", fix: "sudo vakhter pair --replace"}}
+	}
+	out := ok(rosterLine(r))
+	if r == nil {
+		return out
+	}
+	for _, a := range r.Approvers {
+		if left := time.Until(a.Ends); !a.Ends.IsZero() && left < appWarning {
+			out = append(out, finding{verdict: warn, detail: fmt.Sprintf("the vakhter app on %s stops on %s, when its Apple profile ends", a.Name, a.Ends.Local().Format("2 Jan 2006")), fix: "build the app again and install it on " + a.Name})
+		}
+	}
+	return out
+}
+
+// appWarning is how long before its end the app and doctor warn.
+const appWarning = 30 * 24 * time.Hour
 
 // checkPolicyVersion says which signed policy version runs. A signed policy
 // that waits is a warning: a passkey approved files on another gateway that

@@ -30,6 +30,32 @@ type Challenge struct {
 	Accepts []policy.ProofKind `json:"accepts,omitempty"`
 	Link    string             `json:"link,omitempty"` // the approval page, when it runs
 	Expires time.Time          `json:"expires"`
+	// Invite is set by pair.start, which asks for no proof.
+	Invite *InviteText `json:"invite,omitempty"`
+}
+
+// InviteText is what sudo vakhter pair shows: the QR code, or the host and the
+// secret for a person who types them.
+type InviteText struct {
+	Code   string `json:"code"`
+	Host   string `json:"host"`
+	Secret string `json:"secret"`
+}
+
+// PairArgs opens a pairing. Replace throws away the roster of the gateway when
+// the pairing ends well.
+type PairArgs struct {
+	Replace bool `json:"replace,omitempty"`
+}
+
+// PairOffer says that a phone answered. It does not give the digits: the owner
+// must read them on the phone.
+type PairOffer struct {
+	Expires time.Time `json:"expires"`
+}
+
+type PairConfirmArgs struct {
+	Digits string `json:"digits"`
 }
 
 // Reply is one line from the gateway: a challenge, then a result or an error.
@@ -271,6 +297,24 @@ type Status struct {
 	// from, in hex. A build number cannot say this: a dirty build has the
 	// same number as the last clean one.
 	BinarySHA256 string `json:"binary_sha256,omitempty"`
+	// Roster is nil while the gateway is not paired.
+	Roster *RosterStatus `json:"roster,omitempty"`
+}
+
+// RosterStatus is the roster of the gateway, for status and doctor.
+type RosterStatus struct {
+	Version   uint64           `json:"version"`
+	Hash      string           `json:"hash"` // short, to compare gateways
+	Approvers []ApproverStatus `json:"approvers"`
+	Gateways  []string         `json:"gateways"`
+	Listed    bool             `json:"listed"` // false: the owner took this gateway off it
+}
+
+// ApproverStatus is one app on the roster. Ends is when Apple stops it, as the
+// app said since this gateway started; zero: not known.
+type ApproverStatus struct {
+	Name string    `json:"name"`
+	Ends time.Time `json:"ends,omitzero"`
 }
 
 // TouchIDStatus says how far Touch ID is ready, for status and doctor.

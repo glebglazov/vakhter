@@ -1,0 +1,142 @@
+import Foundation
+
+/// Sends one POST and gives the status and the body.
+public typealias Transport = @Sendable (URL, Data) async throws -> (Int, Data)
+
+/// HTTPS with the checks of the system. A pull stays open for 25 seconds.
+public let network: Transport = { url, body in
+    var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 40)
+    r.httpMethod = "POST"
+    r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    r.httpBody = body
+    let (data, response) = try await URLSession.shared.data(for: r)
+    return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
+}
+
+/// The gateway does not know this app, or takes no answer to its invite now. It
+/// gives no reason.
+public struct Refused: LocalizedError, Equatable {
+    public var errorDescription: String? { "The computer refused this app." }
+}
+
+public struct AppRequest: Codable, Hashable, Sendable {
+    public let nonce: String
+    public let text: String
+    public let expires: Int64
+
+    public var ends: Date { Date(timeIntervalSince1970: TimeInterval(expires)) }
+}
+
+public struct PullAnswer: Decodable, Sendable {
+    public let roster: [Signed]?
+    public let requests: [AppRequest]
+}
+
+/// One gateway on the roster, as an app calls it.
+public struct GatewayClient: Sendable {
+    let host: Host
+    let key: GatewayKey
+    let read: any SigningKey
+    let transport: Transport
+
+    public init(host: Host, key: GatewayKey, read: any SigningKey, transport: @escaping Transport = network) {
+        (self.host, self.key, self.read, self.transport) = (host, key, read, transport)
+    }
+
+    private struct PullRequest: Encodable {
+        let roster: Hash?
+        let requests: [String]
+        let ends: Int64?
+    }
+
+    /// Waits until the gateway has something that the app does not show yet, or
+    /// for 25 seconds. `ends` is when Apple stops this app.
+    public func pull(has roster: Hash?, showing requests: [String] = [], ends: Date? = nil) async throws -> PullAnswer {
+        let body = PullRequest(roster: roster, requests: requests, ends: ends.map { Int64($0.timeIntervalSince1970) })
+        guard let out: PullAnswer = try await call("/app/pull", body) else { throw Failure("The answer of the computer is empty.") }
+        return out
+    }
+
+    /// Gives the gateway one approval.
+    public func approve(_ signed: Signed) async throws {
+        let _: Empty? = try await call("/app/approve", signed)
+    }
+
+    private struct Empty: Decodable {}
+
+    struct SignedCall: Codable {
+        let payload: Data
+        let by: Hash
+        let sig: Data
+
+        static func message(_ payload: Data) -> Data { Data("vakhter app call 1\n".utf8) + payload }
+    }
+
+    private struct Call<Body: Encodable>: Encodable {
+        let gateway: GatewayKey
+        let route: String
+        let time: Int64
+        let nonce: String
+        let body: Body
+    }
+
+    private func call<Out: Decodable>(_ route: String, _ body: some Encodable) async throws -> Out? {
+        let nonce = UUID().uuidString
+        let payload = try JSONEncoder().encode(
+            Call(gateway: key, route: route, time: Int64(Date.now.timeIntervalSince1970), nonce: nonce, body: body))
+        let sig = try await read.sign(SignedCall.message(payload), reason: "")
+        let data = try await post(host, route, SignedCall(payload: payload, by: read.publicKey.id, sig: sig), transport)
+        return try openAnswer(data, from: key, nonce: nonce)
+    }
+}
+
+private func post(_ host: Host, _ route: String, _ body: some Encodable, _ transport: Transport) async throws -> Data {
+    let (status, data) = try await transport(host.url.appending(path: route), JSONEncoder().encode(body))
+    switch status {
+    case 200: return data
+    case 403: throw Refused()
+    default: throw Failure("The computer answered with the status \(status).")
+    }
+}
+
+private struct Answer<Body: Decodable>: Decodable {
+    let kind: String
+    let nonce: String
+    let error: String?
+    let body: Body?
+}
+
+/// Checks that the gateway signed this answer, and that it is for this call.
+func openAnswer<Body: Decodable>(_ data: Data, from key: GatewayKey, nonce: String) throws -> Body? {
+    let payload = try key.open(JSONDecoder().decode(GatewaySigned.self, from: data))
+    let answer = try JSONDecoder().decode(Answer<Body>.self, from: payload)
+    guard answer.kind == "vakhter/app-answer/1", answer.nonce == nonce
+    else { throw Failure("The computer sent the answer to another call.") }
+    if let error = answer.error, !error.isEmpty { throw Failure(error) }
+    return answer.body
+}
+
+extension Invite {
+    /// Makes the invite from what a person typed. The gateway then gives its key,
+    /// with a check that only the holder of the secret can make.
+    public init(host: Host, typed: String, transport: Transport = network) async throws {
+        let secret = try Self.secret(typed: typed)
+        let data = try await post(host, "/app/invite", [String: String](), transport)
+        let offer = try JSONDecoder().decode(KeyOffer.self, from: data)
+        self.init(host: host, key: offer.key, secret: secret)
+        guard fits(offer) else { throw Failure("The code does not fit this computer. Look at the code again.") }
+    }
+
+    /// Answers the invite. It returns only when the gateway signed that it took
+    /// this roster and no other: only then may the app show the digits.
+    public func answer(with chain: Chain, transport: Transport = network) async throws {
+        let data: Data
+        do {
+            data = try await post(host, "/app/pair", welcome(chain.signed), transport)
+        } catch is Refused {
+            throw Failure("Not paired. The code is old, or somebody else used it first. Run “sudo vakhter pair” again.")
+        }
+        struct Empty: Decodable {}
+        let _: Empty? = try openAnswer(data, from: key, nonce: chain.newest.hash.description)
+    }
+}

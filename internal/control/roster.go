@@ -178,6 +178,23 @@ func (s *Server) takeRoster(versions []approval.Signed) (bool, error) {
 	return true, s.keepRoster(next)
 }
 
+// rosterStatus is the roster for a person: its version, its short hash to
+// compare gateways, and the names on it. nil: not paired.
+func (s *Server) rosterStatus() *RosterStatus {
+	r := s.rosterNow()
+	if r.Version == 0 {
+		return nil
+	}
+	out := &RosterStatus{Version: r.Version, Hash: r.Hash().String()[:12], Listed: s.appsReady()}
+	for _, a := range r.Approvers {
+		out.Approvers = append(out.Approvers, ApproverStatus{Name: a.Name, Ends: s.apps.endOf(a.Read.ID())})
+	}
+	for _, g := range r.Gateways {
+		out.Gateways = append(out.Gateways, g.Name)
+	}
+	return out
+}
+
 func describeRoster(r roster.Roster) string {
 	return fmt.Sprintf("version %d: %d approvers, %d gateways", r.Version, len(r.Approvers), len(r.Gateways))
 }
