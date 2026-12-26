@@ -17,6 +17,9 @@ const (
 	// AppPush takes the apns.Address of the app, from the gateway that says
 	// Notices in its PullAnswer.
 	AppPush = "/app/push"
+	// AppWelcome takes the approval.MacWelcome of a phone that adds a Mac app,
+	// at the gateway of that Mac.
+	AppWelcome = "/app/welcome"
 )
 
 // PullRequest is what an app has. The gateway holds the call open until it has
@@ -36,6 +39,8 @@ type PullAnswer struct {
 	// Notices: this gateway sends notices through Apple, so it wants the push
 	// address of the app.
 	Notices bool `json:"notices,omitempty"`
+	// Welcome is for a Mac app that has no roster yet.
+	Welcome *approval.MacWelcome `json:"welcome,omitempty"`
 }
 
 // AppRequest is an operation that waits for an app. The app signs its nonce and
@@ -66,7 +71,7 @@ type AppBackend interface {
 // itself by its signature. A refusal is a 403 with no detail.
 func (s *server) appRoutes(mux *http.ServeMux) {
 	b := s.b
-	for _, route := range []string{AppPull, AppApprove, AppPush} {
+	for _, route := range []string{AppPull, AppApprove, AppPush, AppWelcome} {
 		mux.HandleFunc("POST "+route, s.gate(onTailnet, answer(func(ctx context.Context, c approval.SignedCall) (gatewaykey.Signed, error) {
 			return b.AppCall(ctx, route, c)
 		})))

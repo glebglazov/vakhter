@@ -6,7 +6,7 @@ struct HomeView: View {
     @State private var sheet: Sheet?
 
     enum Sheet: Identifiable {
-        case addComputer, addDevice
+        case addComputer, addDevice, addMac
         case remove(String, (inout Roster) -> Void)
         case repair(Chain)
 
@@ -14,6 +14,7 @@ struct HomeView: View {
             switch self {
             case .addComputer: "computer"
             case .addDevice: "device"
+            case .addMac: "mac"
             case .remove(let name, _): "remove " + name
             case .repair: "repair"
             }
@@ -43,6 +44,7 @@ struct HomeView: View {
                 Menu("Add", systemImage: "plus") {
                     Button("Add a computer", systemImage: "desktopcomputer") { sheet = .addComputer }
                     Button("Add an iPhone or iPad", systemImage: "ipad.and.iphone") { sheet = .addDevice }
+                    Button("Add a Mac app", systemImage: "macbook") { sheet = .addMac }
                 }
             }
             .sheet(item: $sheet) { s in
@@ -50,6 +52,7 @@ struct HomeView: View {
                     switch s {
                     case .addComputer: PairView()
                     case .addDevice: AddDeviceView()
+                    case .addMac: AddMacView()
                     case .remove(let name, let change):
                         ChangeView(title: "Take “\(name)” off") { try model.proposal(change) }
                     case .repair(let other):

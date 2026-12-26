@@ -16,23 +16,51 @@ import (
 
 const sandboxAppID = "dev.vakhter.sandbox"
 
-// sandboxDevices gives the simulator device type of each name in list.
-func sandboxDevices(list string) ([]string, error) {
+// sandboxDevices gives the simulator device type of each name in list, and
+// whether the app opens on this Mac too.
+func sandboxDevices(list string) (out []string, mac bool, err error) {
 	if list == "none" || list == "" {
-		return nil, nil
+		return nil, false, nil
 	}
-	var out []string
 	for _, name := range strings.Split(list, ",") {
 		switch name {
 		case "iphone":
 			out = append(out, "iPhone 17")
 		case "ipad":
 			out = append(out, "iPad Pro 11-inch (M5)")
+		case "mac":
+			mac = true
 		default:
-			return nil, fmt.Errorf("--app %q: use iphone, ipad, iphone,ipad or none", list)
+			return nil, false, fmt.Errorf("--app %q: use iphone, ipad and mac, with commas, or none", list)
 		}
 	}
-	return out, nil
+	return out, mac, nil
+}
+
+// startMacApp builds the app with the compile flag SANDBOX and opens it. That
+// build has keys in memory that ask for no finger, and it finds the gateway
+// "one" in dir. It gives what closes the app.
+func startMacApp(ctx context.Context, source, dir string, log io.Writer) (func(), error) {
+	apple := filepath.Join(source, "apple")
+	products := filepath.Join(apple, "build", "sandbox-mac")
+	fmt.Fprintln(log, "Building the Mac app ...")
+	if _, err := tool(ctx, "xcodebuild", "-quiet", "-project", filepath.Join(apple, "Vakhter.xcodeproj"), "-scheme", "VakhterMac",
+		"-configuration", "Debug", "-derivedDataPath", products, "PRODUCT_BUNDLE_IDENTIFIER="+sandboxAppID,
+		"SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG SANDBOX", "CODE_SIGN_STYLE=Manual", "CODE_SIGN_IDENTITY=-",
+		"CODE_SIGN_ENTITLEMENTS=", "INFOPLIST_FILE=VakhterMacSandbox.plist", // macOS refuses a CA of our own without it
+		"ONLY_ACTIVE_ARCH=YES", "build"); err != nil {
+		return nil, err
+	}
+	app := exec.Command(filepath.Join(products, "Build", "Products", "Debug", "Vakhter.app", "Contents", "MacOS", "Vakhter"))
+	app.Env = append(os.Environ(), "VAKHTER_SANDBOX="+dir)
+	if err := app.Start(); err != nil {
+		return nil, err
+	}
+	return func() {
+		app.Process.Kill()
+		app.Wait()
+		tool(context.Background(), "defaults", "delete", sandboxAppID) // where its windows were
+	}, nil
 }
 
 // simulators are the ones that this sandbox made. It makes its own, because

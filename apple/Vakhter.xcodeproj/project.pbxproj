@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		5AFE00000000000000000001 /* VakhterKit in Frameworks */ = {isa = PBXBuildFile; productRef = 5AFE00000000000000000002 /* VakhterKit */; };
+		5AFE00000000000000000020 /* VakhterKit in Frameworks */ = {isa = PBXBuildFile; productRef = 5AFE00000000000000000021 /* VakhterKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -15,6 +16,8 @@
 		5AFE00000000000000000004 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 		5AFE00000000000000000014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		5AFE00000000000000000015 /* Vakhter.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Vakhter.entitlements; sourceTree = "<group>"; };
+		5AFE00000000000000000022 /* Vakhter.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Vakhter.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5AFE00000000000000000023 /* VakhterMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VakhterMac.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -28,6 +31,11 @@
 			path = Shared;
 			sourceTree = "<group>";
 		};
+		5AFE00000000000000000024 /* Mac */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Mac;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -36,6 +44,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				5AFE00000000000000000001 /* VakhterKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5AFE00000000000000000025 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5AFE00000000000000000020 /* VakhterKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -49,7 +65,9 @@
 				5AFE00000000000000000014 /* Info.plist */,
 				5AFE00000000000000000015 /* Vakhter.entitlements */,
 				5AFE00000000000000000016 /* Shared */,
+				5AFE00000000000000000023 /* VakhterMac.entitlements */,
 				5AFE00000000000000000005 /* iOS */,
+				5AFE00000000000000000024 /* Mac */,
 				5AFE00000000000000000008 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -58,6 +76,7 @@
 			isa = PBXGroup;
 			children = (
 				5AFE00000000000000000003 /* Vakhter.app */,
+				5AFE00000000000000000022 /* Vakhter.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -89,6 +108,30 @@
 			productReference = 5AFE00000000000000000003 /* Vakhter.app */;
 			productType = "com.apple.product-type.application";
 		};
+		5AFE00000000000000000026 /* VakhterMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5AFE00000000000000000027 /* Build configuration list for PBXNativeTarget "VakhterMac" */;
+			buildPhases = (
+				5AFE00000000000000000028 /* Sources */,
+				5AFE00000000000000000025 /* Frameworks */,
+				5AFE00000000000000000029 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				5AFE00000000000000000016 /* Shared */,
+				5AFE00000000000000000024 /* Mac */,
+			);
+			name = VakhterMac;
+			packageProductDependencies = (
+				5AFE00000000000000000021 /* VakhterKit */,
+			);
+			productName = VakhterMac;
+			productReference = 5AFE00000000000000000022 /* Vakhter.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -115,6 +158,7 @@
 			projectRoot = "";
 			targets = (
 				5AFE00000000000000000009 /* Vakhter */,
+				5AFE00000000000000000026 /* VakhterMac */,
 			);
 		};
 /* End PBXProject section */
@@ -127,10 +171,24 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5AFE00000000000000000029 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		5AFE0000000000000000000B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5AFE00000000000000000028 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -225,6 +283,52 @@
 			};
 			name = Release;
 		};
+		5AFE0000000000000000002A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5AFE00000000000000000004 /* Config.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = VakhterMac.entitlements;
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = vakhter;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_LSUIElement = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_NAME = Vakhter;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		5AFE0000000000000000002B /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5AFE00000000000000000004 /* Config.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = VakhterMac.entitlements;
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = vakhter;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_LSUIElement = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_NAME = Vakhter;
+				SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -246,6 +350,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		5AFE00000000000000000027 /* Build configuration list for PBXNativeTarget "VakhterMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5AFE0000000000000000002A /* Debug */,
+				5AFE0000000000000000002B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -257,6 +370,10 @@
 
 /* Begin XCSwiftPackageProductDependency section */
 		5AFE00000000000000000002 /* VakhterKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = VakhterKit;
+		};
+		5AFE00000000000000000021 /* VakhterKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = VakhterKit;
 		};

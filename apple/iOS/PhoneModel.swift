@@ -101,6 +101,30 @@ final class PhoneModel: Model {
         return taker
     }
 
+    /// The change that adds a Mac app. It has the name of its computer, so the
+    /// same Mac with new keys takes the place of the old one.
+    func proposal(adding mac: MacInvite) throws -> Proposal {
+        guard let g = book?.roster.gateways.first(where: { $0.key == mac.gateway })
+        else { throw Failure("This Mac is not on your list of computers. Run “sudo vakhter pair” there first, and add it with “Add a computer”.") }
+        return try proposal {
+            $0.approvers.removeAll { $0.name == g.name && $0.kind == .mac }
+            $0.approvers.append(.init(name: g.name, kind: .mac, approve: mac.app.approve, read: mac.app.read))
+        }
+    }
+
+    /// Signs the change that adds a Mac app. It counts only when the gateway of
+    /// that Mac took it, for the app there waits for the welcome.
+    func addMac(_ mac: MacInvite, _ p: Proposal) async throws {
+        guard let g = book?.roster.gateways.first(where: { $0.key == mac.gateway }) else { return }
+        let chain = try await signed(p)
+        do {
+            try await client(of: g).welcome(mac.welcome(chain))
+        } catch let e as URLError {
+            throw Failure("“\(g.name)” did not answer, so nothing changed. Is Tailscale on, here and there? \(e.localizedDescription)")
+        }
+        try keep(chain)
+    }
+
     func addDevice(_ p: Proposal) async throws -> ScanBack {
         let g = try await change(p)
         guard let book else { throw Failure("This device has no list yet.") }

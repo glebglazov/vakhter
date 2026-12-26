@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/approve"
@@ -71,7 +72,7 @@ type sandboxGateway struct {
 	Name  string
 	Root  string
 	Proxy string // address of the proxy
-	Page  string // address of the approval page
+	Page  string // address of the approval pages: one for both, as on a tailnet
 }
 
 func (g sandboxGateway) home() string { return filepath.Join(g.Root, "home") }
@@ -85,12 +86,12 @@ func runSandbox(ctx context.Context, args []string, c *cli) error {
 		return sandboxDo(ctx, args[1], args[2], args[3:], c)
 	}
 	fs := flag.NewFlagSet("sandbox", flag.ContinueOnError)
-	app := fs.String("app", "none", "the simulators that open the app: iphone, ipad, both with a comma, or none")
+	app := fs.String("app", "none", "where to open the app, with commas: iphone and ipad are simulators, mac is this Mac. Or none")
 	source := fs.String("source", ".", "the vakhter repository, for the app")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	devices, err := sandboxDevices(*app)
+	devices, mac, err := sandboxDevices(*app)
 	if err != nil {
 		return err
 	}
@@ -107,18 +108,29 @@ func runSandbox(ctx context.Context, args []string, c *cli) error {
 	if err != nil {
 		return err
 	}
+	page, err := freeLoopback()
+	if err != nil {
+		return err
+	}
 	var gateways []sandboxGateway
 	for _, name := range []string{"one", "two"} {
-		g, err := makeSandboxGateway(dir, name, ca)
+		g, err := makeSandboxGateway(dir, name, page, ca)
 		if err != nil {
 			return err
 		}
 		gateways = append(gateways, g)
 	}
-	useSandboxSeams(gateways, ca)
+	pages, err := newSandboxPages(dir, gateways, ca)
+	if err != nil {
+		return err
+	}
+	useSandboxSeams(page, pages, ca)
 	appleClient = &http.Client{Transport: sandboxApple(c.errOut)}
 
-	stopped := make(chan error, len(gateways))
+	stopped := make(chan error, len(gateways)+1)
+	go func() {
+		stopped <- approve.Serve(ctx, page, filepath.Join(dir, "pages.crt"), filepath.Join(dir, "pages.key"), pages)
+	}()
 	for _, g := range gateways {
 		go func() {
 			stopped <- run(ctx, []string{
@@ -132,7 +144,7 @@ func runSandbox(ctx context.Context, args []string, c *cli) error {
 		}()
 	}
 	// The gateways stop before their folder goes away.
-	left := len(gateways)
+	left := len(gateways) + 1
 	defer func() {
 		cancel()
 		for ; left > 0; left-- {
@@ -140,6 +152,13 @@ func runSandbox(ctx context.Context, args []string, c *cli) error {
 		}
 	}()
 
+	if mac {
+		stop, err := startMacApp(ctx, *source, dir, c.errOut)
+		if err != nil {
+			return err
+		}
+		defer stop()
+	}
 	if len(devices) > 0 {
 		sims, err := startSimulators(ctx, *source, dir, devices, c.errOut)
 		defer sims.remove()
@@ -173,13 +192,10 @@ Make a call that waits for your approval in the app:
 
 // makeSandboxGateway writes what setup and the first policy approval leave
 // behind: the owner, the policy, a certificate and the token of the human.
-func makeSandboxGateway(dir, name string, ca *sandboxCA) (sandboxGateway, error) {
-	g := sandboxGateway{Name: name, Root: filepath.Join(dir, "gateways", name)}
+func makeSandboxGateway(dir, name, page string, ca *sandboxCA) (sandboxGateway, error) {
+	g := sandboxGateway{Name: name, Root: filepath.Join(dir, "gateways", name), Page: page}
 	var err error
 	if g.Proxy, err = freeLoopback(); err != nil {
-		return g, err
-	}
-	if g.Page, err = freeLoopback(); err != nil {
 		return g, err
 	}
 	state := g.at(layout.State)
@@ -228,18 +244,59 @@ func makeSandboxGateway(dir, name string, ca *sandboxCA) (sandboxGateway, error)
 		fmt.Appendf(nil, "#!/bin/sh\nexec %s sandbox do %s %s \"$@\"\n", shellQuote(self), dir, name), 0o700)
 }
 
-// useSandboxSeams puts the sandbox in place of the tailnet, the internet and
-// sudo, for both gateways.
-func useSandboxSeams(gateways []sandboxGateway, ca *sandboxCA) {
-	upstream = roundTripper(sandboxAnswer)
+// sandboxPages is one server for the approval pages of all gateways. On a
+// tailnet each gateway has its own address and all have the same port, and an
+// app counts on that port. A loopback address is the same for all of them, so
+// here the name of the host picks the page.
+type sandboxPages struct {
+	gateways []sandboxGateway
+	byHost   sync.Map // host name to http.Handler
+}
+
+func newSandboxPages(dir string, gateways []sandboxGateway, ca *sandboxCA) (*sandboxPages, error) {
+	var hosts []string
+	for _, g := range gateways {
+		hosts = append(hosts, g.host())
+	}
+	cert, key, err := ca.issue(hosts...)
+	if err != nil {
+		return nil, err
+	}
+	return &sandboxPages{gateways: gateways}, errors.Join(
+		os.WriteFile(filepath.Join(dir, "pages.crt"), cert, 0o600), os.WriteFile(filepath.Join(dir, "pages.key"), key, 0o600))
+}
+
+func (p *sandboxPages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	name, _, _ := net.SplitHostPort(r.Host)
+	h, ok := p.byHost.Load(name)
+	if !ok {
+		http.Error(w, "this gateway is not up", http.StatusBadGateway)
+		return
+	}
 	// The page takes calls from the tailnet only. Here they come from
 	// loopback, so each one gets the address of a phone that does not exist.
-	serveApprove = func(ctx context.Context, addr, certFile, keyFile string, h http.Handler) error {
-		return approve.Serve(ctx, addr, certFile, keyFile, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			r.RemoteAddr = "100.64.0.31:50000"
-			h.ServeHTTP(w, r)
-		}))
+	r.RemoteAddr = "100.64.0.31:50000"
+	h.(http.Handler).ServeHTTP(w, r)
+}
+
+// serve gives the page of one gateway to the server until ctx ends. The path
+// of its certificate says which gateway it is.
+func (p *sandboxPages) serve(ctx context.Context, _, certFile, _ string, h http.Handler) error {
+	for _, g := range p.gateways {
+		if strings.HasPrefix(certFile, g.Root+"/") {
+			p.byHost.Store(g.host(), h)
+			<-ctx.Done()
+			return nil
+		}
 	}
+	return fmt.Errorf("%s is not of a gateway of the sandbox", certFile)
+}
+
+// useSandboxSeams puts the sandbox in place of the tailnet, the internet and
+// sudo, for both gateways.
+func useSandboxSeams(page string, pages *sandboxPages, ca *sandboxCA) {
+	upstream = roundTripper(sandboxAnswer)
+	serveApprove = pages.serve
 	// `one sudo pair` is root for the gateway, with no real sudo. The kernel
 	// still says who the process is, so another user gets nothing.
 	socketPeer = func(conn *net.UnixConn) (control.Peer, error) {
@@ -252,17 +309,15 @@ func useSandboxSeams(gateways []sandboxGateway, ca *sandboxCA) {
 		}
 		return peer, nil
 	}
-	// One gateway finds the other by its name. The ports differ here, while
-	// all gateways of a tailnet use the same one.
+	// One gateway finds the other by its name, on the page that both share.
 	relayClient = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
 		TLSClientConfig: ca.trust(),
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			host, _, _ := net.SplitHostPort(addr)
-			i := slices.IndexFunc(gateways, func(g sandboxGateway) bool { return g.host() == host })
-			if i < 0 {
+			if !slices.ContainsFunc(pages.gateways, func(g sandboxGateway) bool { return g.host() == host }) {
 				return nil, fmt.Errorf("%s is not in the sandbox", host)
 			}
-			return (&net.Dialer{}).DialContext(ctx, network, gateways[i].Page)
+			return (&net.Dialer{}).DialContext(ctx, network, page)
 		},
 	}}
 }

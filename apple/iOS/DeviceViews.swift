@@ -41,6 +41,41 @@ struct AddDeviceView: View {
     }
 }
 
+/// Adds the vakhter app of a Mac. That app gets the list from its own computer,
+/// so there is no scan back.
+struct AddMacView: View {
+    @Environment(PhoneModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var invite: MacInvite?
+    @State private var error: String?
+
+    var body: some View {
+        Form {
+            if let invite {
+                switch Result(catching: { try model.proposal(adding: invite) }) {
+                case .success(let p):
+                    ProposalView(proposal: p) {
+                        try await model.addMac(invite, p)
+                        dismiss()
+                    }
+                case .failure(let e):
+                    Text(e.localizedDescription).foregroundStyle(.red)
+                }
+            } else {
+                Section {
+                    Text("Open the vakhter app on the Mac and scan the code in its window. Look at the screen of that Mac itself, and not at a shared screen.")
+                }
+                ScanSection { text in
+                    do { invite = try MacInvite(code: text) } catch { self.error = error.localizedDescription }
+                }
+                if let error { Text(error).foregroundStyle(.red) }
+            }
+        }
+        .navigationTitle("Add a Mac app")
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+    }
+}
+
 /// On the new device: shows its keys, and scans what the other device shows back.
 struct JoinView: View {
     @Environment(PhoneModel.self) private var model

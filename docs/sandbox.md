@@ -19,8 +19,17 @@ make sandbox APP=iphone,ipad
 ```
 
 ```sh
+make sandbox APP=iphone,mac
+```
+
+```sh
 make sandbox APP=none
 ```
+
+`mac` opens the Mac app on this Mac, as the app of the gateway `one`. This
+build keeps its keys in memory and asks for no finger, and it reads nothing of
+the Mac app that you installed. Use **Copy the code** in its window and
+**Paste** in the simulator.
 
 When it is ready, it prints the commands to use. They have the folder of this
 run in them. `one` and `two` are the vakhter of each gateway:
@@ -44,8 +53,9 @@ To run it with another policy, change `sandboxPolicy` in
   fakes.
 - The approval page and passkeys. A browser does not trust the CA of the
   sandbox, and the sandbox does not add it to your keychain.
-- The camera, and the key that asks for a face. A simulator has neither. Use
-  a real device for these.
+- The camera, and the key that asks for a face or a finger. A simulator has
+  neither, and the Mac app of the sandbox does not use the chip. Use a real
+  device for these.
 - Apple's push service, and an app that a closed request wakes to take its
   notice away. A simulator does not wake the app for this, so the notice stays
   until you open the app.

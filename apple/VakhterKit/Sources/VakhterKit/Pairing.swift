@@ -89,6 +89,58 @@ struct Welcome: Codable, Equatable {
     let check: Data
 }
 
+/// The code in the window of a new Mac app. Its secret is for one use: only a
+/// phone that sees this window can make the welcome that the app takes.
+public struct MacInvite: Equatable, Sendable {
+    public let app: AppInvite
+    /// The gateway of the same Mac. It brings the welcome to the app.
+    public let gateway: GatewayKey
+    let secret: Data
+
+    public init(app: AppInvite, gateway: GatewayKey) {
+        (self.app, self.gateway) = (app, gateway)
+        secret = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
+    }
+
+    public init(code: String) throws {
+        let parts = code.split(separator: " ").map(String.init)
+        guard parts.count == 5, parts[0] == "VAKHTER-MAC/1", let secret = Data(base64Encoded: parts[4]), secret.count == 16
+        else { throw Failure("This is not the code of a Mac app.") }
+        app = AppInvite(approve: try PublicKey(parts[1]), read: try PublicKey(parts[2]))
+        (gateway, self.secret) = (try GatewayKey(parts[3]), secret)
+    }
+
+    public var code: String { "VAKHTER-MAC/1 \(app.approve) \(app.read) \(gateway) \(secret.base64EncodedString())" }
+
+    private func message(_ versions: [Signed]) -> Data {
+        versions.reduce(Data("vakhter mac welcome 1\n\(gateway)\n".utf8)) { $0 + $1.hash.bytes }
+    }
+
+    /// What the phone sends after it signed the roster that adds the Mac.
+    public func welcome(_ chain: Chain) -> MacWelcome {
+        let check = HMAC<SHA256>.authenticationCode(for: message(chain.signed), using: SymmetricKey(data: secret))
+        return MacWelcome(app: app.read.id, roster: chain.signed, check: Data(check))
+    }
+
+    /// Gives the roster of the welcome when the phone that saw this code made it.
+    public func open(_ welcome: MacWelcome) throws -> Chain {
+        guard HMAC<SHA256>.isValidAuthenticationCode(welcome.check, authenticating: message(welcome.roster), using: SymmetricKey(data: secret))
+        else { throw Failure("This list is not from the device that scanned the code. Scan the code again.") }
+        let chain = try Chain(welcome.roster)
+        guard chain.roster.approvers.contains(where: { $0.approve == app.approve && $0.read == app.read && $0.kind == .mac }),
+              chain.roster.gateways.contains(where: { $0.key == gateway })
+        else { throw Failure("This Mac is not on the list.") }
+        return chain
+    }
+}
+
+/// How a new Mac app gets its first roster. Its gateway only carries it.
+public struct MacWelcome: Codable, Equatable, Sendable {
+    let app: Hash // the read key of the Mac app
+    let roster: [Signed]
+    let check: Data
+}
+
 /// The code that a new iPhone or iPad shows to one that is on the roster.
 public struct AppInvite: Equatable, Sendable {
     public let approve: PublicKey

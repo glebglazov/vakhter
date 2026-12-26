@@ -45,7 +45,7 @@ struct ScanSection: View {
                 Scanner(found: take).frame(height: 320).listRowInsets(EdgeInsets())
             } else {
                 #if targetEnvironment(simulator)
-                LabeledContent("Copy the code on the other simulator") { PasteButton(payloadType: String.self) { $0.first.map(take) } }
+                LabeledContent("Copy the code in the other app") { PasteButton(payloadType: String.self) { $0.first.map(take) } }
                 #else
                 Text("This app needs the camera for this. Turn it on in Settings.").foregroundStyle(.secondary)
                 #endif

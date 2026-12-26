@@ -26,6 +26,7 @@ import (
 type op struct {
 	prepare  func(s *Server, p Peer, args json.RawMessage) (prepared, error)
 	rootOnly bool
+	quiet    bool // the socket writes no audit entry for it
 }
 
 // prepared is an operation that is ready to run. With a text, the client must
@@ -62,6 +63,7 @@ type prepared struct {
 //	secrets.load a proof: it takes the values of the secrets that the owner reads
 //	source.set   root (sudo is its proof)
 //	notices.key  root (sudo is its proof): keeps the Apple push key
+//	app.call     no proof of its own: a call of the Mac app, with its signature
 //	pair.start, pair.confirm   root (sudo is its proof), and the 6 digits of
 //	             the phone: the first roster says who may approve
 //	vault.handoff, vault.receive   root, no proof: the root process that
@@ -91,6 +93,7 @@ var ops = map[string]op{
 	"device.remove":   {prepare: prepareDeviceRemove},
 	"device.list":     {prepare: prepareDeviceList},
 	"touchid.enroll":  {prepare: prepareTouchIDEnroll},
+	"app.call":        {prepare: prepareAppCall, quiet: true},
 	"audit.read":      {prepare: prepareAuditRead},
 	"secrets.needs":   {prepare: prepareSecretsNeeds},
 	"secrets.load":    {prepare: prepareSecretsLoad},
@@ -144,7 +147,7 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 			SecretsFrom: me.SecretsFrom, OwnerLoadRefused: me.OwnerLoad == policy.OwnerLoadRefused,
 			NoticeHub: hub, NoticeHubLast: s.hub.get(hub), NoticesFor: s.noticesFor(), Apple: s.apple.status(s.rosterNow()),
 			Name: s.cfg.Name, GatewayKey: s.key.Public().String(), PasskeyAddress: s.cfg.Party.ID,
-			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: usable, Devices: len(devices), OtherAddress: otherAddress, Notices: s.Notices(), TouchID: s.touchIDStatus(),
+			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", PageAddress: strings.TrimPrefix(s.cfg.Party.Origin, "https://"), Passkeys: usable, Devices: len(devices), OtherAddress: otherAddress, Notices: s.Notices(), TouchID: s.touchIDStatus(),
 			Waiting: v.waiting(), PolicyVersion: s.policyVersion(v), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha,
 			BinarySHA256: s.cfg.BinarySHA256, Roster: s.rosterStatus(),
 		}, nil
