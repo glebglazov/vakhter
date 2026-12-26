@@ -6,15 +6,13 @@ struct HomeView: View {
     @State private var sheet: Sheet?
 
     enum Sheet: Identifiable {
-        case addComputer, addDevice, addMac
+        case add
         case remove(String, (inout Roster) -> Void)
         case repair(Chain)
 
         var id: String {
             switch self {
-            case .addComputer: "computer"
-            case .addDevice: "device"
-            case .addMac: "mac"
+            case .add: "add"
             case .remove(let name, _): "remove " + name
             case .repair: "repair"
             }
@@ -41,18 +39,12 @@ struct HomeView: View {
             }
             .navigationTitle("vakhter")
             .toolbar {
-                Menu("Add", systemImage: "plus") {
-                    Button("Add a computer", systemImage: "desktopcomputer") { sheet = .addComputer }
-                    Button("Add an iPhone or iPad", systemImage: "ipad.and.iphone") { sheet = .addDevice }
-                    Button("Add a Mac app", systemImage: "macbook") { sheet = .addMac }
-                }
+                Button("Add", systemImage: "plus") { sheet = .add }
             }
             .sheet(item: $sheet) { s in
                 NavigationStack {
                     switch s {
-                    case .addComputer: PairView()
-                    case .addDevice: AddDeviceView()
-                    case .addMac: AddMacView()
+                    case .add: AddView()
                     case .remove(let name, let change):
                         ChangeView(title: "Take “\(name)” off") { try model.proposal(change) }
                     case .repair(let other):

@@ -99,6 +99,20 @@ func gateway(_ name: String) throws -> Roster.Gateway {
 }
 
 extension ChainTests {
+    @Test func aCodeSaysWhatItAdds() throws {
+        let app = AppInvite(approve: phone.approve.publicKey, read: phone.read.publicKey), key = try gateway("laptop").key
+        let mac = MacInvite(app: app, gateway: key)
+        let back = ScanBack(host: try Host("laptop.example.ts.net"), key: key, roster: try Hash(String(repeating: "ab", count: 32)))
+        let computer = "VAKHTER-GATEWAY/1 laptop.example.ts.net \(key) \(String(repeating: "A", count: 26))"
+        #expect(try Code(app.code) == .device(app))
+        #expect(try Code(mac.code) == .mac(mac))
+        #expect(try Code(back.code) == .back(back))
+        #expect(try Code(computer) == .computer(Invite(code: computer)))
+        #expect(throws: Failure("This code is from a newer vakhter. Install this app again first.")) { try Code("VAKHTER-MAC/2 x") }
+        #expect(throws: Failure("This is not a code of vakhter.")) { try Code("https://example.com") }
+        #expect(throws: Failure.self) { try Code("VAKHTER-APP/1 x y") }
+    }
+
     @Test func aMacTakesOnlyTheListOfThePhoneThatScannedItsCode() async throws {
         let mac = Phone(), base = try await start(), laptop = base.roster.gateways[0]
         let invite = MacInvite(app: AppInvite(approve: mac.approve.publicKey, read: mac.read.publicKey), gateway: laptop.key)

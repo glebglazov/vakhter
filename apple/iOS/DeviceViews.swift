@@ -5,10 +5,9 @@ import VakhterKit
 struct AddDeviceView: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var invite: AppInvite?
+    let invite: AppInvite
     @State private var name = "iPad"
     @State private var back: ScanBack?
-    @State private var error: String?
 
     var body: some View {
         Form {
@@ -18,7 +17,7 @@ struct AddDeviceView: View {
                 } footer: {
                     Text("Scan this code with the new device. Then it is ready.")
                 }
-            } else if let invite {
+            } else {
                 Section("The name of the new device") { TextField("Name", text: $name) }
                 switch Result(catching: { try model.proposal { $0.approvers.append(.init(name: name, kind: .phone, approve: invite.approve, read: invite.read)) } }) {
                 case .success(let p):
@@ -26,14 +25,6 @@ struct AddDeviceView: View {
                 case .failure(let e):
                     Text(e.localizedDescription).foregroundStyle(.red)
                 }
-            } else {
-                Section {
-                    Text("On the new device, install the app and choose “Join your other device”. Then scan the code on its screen.")
-                }
-                ScanSection { text in
-                    do { invite = try AppInvite(code: text) } catch { self.error = error.localizedDescription }
-                }
-                if let error { Text(error).foregroundStyle(.red) }
             }
         }
         .navigationTitle("Add a device")
@@ -46,29 +37,18 @@ struct AddDeviceView: View {
 struct AddMacView: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var invite: MacInvite?
-    @State private var error: String?
+    let invite: MacInvite
 
     var body: some View {
         Form {
-            if let invite {
-                switch Result(catching: { try model.proposal(adding: invite) }) {
-                case .success(let p):
-                    ProposalView(proposal: p) {
-                        try await model.addMac(invite, p)
-                        dismiss()
-                    }
-                case .failure(let e):
-                    Text(e.localizedDescription).foregroundStyle(.red)
+            switch Result(catching: { try model.proposal(adding: invite) }) {
+            case .success(let p):
+                ProposalView(proposal: p) {
+                    try await model.addMac(invite, p)
+                    dismiss()
                 }
-            } else {
-                Section {
-                    Text("Open the vakhter app on the Mac and scan the code in its window. Look at the screen of that Mac itself, and not at a shared screen.")
-                }
-                ScanSection { text in
-                    do { invite = try MacInvite(code: text) } catch { self.error = error.localizedDescription }
-                }
-                if let error { Text(error).foregroundStyle(.red) }
+            case .failure(let e):
+                Text(e.localizedDescription).foregroundStyle(.red)
             }
         }
         .navigationTitle("Add a Mac app")
@@ -94,7 +74,7 @@ struct JoinView: View {
                     Section {
                         CodeImage(text: code)
                     } footer: {
-                        Text("On your other device, choose “Add an iPhone or iPad”, and scan this code with it.")
+                        Text("On your other device, press “+” and scan this code.")
                     }
                     Button("My other device scanned it") { scanning = true }
                 case .failure(let e):
