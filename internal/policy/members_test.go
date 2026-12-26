@@ -137,6 +137,22 @@ func TestASecretMayNameOnlyAListedGateway(t *testing.T) {
 	}
 }
 
+func TestWithTwoGatewaysEachSecretNamesItsGateways(t *testing.T) {
+	err := parse(t, withMembers).CheckGatewayNames()
+	if err == nil {
+		t.Fatal("a policy with two gateways took secrets with no gateways list")
+	}
+	for _, want := range []string{"github/agent", "github/work", "hetzner-workbench, macbook-tds-1"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error does not name %s: %v", want, err)
+		}
+	}
+	one := edit(t, withMembers, "  hetzner-workbench: {key: "+key2+", secrets_from: macbook-tds-1}\n", "")
+	if err := parse(t, one).CheckGatewayNames(); err != nil {
+		t.Fatalf("a policy with one gateway needs no lists: %v", err)
+	}
+}
+
 func TestAGatewayHoldsTheOwnerSecretsOfTheGatewaysThatItSendsTo(t *testing.T) {
 	doc := edit(t, strings.Replace(withMembers, "tools:", "sources:\n  personal: {kind: 1password, read_by: owner, account: my.1password.com}\n  work: {kind: 1password, read_by: gateway, account: work.1password.com}\ntools:", 1),
 		"      work: op://Gateway/github-work/token\n", "      work: {reference: op://Gateway/github-work/token, source: personal, gateways: [hetzner-workbench]}\n",

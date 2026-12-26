@@ -96,7 +96,7 @@ func TestTheApproveTextNamesTheNewCAOnlyWhenTheChangeNeedsOne(t *testing.T) {
 
 func TestASignedPolicyWithANewHostRenewsTheCAOfEachGateway(t *testing.T) {
 	p := newRunningPair(t)
-	next := strings.Replace(p.next, "tools:\n", "tools:\n  github:\n    hosts: [api.github.com]\n    header: Authorization\n    secrets:\n      agent: op://TDS/github/token\n", 1)
+	next := strings.Replace(p.next, "tools:\n", "tools:\n  github:\n    hosts: [api.github.com]\n    header: Authorization\n    secrets:\n      agent: {reference: op://TDS/github/token, gateways: [macbook-tds-1, hetzner-workbench]}\n", 1)
 	before := map[*rig]string{}
 	for _, r := range []*rig{p.mac, p.hz} {
 		before[r] = diskCA(t, r.state, r.public).SHA1()

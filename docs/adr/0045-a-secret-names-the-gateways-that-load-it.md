@@ -1,5 +1,7 @@
 # A secret names the gateways that load it
 
+> Changed by [ADR 0071](0071-with-more-than-one-gateway-each-secret-names-its-gateways.md): a stage refuses a secret with no list when the policy lists more than one gateway.
+
 This changes [ADR 0041](0041-the-gateway-runs-on-linux-with-systemd-and-passkey-proofs-only.md) D4, where each gateway reads the same policy files and so loads the same secrets. After [ADR 0044](0044-the-gateway-holds-the-mfa-seed-and-a-passkey-approval-is-the-human-step.md), a gateway that loads `aws-admin/tds` holds the access key and the MFA seed, and root on that machine can change IAM in the AWS account. Then the least protected gateway decides how safe the account is. `hetzner-workbench` is a public server that runs agents. It does not need that secret.
 
 ## What is decided
