@@ -49,6 +49,7 @@ const usage = `usage:
   vakhter proof device add --name NAME | proof device remove NAME | proof device list   (the addresses that a passkey may approve from)
   vakhter proof export [--name NAME] | proof import [FILE]   (export prints the public half of each passkey; import on another gateway of the same passkey address reads it)
   vakhter pair [--replace]   (root: sudo vakhter pair; shows a code that the vakhter app on an iPhone or iPad scans, and asks for the 6 digits that the app shows. --replace throws the roster of this gateway away, for lost phones)
+  vakhter notices key --team TEAM-ID --key-id KEY-ID   (root; reads the .p8 file of an Apple push key from stdin, so that this gateway sends notices to the vakhter apps)
   vakhter secrets load [SOURCE...] [--refresh]   (reads the secrets of the sources that you read, with your own session, and sends them with one proof)
   vakhter audit [-n N]
   vakhter cert renew                 (root; the daily job runs it)
@@ -125,6 +126,8 @@ func run(ctx context.Context, args []string, c *cli) error {
 		return c.listDevices(ctx, args[3:])
 	case len(args) >= 1 && args[0] == "pair":
 		return c.pair(ctx, args[1:])
+	case len(args) >= 2 && args[0] == "notices" && args[1] == "key":
+		return c.setNoticesKey(ctx, args[2:])
 	case len(args) >= 1 && args[0] == "audit":
 		return c.readAudit(ctx, args[1:])
 	case len(args) >= 2 && args[0] == "secrets" && args[1] == "load":

@@ -96,6 +96,8 @@ func (s *Server) AppCall(ctx context.Context, route string, signed approval.Sign
 		body, err = s.pull(ctx, signed.By, call.Body)
 	case approve.AppApprove:
 		err = s.takeApproval(app, call.Body)
+	case approve.AppPush:
+		err = s.takePushAddress(app, signed.By, call.Body)
 	default:
 		err = fmt.Errorf("no route %s", route)
 	}
@@ -158,7 +160,7 @@ func (s *Server) pull(ctx context.Context, by approval.KeyID, body json.RawMessa
 		if _, ok := held.now.Reader(by); !ok { // removed while the pull was open
 			return approve.PullAnswer{}, errNotOnRoster
 		}
-		out := approve.PullAnswer{Roster: held.after(has.Roster), Requests: s.appRequests()}
+		out := approve.PullAnswer{Roster: held.after(has.Roster), Requests: s.appRequests(), Notices: s.apple.ready()}
 		var nonces []string
 		for _, r := range out.Requests {
 			nonces = append(nonces, r.Nonce)

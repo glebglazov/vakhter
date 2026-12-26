@@ -22,7 +22,7 @@ func Files(p Policy) (map[string][]byte, error) {
 		return byPath[path]
 	}
 	if p.Gateway.File != "" {
-		fg := &fileGateway{}
+		fg := &fileGateway{NoticesTo: p.Gateway.NoticesTo}
 		for _, k := range p.Gateway.Proofs {
 			fg.Proofs = append(fg.Proofs, string(k))
 		}

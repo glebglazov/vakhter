@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/glebglazov/vakhter/internal/apns"
 	"github.com/glebglazov/vakhter/internal/approval"
 	"github.com/glebglazov/vakhter/internal/approval/approvaltest"
 	"github.com/glebglazov/vakhter/internal/approve"
@@ -104,6 +105,10 @@ func TestTheSandboxPairsAndApproves(t *testing.T) {
 		t.Fatalf("pair: %v\n%s", err, shown.String())
 	}
 
+	if got := string(phone.call(approve.AppPush, apns.Address{Token: strings.Repeat("ab", 32), App: "dev.vakhter.sandbox"})); got != "" && got != "null" {
+		t.Fatalf("the push address: %s", got)
+	}
+
 	// A call waits for the phone, and then has the secret.
 	var answer, callErr syncBuf
 	call := command(nil, &callErr, "DEMO=vakhter://demo", "run", "--", "sh", "-c", `curl -sS -H "Authorization: Bearer $DEMO" https://api.sandbox.test/hello`)
@@ -118,6 +123,7 @@ func TestTheSandboxPairsAndApproves(t *testing.T) {
 		}
 		return len(waits.Requests) == 1
 	})
+	waitFor(t, "a notice", func() bool { return strings.Contains(out.String(), `"body":"A request waits for you."`) })
 	r := waits.Requests[0]
 	phone.call(approve.AppApprove, phone.approve.Sign(approval.KindRequest, approval.Request{Gateway: key, Nonce: r.Nonce, Text: r.Text}))
 	if err := call.Wait(); err != nil || !strings.Contains(answer.String(), `"secret_arrived":true`) {

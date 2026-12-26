@@ -30,6 +30,19 @@ public struct AppRequest: Codable, Hashable, Sendable {
 public struct PullAnswer: Decodable, Sendable {
     public let roster: [Signed]?
     public let requests: [AppRequest]
+    /// This computer sends notices through Apple, so it wants the PushAddress.
+    public let notices: Bool?
+}
+
+/// Where Apple delivers the notices of this app on this device.
+public struct PushAddress: Codable, Sendable {
+    let token: String // hex
+    let app: String // the app ID
+    let development: Bool // Xcode installed the app
+
+    public init(token: String, app: String, development: Bool) {
+        (self.token, self.app, self.development) = (token, app, development)
+    }
 }
 
 /// One gateway on the roster, as an app calls it.
@@ -60,6 +73,11 @@ public struct GatewayClient: Sendable {
     /// Gives the gateway one approval.
     public func approve(_ signed: Signed) async throws {
         let _: Empty? = try await call("/app/approve", signed)
+    }
+
+    /// Tells the gateway where to send its notices.
+    public func push(_ address: PushAddress) async throws {
+        let _: Empty? = try await call("/app/push", address)
     }
 
     private struct Empty: Decodable {}

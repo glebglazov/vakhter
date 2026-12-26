@@ -37,7 +37,8 @@ import (
 //     A caller only in old or only in next is absent.
 //   - A source keeps old's account and read_by when they differ. A source only in
 //     old stays while a location of the meet uses it.
-//   - The gateway is old's.
+//   - The gateway is old's, but it has no notices_to when next has none, or
+//     when the meet does not keep that gateway.
 //   - A gateway of the gateways: key in both keeps old's key and old's
 //     secrets_from, unless next has no secrets_from; owner_load is refused
 //     when either refuses. A gateway only in old or only in next is absent.
@@ -45,6 +46,9 @@ import (
 // The result passes the checks that Load makes.
 func Meet(old, next Policy) Policy {
 	m := Policy{Gateway: old.Gateway, Members: meetMembers(old, next)}
+	if next.Gateway.NoticesTo == "" || m.checkHub() != nil {
+		m.Gateway.NoticesTo = ""
+	}
 	for _, ot := range old.Tools {
 		if nt, ok := next.Tool(ot.Name); ok {
 			if t, ok := meetTool(ot, nt); ok {

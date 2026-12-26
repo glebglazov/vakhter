@@ -39,6 +39,10 @@ func memberPairs(t *testing.T) []pair {
 			adds: true},
 		{name: "a notice hub taken away", old: withHub(t), next: withMembers,
 			removes: true},
+		{name: "one notice hub for every gateway given", old: withMembers, next: "gateway: {notices_to: hetzner-workbench}\n" + withMembers,
+			adds: true},
+		{name: "one notice hub for every gateway taken away", old: "gateway: {notices_to: hetzner-workbench}\n" + withMembers, next: withMembers,
+			removes: true},
 		{name: "proofs of one gateway given", old: withMembers, next: edit(t, withMembers, "macbook-tds-1: {key: "+key1+"}", "macbook-tds-1: {key: "+key1+", proofs: [passkey, touch_id]}"), adds: true},
 		{name: "the source of secrets leaves the gateways", old: withMembers,
 			next:    edit(t, withMembers, "  macbook-tds-1: {key: "+key1+"}\n", "  zavod: {key: "+key1+"}\n", "secrets_from: macbook-tds-1", "secrets_from: zavod"),
@@ -199,5 +203,44 @@ func TestAGatewayTakesItsProofsFromItsOwnEntryAndNoOtherGatewaySeesThem(t *testi
 	_, err = LoadFiles(map[string][]byte{"p.yaml": []byte(edit(t, doc, "touch_id]", "face_id]"))})
 	if err == nil || !strings.Contains(err.Error(), "gateways: macbook-tds-1: proof must be") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestOneLineNamesTheNoticeHubOfEveryGateway(t *testing.T) {
+	line := func(hub string) string { return "gateway: {notices_to: " + hub + "}\n" }
+	with := func(doc string) string { return line("hetzner-workbench") + doc }
+	p := parse(t, with(withMembers))
+	for name, want := range map[string]string{"macbook-tds-1": "hetzner-workbench", "only-on-the-roster": "hetzner-workbench", "hetzner-workbench": ""} {
+		if got := p.NoticeHub(name); got != want {
+			t.Errorf("the hub of %s is %q, want %q", name, got, want)
+		}
+		if got := p.Holds("macbook-tds-1").NoticeHub(name); got != want {
+			t.Errorf("in the part of one gateway, the hub of %s is %q, want %q", name, got, want)
+		}
+	}
+	files, err := Files(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back, err := LoadFiles(files); err != nil || !Equal(back, p) {
+		t.Fatalf("%v\n%+v", err, back.Gateway)
+	}
+	for name, doc := range map[string]string{
+		"both forms":       with(withHub(t)),
+		"a hub not listed": line("zavod") + withMembers,
+	} {
+		if _, err := LoadFiles(map[string][]byte{"p.yaml": []byte(doc)}); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if got := Meet(parse(t, withMembers), p).Gateway.NoticesTo; got != "" {
+		t.Errorf("a new hub applied before its approval: %q", got)
+	}
+	if got := Meet(p, parse(t, withMembers)).Gateway.NoticesTo; got != "" {
+		t.Errorf("a hub taken away stayed: %q", got)
+	}
+	other := line("zavod") + edit(t, withMembers, "  hetzner-workbench: {key: "+key2+", secrets_from: macbook-tds-1}\n", "  zavod: {key: "+key3+"}\n")
+	if got := Meet(p, parse(t, other)).Gateway.NoticesTo; got != "" {
+		t.Errorf("the meet keeps a hub that is not in gateways: %q", got)
 	}
 }

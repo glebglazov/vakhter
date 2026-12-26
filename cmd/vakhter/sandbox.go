@@ -39,7 +39,9 @@ func init() { sandbox = runSandbox }
 const (
 	sandboxAPI    = "api.sandbox.test"
 	sandboxSecret = "fake-secret-of-the-sandbox"
-	sandboxPolicy = `# The policy of the sandbox. Each call of demo asks for an approval.
+	sandboxPolicy = `# The policy of the sandbox. Each call of demo asks for an approval,
+# and two sends the notices of both gateways.
+gateway: {notices_to: two}
 tools:
   demo:
     hosts: [` + sandboxAPI + `]
@@ -114,6 +116,7 @@ func runSandbox(ctx context.Context, args []string, c *cli) error {
 		gateways = append(gateways, g)
 	}
 	useSandboxSeams(gateways, ca)
+	appleClient = &http.Client{Transport: sandboxApple(c.errOut)}
 
 	stopped := make(chan error, len(gateways))
 	for _, g := range gateways {
@@ -201,14 +204,22 @@ func makeSandboxGateway(dir, name string, ca *sandboxCA) (sandboxGateway, error)
 	if err != nil {
 		return g, err
 	}
-	for path, body := range map[string]string{
+	files := map[string]string{
 		filepath.Join(state, "owner"):                   strconv.Itoa(os.Getuid()) + "\n",
 		filepath.Join(state, "policy.d", "policy.yaml"): sandboxPolicy,
 		filepath.Join(state, "approve.crt"):             string(cert),
 		filepath.Join(state, "approve.key"):             string(key),
 		filepath.Join(g.Root, "token"):                  token,
 		filepath.Join(g.Root, "gateway.json"):           string(about),
-	} {
+	}
+	if name == "two" { // the notice hub of sandboxPolicy
+		push, err := sandboxPushKey()
+		if err != nil {
+			return g, err
+		}
+		files[filepath.Join(state, "apple-push-key.json")] = string(push)
+	}
+	for path, body := range files {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			return g, err
 		}

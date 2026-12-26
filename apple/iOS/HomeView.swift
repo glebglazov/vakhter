@@ -27,6 +27,12 @@ struct HomeView: View {
                     Label("This app stops on \(ends.formatted(date: .long, time: .omitted)). Install it again before that day.", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 }
+                if let why = model.noNotices {
+                    Section {
+                        Label(why, systemImage: "bell.slash").foregroundStyle(.secondary)
+                        Link("Open Settings", destination: URL(string: UIApplication.openNotificationSettingsURLString)!)
+                    }
+                }
                 if let digits = model.digits { DigitsSection(gateway: digits.gateway, digits: digits.text) }
                 requests
                 computers

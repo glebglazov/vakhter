@@ -29,6 +29,9 @@ run in them. `one` and `two` are the vakhter of each gateway:
 - `one run -- CMD` runs a command through the gateway. Each call of the demo
   tool waits for your approval in the app.
 - `one status`, `one token list`, `one policy show` and `one audit` work too.
+- `two` is the notice hub. Pair it too, and the simulator shows a notice for
+  each request while the app is closed. The sandbox plays Apple and prints each
+  notice.
 - `face` shows a face or a finger that fits to the simulators.
 
 To run it with another policy, change `sandboxPolicy` in
@@ -43,6 +46,9 @@ To run it with another policy, change `sandboxPolicy` in
   sandbox, and the sandbox does not add it to your keychain.
 - The camera, and the key that asks for a face. A simulator has neither. Use
   a real device for these.
+- Apple's push service, and an app that a closed request wakes to take its
+  notice away. A simulator does not wake the app for this, so the notice stays
+  until you open the app.
 
 ## Why an installed vakhter cannot do this
 

@@ -77,7 +77,7 @@ const (
 	whoPerson = "person" // the person does it by hand, with no password and no tap
 )
 
-var phoneFixes = []string{"policy approve", "token issue", "proof enroll", "proof device add", "secrets load", "tap the notice", "on the phone"}
+var phoneFixes = []string{"policy approve", "token issue", "proof enroll", "proof device add", "secrets load", "tap the notice", "on the phone", "vakhter app"}
 
 // whoOf says who must do the step that fix names, from what the fix needs.
 func whoOf(fix string) string {
@@ -639,7 +639,8 @@ func (d *doctor) checkPasskeys() []finding {
 // checkNoticeHub says how this gateway's notices reach the phone: through the
 // notice hub of the policy, with its last answer, or from its own page. A hub
 // that did not take the last notice is a warning, because this gateway then
-// sent its own. On the hub itself, at least one device must get its notices.
+// sent its own. On the hub itself, at least one device or app must get its
+// notices.
 func (d *doctor) checkNoticeHub() []finding {
 	var out []finding
 	if hub := d.status.NoticeHub; hub != "" {
@@ -656,12 +657,26 @@ func (d *doctor) checkNoticeHub() []finding {
 	}
 	if senders := d.status.NoticesFor; len(senders) > 0 {
 		name := "notice hub for " + strings.Join(senders, ", ")
-		if d.status.Notices == 0 {
-			out = append(out, finding{name: name, verdict: fail, detail: "no device gets notices from this gateway, so the others send their own",
-				fix: "on the phone, open the root of this gateway's approval page from the Home Screen and turn on notices"})
-		} else {
-			out = append(out, finding{name: name, verdict: pass, detail: fmt.Sprintf("%d device(s) get its notices", d.status.Notices)})
+		apps := 0
+		if d.status.Apple != nil {
+			apps = len(d.status.Apple.Apps)
 		}
+		if d.status.Notices+apps == 0 {
+			out = append(out, finding{name: name, verdict: fail, detail: "no device gets notices from this gateway, so the others send their own",
+				fix: "open the vakhter app on the phone and allow notices (with no Apple push key here: sudo vakhter notices key), or open the root of this gateway's approval page from the Home Screen and turn on notices"})
+		} else {
+			out = append(out, finding{name: name, verdict: pass, detail: fmt.Sprintf("%d device(s) and %d app(s) get its notices", d.status.Notices, apps)})
+		}
+	}
+	if a := d.status.Apple; a != nil {
+		f := finding{name: "notices through Apple", verdict: pass, detail: appleLine(a)}
+		switch {
+		case a.Last != nil && !a.Last.OK:
+			f.verdict, f.fix = warn, "see what Apple said: docs/app.md, Notices"
+		case len(a.Apps) == 0:
+			f.verdict, f.fix = warn, "open the vakhter app on the phone and allow notices"
+		}
+		out = append(out, f)
 	}
 	if len(out) == 0 {
 		return ok("none: this gateway sends its own notices")

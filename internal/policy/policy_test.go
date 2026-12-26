@@ -327,6 +327,7 @@ func TestGatewayProofs(t *testing.T) {
 		{"absent", "", []ProofKind{Passkey}, false},
 		{"passkey", "gateway: {proofs: [passkey]}\n", []ProofKind{Passkey}, true},
 		{"passkey and Touch ID", "gateway: {proofs: [touch_id, passkey]}\n", []ProofKind{Passkey, TouchID}, true},
+		{"only a notice hub", "gateway: {notices_to: hetzner-workbench}\n", []ProofKind{Passkey}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -343,10 +344,12 @@ func TestGatewayProofs(t *testing.T) {
 
 func TestGatewayRejects(t *testing.T) {
 	for name, gateway := range map[string]string{
-		"empty list":    "gateway: {proofs: []}\n",
-		"no proofs key": "gateway: {}\n",
-		"unknown kind":  "gateway: {proofs: [face_id]}\n",
-		"duplicate":     "gateway: {proofs: [passkey, passkey]}\n",
+		"empty list":            "gateway: {proofs: []}\n",
+		"no proofs key":         "gateway: {}\n",
+		"unknown kind":          "gateway: {proofs: [face_id]}\n",
+		"duplicate":             "gateway: {proofs: [passkey, passkey]}\n",
+		"empty list with a hub": "gateway: {proofs: [], notices_to: hetzner-workbench}\n",
+		"a hub with a bad name": "gateway: {notices_to: https://example.com}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := LoadFiles(map[string][]byte{"g.yaml": []byte(gateway + github)}); err == nil {

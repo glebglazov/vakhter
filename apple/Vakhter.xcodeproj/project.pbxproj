@@ -13,6 +13,8 @@
 /* Begin PBXFileReference section */
 		5AFE00000000000000000003 /* Vakhter.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Vakhter.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5AFE00000000000000000004 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
+		5AFE00000000000000000014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		5AFE00000000000000000015 /* Vakhter.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Vakhter.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -39,6 +41,8 @@
 			isa = PBXGroup;
 			children = (
 				5AFE00000000000000000004 /* Config.xcconfig */,
+				5AFE00000000000000000014 /* Info.plist */,
+				5AFE00000000000000000015 /* Vakhter.entitlements */,
 				5AFE00000000000000000005 /* iOS */,
 				5AFE00000000000000000008 /* Products */,
 			);
@@ -166,9 +170,11 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 5AFE00000000000000000004 /* Config.xcconfig */;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Vakhter.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = vakhter;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "The camera scans the code of a computer or of a new device.";
@@ -189,9 +195,11 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 5AFE00000000000000000004 /* Config.xcconfig */;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Vakhter.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = vakhter;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "The camera scans the code of a computer or of a new device.";

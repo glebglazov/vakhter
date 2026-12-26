@@ -1,8 +1,8 @@
 # The vakhter app
 
 With the app on an iPhone or iPad, you approve the requests of your agents
-with one look or touch. No passkey is needed for this. A notice still comes
-from the approval page, and you still approve a policy there.
+with one look or touch. No passkey is needed for this. You still approve a
+policy on the approval page.
 
 ## Install the app
 
@@ -59,6 +59,61 @@ vakhter status
    approve. It shows a code back.
 3. Scan that code with the new device.
 
+## Notices
+
+One gateway that is always on sends the notices of all of them, through Apple.
+It is the notice hub. Without it, the app shows a request only while it is
+open.
+
+1. On [the Keys page of your Apple account](https://developer.apple.com/account/resources/authkeys/list),
+   make a key for the Apple Push Notifications service. Choose the environment
+   **Sandbox** for an app that Xcode installs, and **Production** for
+   TestFlight. Apple gives you the `.p8` file once, so keep it in 1Password.
+2. Give the key to the hub. The team ID and the key ID are on the same page:
+
+   ```sh
+   op read 'op://VAULT/ITEM/AuthKey.p8' | ssh SERVER sudo vakhter notices key --team TEAM-ID --key-id KEY-ID
+   ```
+
+   This needs a `sudo` that asks for no password. Else copy the file to the
+   server, run the command there with `< AuthKey.p8`, and delete the file.
+3. Name the hub in the policy, and approve that policy:
+
+   ```yaml
+   gateway:
+     notices_to: SERVER
+   ```
+
+   Take out each `notices_to` in the `gateways:` block. A policy cannot have
+   both.
+
+4. Open the app while it reaches the hub, and allow notices.
+
+`vakhter status` and `vakhter doctor` on the hub show who gets notices and what
+Apple said last.
+
+| Notice | What it says |
+| --- | --- |
+| A request waits | the name of the gateway |
+| The request is closed | takes the place of the one above |
+| A policy version runs | the version, and where you approved it |
+| Secrets are not loaded | how many |
+| A secret source does not answer | its name |
+
+Apple can read a notice, so it holds only this and a random number. It never
+holds the text of a request or the name of a secret.
+
+When the hub is off, a gateway sends its own notices to the web page, if you
+turned them on there. The app still shows each request while it is open.
+
+If you also have the approval page on your Home Screen, you get each request
+twice. Turn off its notices only when you do not need them for a policy: a
+policy that waits for your approval sends its notice only there.
+
+Before you install a vakhter from before this version, take `notices_to` out
+of `gateway:` and approve that policy. The old version does not know the line,
+and does not start with it.
+
 ## Take something off
 
 Swipe a computer or a device to the left in the app. A computer that you take
@@ -83,9 +138,9 @@ is the same as a lost device.
 make app-test
 ```
 
-To use the app by hand in a simulator, start [the sandbox](sandbox.md).
-
 This runs the tests of the shared Swift package. They read the same examples
 as the Go tests, in `testdata/approval/`. A simulator can run the app, but it
 has no key that asks for a face. There the app itself asks, and that protects
 nothing.
+
+To use the app by hand in a simulator, start [the sandbox](sandbox.md).
