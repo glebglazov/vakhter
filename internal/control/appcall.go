@@ -1,0 +1,246 @@
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/glebglazov/vakhter/internal/approval"
+	"github.com/glebglazov/vakhter/internal/approve"
+	"github.com/glebglazov/vakhter/internal/audit"
+	"github.com/glebglazov/vakhter/internal/gatewaykey"
+	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/roster"
+)
+
+// An app on the roster signs each call with its read key. That key says only
+// which app reads: what the app approves carries a second signature, of its
+// approve key.
+
+const (
+	// callSkew is how far the time of a call may be from this gateway's
+	// clock. With the nonce, it keeps an old call from working again.
+	callSkew = 5 * time.Minute
+	// pullWait is how long a pull stays open with nothing new. It is below
+	// the time that the approval page gives one answer.
+	pullWait = 25 * time.Second
+)
+
+// appCalls is what the calls of apps share.
+type appCalls struct {
+	mu      sync.Mutex
+	seen    map[string]time.Time // used nonces, until when a call with them is too old
+	changed chan struct{}        // closed at the next change that a pull shows
+}
+
+func newAppCalls() appCalls {
+	return appCalls{seen: map[string]time.Time{}, changed: make(chan struct{})}
+}
+
+// wake ends the wait of each open pull, which then looks for what is new.
+func (a *appCalls) wake() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	close(a.changed)
+	a.changed = make(chan struct{})
+}
+
+func (a *appCalls) next() <-chan struct{} {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.changed
+}
+
+// firstUse refuses a nonce that the app used before.
+func (a *appCalls) firstUse(by approval.KeyID, nonce string, now, until time.Time) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for n, end := range a.seen {
+		if !now.Before(end) {
+			delete(a.seen, n)
+		}
+	}
+	key := by.String() + " " + nonce
+	if _, ok := a.seen[key]; ok || nonce == "" {
+		return errors.New("a call with a nonce that was used already")
+	}
+	a.seen[key] = until
+	return nil
+}
+
+// AppCall answers one call of an app on the roster. An error means that no such
+// app signed it, and the caller learns nothing more. What goes wrong after that
+// is in the signed answer.
+func (s *Server) AppCall(ctx context.Context, route string, signed approval.SignedCall) (gatewaykey.Signed, error) {
+	call, app, err := s.openCall(route, signed)
+	if err != nil {
+		s.logf("app: %v", err)
+		return gatewaykey.Signed{}, err
+	}
+	var body any
+	switch route {
+	case approve.AppPull:
+		body, err = s.pull(ctx, signed.By, call.Body)
+	case approve.AppApprove:
+		err = s.takeApproval(app, call.Body)
+	default:
+		err = fmt.Errorf("no route %s", route)
+	}
+	if errors.Is(err, errNotOnRoster) || ctx.Err() != nil {
+		return gatewaykey.Signed{}, errNotOnRoster
+	}
+	answer := approval.Answer{Nonce: call.Nonce}
+	if err != nil {
+		answer.Error = err.Error()
+	} else if body != nil {
+		if answer.Body, err = json.Marshal(body); err != nil {
+			return gatewaykey.Signed{}, err
+		}
+	}
+	return s.signAnswer(answer)
+}
+
+var errNotOnRoster = errors.New("a call from an app that is not on the roster")
+
+func (s *Server) openCall(route string, signed approval.SignedCall) (approval.Call, roster.Approver, error) {
+	app, ok := s.rosterNow().Reader(signed.By)
+	if !ok {
+		return approval.Call{}, app, errNotOnRoster
+	}
+	call, err := signed.Open(app.Read)
+	if err != nil {
+		return approval.Call{}, app, err
+	}
+	now, at := s.cfg.Now(), time.Unix(call.Time, 0)
+	switch {
+	case !call.Gateway.Equal(s.key.Public()):
+		return approval.Call{}, app, fmt.Errorf("a call of %s for another gateway", app.Name)
+	case call.Route != route:
+		return approval.Call{}, app, fmt.Errorf("a call of %s for %q on the route %s", app.Name, call.Route, route)
+	case at.Before(now.Add(-callSkew)) || at.After(now.Add(callSkew)):
+		return approval.Call{}, app, fmt.Errorf("a call of %s with the time %s, too far from now", app.Name, at.UTC().Format(time.RFC3339))
+	}
+	return call, app, s.apps.firstUse(signed.By, call.Nonce, now, at.Add(callSkew))
+}
+
+// pull answers when the gateway has something that the app does not show yet,
+// or after pullWait.
+func (s *Server) pull(ctx context.Context, by approval.KeyID, body json.RawMessage) (approve.PullAnswer, error) {
+	var has approve.PullRequest
+	if err := approval.Decode(body, &has); err != nil {
+		return approve.PullAnswer{}, err
+	}
+	slices.Sort(has.Requests)
+	timer := time.NewTimer(s.cfg.PullWait)
+	defer timer.Stop()
+	for waited := false; ; {
+		// Taken before the look, so that a change after the look ends the wait.
+		changed := s.apps.next()
+		held := s.rosters.held.Load()
+		if _, ok := held.now.Reader(by); !ok { // removed while the pull was open
+			return approve.PullAnswer{}, errNotOnRoster
+		}
+		out := approve.PullAnswer{Roster: held.after(has.Roster), Requests: s.appRequests()}
+		var nonces []string
+		for _, r := range out.Requests {
+			nonces = append(nonces, r.Nonce)
+		}
+		slices.Sort(nonces)
+		if waited || len(out.Roster) > 0 || !slices.Equal(nonces, has.Requests) {
+			return out, nil
+		}
+		select {
+		case <-changed:
+		case <-timer.C:
+			waited = true
+		case <-ctx.Done():
+			return approve.PullAnswer{}, ctx.Err()
+		}
+	}
+}
+
+// after gives the versions that come after the one with this hash: all of them
+// when the gateway does not know it.
+func (h *heldRoster) after(have approval.Hash) []approval.Signed {
+	i := slices.IndexFunc(h.versions, func(v approval.Signed) bool { return v.Hash() == have })
+	return h.versions[i+1:]
+}
+
+// appRequests are the operations that wait for an app, the oldest first.
+func (s *Server) appRequests() []approve.AppRequest {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	now := s.cfg.Now()
+	out := []approve.AppRequest{}
+	for _, p := range s.pending {
+		if !p.isProven && now.Before(p.expires) && slices.Contains(p.accepts, policy.App) {
+			out = append(out, approve.AppRequest{Nonce: p.nonce, Text: p.text, Expires: p.expires.Unix()})
+		}
+	}
+	slices.SortFunc(out, func(a, b approve.AppRequest) int {
+		if a.Expires != b.Expires {
+			return int(a.Expires - b.Expires)
+		}
+		return strings.Compare(a.Nonce, b.Nonce)
+	})
+	return out
+}
+
+// takeApproval takes what an approver signed. from is the app that brought it,
+// which need not be the one that signed it.
+func (s *Server) takeApproval(from roster.Approver, body json.RawMessage) error {
+	entry := audit.Entry{Time: s.cfg.Now(), Op: "app.approve", Outcome: audit.Done}
+	var signed approval.Signed
+	err := approval.Decode(body, &signed)
+	if err == nil {
+		switch signed.Kind {
+		case approval.KindRoster:
+			return s.TakeRoster([]approval.Signed{signed}) // it writes its own audit entry
+		case approval.KindRequest:
+			entry.Reason, err = s.approveRequest(signed)
+		case approval.KindPolicy:
+			err = errors.New("this gateway takes no policy from an app yet: approve it on its approval page")
+		default:
+			err = fmt.Errorf("an approval of the unknown kind %q", signed.Kind)
+		}
+	}
+	if err != nil {
+		entry.Outcome, entry.Reason = audit.Refused, err.Error()+" (from "+from.Name+")"
+	}
+	s.cfg.Audit.Write(entry)
+	return err
+}
+
+// approveRequest is the proof of an app for one pending operation. The words
+// that the approver signed must be the words of the operation, so an app that
+// showed something else approves nothing.
+func (s *Server) approveRequest(signed approval.Signed) (string, error) {
+	who, ok := s.rosterNow().Approver(signed.By)
+	if !ok {
+		return "", errors.New("the signer is not an approver on the roster")
+	}
+	if err := signed.Check(who.Approve); err != nil {
+		return "", err
+	}
+	var r approval.Request
+	if err := signed.Read(approval.KindRequest, &r); err != nil {
+		return "", err
+	}
+	if !r.Gateway.Equal(s.key.Public()) {
+		return "", errors.New("the approval is for another gateway")
+	}
+	return "approved by " + who.Name, s.markProven(r.Nonce, policy.App, func(p *pendingOp) error {
+		if r.Text != p.text {
+			return errors.New("the app signed other words than the words of this operation")
+		}
+		if !s.appsReady() {
+			return errors.New("this gateway is not on the roster any more")
+		}
+		return nil
+	})
+}

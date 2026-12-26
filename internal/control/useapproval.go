@@ -126,15 +126,14 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest, in intent) (*useAsk, err
 	if r.CallerKind == policy.Agent && in.reason == "" {
 		return nil, proxy.ErrNoReason
 	}
-	if !slices.Contains(s.accepts(), policy.Passkey) {
+	// Touch ID alone is not enough: the owner may be away from the Mac.
+	kinds := s.accepts()
+	switch {
+	case slices.Contains(kinds, policy.App):
+	case !slices.Contains(kinds, policy.Passkey):
 		return nil, fmt.Errorf("%w: the policy accepts no passkey or the approval page does not run", proxy.ErrCannotAsk)
-	}
-	if !s.canApprove() {
+	case !s.passkeyReady():
 		return nil, fmt.Errorf("%w: no passkey is enrolled (vakhter proof enroll)", proxy.ErrCannotAsk)
-	}
-	kinds := []policy.ProofKind{policy.Passkey}
-	if slices.Contains(s.accepts(), policy.TouchID) {
-		kinds = append(kinds, policy.TouchID)
 	}
 	p, err := s.newPending(useText(r, in), kinds, s.cfg.ProofWait, nil)
 	if err != nil {

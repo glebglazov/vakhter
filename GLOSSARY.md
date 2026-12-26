@@ -224,12 +224,20 @@ The P-256 key of an approver that needs no face or finger. It only proves which 
 _Avoid_: session key, app token
 
 **Roster**:
-The signed list of the approvers and the gateways of one owner, with their public keys. It holds no secret. Each version names the version before it, and a `phone` approver of that version signs it. Every gateway keeps a full copy and checks each version by itself (ADR 0072). No gateway uses it yet.
+The signed list of the approvers and the gateways of one owner, with their public keys. It holds no secret. Each version names the version before it, and a `phone` approver of that version signs it. Every gateway keeps a full copy and checks each version by itself (ADR 0072). The key of a gateway in the roster wins over its key in the policy. No gateway can be paired yet.
 _Avoid_: device list, trust store, member list
 
 **Split**:
 Two different versions of the roster that both name the same version before them, because two phones signed at the same time. The next version names both, and repairs it.
 _Avoid_: fork, conflict, split brain
+
+**Pairing**:
+How a gateway gets its first roster. The gateway shows an invite, a phone answers it with the roster, and the owner types the 6 digits that the phone shows. Until then the gateway keeps nothing (ADR 0073).
+_Avoid_: enrollment (that is for a passkey), registration, onboarding
+
+**Invite**:
+The QR code of a gateway that waits for its pairing: its address, its gateway key and a one-time secret. It takes one answer, for 5 minutes.
+_Avoid_: pairing code (the 6 digits are another thing), token
 
 **Relay**:
 The send of the owner secrets of one tool gateway by another. `secrets_from` in the `gateways:` block names the sending gateway, for example `hetzner-workbench: {secrets_from: macbook-tds-1}`. The receiving gateway asks the sending one when it has owner secrets that are not loaded. The sending gateway shows a notice, and after one proof it sends the values, sealed to the ask key. The receiving gateway takes a value only for a secret that its policy grants from the same source and reference. The sending gateway loads and holds these secrets, but it never serves them.

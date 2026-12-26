@@ -7,10 +7,12 @@ package control
 import (
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/roster"
 )
 
 // gateway is one gateway that this one knows.
@@ -22,12 +24,27 @@ type gateway struct {
 	links policy.Member
 }
 
-// gateways are the gateways of the running policy, with this one.
+// gateways are the gateways of the roster and of the running policy, with this
+// one. The key in the roster wins: the owner signed it on a phone. A gateway
+// that was never on the roster keeps the key that the policy gives it. One that
+// the owner took off it is gone, though the policy still has its key.
 func (s *Server) gateways() []gateway {
-	members := s.view.Load().approved.Members
-	out := make([]gateway, len(members))
-	for i, m := range members {
-		out[i] = gateway{Name: m.Name, Key: m.Key, links: m}
+	var out []gateway
+	held := s.rosters.held.Load()
+	for _, m := range s.view.Load().approved.Members {
+		if held != nil && held.listed[m.Name] && m.Name != s.cfg.Name &&
+			!slices.ContainsFunc(held.now.Gateways, func(g roster.Gateway) bool { return g.Name == m.Name }) {
+			continue
+		}
+		out = append(out, gateway{Name: m.Name, Key: m.Key, links: m})
+	}
+	for _, g := range s.rosterNow().Gateways {
+		i := slices.IndexFunc(out, func(o gateway) bool { return o.Name == g.Name })
+		if i < 0 {
+			out = append(out, gateway{Name: g.Name, Key: g.Key, links: policy.Member{Name: g.Name, Key: g.Key}})
+			continue
+		}
+		out[i].Key = g.Key
 	}
 	return out
 }
@@ -51,7 +68,8 @@ func (s *Server) otherGateways() []gateway {
 	return out
 }
 
-// self is this gateway's entry in the running policy.
+// self is this gateway's entry in the running policy, or one with no links
+// when only the roster lists it.
 func (s *Server) self() (policy.Member, bool) {
 	if s.cfg.Name == "" {
 		return policy.Member{}, false

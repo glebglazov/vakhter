@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"testing"
@@ -54,11 +55,28 @@ func (k Key) Sign(kind approval.Kind, body any) approval.Signed {
 func (k Key) SignBytes(kind approval.Kind, body []byte) approval.Signed {
 	k.t.Helper()
 	s := approval.Signed{Kind: kind, Body: body, By: k.Public().ID()}
-	h := s.Hash()
+	s.Sig = k.sign(s.Message())
+	return s
+}
+
+// Call signs a call, with k as the read key.
+func (k Key) Call(c approval.Call) approval.SignedCall {
+	k.t.Helper()
+	b, err := json.Marshal(c)
+	if err != nil {
+		k.t.Fatal(err)
+	}
+	s := approval.SignedCall{Payload: b, By: k.Public().ID()}
+	s.Sig = k.sign(s.Message())
+	return s
+}
+
+func (k Key) sign(message []byte) []byte {
+	k.t.Helper()
+	h := sha256.Sum256(message)
 	sig, err := ecdsa.SignASN1(rand.Reader, k.priv, h[:])
 	if err != nil {
 		k.t.Fatal(err)
 	}
-	s.Sig = sig
-	return s
+	return sig
 }

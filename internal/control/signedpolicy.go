@@ -270,23 +270,29 @@ func (s *Server) policyOrigins() ([]string, error) {
 	return origins, nil
 }
 
-// carryLoop sends the newest signed policy to each other gateway of the
-// policy until each one takes it: at the start, when a new one comes, and
+// carryPolicy sends the newest signed policy to each other gateway of the
+// policy until each one takes it.
+func (s *Server) carryPolicy(ctx context.Context) {
+	took := map[string]uint64{} // by gateway: the version that it took
+	s.carryLoop(ctx, s.carry, func() bool { return s.carryOnce(ctx, took) })
+}
+
+// carryLoop runs once, which sends the newest thing to each gateway that has
+// not taken it and says whether all have: at the start, on each wake, and
 // again after a wait that doubles while a gateway does not answer. A gateway
 // that has it already answers yes, so a start sends it again at no cost.
-func (s *Server) carryLoop(ctx context.Context) {
-	took := map[string]uint64{} // by gateway: the version that it took
+func (s *Server) carryLoop(ctx context.Context, wake <-chan struct{}, once func() bool) {
 	retry := s.cfg.CarryRetry
 	for {
 		var again <-chan time.Time
-		if !s.carryOnce(ctx, took) {
+		if !once() {
 			again = time.After(retry)
 			retry = min(retry*2, relayMaxRetry)
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-s.carry:
+		case <-wake:
 			retry = s.cfg.CarryRetry
 		case <-again:
 		}
