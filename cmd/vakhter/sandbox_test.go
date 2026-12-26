@@ -56,14 +56,6 @@ func TestTheSandboxPairsAndApproves(t *testing.T) {
 		cmd.Env, cmd.Stdin, cmd.Stderr = append(env, extra), stdin, stderr
 		return cmd
 	}
-	status, err := command(nil, nil, "", "status").Output()
-	if err != nil {
-		t.Fatalf("status: %v", err)
-	}
-	key, err := gatewaykey.ParsePublic(regexp.MustCompile(`gateway key: (\S+)`).FindStringSubmatch(string(status))[1])
-	if err != nil {
-		t.Fatal(err)
-	}
 	if out, err := command(nil, nil, "", "pair").CombinedOutput(); err == nil {
 		t.Errorf("pair without sudo: %s", out)
 	}
@@ -73,39 +65,71 @@ func TestTheSandboxPairsAndApproves(t *testing.T) {
 		}
 	}
 
-	// Pair.
-	var shown syncBuf
-	digits, typed := io.Pipe()
-	pair := command(digits, &shown, "", "sudo", "pair")
-	if err := pair.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer typed.Close()
-	waitFor(t, "a code", func() bool { return strings.Contains(shown.String(), "Waiting for the app") })
-	m := regexp.MustCompile(`computer +(\S+)\n +code +(\S+)`).FindStringSubmatch(shown.String())
-	secret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ReplaceAll(m[2], "-", ""))
-	if err != nil {
-		t.Fatal(err)
-	}
-	invite := approval.Invite{Host: m[1], Key: key, Secret: [16]byte(secret)}
-	phone := sandboxPhone{t: t, url: "https://" + m[1], key: key, approve: approvaltest.NewKey(t), read: approvaltest.NewKey(t)}
+	// Pair both: two sends the notices of one.
 	roots := x509.NewCertPool()
 	pem, _ := os.ReadFile(filepath.Join(dir, "ca.pem"))
 	roots.AppendCertsFromPEM(pem)
-	phone.client = &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}}
-	first := phone.approve.Sign(approval.KindRoster, roster.Roster{
+	phone := sandboxPhone{
+		t: t, approve: approvaltest.NewKey(t), read: approvaltest.NewKey(t),
+		client: &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}},
+	}
+	now := roster.Roster{
 		Version:   1,
 		Approvers: []roster.Approver{{Name: "iphone", Kind: roster.Phone, Approve: phone.approve.Public(), Read: phone.read.Public()}},
-		Gateways:  []roster.Gateway{{Name: "one", Key: key}},
-	})
-	phone.post("/app/pair", approval.Welcome{Roster: []approval.Signed{first}, Check: invite.WelcomeCheck([]approval.Signed{first})})
-	fmt.Fprintln(typed, first.Hash().Digits())
-	typed.Close() // Wait waits for the end of the input
-	if err := pair.Wait(); err != nil {
-		t.Fatalf("pair: %v\n%s", err, shown.String())
 	}
+	var versions []approval.Signed
+	pair := func(name string) sandboxPhone {
+		t.Helper()
+		command := func(args ...string) *exec.Cmd {
+			cmd := exec.Command(filepath.Join(dir, name), args...)
+			cmd.Env = env
+			return cmd
+		}
+		status, err := command("status").Output()
+		if err != nil {
+			t.Fatalf("status of %s: %v", name, err)
+		}
+		key, err := gatewaykey.ParsePublic(regexp.MustCompile(`gateway key: (\S+)`).FindStringSubmatch(string(status))[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var shown syncBuf
+		digits, typed := io.Pipe()
+		defer typed.Close()
+		cmd := command("sudo", "pair")
+		cmd.Stdin, cmd.Stderr = digits, &shown
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "a code", func() bool { return strings.Contains(shown.String(), "Waiting for the app") })
+		m := regexp.MustCompile(`computer +(\S+)\n +code +(\S+)`).FindStringSubmatch(shown.String())
+		secret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ReplaceAll(m[2], "-", ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(versions) > 0 {
+			now.Version, now.Prev = now.Version+1, []approval.Hash{versions[len(versions)-1].Hash()}
+		}
+		now.Gateways = append(now.Gateways, roster.Gateway{Name: name, Key: key})
+		newest := phone.approve.Sign(approval.KindRoster, now)
+		versions = append(versions, newest)
+		at := phone
+		at.url, at.key = "https://"+m[1], key
+		invite := approval.Invite{Host: m[1], Key: key, Secret: [16]byte(secret)}
+		at.post("/app/pair", approval.Welcome{Roster: versions, Check: invite.WelcomeCheck(versions)})
+		fmt.Fprintln(typed, newest.Hash().Digits())
+		typed.Close() // Wait waits for the end of the input
+		if err := cmd.Wait(); err != nil {
+			t.Fatalf("pair %s: %v\n%s", name, err, shown.String())
+		}
+		return at
+	}
+	atOne := pair("one")
+	atTwo := pair("two")
+	newest := versions[len(versions)-1]
+	atOne.call(approve.AppApprove, newest)
 
-	if got := string(phone.call(approve.AppPush, apns.Address{Token: strings.Repeat("ab", 32), App: "dev.vakhter.sandbox"})); got != "" && got != "null" {
+	if got := string(atTwo.call(approve.AppPush, apns.Address{Token: strings.Repeat("ab", 32), App: "dev.vakhter.sandbox"})); got != "" && got != "null" {
 		t.Fatalf("the push address: %s", got)
 	}
 
@@ -118,14 +142,14 @@ func TestTheSandboxPairsAndApproves(t *testing.T) {
 	}
 	var waits approve.PullAnswer
 	waitFor(t, "the request", func() bool {
-		if err := json.Unmarshal(phone.call(approve.AppPull, approve.PullRequest{Roster: first.Hash()}), &waits); err != nil {
+		if err := json.Unmarshal(atOne.call(approve.AppPull, approve.PullRequest{Roster: newest.Hash()}), &waits); err != nil {
 			t.Fatal(err)
 		}
 		return len(waits.Requests) == 1
 	})
 	waitFor(t, "a notice", func() bool { return strings.Contains(out.String(), `"body":"A request waits for you."`) })
 	r := waits.Requests[0]
-	phone.call(approve.AppApprove, phone.approve.Sign(approval.KindRequest, approval.Request{Gateway: key, Nonce: r.Nonce, Text: r.Text}))
+	atOne.call(approve.AppApprove, phone.approve.Sign(approval.KindRequest, approval.Request{Gateway: atOne.key, Nonce: r.Nonce, Text: r.Text}))
 	if err := call.Wait(); err != nil || !strings.Contains(answer.String(), `"secret_arrived":true`) {
 		t.Fatalf("the call: %v\n%s%s", err, answer.String(), callErr.String())
 	}
