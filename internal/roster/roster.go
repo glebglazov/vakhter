@@ -66,6 +66,39 @@ func (r Roster) Approver(id approval.KeyID) (Approver, bool) {
 	return r.Approvers[i], true
 }
 
+// Reader gives the approver with this read key.
+func (r Roster) Reader(id approval.KeyID) (Approver, bool) {
+	i := slices.IndexFunc(r.Approvers, func(a Approver) bool { return a.Read.ID() == id })
+	if i < 0 {
+		return Approver{}, false
+	}
+	return r.Approvers[i], true
+}
+
+// Lists says whether the roster has a gateway with this name and this key.
+func (r Roster) Lists(name string, key gatewaykey.PublicKey) bool {
+	return slices.ContainsFunc(r.Gateways, func(g Gateway) bool { return g.Name == name && g.Key.Equal(key) })
+}
+
+// Open reads all versions of a roster, the first one first, and gives the
+// newest. As with First, the signatures do not say whose roster it is.
+func Open(versions []approval.Signed) (Roster, error) {
+	if len(versions) == 0 {
+		return Roster{}, errors.New("a roster with no version")
+	}
+	r, err := First(versions[0])
+	for _, s := range versions[1:] {
+		if err != nil {
+			break
+		}
+		r, err = r.Accept(s)
+	}
+	if err != nil {
+		return Roster{}, err
+	}
+	return r, nil
+}
+
 // First reads version 1, which a phone on it signed. The signature proves only
 // that this phone made it, and not that it is the phone of the owner: anybody
 // can make a version 1. So the caller must have the owner confirm its hash.

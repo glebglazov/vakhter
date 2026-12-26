@@ -279,10 +279,10 @@ func (s *Server) finishSend(to string, rs *relaySend) {
 	entry.Outcome, entry.Reason = audit.Done, fmt.Sprintf("sent %s to %s", describeCounts(len(values), counts), to)
 }
 
-// postRelay sends a signed message to the approval page of the gateway to,
+// postRelay sends a message that proves itself by its signature to the approval page of the gateway to,
 // over TLS to its tailnet name: only that gateway has the key of the name's
 // certificate.
-func (s *Server) postRelay(ctx context.Context, to, path string, m gatewaykey.Signed) error {
+func (s *Server) postRelay(ctx context.Context, to, path string, m any) error {
 	base, err := s.gatewayURL(to)
 	if err != nil {
 		return err

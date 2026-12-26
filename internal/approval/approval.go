@@ -4,13 +4,10 @@
 package approval
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 )
@@ -76,13 +73,8 @@ func (s Signed) Read(kind Kind, v any) error {
 	if s.Kind != kind {
 		return fmt.Errorf("an approval of kind %q where %q goes", s.Kind, kind)
 	}
-	dec := json.NewDecoder(bytes.NewReader(s.Body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
+	if err := Decode(s.Body, v); err != nil {
 		return fmt.Errorf("the body of a %s approval: %w", kind, err)
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return fmt.Errorf("the body of a %s approval has more after its JSON", kind)
 	}
 	return nil
 }

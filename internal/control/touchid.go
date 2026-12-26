@@ -276,7 +276,7 @@ func prepareTouchIDEnroll(s *Server, _ Peer, _ json.RawMessage) (prepared, error
 	}
 	return prepared{
 		text:    "Enroll Touch ID on this Mac. Its fingerprint will then approve operations.",
-		noTouch: true,
+		without: []policy.ProofKind{policy.TouchID},
 		run: func(c *call) (any, error) {
 			pc := s.touch.current()
 			if pc == nil {

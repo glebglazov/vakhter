@@ -94,6 +94,9 @@ type Config struct {
 	// gateway that did not take it; each wait after it is double, up to 10
 	// minutes. Default 30 s.
 	CarryRetry time.Duration
+	// PullWait is how long a pull of an app stays open with nothing new;
+	// default 25 s.
+	PullWait time.Duration
 }
 
 // Server owns the policy on disk, the state of the gateway, the pending
@@ -133,8 +136,11 @@ type Server struct {
 	// signed is the policy version that runs and the newest signed policy,
 	// as state/policy-version.json keeps them. mu guards it.
 	signed versionState
-	// carry wakes carryLoop when there is a new signed policy to send.
+	// carry wakes carryPolicy when there is a new signed policy to send.
 	carry chan struct{}
+
+	rosters rosters // the roster of this gateway, and an open pairing
+	apps    appCalls
 }
 
 // New reads the owner's uid that install wrote into the state folder.
@@ -177,6 +183,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.CarryRetry == 0 {
 		cfg.CarryRetry = relayFirstRetry
 	}
+	if cfg.PullWait == 0 {
+		cfg.PullWait = pullWait
+	}
 	n, err := newNotices(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("notices: %w", err)
@@ -194,6 +203,10 @@ func New(cfg Config) (*Server, error) {
 		intents: newIntents(),
 		relay:   relayState{sends: map[string]*relaySend{}, asks: map[string]openAsk{}, seen: map[string]time.Time{}},
 		carry:   make(chan struct{}, 1),
+		apps:    newAppCalls(),
+	}
+	if err := s.loadRoster(); err != nil {
+		return nil, fmt.Errorf("roster: %w", err)
 	}
 	dropped, err := proof.MigrateApprovers(s.keys, s.approvers)
 	if err != nil {
@@ -243,7 +256,8 @@ func (s *Server) Serve(ctx context.Context, ln *net.UnixListener) error {
 	defer os.Remove(s.cfg.Socket)
 	go s.noticeOnStart(ctx)
 	go s.askLoop(ctx)
-	go s.carryLoop(ctx)
+	go s.carryPolicy(ctx)
+	go s.carryRoster(ctx)
 	for {
 		conn, err := ln.AcceptUnix()
 		if err != nil {
@@ -337,7 +351,7 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 	}
 	var proven given
 	if prep.text != "" {
-		if proven, err = s.awaitProof(ctx, prep.text+"\n\n"+askedBy(peer), prep.challenge, prep.noTouch, gone, send); err != nil {
+		if proven, err = s.awaitProof(ctx, prep.text+"\n\n"+askedBy(peer), prep.challenge, prep.without, gone, send); err != nil {
 			outcome := audit.Error
 			switch {
 			case errors.Is(err, errExpired):
@@ -426,7 +440,8 @@ var (
 )
 
 // accepts are the proofs that the approved policy accepts and that can happen
-// now: a passkey needs the approval page. The approved policy decides, never
+// now: a passkey needs the approval page. An app needs no word in the policy,
+// only a roster. The approved policy decides, never
 // the staged one, so a change of the proofs is approved with the old proofs.
 func (s *Server) accepts(without ...policy.ProofKind) []policy.ProofKind {
 	var out []policy.ProofKind
@@ -441,6 +456,9 @@ func (s *Server) accepts(without ...policy.ProofKind) []policy.ProofKind {
 			continue
 		}
 		out = append(out, k)
+	}
+	if s.appsReady() && !slices.Contains(without, policy.App) {
+		out = append(out, policy.App)
 	}
 	return out
 }
@@ -466,14 +484,10 @@ func (s *Server) noProofReason(without []policy.ProofKind) string {
 // awaitProof sends the challenge of an operation and waits until a proof
 // comes, the time is up, or the client leaves. It returns the proof.
 //
-// challenge is what the passkey must sign; nil gives a random one. noTouch
-// leaves Touch ID out: an operation that makes a Touch ID key is approved the
-// old way.
-func (s *Server) awaitProof(ctx context.Context, text string, challenge []byte, noTouch bool, gone <-chan struct{}, send func(Reply)) (given, error) {
-	var without []policy.ProofKind
-	if noTouch {
-		without = append(without, policy.TouchID)
-	}
+// challenge is what the passkey must sign; nil gives a random one. without
+// are proofs that may not approve it, such as Touch ID for an operation that
+// makes a Touch ID key.
+func (s *Server) awaitProof(ctx context.Context, text string, challenge []byte, without []policy.ProofKind, gone <-chan struct{}, send func(Reply)) (given, error) {
 	accepts := s.accepts(without...)
 	if len(accepts) == 0 {
 		return given{}, errors.New("no proof can be given: " + s.noProofReason(without))
@@ -531,6 +545,7 @@ func (s *Server) newPending(text string, accepts []policy.ProofKind, ttl time.Du
 		return nil, errors.New("the same operation waits for a proof already")
 	}
 	s.pending[p.nonce] = p
+	s.apps.wake()
 	return p, nil
 }
 
@@ -542,6 +557,7 @@ func (s *Server) dropPending(p *pendingOp) {
 	s.pmu.Lock()
 	delete(s.pending, p.nonce)
 	s.pmu.Unlock()
+	s.apps.wake()
 	if p.noticed != nil {
 		go func() { s.noticeClose(p, <-p.noticed) }()
 	}
@@ -585,6 +601,7 @@ func (s *Server) markProven(nonce string, kind policy.ProofKind, check func(p *p
 	p.isProven = true
 	p.given.kind = kind
 	close(p.proven)
+	s.apps.wake()
 	return nil
 }
 
@@ -641,10 +658,13 @@ func (s *Server) usableKeys() ([]proof.Key, error) {
 	return out, nil
 }
 
-// canApprove says whether a passkey can approve here: a key can sign, and an
-// approver device can post. While none can, root is the proof of the
-// operations that add one.
-func (s *Server) canApprove() bool {
+// canApprove says whether the owner can approve here with a passkey or an app.
+// While they cannot, root is the proof of the operations that add a passkey.
+func (s *Server) canApprove() bool { return s.appsReady() || s.passkeyReady() }
+
+// passkeyReady says whether a passkey can approve here: a key can sign, and an
+// approver device can post.
+func (s *Server) passkeyReady() bool {
 	keys, err := s.usableKeys()
 	if err != nil || len(keys) == 0 {
 		return false

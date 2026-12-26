@@ -32,8 +32,8 @@ type op struct {
 // prove first, and the text is what the person sees at the prompt.
 type prepared struct {
 	text string // empty: no proof needed
-	// noTouch leaves Touch ID out of the proofs that the text may ask for.
-	noTouch bool
+	// without are proofs that may not approve this operation.
+	without []policy.ProofKind
 	// challenge is what a passkey must sign; nil: a random one.
 	challenge []byte
 	run       func(c *call) (any, error)
@@ -354,7 +354,9 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 		lines = append(lines, fileDiff(caFile, caOld, caText(madeAfterTheTap, caHosts))...)
 	}
 	text := strings.Join(lines, "\n")
-	return prepared{text: text, challenge: policyChallenge(version, hash), run: func(c *call) (any, error) {
+	// An app does not sign a policy version yet, so its approval would leave
+	// the other gateways with the old policy.
+	return prepared{text: text, challenge: policyChallenge(version, hash), without: []policy.ProofKind{policy.App}, run: func(c *call) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		now := s.view.Load()

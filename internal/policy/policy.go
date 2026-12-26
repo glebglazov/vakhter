@@ -55,6 +55,9 @@ const (
 	// program. It is asked at the same time as the passkey, and the first
 	// proof wins.
 	TouchID ProofKind = "touch_id"
+	// App is an approval of a vakhter app on the roster. No policy names it:
+	// it counts as soon as the gateway has a roster (checkProofs refuses it).
+	App ProofKind = "app"
 )
 
 // Gateway is the `gateway:` key of the policy: which proofs this installation
