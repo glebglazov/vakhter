@@ -211,6 +211,26 @@ _Avoid_: host name, node, replica
 The Ed25519 key of one tool gateway, in `gateway-key.pem` in its state folder. The gateway makes it at its first start. `vakhter status` shows its public half, and the `gateways:` block of the policy lists that half under the gateway name. A gateway signs each relay message with it, and the other gateway checks the signature against the policy.
 _Avoid_: host key, identity, certificate
 
+**Approver**:
+One vakhter app on one device of the owner, with two keys of its own: the approve key and the read key. Its kind is `phone` (iPhone or iPad) or `mac`. Each approver may sign requests and the policy; only a `phone` may change the roster (ADR 0072).
+_Avoid_: signer device, authenticator, client
+
+**Approve key**:
+The P-256 key in the secure chip of an approver's device that signs an approval, after a face or a finger each time. The roster lists its public half.
+_Avoid_: signing key, device key
+
+**Read key**:
+The P-256 key of an approver that needs no face or finger. It only proves which app asks to read, so it never signs an approval.
+_Avoid_: session key, app token
+
+**Roster**:
+The signed list of the approvers and the gateways of one owner, with their public keys. It holds no secret. Each version names the version before it, and a `phone` approver of that version signs it. Every gateway keeps a full copy and checks each version by itself (ADR 0072). No gateway uses it yet.
+_Avoid_: device list, trust store, member list
+
+**Split**:
+Two different versions of the roster that both name the same version before them, because two phones signed at the same time. The next version names both, and repairs it.
+_Avoid_: fork, conflict, split brain
+
 **Relay**:
 The send of the owner secrets of one tool gateway by another. `secrets_from` in the `gateways:` block names the sending gateway, for example `hetzner-workbench: {secrets_from: macbook-tds-1}`. The receiving gateway asks the sending one when it has owner secrets that are not loaded. The sending gateway shows a notice, and after one proof it sends the values, sealed to the ask key. The receiving gateway takes a value only for a secret that its policy grants from the same source and reference. The sending gateway loads and holds these secrets, but it never serves them.
 _Avoid_: sync, replication, mirror

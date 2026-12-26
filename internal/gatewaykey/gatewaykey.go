@@ -134,3 +134,19 @@ func (s Signed) Open(pub PublicKey) ([]byte, error) {
 	}
 	return s.Payload, nil
 }
+
+func (p PublicKey) MarshalText() ([]byte, error) {
+	if p.pub == nil {
+		return nil, errors.New("a gateway key is empty")
+	}
+	return []byte(p.String()), nil
+}
+
+func (p *PublicKey) UnmarshalText(text []byte) error {
+	k, err := ParsePublic(string(text))
+	if err != nil {
+		return err
+	}
+	*p = k
+	return nil
+}
