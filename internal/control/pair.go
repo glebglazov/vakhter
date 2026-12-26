@@ -64,6 +64,79 @@ func (s *Server) endPairing(p *pairing) {
 	}
 }
 
+// openInvite is the pairing that waits. The caller holds rosters.mu.
+func (s *Server) openInvite() (*pairing, error) {
+	p := s.rosters.pair
+	if p == nil || !s.cfg.Now().Before(p.expires) {
+		return nil, errNoPairing
+	}
+	return p, nil
+}
+
+// OfferKey gives the gateway key while an invite is open, for a phone whose
+// owner typed the secret.
+func (s *Server) OfferKey() (approval.KeyOffer, error) {
+	s.rosters.mu.Lock()
+	defer s.rosters.mu.Unlock()
+	p, err := s.openInvite()
+	if err != nil {
+		return approval.KeyOffer{}, err
+	}
+	return p.invite.Offer(), nil
+}
+
+// preparePairStart opens an invite, shows it, and waits for the answer of a
+// phone. Root is the proof: the first roster decides who may approve.
+func preparePairStart(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[PairArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	return immediate(func(c *call) (any, error) {
+		p, err := s.startPairing(a.Replace)
+		if err != nil {
+			return nil, err
+		}
+		c.emit(Challenge{Text: "pair the gateway " + s.cfg.Name, Expires: p.expires,
+			Invite: &InviteText{Code: p.invite.Code(), Host: p.invite.Host, Secret: p.invite.SecretText()}})
+		timer := time.NewTimer(p.expires.Sub(s.cfg.Now()))
+		defer timer.Stop()
+		select {
+		case <-p.offered:
+			c.entry.Reason = "a phone answered"
+			return PairOffer{Expires: p.expires}, nil
+		case <-timer.C:
+			err = errors.New("no phone answered in time; nothing is kept")
+		case <-c.gone:
+			err = errors.New("the client left; nothing is kept")
+		case <-c.ctx.Done():
+			err = c.ctx.Err()
+		}
+		s.endPairing(p)
+		return nil, err
+	})
+}
+
+// preparePairConfirm takes the digits that the owner typed.
+func preparePairConfirm(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[PairConfirmArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	return immediate(func(*call) (any, error) {
+		s.rosters.mu.Lock()
+		p, err := s.openInvite()
+		s.rosters.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.confirmPairing(p, a.Digits); err != nil {
+			return nil, err
+		}
+		return s.rosterStatus(), nil
+	})
+}
+
 // Welcome takes the answer to the open invite and holds it for the digits. It
 // signs which roster it took. An answer without the secret leaves the invite
 // open, or anybody on the tailnet could end it.
@@ -84,10 +157,10 @@ func (s *Server) Welcome(w approval.Welcome) (gatewaykey.Signed, error) {
 func (s *Server) takeWelcome(w approval.Welcome) (roster.Roster, error) {
 	s.rosters.mu.Lock()
 	defer s.rosters.mu.Unlock()
-	p := s.rosters.pair
+	p, err := s.openInvite()
 	switch {
-	case p == nil || !s.cfg.Now().Before(p.expires):
-		return roster.Roster{}, errNoPairing
+	case err != nil:
+		return roster.Roster{}, err
 	case !p.invite.Fits(w):
 		return roster.Roster{}, errors.New("an answer to the invite from somebody who did not see it")
 	case p.offer != nil:

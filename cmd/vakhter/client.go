@@ -58,6 +58,9 @@ var selfPath = executablePath
 func (c *cli) onChallenge() func(control.Challenge) error {
 	return func(ch control.Challenge) error {
 		fmt.Fprintln(c.errOut, ch.Text)
+		if slices.Contains(ch.Accepts, policy.App) {
+			fmt.Fprintln(c.errOut, "Approve it in the vakhter app.")
+		}
 		if ch.Link != "" {
 			fmt.Fprintf(c.errOut, "Open this link on the phone, or scan the code:\n%s\n", ch.Link)
 			// A code that cannot be drawn leaves the link, which is enough.
@@ -127,6 +130,7 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	if len(st.NoticesFor) > 0 {
 		fmt.Fprintf(c.out, "notice hub for: %s\n", strings.Join(st.NoticesFor, ", "))
 	}
+	fmt.Fprintf(c.out, "roster: %s\n", rosterLine(st.Roster))
 	fmt.Fprintf(c.out, "policy version: %s\n", policyVersionLine(st.PolicyVersion))
 	printDiff(c.out, "waiting for approval:", st.Waiting)
 	for _, n := range st.NotLoaded {

@@ -224,7 +224,7 @@ The P-256 key of an approver that needs no face or finger. It only proves which 
 _Avoid_: session key, app token
 
 **Roster**:
-The signed list of the approvers and the gateways of one owner, with their public keys. It holds no secret. Each version names the version before it, and a `phone` approver of that version signs it. Every gateway keeps a full copy and checks each version by itself (ADR 0072). The key of a gateway in the roster wins over its key in the policy. No gateway can be paired yet.
+The signed list of the approvers and the gateways of one owner, with their public keys. It holds no secret. Each version names the version before it, and a `phone` approver of that version signs it. Every gateway keeps a full copy and checks each version by itself (ADR 0072). The key of a gateway in the roster wins over its key in the policy.
 _Avoid_: device list, trust store, member list
 
 **Split**:
@@ -236,8 +236,12 @@ How a gateway gets its first roster. The gateway shows an invite, a phone answer
 _Avoid_: enrollment (that is for a passkey), registration, onboarding
 
 **Invite**:
-The QR code of a gateway that waits for its pairing: its address, its gateway key and a one-time secret. It takes one answer, for 5 minutes.
+The QR code of a gateway that waits for its pairing: its address, its gateway key and a one-time secret. It takes one answer, for 5 minutes. `sudo vakhter pair` shows it.
 _Avoid_: pairing code (the 6 digits are another thing), token
+
+**Scan back**:
+The QR code that a phone shows to a new iPhone or iPad after it signed the roster with it: the address and the key of one gateway, and the hash of the roster that the new device must get (ADR 0074).
+_Avoid_: invite (that is the code of a gateway), sync code
 
 **Relay**:
 The send of the owner secrets of one tool gateway by another. `secrets_from` in the `gateways:` block names the sending gateway, for example `hetzner-workbench: {secrets_from: macbook-tds-1}`. The receiving gateway asks the sending one when it has owner secrets that are not loaded. The sending gateway shows a notice, and after one proof it sends the values, sealed to the ask key. The receiving gateway takes a value only for a secret that its policy grants from the same source and reference. The sending gateway loads and holds these secrets, but it never serves them.

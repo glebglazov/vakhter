@@ -61,6 +61,8 @@ type prepared struct {
 //	secrets.needs no proof: it lists references, which are pointers
 //	secrets.load a proof: it takes the values of the secrets that the owner reads
 //	source.set   root (sudo is its proof)
+//	pair.start, pair.confirm   root (sudo is its proof), and the 6 digits of
+//	             the phone: the first roster says who may approve
 //	vault.handoff, vault.receive   root, no proof: the root process that
 //	             restarts the daemon carries the owner's loaded secrets from
 //	             the old daemon to the new one, through its own memory
@@ -91,6 +93,8 @@ var ops = map[string]op{
 	"audit.read":      {prepare: prepareAuditRead},
 	"secrets.needs":   {prepare: prepareSecretsNeeds},
 	"secrets.load":    {prepare: prepareSecretsLoad},
+	"pair.start":      {prepare: preparePairStart, rootOnly: true},
+	"pair.confirm":    {prepare: preparePairConfirm, rootOnly: true},
 	"vault.handoff":   {prepare: prepareVaultHandoff, rootOnly: true},
 	"vault.receive":   {prepare: prepareVaultReceive, rootOnly: true},
 	"source.set":      {prepare: prepareSourceSet, rootOnly: true},
@@ -139,7 +143,7 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 			Name: s.cfg.Name, GatewayKey: s.key.Public().String(), PasskeyAddress: s.cfg.Party.ID,
 			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: usable, Devices: len(devices), OtherAddress: otherAddress, Notices: s.Notices(), TouchID: s.touchIDStatus(),
 			Waiting: v.waiting(), PolicyVersion: s.policyVersion(v), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha,
-			BinarySHA256: s.cfg.BinarySHA256,
+			BinarySHA256: s.cfg.BinarySHA256, Roster: s.rosterStatus(),
 		}, nil
 	})
 }

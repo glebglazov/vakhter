@@ -33,6 +33,7 @@ import (
 )
 
 type fake struct {
+	AppBackend   // the app routes have their tests in internal/control
 	pending      []Pending
 	enrollment   Enrollment
 	proveErr     error

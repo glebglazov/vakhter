@@ -21,6 +21,9 @@ const (
 type PullRequest struct {
 	Roster   approval.Hash `json:"roster,omitzero"` // the newest version; zero: none
 	Requests []string      `json:"requests"`        // the nonces of the requests that it shows
+	// Ends is when Apple stops the app, in Unix seconds, so that vakhter doctor
+	// can warn. Zero: the app does not know, as in a simulator.
+	Ends int64 `json:"ends,omitempty"`
 }
 
 // PullAnswer is what the app must show now.
@@ -43,6 +46,8 @@ type AppBackend interface {
 	// AppCall answers a call that an app on the roster signed with its read
 	// key.
 	AppCall(ctx context.Context, route string, c approval.SignedCall) (gatewaykey.Signed, error)
+	// OfferKey gives the gateway key while an invite is open.
+	OfferKey() (approval.KeyOffer, error)
 	// Welcome takes the answer of a phone to the open invite.
 	Welcome(w approval.Welcome) (gatewaykey.Signed, error)
 	// TakeRoster takes the versions of the roster that another gateway has.
@@ -50,17 +55,19 @@ type AppBackend interface {
 	TakeRoster(versions []approval.Signed) error
 }
 
-// AppHandler serves the vakhter apps, and the roster between gateways. The
+// appRoutes serves the vakhter apps, and the roster between gateways. The
 // tailnet address only keeps the rest of the internet out: each message proves
 // itself by its signature. A refusal is a 403 with no detail.
-func AppHandler(b AppBackend) http.Handler {
-	s := &server{}
-	mux := http.NewServeMux()
+func (s *server) appRoutes(mux *http.ServeMux) {
+	b := s.b
 	for _, route := range []string{AppPull, AppApprove} {
 		mux.HandleFunc("POST "+route, s.gate(onTailnet, answer(func(ctx context.Context, c approval.SignedCall) (gatewaykey.Signed, error) {
 			return b.AppCall(ctx, route, c)
 		})))
 	}
+	mux.HandleFunc("POST /app/invite", s.gate(onTailnet, answer(func(_ context.Context, _ struct{}) (approval.KeyOffer, error) {
+		return b.OfferKey()
+	})))
 	mux.HandleFunc("POST /app/pair", s.gate(onTailnet, answer(func(_ context.Context, w approval.Welcome) (gatewaykey.Signed, error) {
 		return b.Welcome(w)
 	})))
@@ -76,11 +83,10 @@ func AppHandler(b AppBackend) http.Handler {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	return headers(mux)
 }
 
-// answer passes the body to take, and sends back what the gateway signed.
-func answer[T any](take func(context.Context, T) (gatewaykey.Signed, error)) http.HandlerFunc {
+// answer passes the body to take, and sends back what it gives.
+func answer[T, R any](take func(context.Context, T) (R, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		in, err := readBodyUpTo[T](w, r, maxRelayBody)
 		if err != nil {
