@@ -45,7 +45,11 @@ struct ScanSection: View {
             if Scanner.works {
                 Scanner(found: take).frame(height: 320).listRowInsets(EdgeInsets())
             } else {
+                #if targetEnvironment(simulator)
+                LabeledContent("Copy the code on the other simulator") { PasteButton(payloadType: String.self) { $0.first.map(take) } }
+                #else
                 Text("This app needs the camera for this. Turn it on in Settings.").foregroundStyle(.secondary)
+                #endif
             }
         }
     }
@@ -61,6 +65,9 @@ struct CodeImage: View {
                 .padding().background(.white) // a camera needs dark on light
                 .frame(maxWidth: .infinity)
                 .accessibilityLabel("QR code")
+            #if targetEnvironment(simulator)
+            Button("Copy the code") { UIPasteboard.general.string = text }
+            #endif
         }
     }
 

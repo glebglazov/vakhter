@@ -83,6 +83,8 @@ is the same as a lost device.
 make app-test
 ```
 
+To use the app by hand in a simulator, start [the sandbox](sandbox.md).
+
 This runs the tests of the shared Swift package. They read the same examples
 as the Go tests, in `testdata/approval/`. A simulator can run the app, but it
 has no key that asks for a face. There the app itself asks, and that protects

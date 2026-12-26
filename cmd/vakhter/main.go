@@ -64,6 +64,10 @@ const usage = `usage:
   vakhter ssh-agent --listen PATH --token-file FILE [--gateway ADDR] [--only-uid UID] [--launchd-setenv]   (the owner SSH agent: serves the keys of the token in FILE on PATH to the apps of this user, and refuses each process that an agent session started; setup runs it as a LaunchAgent on macOS)
 Commands that talk to the gateway take --socket PATH (default $VAKHTER_SOCKET, else the installed socket).`
 
+// sandbox runs the sandbox of the developers. Only a build with the tag
+// sandbox has it (sandbox.go); it is nil in the vakhter that you install.
+var sandbox func(ctx context.Context, args []string, c *cli) error
+
 // cli is what a command writes to and reads from. serve uses resolve for its
 // secrets when it is set; with none it reads them through each source's
 // service account.
@@ -81,6 +85,8 @@ func run(ctx context.Context, args []string, c *cli) error {
 	case args[0] == "help" || args[0] == "-h" || args[0] == "--help":
 		fmt.Fprintln(c.out, usage)
 		return nil
+	case args[0] == "sandbox" && sandbox != nil:
+		return sandbox(ctx, args[1:], c)
 	case len(args) >= 1 && args[0] == "serve":
 		return c.serve(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "status":
