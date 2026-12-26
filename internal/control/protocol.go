@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/glebglazov/vakhter/internal/approval"
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/secrets"
@@ -40,6 +41,13 @@ type InviteText struct {
 	Code   string `json:"code"`
 	Host   string `json:"host"`
 	Secret string `json:"secret"`
+}
+
+// AppCallArgs is one call of the Mac app to the gateway of its own computer. The
+// result is the gatewaykey.Signed that the same route of the approval page gives.
+type AppCallArgs struct {
+	Route string              `json:"route"`
+	Call  approval.SignedCall `json:"call"`
 }
 
 // PairArgs opens a pairing. Replace throws away the roster of the gateway when
@@ -280,9 +288,10 @@ type Status struct {
 	NoticeHubLast *HubAnswer         `json:"notice_hub_last,omitempty"`
 	NoticesFor    []string           `json:"notices_for,omitempty"`
 	Proofs        []policy.ProofKind `json:"proofs"`
-	ApprovePage   bool               `json:"approve_page"`     // false: a passkey cannot be used
-	Passkeys      int                `json:"passkeys"`         // the ones that can sign here
-	Devices       int                `json:"approver_devices"` // the addresses that may post a proof
+	ApprovePage   bool               `json:"approve_page"`           // false: a passkey cannot be used
+	PageAddress   string             `json:"page_address,omitempty"` // its name and port
+	Passkeys      int                `json:"passkeys"`               // the ones that can sign here
+	Devices       int                `json:"approver_devices"`       // the addresses that may post a proof
 	// PasskeyAddress is the rpId of the approval page; empty with no page.
 	// OtherAddress counts the passkeys that were made for another passkey
 	// address, which cannot sign here: enroll again, or import one.

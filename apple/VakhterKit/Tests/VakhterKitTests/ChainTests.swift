@@ -99,6 +99,29 @@ func gateway(_ name: String) throws -> Roster.Gateway {
 }
 
 extension ChainTests {
+    @Test func aMacTakesOnlyTheListOfThePhoneThatScannedItsCode() async throws {
+        let mac = Phone(), base = try await start(), laptop = base.roster.gateways[0]
+        let invite = MacInvite(app: AppInvite(approve: mac.approve.publicKey, read: mac.read.publicKey), gateway: laptop.key)
+        #expect(try MacInvite(code: invite.code) == invite)
+        func with(_ kind: Roster.ApproverKind) async throws -> Chain {
+            var c = base
+            try c.append(try await phone.sign(c.next {
+                $0.approvers.append(.init(name: "laptop", kind: kind, approve: mac.approve.publicKey, read: mac.read.publicKey))
+            }))
+            return c
+        }
+        let chain = try await with(.mac), good = invite.welcome(chain)
+        #expect(try invite.open(good) == chain)
+        #expect(try invite.open(JSONDecoder().decode(MacWelcome.self, from: JSONEncoder().encode(good))) == chain)
+        // Another secret, an older list, another kind, and a list with no such Mac.
+        let other = MacInvite(app: invite.app, gateway: invite.gateway)
+        #expect(throws: Failure.self) { try invite.open(other.welcome(chain)) }
+        #expect(throws: Failure.self) { try invite.open(MacWelcome(app: good.app, roster: base.signed, check: good.check)) }
+        #expect(throws: Failure.self) { try invite.open(invite.welcome(base)) }
+        let phoneKind = try await with(.phone)
+        #expect(throws: Failure.self) { try invite.open(invite.welcome(phoneKind)) }
+    }
+
     @Test func aGatewayWithTheSameListNeedsNothing() async throws {
         var c = try await start()
         #expect(try c.meet(c.signed) == .send([]))

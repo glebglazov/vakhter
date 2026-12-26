@@ -73,6 +73,11 @@ struct CodeImage: View {
                 .accessibilityLabel("QR code")
             #if targetEnvironment(simulator)
             Button("Copy the code") { UIPasteboard.general.string = text }
+            #elseif SANDBOX
+            Button("Copy the code") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            }
             #endif
         }
     }

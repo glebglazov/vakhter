@@ -32,6 +32,8 @@ public struct PullAnswer: Decodable, Sendable {
     public let requests: [AppRequest]
     /// This computer sends notices through Apple, so it wants the PushAddress.
     public let notices: Bool?
+    /// For a Mac app that has no roster yet.
+    public let welcome: MacWelcome?
 }
 
 /// Where Apple delivers the notices of this app on this device.
@@ -47,7 +49,7 @@ public struct PushAddress: Codable, Sendable {
 
 /// One gateway on the roster, as an app calls it.
 public struct GatewayClient: Sendable {
-    let host: Host
+    public let host: Host
     let key: GatewayKey
     let read: any SigningKey
     let transport: Transport
@@ -78,6 +80,11 @@ public struct GatewayClient: Sendable {
     /// Tells the gateway where to send its notices.
     public func push(_ address: PushAddress) async throws {
         let _: Empty? = try await call("/app/push", address)
+    }
+
+    /// Gives the gateway of a Mac the roster that adds the app there.
+    public func welcome(_ welcome: MacWelcome) async throws {
+        let _: Empty? = try await call("/app/welcome", welcome)
     }
 
     private struct Empty: Decodable {}
@@ -113,6 +120,7 @@ private func post(_ host: Host, _ route: String, _ body: some Encodable, _ trans
     switch status {
     case 200: return data
     case 403: throw Refused()
+    case 404: throw Failure("This computer has an old vakhter. Update it first.")
     default: throw Failure("The computer answered with the status \(status).")
     }
 }

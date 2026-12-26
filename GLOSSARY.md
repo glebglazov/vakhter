@@ -247,6 +247,13 @@ _Avoid_: enrollment (that is for a passkey), registration, onboarding
 The QR code of a gateway that waits for its pairing: its address, its gateway key and a one-time secret. It takes one answer, for 5 minutes. `sudo vakhter pair` shows it.
 _Avoid_: pairing code (the 6 digits are another thing), token
 
+**Mac invite**:
+The code that a new Mac app shows: its two public keys, the gateway key of that Mac, and a secret for one use. A phone scans it, puts the app on the roster under the name of the gateway, and sends the Mac welcome.
+_Avoid_: invite (that is the code of a gateway)
+
+**Mac welcome**:
+The roster that adds a Mac app, with a check that only a phone with the secret of the Mac invite can make. The phone gives it to the gateway of that Mac, which only carries it to the app (ADR 0076).
+
 **Scan back**:
 The QR code that a phone shows to a new iPhone or iPad after it signed the roster with it: the address and the key of one gateway, and the hash of the roster that the new device must get (ADR 0074).
 _Avoid_: invite (that is the code of a gateway), sync code

@@ -37,10 +37,17 @@ type appCalls struct {
 	seen    map[string]time.Time         // used nonces, until when a call with them is too old
 	changed chan struct{}                // closed at the next change that a pull shows
 	ends    map[approval.KeyID]time.Time // by read key: when the app said that it stops
+	// welcomes are by the read key of the Mac app that has not taken its own yet.
+	welcomes map[approval.KeyID]approval.MacWelcome
+	macPulls int       // open pulls of the Mac app of this computer
+	macUntil time.Time // it had an answer, and its next pull comes before this
 }
 
+// macGap is how long a Mac app may take from one answer to its next pull.
+const macGap = 5 * time.Second
+
 func newAppCalls() appCalls {
-	return appCalls{seen: map[string]time.Time{}, changed: make(chan struct{}), ends: map[approval.KeyID]time.Time{}}
+	return appCalls{seen: map[string]time.Time{}, changed: make(chan struct{}), ends: map[approval.KeyID]time.Time{}, welcomes: map[approval.KeyID]approval.MacWelcome{}}
 }
 
 // wake ends the wait of each open pull, which then looks for what is new.
@@ -85,19 +92,34 @@ func (a *appCalls) firstUse(by approval.KeyID, nonce string, now, until time.Tim
 // app signed it, and the caller learns nothing more. What goes wrong after that
 // is in the signed answer.
 func (s *Server) AppCall(ctx context.Context, route string, signed approval.SignedCall) (gatewaykey.Signed, error) {
+	return s.appCall(ctx, route, signed, false)
+}
+
+// appCall answers a call. here: it came through the control socket, so the app
+// runs on this computer.
+func (s *Server) appCall(ctx context.Context, route string, signed approval.SignedCall, here bool) (gatewaykey.Signed, error) {
 	call, app, err := s.openCall(route, signed)
 	if err != nil {
-		s.logf("app: %v", err)
+		// A Mac app that waits for its phone calls here each second.
+		if !here || !errors.Is(err, errNotOnRoster) {
+			s.logf("app: %v", err)
+		}
 		return gatewaykey.Signed{}, err
 	}
 	var body any
 	switch route {
 	case approve.AppPull:
+		if here && app.Kind == roster.Mac {
+			done := s.apps.macPull()
+			defer func() { done(s.cfg.Now(), err == nil && ctx.Err() == nil) }()
+		}
 		body, err = s.pull(ctx, signed.By, call.Body)
 	case approve.AppApprove:
 		err = s.takeApproval(app, call.Body)
 	case approve.AppPush:
 		err = s.takePushAddress(app, signed.By, call.Body)
+	case approve.AppWelcome:
+		err = s.takeMacWelcome(app, call.Body)
 	default:
 		err = fmt.Errorf("no route %s", route)
 	}
@@ -146,11 +168,17 @@ func (s *Server) pull(ctx context.Context, by approval.KeyID, body json.RawMessa
 		return approve.PullAnswer{}, err
 	}
 	slices.Sort(has.Requests)
+	var welcome *approval.MacWelcome
+	s.apps.mu.Lock()
 	if has.Ends > 0 {
-		s.apps.mu.Lock()
 		s.apps.ends[by] = time.Unix(has.Ends, 0)
-		s.apps.mu.Unlock()
 	}
+	if has.Roster != (approval.Hash{}) {
+		delete(s.apps.welcomes, by) // the app has a roster now
+	} else if w, ok := s.apps.welcomes[by]; ok {
+		welcome = &w
+	}
+	s.apps.mu.Unlock()
 	timer := time.NewTimer(s.cfg.PullWait)
 	defer timer.Stop()
 	for waited := false; ; {
@@ -160,7 +188,7 @@ func (s *Server) pull(ctx context.Context, by approval.KeyID, body json.RawMessa
 		if _, ok := held.now.Reader(by); !ok { // removed while the pull was open
 			return approve.PullAnswer{}, errNotOnRoster
 		}
-		out := approve.PullAnswer{Roster: held.after(has.Roster), Requests: s.appRequests(), Notices: s.apple.ready()}
+		out := approve.PullAnswer{Roster: held.after(has.Roster), Requests: s.appRequests(), Notices: s.apple.ready(), Welcome: welcome}
 		var nonces []string
 		for _, r := range out.Requests {
 			nonces = append(nonces, r.Nonce)

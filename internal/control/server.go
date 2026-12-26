@@ -295,9 +295,12 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 		enc.Encode(r)
 	}
 	entry := audit.Entry{Time: start}
+	quiet := false
 	defer func() {
 		entry.Duration = s.cfg.Now().Sub(start)
-		s.cfg.Audit.Write(entry)
+		if !quiet {
+			s.cfg.Audit.Write(entry)
+		}
 	}()
 
 	peer, err := s.cfg.Peer(conn)
@@ -340,6 +343,7 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 		return
 	}
 
+	quiet = spec.quiet
 	gone := make(chan struct{})
 	go func() { // after the request the client sends nothing; a read that ends means it left
 		io.Copy(io.Discard, br)
@@ -573,13 +577,14 @@ func (s *Server) dropPending(p *pendingOp) {
 }
 
 // dispatch asks every way that the operation accepts, at once: a notice to
-// each phone for a passkey or an app, and the dialog on the Mac for Touch ID. The first
-// proof wins.
+// each phone for a passkey or an app, and the dialog on the Mac for Touch ID, unless the Mac app there
+// shows the same operation. The first proof wins.
 func (s *Server) dispatch(p *pendingOp) {
 	if slices.Contains(p.accepts, policy.Passkey) || slices.Contains(p.accepts, policy.App) {
 		p.noticed = s.notify(p)
 	}
-	if slices.Contains(p.accepts, policy.TouchID) {
+	inApp := slices.Contains(p.accepts, policy.App) && s.apps.macListens(s.cfg.Now())
+	if slices.Contains(p.accepts, policy.TouchID) && !inApp {
 		s.askMac(p)
 	}
 }

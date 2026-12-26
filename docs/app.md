@@ -1,8 +1,11 @@
 # The vakhter app
 
-With the app on an iPhone or iPad, you approve the requests of your agents
+With the app on an iPhone, iPad or Mac, you approve the requests of your agents
 with one look or touch. No passkey is needed for this. You still approve a
 policy on the approval page.
+
+The first device is an iPhone or iPad. Only these can change the list of your
+computers and devices, so a program that takes over a Mac cannot add itself.
 
 ## Install the app
 
@@ -58,6 +61,47 @@ vakhter status
 2. On the old one, choose **Add an iPhone or iPad**, scan that code and
    approve. It shows a code back.
 3. Scan that code with the new device.
+
+## Add the app of a Mac
+
+The Mac needs vakhter, macOS 15 and Touch ID. Pair that Mac first, as above,
+and use the same `apple/Local.xcconfig`. Then run this in the vakhter
+repository on that Mac:
+
+```sh
+make mac-app
+```
+
+It builds the app, puts it in `/Applications` and opens it.
+
+1. The window shows a code. In the app on your iPhone, choose **Add a Mac
+   app**, scan the code and approve.
+2. The window shows your computers, and a key stands in the menu bar. The app
+   opens at each login. You can turn this off in its window.
+
+Scan the code on the screen of the Mac itself, and not on a shared screen.
+
+When a request waits, on any of your computers, a panel opens at the top right.
+It does not take the keyboard. Read it, press **Approve with Touch ID** and
+touch the sensor. When you approve on another device, the panel closes. When
+you close it, it stays closed until the next request, and the menu bar shows
+how many wait.
+
+While the app runs, the older Touch ID dialog of that Mac stays quiet for a
+request. It still asks for a policy.
+
+The app reaches the vakhter of its own Mac without Tailscale. It needs
+Tailscale for the other computers.
+
+### Who can use its key
+
+The key is in the chip of the Mac. Each approval needs a finger, and macOS lets
+only a program with your Apple signature use the key. But a program can sign
+itself with the Apple certificate in your keychain, and then ask for your finger
+with words of its own. So on a Mac where agents run, open **Keychain Access**,
+find the private key of your "Apple Development" certificate, and on **Access
+Control** choose **Confirm before allowing access**. Then macOS asks you each
+time that a program signs with it.
 
 ## Notices
 
@@ -130,7 +174,8 @@ sudo vakhter pair --replace
 
 A new face or finger on the device ends its approve key, so nobody can add
 their own and approve. Then the app says that this device cannot approve. It
-is the same as a lost device.
+is the same as a lost device. On a Mac, choose **Start again** and scan the new
+code with your iPhone. It takes the place of the old one on the list.
 
 ## Test the app
 

@@ -3,6 +3,9 @@ import LocalAuthentication
 import Observation
 import VakhterKit
 
+/// Foundation has a Host of its own on a Mac.
+typealias Host = VakhterKit.Host
+
 /// What this device keeps: the roster and where the gateways are. It holds no
 /// secret; the keys are in the Secure Enclave.
 struct Book {
@@ -27,26 +30,20 @@ struct Book {
         let read: PublicKey
     }
 
-    private static let url = URL.applicationSupportDirectory.appending(path: "book.json")
-
     static func load() throws -> Book? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let f = try JSONDecoder().decode(File.self, from: Data(contentsOf: url))
+        guard let data = try BookStore.read() else { return nil }
+        let f = try JSONDecoder().decode(File.self, from: data)
         return Book(chain: try Chain(f.roster), hosts: f.hosts, me: AppInvite(approve: f.approve, read: f.read))
     }
 
     func save() throws {
-        try FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(File(roster: chain.signed, hosts: hosts, approve: me.approve, read: me.read))
-            .write(to: Self.url, options: .atomic)
+        try BookStore.write(JSONEncoder().encode(File(roster: chain.signed, hosts: hosts, approve: me.approve, read: me.read)))
     }
-
-    static func delete() { try? FileManager.default.removeItem(at: url) }
 }
 
 struct Keys {
-    let approve: EnclaveKey
-    let read: EnclaveKey
+    let approve: any SigningKey
+    let read: any SigningKey
 
     var publicKeys: AppInvite { AppInvite(approve: approve.publicKey, read: read.publicKey) }
 }
@@ -79,7 +76,7 @@ class Model {
             book = try Book.load()
             guard let book else { return }
             guard let approve = try EnclaveKey(existing: .approve), let read = try EnclaveKey(existing: .read) else {
-                problem = "Its keys are gone. This happens when you change \(Self.biometry) or restore a backup. Take this device off the list on another iPhone or iPad, and add it again. If you have no other one, run “sudo vakhter pair --replace” on each computer."
+                problem = keysGone
                 return
             }
             let keys = Keys(approve: approve, read: read)
@@ -88,6 +85,10 @@ class Model {
         } catch {
             problem = "The app cannot read its data: \(error.localizedDescription)"
         }
+    }
+
+    var keysGone: String {
+        "Its keys are gone. This happens when you change \(Self.biometry) or restore a backup. Take this device off the list on another iPhone or iPad, and add it again. If you have no other one, run “sudo vakhter pair --replace” on each computer."
     }
 
     var waiting: [Waiting] {
@@ -102,7 +103,7 @@ class Model {
     }
 
     func startAgain() {
-        Book.delete()
+        BookStore.delete()
         (book, keys, problem, reach, requests) = (nil, nil, nil, [:], [:])
     }
 
@@ -110,12 +111,22 @@ class Model {
     /// keys that a deleted app left behind never count again.
     func myKeys() throws -> Keys {
         if let keys { return keys }
+        let new = try makeKeys()
+        keys = new
+        return new
+    }
+
+    func makeKeys() throws -> Keys {
         var error: NSError?
         guard LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
         else { throw Failure("Turn on \(Self.biometry) and a passcode in Settings first. \(error?.localizedDescription ?? "")") }
-        let new = Keys(approve: try EnclaveKey(new: .approve), read: try EnclaveKey(new: .read))
-        keys = new
-        return new
+        return Keys(approve: try EnclaveKey(new: .approve), read: try EnclaveKey(new: .read))
+    }
+
+    /// How this app calls a gateway.
+    func client(of g: Roster.Gateway) throws -> GatewayClient {
+        guard let book, let read = keys?.read else { throw Failure("This device has no list yet.") }
+        return GatewayClient(host: try book.host(of: g.name), key: g.key, read: read)
     }
 
     func keep(_ chain: Chain, host: Host? = nil) throws {
@@ -132,10 +143,10 @@ class Model {
     // MARK: Requests
 
     func approve(_ w: Waiting) async throws {
-        guard let book, let keys else { return }
+        guard let keys else { return }
         let r = Request(gateway: w.gateway.key, nonce: w.request.nonce, text: w.request.text)
         let signed = try await Signed.make(.request, r, key: keys.approve, reason: "Approve the request of \(w.gateway.name)")
-        try await GatewayClient(host: book.host(of: w.gateway.name), key: w.gateway.key, read: keys.read).approve(signed)
+        try await client(of: w.gateway).approve(signed)
         requests[w.gateway.name]?.removeAll { $0.nonce == w.request.nonce }
     }
 
@@ -151,9 +162,9 @@ class Model {
     private func watch(_ g: Roster.Gateway) async {
         var showing: [AppRequest] = [] // a new watch shows all again
         while !Task.isCancelled {
-            guard let book, let read = keys?.read else { return }
+            guard let book else { return }
             do {
-                let client = GatewayClient(host: try book.host(of: g.name), key: g.key, read: read)
+                let client = try client(of: g)
                 // A gateway answers at once when the app says that it has nothing. So
                 // the first call shows quickly if the gateway is there.
                 let has = reach[g.name] == .online ? book.chain.newest.hash : nil
@@ -208,8 +219,12 @@ enum Profile {
     static let development = (read()?["Entitlements"] as? [String: Any])?["aps-environment"] as? String == "development"
 
     private static func read() -> [String: Any]? {
-        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-              let data = try? Data(contentsOf: url),
+        #if os(macOS)
+        let url = Bundle.main.bundleURL.appending(path: "Contents/embedded.provisionprofile")
+        #else
+        let url = Bundle.main.bundleURL.appending(path: "embedded.mobileprovision")
+        #endif
+        guard let data = try? Data(contentsOf: url),
               // The property list is in clear text in a signed envelope.
               let start = data.range(of: Data("<?xml".utf8)), let stop = data.range(of: Data("</plist>".utf8))
         else { return nil }

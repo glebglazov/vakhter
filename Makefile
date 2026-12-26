@@ -32,7 +32,7 @@ BIN     := bin/vakhter
 # Every file, not only Go: the approval page embeds its web files.
 SOURCES := $(shell find cmd internal -type f -not -name '*_test.go') go.mod go.sum
 
-.PHONY: all build install uninstall deploy test app-test sandbox vet clean
+.PHONY: all build install uninstall deploy test app-test sandbox mac-app vet clean
 
 all: build
 
@@ -59,6 +59,17 @@ APP ?= iphone
 sandbox:
 	$(GO) build -tags sandbox -o bin/vakhter-sandbox ./cmd/vakhter
 	bin/vakhter-sandbox sandbox --app $(APP)
+
+# The Mac app, with your own Apple team: docs/app.md.
+MAC_BUILD := apple/build/mac-release
+mac-app:
+	xcodebuild -quiet -project apple/Vakhter.xcodeproj -scheme VakhterMac -configuration Release \
+		-derivedDataPath $(MAC_BUILD) -allowProvisioningUpdates build
+	codesign --verify --strict $(MAC_BUILD)/Build/Products/Release/Vakhter.app
+	-pkill -x Vakhter
+	rm -rf /Applications/Vakhter.app
+	ditto $(MAC_BUILD)/Build/Products/Release/Vakhter.app /Applications/Vakhter.app
+	open /Applications/Vakhter.app
 
 app-test:
 	swift test --package-path apple/VakhterKit

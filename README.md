@@ -18,7 +18,7 @@ vakhter doctor
 
 - [Getting started](docs/getting-started.md): the first run, step by step.
 - [Using vakhter](docs/using.md): daily use, and what to do on each error.
-- [The vakhter app](docs/app.md): approve on an iPhone or iPad.
+- [The vakhter app](docs/app.md): approve on an iPhone, iPad or Mac.
 - [Secrets](docs/secrets.md): how a secret gets to a gateway, and what each
   way protects against.
 - [The sandbox](docs/sandbox.md): try a change of vakhter apart from the

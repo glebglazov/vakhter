@@ -7,7 +7,7 @@ import json
 import pathlib
 import subprocess
 
-OUT = pathlib.Path(__file__).parent.parent / "iOS" / "Assets.xcassets"
+APPLE = pathlib.Path(__file__).parent.parent
 
 KEYHOLE = "M412 694 A184 184 0 1 1 612 694 L682 874 Q692 910 656 910 H368 Q332 910 342 874 Z"
 CROWN = "M330 376 C244 334 196 292 222 242 C262 168 390 134 512 134 C634 134 762 168 802 242 C828 292 780 334 694 376 Z"
@@ -39,16 +39,39 @@ LOOKS = {
     "tinted": svg(("#1A1A1A", "#000000"), ("#FFFFFF", "#C8C8C8"), "#E6E6E6", "#6E6E6E", "#2A2A2A", "#6E6E6E"),
 }
 
-icons = OUT / "AppIcon.appiconset"
-icons.mkdir(parents=True, exist_ok=True)
-images = []
+
+
+def mac(drawing):
+    """macOS draws the picture as it is, so it has its own round corners and
+    the space around them."""
+    inner = drawing.split(">", 1)[1].rsplit("</svg>", 1)[0]
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<clipPath id="c"><rect width="1024" height="1024" rx="230"/></clipPath>
+<g transform="translate(100 100) scale(0.8047)"><g clip-path="url(#c)">{inner}</g></g>
+</svg>"""
+
+
+def write(app, pictures):
+    """pictures: file name, pixels, drawing, and what Xcode reads about it."""
+    out = APPLE / app / "Assets.xcassets"
+    icons = out / "AppIcon.appiconset"
+    icons.mkdir(parents=True, exist_ok=True)
+    for name, pixels, drawing, _ in pictures:
+        subprocess.run(["rsvg-convert", "-w", str(pixels), "-h", str(pixels), "-o", icons / name], input=drawing.encode(), check=True)
+    info = {"author": "xcode", "version": 1}
+    images = [{"filename": name, **about} for name, _, _, about in pictures]
+    (out / "Contents.json").write_text(json.dumps({"info": info}, indent=2) + "\n")
+    (icons / "Contents.json").write_text(json.dumps({"images": images, "info": info}, indent=2) + "\n")
+
+
+phone = []
 for look, drawing in LOOKS.items():
-    name = f"icon{'-' + look if look else ''}.png"
-    subprocess.run(["rsvg-convert", "-w", "1024", "-h", "1024", "-o", icons / name], input=drawing.encode(), check=True)
-    image = {"filename": name, "idiom": "universal", "platform": "ios", "size": "1024x1024"}
+    about = {"idiom": "universal", "platform": "ios", "size": "1024x1024"}
     if look:
-        image["appearances"] = [{"appearance": "luminosity", "value": look}]
-    images.append(image)
-info = {"author": "xcode", "version": 1}
-(OUT / "Contents.json").write_text(json.dumps({"info": info}, indent=2) + "\n")
-(icons / "Contents.json").write_text(json.dumps({"images": images, "info": info}, indent=2) + "\n")
+        about["appearances"] = [{"appearance": "luminosity", "value": look}]
+    phone.append((f"icon{'-' + look if look else ''}.png", 1024, drawing, about))
+write("iOS", phone)
+write("Mac", [
+    (f"icon-{points}@{scale}x.png", points * scale, mac(LOOKS[None]), {"idiom": "mac", "scale": f"{scale}x", "size": f"{points}x{points}"})
+    for points in (16, 32, 128, 256, 512) for scale in (1, 2)
+])
