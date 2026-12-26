@@ -12,7 +12,7 @@ ADR 0072 lets a Mac app approve and keeps the roster to phones. This says how a 
 
 **The app keeps its roster in its keychain, not in a file.** An agent can write each file of the owner. With another roster, it could give a gateway a false name in the app.
 
-**A request opens a panel that does not take the keyboard.** The owner types on in another window, and a Return there approves nothing. After a press, macOS asks for the finger.
+**A request opens a panel that does not take the keyboard.** The owner types on in another window, and a Return there approves nothing. After a press, macOS asks for the finger. ADR 0077 takes the press away for one request.
 
 **The Touch ID program stays quiet for a request while the Mac app listens.** Else one request asks for a finger twice. The program still asks for a policy, which no app approves yet. When the app quits or hangs, the program asks again.
 
