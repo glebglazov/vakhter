@@ -44,6 +44,7 @@ tools:
       agent:
         reference: op://TDS/aws/secret_access_key
         access_key_id: AKIAEXAMPLEKEYID0001
+        gateways: [macbook-tds-1, hetzner-workbench]
         role_arn: arn:aws:iam::123456789012:role/agent
         duration: 1h
         session_policy:
@@ -56,6 +57,7 @@ tools:
       tds:
         reference: op://TDS/aws/secret access key
         access_key_id: AKIAEXAMPLEKEYID0002
+        gateways: [macbook-tds-1, hetzner-workbench]
         mfa:
           serial: arn:aws:iam::412041701469:mfa/1Password
           reference: op://TDS/aws-mfa/one-time password

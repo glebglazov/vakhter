@@ -61,6 +61,21 @@ func TestStageRefusesASecretThatNamesAGatewayThatIsNotListed(t *testing.T) {
 	}
 }
 
+// An upgrade must take no secret away: only the next stage asks for the lists.
+func TestAnApprovedPolicyWithNoGatewayListsRunsButDoesNotStageAgain(t *testing.T) {
+	const doc = "gateways:\n" +
+		"  macbook-tds-1: {key: \"ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"}\n" +
+		"  hetzner-workbench: {key: \"ed25519:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=\"}\n" + basePolicy
+	r := newRig(t, map[string]string{"all.yaml": doc}, func(c *Config) { c.Name = "hetzner-workbench" })
+	if running := r.show().Running; len(running.Tools) == 0 || len(running.Tools[0].Secrets) != 2 {
+		t.Fatalf("the approved policy lost its secrets: %+v", running.Tools)
+	}
+	s := r.open(r.owner, "policy.stage", StageArgs{Files: map[string][]byte{"all.yaml": []byte(doc)}})
+	if got := s.errorText(); !strings.Contains(got, "github/agent, github/you") {
+		t.Fatalf("stage: %q", got)
+	}
+}
+
 func TestStatusNamesTheGatewayAndItsKeyAcrossARestart(t *testing.T) {
 	r := newRig(t, defaultFiles(), func(c *Config) { c.Name = "macbook-tds-1" })
 	st := result[Status](t, r.open(r.owner, "status", nil))

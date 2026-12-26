@@ -118,10 +118,12 @@ after 30 seconds, then after double the wait each time, up to 10 minutes.
 
 ## Keep a secret on some gateways only
 
-A secret with no `gateways` loads on every gateway of the policy. Then the
-gateway with the least protection decides how safe the secret is. Give a
+The gateway with the least protection decides how safe a secret is. Give a
 secret `gateways`, and only the gateways in the list load it
-([ADR 0045](adr/0045-a-secret-names-the-gateways-that-load-it.md)):
+([ADR 0045](adr/0045-a-secret-names-the-gateways-that-load-it.md)). When the
+policy lists more than one gateway, each secret must have this list, and
+`vakhter policy stage` refuses a policy where one has none
+([ADR 0071](adr/0071-with-more-than-one-gateway-each-secret-names-its-gateways.md)):
 
 ```yaml
 tools:
@@ -215,16 +217,30 @@ gateways:
 `secrets_from: mac` makes `server` ask `mac` for its owner secrets.
 `owner_load: refused` makes `server` refuse a load of its own.
 
+With two gateways in the policy, each secret must name the gateways that load
+it. Leave `server` out for each secret that it does not need. In
+`tools/github.yaml`:
+
+<!-- journey: on mac server, edit ~/Library/Application Support/vakhter/policy.d/tools/github.yaml -->
+```diff
+-      you: { source: personal, reference: "op://Dev/GitHub/token" }
++      you: { source: personal, reference: "op://Dev/GitHub/token", gateways: [mac, server] }
+```
+
 ### 3. Approve the policy on each gateway (you: phone ×2)
 
-A new gateway key is an addition, so it waits for a proof. Stage and approve
-on the Mac:
+A new gateway key is an addition, so it waits for a proof. The `gateways` list
+gives no new right, so it applies at once. Stage and approve on the Mac:
 
 ```sh
 vakhter policy stage
 ```
 
 ```output
+applied:
+--- a/tools/github.yaml
++++ b/tools/github.yaml
+...
 waiting:
 --- /dev/null
 +++ b/gateways.yaml
@@ -269,6 +285,10 @@ vakhter policy stage
 ```
 
 ```output
+applied:
+--- a/tools/github.yaml
++++ b/tools/github.yaml
+...
 waiting:
 --- /dev/null
 +++ b/gateways.yaml

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 )
@@ -146,22 +147,39 @@ func (p Policy) NoticesFor(hub string) []string {
 }
 
 // CheckGatewayNames refuses a secret whose gateways name a gateway that the
-// `gateways:` key does not list. With no such key, any name passes, as before
-// gateways had keys. A gateway runs it on the whole staged policy, before it
-// keeps only its own part: a name with a typo would else take the secret off
-// every gateway with no word.
+// `gateways:` key does not list. With more than one gateway there, it also
+// refuses a secret with no gateways, which would else load on each of them,
+// also on one that the owner did not think of. With no such key, any name
+// passes, as before gateways had keys. A gateway runs it on the whole staged
+// policy, before it keeps only its own part: a name with a typo would else
+// take the secret off every gateway with no word. It is not part of the load,
+// so an approved policy from before this rule still runs.
 func (p Policy) CheckGatewayNames() error {
 	if len(p.Members) == 0 {
 		return nil
 	}
+	var open []string
 	for _, t := range p.Tools {
-		for _, sname := range sortedNames(t.Gateways) {
-			for _, g := range t.Gateways[sname] {
+		for _, sname := range sortedNames(t.Secrets) {
+			gateways := t.Gateways[sname]
+			if len(gateways) == 0 {
+				open = append(open, t.Name+"/"+sname)
+			}
+			for _, g := range gateways {
 				if _, ok := p.Member(g); !ok {
 					return fmt.Errorf("policy %s: tool %s: secret %s: gateway %s is not in gateways", t.File, t.Name, sname, g)
 				}
 			}
 		}
+	}
+	if len(p.Members) > 1 && len(open) > 0 {
+		names := make([]string, len(p.Members))
+		for i, m := range p.Members {
+			names[i] = m.Name
+		}
+		slices.Sort(names)
+		slices.Sort(open)
+		return fmt.Errorf("policy: these secrets do not say which gateways load them: %s; give each one a gateways list, with names from: %s", strings.Join(open, ", "), strings.Join(names, ", "))
 	}
 	return nil
 }

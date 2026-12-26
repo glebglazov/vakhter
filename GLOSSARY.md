@@ -204,7 +204,7 @@ _Avoid_: admin API, control port
 The one person whose user may ask the control socket. `install` records the owner's uid. An agent that runs as the owner's user can stage a policy, but it cannot approve one.
 
 **Gateway name**:
-The tailnet machine name of a tool gateway, for example `macbook-tds-1`: the first label of the name of its approval page. The `gateways` of a secret lists gateway names, and only those gateways load the secret. A secret with no list loads on every gateway.
+The tailnet machine name of a tool gateway, for example `macbook-tds-1`: the first label of the name of its approval page. The `gateways` of a secret lists gateway names, and only those gateways load the secret. A secret with no list loads on every gateway, so when the policy lists more than one, `vakhter policy stage` refuses a secret with no list.
 _Avoid_: host name, node, replica
 
 **Gateway key**:

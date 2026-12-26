@@ -193,7 +193,8 @@ type Tool struct {
 	// other values of an http secret, read from the secret's own source.
 	With map[string]map[string]secrets.Reference
 	// Gateways lists, by secret name, the gateways that load the secret,
-	// sorted. A secret with no entry loads on every gateway. OnGateway drops
+	// sorted. A secret with no entry loads on every gateway, and a stage
+	// refuses it when the policy lists more than one. OnGateway drops
 	// the others, so a gateway never holds a secret that is not for it.
 	Gateways map[string][]string
 	File     string
@@ -780,7 +781,7 @@ func checkSecrets(t *Tool, ft fileTool, checkKind func(name string, fs fileSecre
 // secret that no gateway loads is a secret to delete.
 func checkGatewayNames(names []string) ([]string, error) {
 	if len(names) == 0 {
-		return nil, errors.New("must list at least one gateway, or be left out so that every gateway loads the secret")
+		return nil, errors.New("must list at least one gateway, or be left out when the policy has one gateway")
 	}
 	for _, n := range names {
 		if !gatewayName.MatchString(n) {
