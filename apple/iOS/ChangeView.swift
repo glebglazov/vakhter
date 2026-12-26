@@ -30,7 +30,7 @@ struct ProposalView: View {
 /// A change with nothing before or after it: to take something off, or to
 /// repair a split.
 struct ChangeView: View {
-    @Environment(Model.self) private var model
+    @Environment(PhoneModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let title: String
     let make: () throws -> Proposal

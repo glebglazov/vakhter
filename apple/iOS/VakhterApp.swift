@@ -3,10 +3,10 @@ import SwiftUI
 @main
 struct VakhterApp: App {
     @UIApplicationDelegateAdaptor private var delegate: AppDelegate
-    @State private var model = Model()
+    @State private var model = PhoneModel()
 
     var body: some Scene {
-        WindowGroup { RootView().environment(model) }
+        WindowGroup { RootView().environment(model).environment(model as Model) }
     }
 }
 
@@ -34,20 +34,5 @@ struct RootView: View {
     private struct Watch: Equatable {
         let active: Bool
         let roster: String?
-    }
-}
-
-struct StartAgainView: View {
-    @Environment(Model.self) private var model
-    let problem: String
-
-    var body: some View {
-        ContentUnavailableView {
-            Label("This device cannot approve", systemImage: "key.slash")
-        } description: {
-            Text(problem)
-        } actions: {
-            Button("Start again", role: .destructive) { model.startAgain() }
-        }
     }
 }

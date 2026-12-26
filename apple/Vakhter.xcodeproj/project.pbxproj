@@ -23,6 +23,11 @@
 			path = iOS;
 			sourceTree = "<group>";
 		};
+		5AFE00000000000000000016 /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -43,6 +48,7 @@
 				5AFE00000000000000000004 /* Config.xcconfig */,
 				5AFE00000000000000000014 /* Info.plist */,
 				5AFE00000000000000000015 /* Vakhter.entitlements */,
+				5AFE00000000000000000016 /* Shared */,
 				5AFE00000000000000000005 /* iOS */,
 				5AFE00000000000000000008 /* Products */,
 			);
@@ -72,6 +78,7 @@
 			dependencies = (
 			);
 			fileSystemSynchronizedGroups = (
+				5AFE00000000000000000016 /* Shared */,
 				5AFE00000000000000000005 /* iOS */,
 			);
 			name = Vakhter;

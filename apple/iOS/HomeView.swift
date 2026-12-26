@@ -2,7 +2,7 @@ import SwiftUI
 import VakhterKit
 
 struct HomeView: View {
-    @Environment(Model.self) private var model
+    @Environment(PhoneModel.self) private var model
     @State private var sheet: Sheet?
 
     enum Sheet: Identifiable {
@@ -128,7 +128,7 @@ struct HomeView: View {
 }
 
 struct DigitsSection: View {
-    @Environment(Model.self) private var model
+    @Environment(PhoneModel.self) private var model
     let gateway: String
     let digits: String
 
@@ -143,64 +143,5 @@ struct DigitsSection: View {
         } footer: {
             Text("Type them only at the computer where you run the command. Tell them to nobody.")
         }
-    }
-}
-
-struct ReachLabel: View {
-    let reach: Model.Reach
-
-    var body: some View {
-        switch reach {
-        case .connecting: ProgressView()
-        case .online: Label("Online", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-        case .refused: Label("Not paired", systemImage: "xmark.circle.fill").foregroundStyle(.red)
-        case .split: Label("Split", systemImage: "arrow.triangle.branch").foregroundStyle(.orange)
-        case .failed: Label("No answer", systemImage: "wifi.slash").foregroundStyle(.secondary)
-        }
-    }
-}
-
-struct RequestRow: View {
-    @Environment(Model.self) private var model
-    let waiting: Waiting
-    @State private var busy = false
-    @State private var error: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                // The words come from the computer, and not from this app.
-                Text("\(waiting.gateway.name) says:").font(.subheadline.bold())
-                Spacer()
-                Text(timerInterval: .now...max(.now, waiting.request.ends))
-                    .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-            }
-            Text(verbatim: waiting.request.text).textSelection(.enabled)
-            if let error { Text(error).font(.footnote).foregroundStyle(.red) }
-            ApproveButton(busy: busy) {
-                (busy, error) = (true, nil)
-                Task {
-                    do { try await model.approve(waiting) } catch is CancellationError {} catch { self.error = error.localizedDescription }
-                    busy = false
-                }
-            }
-        }
-        .padding(.vertical, 4)
-    }
-}
-
-struct ApproveButton: View {
-    let busy: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Group {
-                if busy { ProgressView() } else { Text("Approve with \(Model.biometry)") }
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.borderedProminent)
-        .disabled(busy)
     }
 }

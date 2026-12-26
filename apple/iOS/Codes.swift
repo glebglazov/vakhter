@@ -1,4 +1,3 @@
-import CoreImage.CIFilterBuiltins
 import SwiftUI
 import VisionKit
 
@@ -52,28 +51,5 @@ struct ScanSection: View {
                 #endif
             }
         }
-    }
-}
-
-struct CodeImage: View {
-    let text: String
-
-    var body: some View {
-        if let image {
-            Image(decorative: image, scale: 1).interpolation(.none).resizable().scaledToFit()
-                .frame(maxWidth: 360)
-                .padding().background(.white) // a camera needs dark on light
-                .frame(maxWidth: .infinity)
-                .accessibilityLabel("QR code")
-            #if targetEnvironment(simulator)
-            Button("Copy the code") { UIPasteboard.general.string = text }
-            #endif
-        }
-    }
-
-    private var image: CGImage? {
-        let f = CIFilter.qrCodeGenerator()
-        f.message = Data(text.utf8)
-        return f.outputImage.flatMap { CIContext().createCGImage($0, from: $0.extent) }
     }
 }

@@ -24,7 +24,7 @@ struct WelcomeView: View {
 /// Puts a gateway on the roster: the code, then the change. The home screen shows
 /// the digits.
 struct PairView: View {
-    @Environment(Model.self) private var model
+    @Environment(PhoneModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var invite: Invite?
     @State private var error: String?
