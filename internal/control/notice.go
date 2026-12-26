@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,10 +22,12 @@ import (
 	"github.com/glebglazov/vakhter/internal/webpush"
 )
 
-// Notices tell the owner's phone that an operation waits for a passkey. A
-// notice proves nothing: the passkey's signature over the challenge is still
-// the proof. So a notice that is lost, late or sent to the wrong phone costs
-// the owner a glance at the terminal and nothing else.
+// Notices tell the owner's phone that an operation waits for a proof. The
+// approval page gets them through the push service of the phone's browser, and
+// the vakhter apps through Apple (apple.go). A notice proves nothing: the
+// signature over the operation is still the proof. So a notice that is lost,
+// late or sent to the wrong phone costs the owner a glance at the terminal and
+// nothing else.
 
 const (
 	noticeBodyLimit = 160 // bytes
@@ -35,7 +38,10 @@ const (
 	startNoticeWait = 30 * time.Second
 	// startNoticeTTL is how long a push service keeps a start notice for a
 	// phone that is off.
-	startNoticeTTL   = time.Hour
+	startNoticeTTL = time.Hour
+	// policyNoticeTTL is the same for a notice that a policy version runs. The
+	// owner must see that one, also after a night with the phone off.
+	policyNoticeTTL  = 24 * time.Hour
 	noticeTitleLimit = 80 // bytes
 	// noticeHubWait is how long a gateway waits for its notice hub to take a
 	// notice before it sends its own. A call that waits for an approval on
@@ -57,13 +63,20 @@ type notices struct {
 
 // notice is what the phones show, or take away. A gateway with a notice hub
 // sends exactly this to the hub, so this is all that the hub gets: never the
-// full text of an operation, and never a value.
+// full text of an operation, and never a value. Title and Body are for the
+// approval page, whose notices are encrypted for the phone.
 type notice struct {
 	Op    string `json:"op,omitempty"` // the nonce of the operation; empty: the root of the page
 	Title string `json:"title,omitempty"`
 	Body  string `json:"body,omitempty"`
 	Close bool   `json:"close,omitempty"` // take away the notice of Op
 	TTL   int    `json:"ttl"`             // seconds that a push service keeps it
+	// NoPage: the approval page cannot do anything about it, so it goes to
+	// the apps only.
+	NoPage bool `json:"no_page,omitempty"`
+	// App is what the apps get. nil: they cannot do anything about it, or a
+	// gateway from before the apps sent the notice.
+	App *appNotice `json:"app,omitempty"`
 }
 
 // payload is what the service worker reads. url is the page that a tap
@@ -86,7 +99,8 @@ func (n notice) payload(url string) []byte {
 
 func ttlSeconds(d time.Duration) int { return int((d + time.Second - 1) / time.Second) }
 
-// HubAnswer is how the notice hub answered the last notice of this gateway.
+// HubAnswer is how the notice hub, or Apple, answered the last notice of this
+// gateway.
 type HubAnswer struct {
 	Time  time.Time `json:"time"`
 	OK    bool      `json:"ok"`
@@ -171,15 +185,22 @@ func (s *Server) Notices() int {
 // channel gives the hub that took the notice, or "" when this gateway sent
 // it itself, so that the close goes the same way.
 func (s *Server) notify(p *pendingOp) <-chan string {
-	n := notice{
-		Op:    p.nonce,
-		Title: "Approve with your passkey",
-		Body:  cut(firstLine(p.text), noticeBodyLimit),
-		TTL:   ttlSeconds(p.expires.Sub(s.cfg.Now())),
-	}
+	n := s.noticeFor(p, requestWaits)
+	n.Title = "Approve with your passkey"
+	n.Body = cut(firstLine(p.text), noticeBodyLimit)
+	n.TTL = ttlSeconds(p.expires.Sub(s.cfg.Now()))
 	via := make(chan string, 1)
 	go func() { via <- s.tell(n) }()
 	return via
+}
+
+// noticeFor is a notice about p for those who can give its proof.
+func (s *Server) noticeFor(p *pendingOp, kind appKind) notice {
+	n := notice{Op: p.nonce, NoPage: !slices.Contains(p.accepts, policy.Passkey)}
+	if slices.Contains(p.accepts, policy.App) {
+		n.App = &appNotice{Kind: kind}
+	}
+	return n
 }
 
 // noticeClose tells the phones that an operation ended, so that each removes
@@ -187,9 +208,10 @@ func (s *Server) notify(p *pendingOp) <-chan string {
 // close goes the way of the notice: a close from another page cannot find it.
 // Like a notice, it proves nothing.
 func (s *Server) noticeClose(p *pendingOp, hub string) {
-	n := notice{Op: p.nonce, Close: true, TTL: ttlSeconds(s.cfg.ProofWait)}
+	n := s.noticeFor(p, requestClosed)
+	n.Close, n.TTL = true, ttlSeconds(s.cfg.ProofWait)
 	if hub == "" {
-		s.push(n.payload(""), time.Duration(n.TTL)*time.Second)
+		s.show(s.cfg.Name, n, "")
 		return
 	}
 	if err := s.toHub(hub, n); err != nil {
@@ -203,15 +225,47 @@ func (s *Server) noticeClose(p *pendingOp, hub string) {
 // that is down costs nothing more than the notice of its own page. It gives
 // the hub that took the notice, or "".
 func (s *Server) tell(n notice) string {
-	if me, ok := s.self(); ok && me.NoticesTo != "" {
-		err := s.toHub(me.NoticesTo, n)
+	if hub := s.noticeHub(); hub != "" {
+		err := s.toHub(hub, n)
 		if err == nil {
-			return me.NoticesTo
+			return hub
 		}
-		s.logf("notices: the notice hub %s did not take a notice, so this gateway sends its own: %v", me.NoticesTo, err)
+		s.logf("notices: the notice hub %s did not take a notice, so this gateway sends its own: %v", hub, err)
 	}
-	s.push(n.payload(""), time.Duration(n.TTL)*time.Second)
+	s.show(s.cfg.Name, n, "")
 	return ""
+}
+
+// noticeHub names the gateway that sends the notices of this one; empty: none.
+func (s *Server) noticeHub() string {
+	if _, ok := s.self(); !ok {
+		return ""
+	}
+	return s.view.Load().approved.NoticeHub(s.cfg.Name)
+}
+
+// noticesFor names the gateways whose notices this one sends.
+func (s *Server) noticesFor() []string {
+	var out []string
+	for _, g := range s.otherGateways() {
+		if s.view.Load().approved.NoticeHub(g.Name) == s.cfg.Name {
+			out = append(out, g.Name)
+		}
+	}
+	return out
+}
+
+// show sends a notice of the gateway from to the phones of this one. page is
+// the link that a tap on a notice of the approval page opens. It returns at
+// once.
+func (s *Server) show(from string, n notice, page string) {
+	ttl := time.Duration(n.TTL) * time.Second
+	if !n.NoPage {
+		s.push(n.payload(page), ttl)
+	}
+	if n.App != nil {
+		s.apple.send(s.rosterNow(), from, n.Op, *n.App, ttl)
+	}
 }
 
 // toHub sends one notice, signed with the gateway key, to the hub, and keeps
@@ -238,8 +292,8 @@ func (s *Server) toHub(hub string, n notice) error {
 }
 
 // opNonce is the form of an operation's nonce: base64url. The hub puts it in
-// a link, so it takes nothing else.
-var opNonce = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+// a link and in apns.Push.Collapse, so it takes nothing else.
+var opNonce = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // Notice is the hub side: after the checks of a relay message, and a nonce
 // that it did not see before, it sends the notice of another gateway to its
@@ -247,48 +301,52 @@ var opNonce = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 // so a sender cannot point the phone at another page. A tap opens that page,
 // which shows the sender's own text and takes the proof from the phone.
 func (s *Server) Notice(signed gatewaykey.Signed) error {
-	n, url, err := s.takeNotice(signed)
+	from, n, url, err := s.takeNotice(signed)
 	if err != nil {
 		s.cfg.Audit.Write(audit.Entry{Time: s.cfg.Now(), Op: "notice.take", Outcome: audit.Refused, Reason: err.Error()})
 		s.logf("notices: %v", err)
 		return err
 	}
-	s.push(n.payload(url), time.Duration(n.TTL)*time.Second)
+	s.show(from, n, url)
 	return nil
 }
 
-// takeNotice checks a notice of another gateway, and gives it with the
-// limits of this hub and the link that a tap opens.
-func (s *Server) takeNotice(signed gatewaykey.Signed) (notice, string, error) {
-	msg, err := s.openRelay(signed, noticeKind, func(from, me policy.Member) bool { return from.NoticesTo == me.Name })
+// takeNotice checks a notice of another gateway, and gives the sender, the
+// notice with the limits of this hub, and the link that a tap opens.
+func (s *Server) takeNotice(signed gatewaykey.Signed) (string, notice, string, error) {
+	msg, err := s.openRelay(signed, noticeKind, func(from, me policy.Member) bool {
+		return s.view.Load().approved.NoticeHub(from.Name) == me.Name
+	})
 	if err != nil {
-		return notice{}, "", err
+		return "", notice{}, "", err
 	}
 	if err := s.firstUse(msg); err != nil {
-		return notice{}, "", err
+		return "", notice{}, "", err
 	}
 	switch n := msg.Notice; {
 	case n == nil:
-		return notice{}, "", fmt.Errorf("a notice message from %s with no notice", msg.From)
+		return "", notice{}, "", fmt.Errorf("a notice message from %s with no notice", msg.From)
+	case n.App != nil && n.App.check() != nil:
+		return "", notice{}, "", fmt.Errorf("a notice from %s: %w", msg.From, n.App.check())
 	case n.Op != "" && !opNonce.MatchString(n.Op):
-		return notice{}, "", fmt.Errorf("a notice from %s for an operation that is not a nonce", msg.From)
+		return "", notice{}, "", fmt.Errorf("a notice from %s for an operation that is not a nonce", msg.From)
 	case n.Close && n.Op == "":
-		return notice{}, "", fmt.Errorf("a close from %s with no operation", msg.From)
-	case s.Notices() == 0:
-		return notice{}, "", errors.New("no phone gets notices from this hub: turn them on at the root of its approval page")
+		return "", notice{}, "", fmt.Errorf("a close from %s with no operation", msg.From)
+	case s.Notices() == 0 && (n.App == nil || len(s.apple.apps(s.rosterNow())) == 0):
+		return "", notice{}, "", errors.New("no phone gets this notice from this hub: open the vakhter app once, or turn on notices at the root of its approval page")
 	}
 	base, err := s.gatewayURL(msg.From)
 	if err != nil {
-		return notice{}, "", err
+		return "", notice{}, "", err
 	}
 	n := *msg.Notice
 	n.Title = cut(firstLine(msg.From+": "+n.Title), noticeTitleLimit)
 	n.Body = cut(firstLine(n.Body), noticeBodyLimit)
-	n.TTL = min(max(n.TTL, 0), ttlSeconds(startNoticeTTL))
+	n.TTL = min(max(n.TTL, 0), ttlSeconds(policyNoticeTTL))
 	if n.Op == "" {
-		return n, base + "/", nil
+		return msg.From, n, base + "/", nil
 	}
-	return n, base + "/op/" + n.Op, nil
+	return msg.From, n, base + "/op/" + n.Op, nil
 }
 
 // noticeOnStart tells the phones, once for each start of the gateway, how many
@@ -316,10 +374,12 @@ func (s *Server) noticeOnStart(ctx context.Context) {
 		noun = "secret"
 	}
 	body := fmt.Sprintf("%d %s not loaded. Run vakhter secrets load", missing, noun)
+	app := &appNotice{Kind: secretsMissing, Count: missing}
 	if me, ok := s.self(); ok && me.SecretsFrom != "" {
+		app.Source = me.SecretsFrom
 		body = fmt.Sprintf("%d %s not loaded. Asked %s for them", missing, noun, me.SecretsFrom)
 	}
-	s.tell(notice{Title: "vakhter started", Body: body, TTL: ttlSeconds(startNoticeTTL)})
+	s.tell(notice{Title: "vakhter started", Body: body, TTL: ttlSeconds(startNoticeTTL), App: app})
 }
 
 // noticeQuiet tells the phones that the source of this gateway's owner
@@ -329,7 +389,16 @@ func (s *Server) noticeQuiet(me policy.Member) {
 	if me.OwnerLoad == policy.OwnerLoadRefused {
 		body = fmt.Sprintf("%s does not answer. Start it: %s takes its secrets only from it", me.SecretsFrom, me.Name)
 	}
-	s.tell(notice{Title: "vakhter waits for its secrets", Body: body, TTL: ttlSeconds(startNoticeTTL)})
+	s.tell(notice{
+		Title: "vakhter waits for its secrets", Body: body, TTL: ttlSeconds(startNoticeTTL),
+		App: &appNotice{Kind: sourceQuiet, Source: me.SecretsFrom},
+	})
+}
+
+// noticePolicy tells the apps that a policy version runs, which a passkey
+// approved on this gateway. An owner who did not do it learns it here.
+func (s *Server) noticePolicy(version uint64) {
+	s.tell(notice{NoPage: true, TTL: ttlSeconds(policyNoticeTTL), App: &appNotice{Kind: policyRuns, Version: version}})
 }
 
 // push sends one payload to every phone with a subscription. It returns at

@@ -14,6 +14,9 @@ import (
 const (
 	AppPull    = "/app/pull"
 	AppApprove = "/app/approve"
+	// AppPush takes the apns.Address of the app, from the gateway that says
+	// Notices in its PullAnswer.
+	AppPush = "/app/push"
 )
 
 // PullRequest is what an app has. The gateway holds the call open until it has
@@ -30,6 +33,9 @@ type PullRequest struct {
 type PullAnswer struct {
 	Roster   []approval.Signed `json:"roster,omitempty"` // the versions after the one that the app has
 	Requests []AppRequest      `json:"requests"`         // all that wait, not only the new ones
+	// Notices: this gateway sends notices through Apple, so it wants the push
+	// address of the app.
+	Notices bool `json:"notices,omitempty"`
 }
 
 // AppRequest is an operation that waits for an app. The app signs its nonce and
@@ -60,7 +66,7 @@ type AppBackend interface {
 // itself by its signature. A refusal is a 403 with no detail.
 func (s *server) appRoutes(mux *http.ServeMux) {
 	b := s.b
-	for _, route := range []string{AppPull, AppApprove} {
+	for _, route := range []string{AppPull, AppApprove, AppPush} {
 		mux.HandleFunc("POST "+route, s.gate(onTailnet, answer(func(ctx context.Context, c approval.SignedCall) (gatewaykey.Signed, error) {
 			return b.AppCall(ctx, route, c)
 		})))

@@ -61,6 +61,7 @@ type prepared struct {
 //	secrets.needs no proof: it lists references, which are pointers
 //	secrets.load a proof: it takes the values of the secrets that the owner reads
 //	source.set   root (sudo is its proof)
+//	notices.key  root (sudo is its proof): keeps the Apple push key
 //	pair.start, pair.confirm   root (sudo is its proof), and the 6 digits of
 //	             the phone: the first roster says who may approve
 //	vault.handoff, vault.receive   root, no proof: the root process that
@@ -98,6 +99,7 @@ var ops = map[string]op{
 	"vault.handoff":   {prepare: prepareVaultHandoff, rootOnly: true},
 	"vault.receive":   {prepare: prepareVaultReceive, rootOnly: true},
 	"source.set":      {prepare: prepareSourceSet, rootOnly: true},
+	"notices.key":     {prepare: prepareNoticesKey, rootOnly: true},
 }
 
 // immediate is an operation with no proof.
@@ -137,9 +139,10 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 			}
 		}
 		me, _ := s.self()
+		hub := s.noticeHub()
 		return Status{
 			SecretsFrom: me.SecretsFrom, OwnerLoadRefused: me.OwnerLoad == policy.OwnerLoadRefused,
-			NoticeHub: me.NoticesTo, NoticeHubLast: s.hub.get(me.NoticesTo), NoticesFor: v.approved.NoticesFor(s.cfg.Name),
+			NoticeHub: hub, NoticeHubLast: s.hub.get(hub), NoticesFor: s.noticesFor(), Apple: s.apple.status(s.rosterNow()),
 			Name: s.cfg.Name, GatewayKey: s.key.Public().String(), PasskeyAddress: s.cfg.Party.ID,
 			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", Passkeys: usable, Devices: len(devices), OtherAddress: otherAddress, Notices: s.Notices(), TouchID: s.touchIDStatus(),
 			Waiting: v.waiting(), PolicyVersion: s.policyVersion(v), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha,

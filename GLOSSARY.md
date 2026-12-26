@@ -96,7 +96,7 @@ The carry of the loaded secrets of `read_by: owner` sources across a restart tha
 _Avoid_: backup, migration
 
 **Start notice**:
-The notice that the tool gateway sends once for each start, 30 seconds after it, when secrets of `read_by: owner` sources are still not loaded. It holds a count and the command `vakhter secrets load`, and no nonce, so a tap opens the root of the approval page. A handoff in full leaves nothing to tell, and then no notice goes out.
+The notice that the tool gateway sends once for each start, 30 seconds after it, when secrets of `read_by: owner` sources are still not loaded. It holds a count and the command `vakhter secrets load`, and no nonce, so a tap opens the root of the approval page. An app gets the count alone. A handoff in full leaves nothing to tell, and then no notice goes out.
 _Avoid_: alert
 
 **Service account**:
@@ -152,12 +152,20 @@ A proof of the kind `touch_id`: a signature by the key of the Mac, made after a 
 _Avoid_: fingerprint (for the proof), biometric
 
 **Notice**:
-A Web Push message that the tool gateway sends to the owner's phone when an operation waits for a passkey. It holds the nonce and the first line of the gateway's text, encrypted for the phone. A tap on it opens the page of that operation. A notice is not a proof.
+A message that the tool gateway sends to the owner's devices when an operation waits, ends, or needs them. It goes to the approval page as a Web Push message, encrypted for the phone, with the nonce and the first line of the gateway's text. It goes to a vakhter app through Apple, which can read it, so there it holds only its kind, the names of gateways, numbers and the nonce (ADR 0075). A tap opens the page of the operation, or the app. A notice is not a proof.
 _Avoid_: alert, push (for the message itself), approval
 
 **Notice hub**:
-The gateway that sends the notices of other gateways to the phones that subscribed on its own page, so that the owner has one Home Screen app. `notices_to` in the `gateways:` block names it, for example `macbook-tds-1: {notices_to: hetzner-workbench}`. The gateway sends it a signed message with the nonce and the first line of the text, and the hub makes the link to the operation page of that gateway. A tap opens that page, which shows its own text and takes the proof. When the hub does not answer in 3 seconds, the gateway sends its own notice.
+The gateway that sends the notices of other gateways, so that the owner needs one Home Screen app and one Apple push key. `notices_to` under `gateway:` names it for all gateways, and `notices_to` in the `gateways:` block names it for one, for example `macbook-tds-1: {notices_to: hetzner-workbench}`. A policy has one of the two forms. The gateway sends it a signed message with the nonce and the first line of the text, and the hub makes the link to the operation page of that gateway. A tap opens that page, which shows its own text and takes the proof. When the hub does not answer in 3 seconds, the gateway sends its own notice.
 _Avoid_: push server, approval server, notification relay
+
+**Apple push key**:
+The `.p8` key of the owner's Apple team that signs each notice for Apple. Only the notice hub needs it, in `state/apple-push-key.json`. `sudo vakhter notices key` reads it from standard input. Who has it can send false notices to the app, and cannot approve anything.
+_Avoid_: APNs certificate, signing key
+
+**Push address**:
+Where Apple delivers the notices of one vakhter app on one device: a value that Apple gives the app, the app ID, and if Xcode installed the app. The app gives it to each gateway that has an Apple push key.
+_Avoid_: device token (a token is what a caller holds), subscription (that is for the approval page)
 
 **Proof reset**:
 `sudo vakhter proof reset`: root removes every passkey and every approver device, for a lost phone, and the audit log names each one. The phone cannot prove its own replacement, so root is the proof. `sudo vakhter setup` then enrolls the new phone.

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/glebglazov/vakhter/internal/apns"
 	"github.com/glebglazov/vakhter/internal/control"
 	"github.com/glebglazov/vakhter/internal/policy"
 )
@@ -84,6 +85,18 @@ func ask[R any](ctx context.Context, c *cli, f socketFlags, op string, args any)
 	return control.Call[R](ctx, *f.socket, op, args, c.onChallenge())
 }
 
+// appleLine says which apps get notices, and what Apple said last.
+func appleLine(a *control.AppleStatus) string {
+	line := "no app gets them yet"
+	if len(a.Apps) > 0 {
+		line = "to " + strings.Join(a.Apps, ", ")
+	}
+	if a.Last != nil && !a.Last.OK {
+		line += "; the last one failed at " + a.Last.Time.Local().Format(time.DateTime) + ": " + a.Last.Error
+	}
+	return line
+}
+
 func (c *cli) status(ctx context.Context, args []string) error {
 	fs, f := newFlags("status")
 	if err := fs.Parse(args); err != nil {
@@ -129,6 +142,9 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	}
 	if len(st.NoticesFor) > 0 {
 		fmt.Fprintf(c.out, "notice hub for: %s\n", strings.Join(st.NoticesFor, ", "))
+	}
+	if a := st.Apple; a != nil {
+		fmt.Fprintf(c.out, "notices through Apple: key %s, %s\n", a.KeyID, appleLine(a))
 	}
 	fmt.Fprintf(c.out, "roster: %s\n", rosterLine(st.Roster))
 	fmt.Fprintf(c.out, "policy version: %s\n", policyVersionLine(st.PolicyVersion))
@@ -636,6 +652,33 @@ func (c *cli) readAudit(ctx context.Context, args []string) error {
 	}
 	for _, l := range lines {
 		fmt.Fprintf(c.out, "%s\n", l)
+	}
+	return nil
+}
+
+// setNoticesKey sends the Apple push key, read from stdin for the same reason
+// as in setSource.
+func (c *cli) setNoticesKey(ctx context.Context, args []string) error {
+	fs, f := newFlags("notices key")
+	team := fs.String("team", "", "the ID of your Apple team")
+	id := fs.String("key-id", "", "the ID of the push key")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 || *team == "" || *id == "" {
+		return errors.New("usage: sudo vakhter notices key --team TEAM-ID --key-id KEY-ID < AuthKey.p8")
+	}
+	key, err := io.ReadAll(io.LimitReader(c.in, 64<<10))
+	if err != nil {
+		return err
+	}
+	st, err := ask[control.AppleStatus](ctx, c, f, "notices.key", apns.Key{Team: *team, ID: *id, PEM: string(key)})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "stored the Apple push key %s\n", st.KeyID)
+	if len(st.Apps) == 0 {
+		fmt.Fprintln(c.out, "Next: open the vakhter app on each iPhone and iPad, and allow notices.")
 	}
 	return nil
 }

@@ -119,13 +119,14 @@ func (s *Server) keepVersion(v versionState) error {
 	return nil
 }
 
-// signNew keeps sp as the newest signed policy, which now runs, and wakes
-// carryLoop to send it. The caller holds s.mu.
+// signNew keeps sp as the newest signed policy, which now runs, wakes
+// carryLoop to send it, and tells the apps. The caller holds s.mu.
 func (s *Server) signNew(sp signedPolicy) error {
 	if err := s.keepVersion(versionState{Runs: sp.Version, Newest: &sp}); err != nil {
 		return err
 	}
 	s.wakeCarry()
+	go s.noticePolicy(sp.Version)
 	return nil
 }
 

@@ -23,8 +23,8 @@ type Member struct {
 	// read a source itself, for the times when SecretsFrom does not answer.
 	OwnerLoad OwnerLoad
 	// NoticesTo names the notice hub: the gateway that sends this gateway's
-	// notices to the phones that subscribed on its own page. Empty: this
-	// gateway sends its own notices.
+	// notices to the phones that subscribed on its own page. Empty: the one
+	// of the gateway: key, and with none there, this gateway sends its own.
 	NoticesTo string
 	// Proofs are the proofs that this gateway accepts, in place of the ones
 	// of the gateway: key. Empty: those. Thus one set of policy files, which
@@ -85,12 +85,29 @@ func checkMember(name string, fm fileMember, path string) (Member, error) {
 // most one other gateway. notices_to must name another member that sends its
 // own notices, so a notice passes through at most one other gateway.
 func (p Policy) checkMembers() error {
+	if err := p.checkHub(); err != nil {
+		return err
+	}
 	for _, m := range p.Members {
+		if m.NoticesTo != "" && p.Gateway.NoticesTo != "" {
+			return fmt.Errorf("policy %s: gateways: %s: notices_to is under gateway: too (%s), for every gateway: keep only that one", m.File, m.Name, p.Gateway.File)
+		}
 		if err := p.checkLink(m, "secrets_from", m.SecretsFrom, func(o Member) string { return o.SecretsFrom }, "gets its own secrets from"); err != nil {
 			return err
 		}
 		if err := p.checkLink(m, "notices_to", m.NoticesTo, func(o Member) string { return o.NoticesTo }, "sends its own notices to"); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// checkHub checks that notices_to of the gateway: key is in gateways:. With no
+// such key, the gateways are on the roster only, and any name passes.
+func (p Policy) checkHub() error {
+	if hub := p.Gateway.NoticesTo; hub != "" && len(p.Members) > 0 {
+		if _, ok := p.Member(hub); !ok {
+			return fmt.Errorf("policy %s: gateway: notices_to: %s is not in gateways", p.Gateway.File, hub)
 		}
 	}
 	return nil
@@ -135,15 +152,16 @@ func (p Policy) RelayedTo(from string) []string {
 	return out
 }
 
-// NoticesFor names the gateways whose notice hub is the gateway hub, sorted.
-func (p Policy) NoticesFor(hub string) []string {
-	var out []string
-	for _, m := range p.Members {
-		if hub != "" && m.NoticesTo == hub {
-			out = append(out, m.Name)
-		}
+// NoticeHub names the gateway that sends the notices of the gateway name.
+// Empty: that one sends its own.
+func (p Policy) NoticeHub(name string) string {
+	if m, ok := p.Member(name); ok && m.NoticesTo != "" {
+		return m.NoticesTo
 	}
-	return out
+	if p.Gateway.NoticesTo == name {
+		return ""
+	}
+	return p.Gateway.NoticesTo
 }
 
 // CheckGatewayNames refuses a secret whose gateways name a gateway that the

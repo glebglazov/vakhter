@@ -62,6 +62,8 @@ type Config struct {
 	// PushClient reaches the push service of the phone's browser. Default: a
 	// client with a 10-second timeout. Tests put one that never leaves the process.
 	PushClient *http.Client
+	// AppleClient reaches Apple's push service, with the same default.
+	AppleClient *http.Client
 
 	// Peer reads who is at the other end of a connection. Default: the kernel's
 	// answer (LOCAL_PEERCRED and LOCAL_PEERPID). Tests put their own.
@@ -109,6 +111,7 @@ type Server struct {
 	// page takes a proof from.
 	approvers *proof.Approvers
 	notices   notices
+	apple     *apple
 	touch     *touchID
 	// key signs what this gateway sends to another gateway, and the policy of
 	// the other gateway lists its public half.
@@ -204,6 +207,9 @@ func New(cfg Config) (*Server, error) {
 		relay:   relayState{sends: map[string]*relaySend{}, asks: map[string]openAsk{}, seen: map[string]time.Time{}},
 		carry:   make(chan struct{}, 1),
 		apps:    newAppCalls(),
+	}
+	if s.apple, err = newApple(cfg, s.logf); err != nil {
+		return nil, fmt.Errorf("notices through Apple: %w", err)
 	}
 	if err := s.loadRoster(); err != nil {
 		return nil, fmt.Errorf("roster: %w", err)
@@ -567,10 +573,10 @@ func (s *Server) dropPending(p *pendingOp) {
 }
 
 // dispatch asks every way that the operation accepts, at once: a notice to
-// each phone for a passkey, and the dialog on the Mac for Touch ID. The first
+// each phone for a passkey or an app, and the dialog on the Mac for Touch ID. The first
 // proof wins.
 func (s *Server) dispatch(p *pendingOp) {
-	if slices.Contains(p.accepts, policy.Passkey) {
+	if slices.Contains(p.accepts, policy.Passkey) || slices.Contains(p.accepts, policy.App) {
 		p.noticed = s.notify(p)
 	}
 	if slices.Contains(p.accepts, policy.TouchID) {

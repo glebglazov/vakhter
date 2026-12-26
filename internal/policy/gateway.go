@@ -42,7 +42,7 @@ func (p Policy) Holds(name string) Policy {
 	out.Members = slices.Clone(p.Members)
 	for i, m := range out.Members {
 		if m.Name == name && m.Proofs != nil {
-			out.Gateway = Gateway{Proofs: m.Proofs, File: m.File}
+			out.Gateway.Proofs, out.Gateway.File = m.Proofs, m.File
 		}
 		out.Members[i].Proofs = nil
 	}

@@ -64,7 +64,10 @@ const (
 // accepts. One file may have it. Absent, Proofs is [passkey] and File is empty.
 type Gateway struct {
 	Proofs []ProofKind // sorted, no duplicates, not empty
-	File   string
+	// NoticesTo names the notice hub of every gateway: the one that sends
+	// the notices of all. Empty: see Member.NoticesTo.
+	NoticesTo string
+	File      string
 }
 
 type Policy struct {
@@ -344,7 +347,8 @@ type fileCaller struct {
 }
 
 type fileGateway struct {
-	Proofs []string `yaml:"proofs"`
+	Proofs    []string `yaml:"proofs,omitempty"`
+	NoticesTo string   `yaml:"notices_to,omitempty"`
 }
 
 type file struct {
@@ -532,11 +536,18 @@ func parseFile(path string, data []byte) (file, error) {
 }
 
 func checkGateway(fg fileGateway, path string) (Gateway, error) {
-	proofs, err := checkProofs(fg.Proofs)
-	if err != nil {
+	if fg.NoticesTo != "" && !gatewayName.MatchString(fg.NoticesTo) {
+		return Gateway{}, fmt.Errorf("policy %s: gateway: notices_to: %q is not a gateway name: use its tailnet machine name, such as macbook-tds-1", path, fg.NoticesTo)
+	}
+	g := Gateway{Proofs: []ProofKind{Passkey}, NoticesTo: fg.NoticesTo, File: path}
+	if fg.Proofs == nil && fg.NoticesTo != "" {
+		return g, nil
+	}
+	var err error
+	if g.Proofs, err = checkProofs(fg.Proofs); err != nil {
 		return Gateway{}, fmt.Errorf("policy %s: gateway: %w", path, err)
 	}
-	return Gateway{Proofs: proofs, File: path}, nil
+	return g, nil
 }
 
 // checkProofs reads the proofs of the gateway: key or of one entry of

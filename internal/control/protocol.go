@@ -257,6 +257,14 @@ type SourceSetArgs struct {
 	Zero []byte `json:"zero"`
 }
 
+// AppleStatus is how the gateway sends notices to the apps.
+type AppleStatus struct {
+	KeyID string   `json:"key_id"`
+	Apps  []string `json:"apps,omitempty"` // the names of the apps that gave their push address
+	// Last is Apple's answer to the last notice; nil: none sent since the start.
+	Last *HubAnswer `json:"last,omitempty"`
+}
+
 // Status is what the gateway says about itself.
 type Status struct {
 	Name       string `json:"name,omitempty"` // the gateway name; empty with no approval page
@@ -280,7 +288,8 @@ type Status struct {
 	// address, which cannot sign here: enroll again, or import one.
 	PasskeyAddress string        `json:"passkey_address,omitempty"`
 	OtherAddress   int           `json:"other_address,omitempty"`
-	Notices        int           `json:"notices"` // devices that get a notice when a passkey is needed
+	Notices        int           `json:"notices"`         // devices that get a notice when a passkey is needed
+	Apple          *AppleStatus  `json:"apple,omitempty"` // nil: no Apple push key
 	TouchID        TouchIDStatus `json:"touch_id"`
 	Waiting        []string      `json:"waiting,omitempty"`
 	PolicyVersion  PolicyVersion `json:"policy_version"`

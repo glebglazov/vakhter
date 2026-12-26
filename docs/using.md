@@ -324,7 +324,8 @@ proof.
 
 A source with `read_by: owner` keeps no secret at rest. After a restart of
 the gateway, its secrets are not loaded, and a call that needs one gets 503.
-30 seconds after the start, the phone gets a notice. Load them with one tap:
+30 seconds after the start, the phone gets a notice, from the approval page and
+from [the app](app.md#notices). Load them with one tap:
 
 ```sh
 vakhter secrets load

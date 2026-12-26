@@ -25,13 +25,14 @@ import (
 // Where serve meets the world. A test puts its fakes here: the upstream APIs
 // behind the tools (nil: the internet), the TLS listener of the approval page
 // on the tailnet address, who is at the other end of the socket (nil: the
-// kernel says), and how a gateway reaches the approval page of another (nil:
-// the tailnet).
+// kernel says), how a gateway reaches the approval page of another (nil:
+// the tailnet), and Apple's push service (nil: the internet).
 var (
 	upstream     http.RoundTripper
 	serveApprove = approve.Serve
 	socketPeer   func(*net.UnixConn) (control.Peer, error)
 	relayClient  *http.Client
+	appleClient  *http.Client
 )
 
 // approveSettings is what the approval page needs from the flags of serve.
@@ -97,7 +98,7 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 		State:        *state, Public: *public, Socket: *socket, Gateway: gw, Audit: log,
 		PromptBinary: *promptBinary, PromptPlist: *promptPlist,
 		Resolve: resolve, Peer: socketPeer, Party: approveCfg.party, Name: approveCfg.gateway, Log: c.out,
-		RelayClient: relayClient,
+		RelayClient: relayClient, AppleClient: appleClient,
 	})
 	if err != nil {
 		return err
