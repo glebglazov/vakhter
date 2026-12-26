@@ -212,9 +212,11 @@ func TestTheAgentListsTheGrantedKeysAndRefusesToAddRemoveOrLock(t *testing.T) {
 // TestSSHKeygenSignsInTheGitNamespaceThroughTheAgent signs as git commit -S
 // does with gpg.format ssh, with the real ssh-keygen.
 func TestSSHKeygenSignsInTheGitNamespaceThroughTheAgent(t *testing.T) {
-	keygen, err := exec.LookPath("ssh-keygen")
+	// Not the one on PATH: on a computer with vakhter that is a shim, which
+	// signs through the installed gateway.
+	keygen, err := exec.LookPath("/usr/bin/ssh-keygen")
 	if err != nil {
-		t.Skip("no ssh-keygen on PATH")
+		t.Skip("no /usr/bin/ssh-keygen")
 	}
 	r := newRig(t)
 	pub := r.pubFile(t, "signing", r.signing)

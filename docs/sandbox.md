@@ -1,0 +1,51 @@
+# The sandbox
+
+The sandbox runs two gateways and the app, apart from the vakhter that you
+installed. Use it to try a change before you install it.
+
+```sh
+make sandbox
+```
+
+It needs no sudo, no Tailscale and no 1Password. It makes its own folder in
+`/tmp`, its own ports, its own CA, a fake secret and a fake API. It opens the
+app in a new iPhone simulator. Ctrl-C stops all of it and deletes the folder
+and the simulators.
+
+`APP` says which simulators to open:
+
+```sh
+make sandbox APP=iphone,ipad
+```
+
+```sh
+make sandbox APP=none
+```
+
+When it is ready, it prints the commands to use. They have the folder of this
+run in them. `one` and `two` are the vakhter of each gateway:
+
+- `one sudo pair` pairs a gateway. There is no real sudo.
+- `one run -- CMD` runs a command through the gateway. Each call of the demo
+  tool waits for your approval in the app.
+- `one status`, `one token list`, `one policy show` and `one audit` work too.
+- `face` shows a face or a finger that fits to the simulators.
+
+To run it with another policy, change `sandboxPolicy` in
+`cmd/vakhter/sandbox.go`.
+
+## What it does not test
+
+- `vakhter setup`, `doctor`, `secrets load` and the shims. They look at this
+  computer, so the sandbox refuses them. The journey tests cover them with
+  fakes.
+- The approval page and passkeys. A browser does not trust the CA of the
+  sandbox, and the sandbox does not add it to your keychain.
+- The camera, and the key that asks for a face. A simulator has neither. Use
+  a real device for these.
+
+## Why an installed vakhter cannot do this
+
+The sandbox replaces sudo and the check of the tailnet address with fakes. This
+code is only in a build with the Go tag `sandbox`, which `make`, `make install`
+and `make deploy` never set.

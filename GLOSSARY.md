@@ -243,6 +243,10 @@ _Avoid_: pairing code (the 6 digits are another thing), token
 The QR code that a phone shows to a new iPhone or iPad after it signed the roster with it: the address and the key of one gateway, and the hash of the roster that the new device must get (ADR 0074).
 _Avoid_: invite (that is the code of a gateway), sync code
 
+**Sandbox**:
+Two tool gateways that `make sandbox` starts apart from the installed one, with fake secrets and a fake API. Only a build with the tag `sandbox` can start them.
+_Avoid_: test mode, dev gateway, demo
+
 **Relay**:
 The send of the owner secrets of one tool gateway by another. `secrets_from` in the `gateways:` block names the sending gateway, for example `hetzner-workbench: {secrets_from: macbook-tds-1}`. The receiving gateway asks the sending one when it has owner secrets that are not loaded. The sending gateway shows a notice, and after one proof it sends the values, sealed to the ask key. The receiving gateway takes a value only for a secret that its policy grants from the same source and reference. The sending gateway loads and holds these secrets, but it never serves them.
 _Avoid_: sync, replication, mirror
