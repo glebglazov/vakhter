@@ -3,7 +3,7 @@ import VakhterKit
 
 /// On a device that is on the roster: adds another iPhone or iPad.
 struct AddDeviceView: View {
-    @Environment(Model.self) private var model
+    @Environment(PhoneModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var invite: AppInvite?
     @State private var name = "iPad"
@@ -43,7 +43,7 @@ struct AddDeviceView: View {
 
 /// On the new device: shows its keys, and scans what the other device shows back.
 struct JoinView: View {
-    @Environment(Model.self) private var model
+    @Environment(PhoneModel.self) private var model
     @State private var scanning = false
     @State private var busy = false
     @State private var error: String?
