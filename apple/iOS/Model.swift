@@ -81,6 +81,10 @@ final class Model {
     /// The digits that the owner must type, until the gateway knows this app.
     var digits: (gateway: String, text: String)?
     let ends = Profile.end
+    /// Why this device gets no notices, though a computer can send them.
+    private(set) var noNotices: String?
+    /// The computers that have the push address of this device, since the start.
+    @ObservationIgnored private var haveAddress: Set<String> = []
 
     init() {
         do {
@@ -111,7 +115,7 @@ final class Model {
 
     func startAgain() {
         Book.delete()
-        (book, keys, problem, digits, reach, requests) = (nil, nil, nil, nil, [:], [:])
+        (book, keys, problem, digits, reach, requests, haveAddress) = (nil, nil, nil, nil, [:], [:], [])
     }
 
     // MARK: Changes of the roster
@@ -267,6 +271,9 @@ final class Model {
                 if Task.isCancelled { return }
                 showing = answer.requests
                 requests[g.name] = showing
+                let waits = Set(showing.map(\.nonce))
+                await Notices.remove { $0.gateway == g.name && $0.request.map { !waits.contains($0) } ?? false }
+                if answer.notices ?? false { giveAddress(to: g, client) }
                 if try await meet(answer.roster ?? [], client, g) { continue }
             } catch is Refused {
                 if Task.isCancelled { return }
@@ -276,6 +283,21 @@ final class Model {
                 (reach[g.name], requests[g.name], showing) = (.failed(error.localizedDescription), [], [])
             }
             try? await Task.sleep(for: .seconds(3))
+        }
+    }
+
+    /// Tells a computer that sends notices where to send them. The person may
+    /// think about it for long, so the watch does not wait.
+    private func giveAddress(to g: Roster.Gateway, _ client: GatewayClient) {
+        guard haveAddress.insert(g.name).inserted else { return }
+        Task {
+            do {
+                try await client.push(Notices.address())
+                noNotices = nil
+            } catch {
+                haveAddress.remove(g.name) // the next answer tries again
+                noNotices = error.localizedDescription
+            }
         }
     }
 
@@ -307,13 +329,18 @@ enum Profile {
     static let warning: TimeInterval = 30 * 24 * 3600
 
     /// nil in a simulator, which needs no profile.
-    static let end: Date? = {
+    static let end = read()?["ExpirationDate"] as? Date
+
+    /// Xcode installed the app, and not TestFlight. Apple then delivers its
+    /// notices through another server.
+    static let development = (read()?["Entitlements"] as? [String: Any])?["aps-environment"] as? String == "development"
+
+    private static func read() -> [String: Any]? {
         guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
               let data = try? Data(contentsOf: url),
               // The property list is in clear text in a signed envelope.
-              let start = data.range(of: Data("<?xml".utf8)), let stop = data.range(of: Data("</plist>".utf8)),
-              let plist = try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<stop.upperBound], format: nil)
+              let start = data.range(of: Data("<?xml".utf8)), let stop = data.range(of: Data("</plist>".utf8))
         else { return nil }
-        return (plist as? [String: Any])?["ExpirationDate"] as? Date
-    }()
+        return try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<stop.upperBound], format: nil) as? [String: Any]
+    }
 }

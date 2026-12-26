@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct VakhterApp: App {
+    @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = Model()
 
     var body: some Scene {
