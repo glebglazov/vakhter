@@ -105,7 +105,7 @@ final class PhoneModel: Model {
     /// same Mac with new keys takes the place of the old one.
     func proposal(adding mac: MacInvite) throws -> Proposal {
         guard let g = book?.roster.gateways.first(where: { $0.key == mac.gateway })
-        else { throw Failure("This Mac is not on your list of computers. Run “sudo vakhter pair” there first, and add it with “Add a computer”.") }
+        else { throw Failure("This Mac is not on your list of computers. Run “sudo vakhter pair” there first, and scan that code.") }
         return try proposal {
             $0.approvers.removeAll { $0.name == g.name && $0.kind == .mac }
             $0.approvers.append(.init(name: g.name, kind: .mac, approve: mac.app.approve, read: mac.app.read))

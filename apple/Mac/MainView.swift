@@ -36,7 +36,7 @@ struct JoinView: View {
                 } header: {
                     Text("Scan this code with your iPhone")
                 } footer: {
-                    Text("In the vakhter app there, choose “Add a Mac app”. Scan the code on the screen of this Mac, and not on a shared screen. After that, this Mac approves with \(Model.biometry).")
+                    Text("In the vakhter app there, press “+”. Scan the code on the screen of this Mac, and not on a shared screen. After that, this Mac approves with \(Model.biometry).")
                 }
             case .failed(let why):
                 Text(why).foregroundStyle(.red)

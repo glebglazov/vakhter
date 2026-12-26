@@ -39,8 +39,9 @@ Run this on each gateway, over SSH for a server:
 sudo vakhter pair
 ```
 
-1. In the app, choose **Pair a computer** and scan the code. With no camera,
-   type the name of the computer and the code of 26 letters and digits.
+1. In the app, choose **Pair a computer**, or **+** when it has a list already,
+   and scan the code. With no camera, type the name of the computer and the
+   code of 26 letters and digits.
 2. Read what the app adds, and approve it.
 3. Type the 6 digits that the app shows at the terminal. If the app shows no
    digits, press Return: somebody else answered the code, and nothing is kept.
@@ -55,11 +56,14 @@ and it must be the same on each gateway:
 vakhter status
 ```
 
+The **+** button adds everything: a computer, an iPhone or iPad, and the app of
+a Mac. The code says which one it is.
+
 ## Add an iPhone or iPad
 
 1. On the new device, choose **Join your other device**. It shows a code.
-2. On the old one, choose **Add an iPhone or iPad**, scan that code and
-   approve. It shows a code back.
+2. On the old one, press **+**, scan that code and approve. It shows a code
+   back.
 3. Scan that code with the new device.
 
 ## Add the app of a Mac
@@ -74,8 +78,8 @@ make mac-app
 
 It builds the app, puts it in `/Applications` and opens it.
 
-1. The window shows a code. In the app on your iPhone, choose **Add a Mac
-   app**, scan the code and approve.
+1. The window shows a code. In the app on your iPhone, press **+**,
+   scan the code and approve.
 2. The window shows your computers, and a key stands in the menu bar. The app
    opens at each login. You can turn this off in its window.
 
