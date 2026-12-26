@@ -142,10 +142,11 @@ class Model {
 
     // MARK: Requests
 
-    func approve(_ w: Waiting) async throws {
+    /// `key` is another form of the approve key, for example one that asks in a view.
+    func approve(_ w: Waiting, key: (any SigningKey)? = nil) async throws {
         guard let keys else { return }
         let r = Request(gateway: w.gateway.key, nonce: w.request.nonce, text: w.request.text)
-        let signed = try await Signed.make(.request, r, key: keys.approve, reason: "Approve the request of \(w.gateway.name)")
+        let signed = try await Signed.make(.request, r, key: key ?? keys.approve, reason: "Approve the request of \(w.gateway.name)")
         try await client(of: w.gateway).approve(signed)
         requests[w.gateway.name]?.removeAll { $0.nonce == w.request.nonce }
     }

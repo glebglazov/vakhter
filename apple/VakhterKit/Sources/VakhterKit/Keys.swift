@@ -33,6 +33,9 @@ public struct EnclaveKey: SigningKey {
 
     public let publicKey: PublicKey
     private let use: Use
+    /// Only `sign` and the view that shows it use it, and LocalAuthentication
+    /// calls it from any thread.
+    nonisolated(unsafe) private var context: LAContext?
 
     /// Gives the key that the app made before; nil when there is none.
     public init?(existing use: Use) throws {
@@ -44,10 +47,7 @@ public struct EnclaveKey: SigningKey {
     public init(new use: Use) throws {
         try Self.delete(use)
         var error: Unmanaged<CFError>?
-        let accessible = use.asks ? kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        guard let access = SecAccessControlCreateWithFlags(
-            nil, accessible, use.asks ? [.privateKeyUsage, .biometryCurrentSet] : .privateKeyUsage, &error)
-        else { throw Self.failure(error) }
+        let access = try Self.access(use)
         let attributes: [CFString: Any] = [
             kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256,
             kSecAttrTokenID: kSecAttrTokenIDSecureEnclave, kSecUseDataProtectionKeychain: true,
@@ -64,7 +64,22 @@ public struct EnclaveKey: SigningKey {
         guard status == errSecSuccess || status == errSecItemNotFound else { throw failure(status) }
     }
 
+    /// The same key, for one signature. It asks for the finger in the view that is
+    /// paired with the context, and not in a window of the system.
+    public func asking(in context: LAContext) -> EnclaveKey {
+        var key = self
+        key.context = context
+        return key
+    }
+
     public func sign(_ message: Data, reason: String) async throws -> Data {
+        if let context {
+            defer { context.invalidate() } // so one touch never signs twice
+            do {
+                try await context.evaluateAccessControl(Self.access(use), operation: .useKeySign, localizedReason: reason)
+            } catch { throw Self.failure(error) }
+            return try signNow(message, reason: reason, context)
+        }
         #if targetEnvironment(simulator)
         if use == .approve {
             try await LAContext().evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
@@ -73,13 +88,13 @@ public struct EnclaveKey: SigningKey {
         // The question for a face or a finger blocks the thread that signs.
         return try await withCheckedThrowingContinuation { done in
             DispatchQueue.global(qos: .userInitiated).async {
-                done.resume(with: Result { try signNow(message, reason: reason) })
+                done.resume(with: Result { try signNow(message, reason: reason, LAContext()) })
             }
         }
     }
 
-    private func signNow(_ message: Data, reason: String) throws -> Data {
-        let context = LAContext() // a new one each time, so no answer counts twice
+    /// Takes a new context each time, so no answer counts twice.
+    private func signNow(_ message: Data, reason: String, _ context: LAContext) throws -> Data {
         if use == .approve { context.localizedReason = reason }
         guard let key = try Self.find(use, context), try Self.publicKey(of: key) == publicKey
         else { throw Failure("The key of this app is gone.") }
@@ -87,6 +102,15 @@ public struct EnclaveKey: SigningKey {
         guard let sig = SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256, message as CFData, &error)
         else { throw Self.failure(error) }
         return sig as Data
+    }
+
+    private static func access(_ use: Use) throws -> SecAccessControl {
+        var error: Unmanaged<CFError>?
+        let accessible = use.asks ? kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        guard let access = SecAccessControlCreateWithFlags(
+            nil, accessible, use.asks ? [.privateKeyUsage, .biometryCurrentSet] : .privateKeyUsage, &error)
+        else { throw failure(error) }
+        return access
     }
 
     private static func tag(_ use: Use) -> Data { Data("vakhter.\(use.rawValue)".utf8) }
@@ -120,8 +144,13 @@ public struct EnclaveKey: SigningKey {
 
     private static func failure(_ error: Unmanaged<CFError>?) -> any Error {
         guard let error = error?.takeRetainedValue() else { return Failure("The key does not work.") }
-        let ns = error as Error as NSError
-        if ns.domain == LAError.errorDomain, [LAError.userCancel, .systemCancel, .appCancel].map(\.rawValue).contains(ns.code) {
+        return failure(error as any Error)
+    }
+
+    /// The owner or the system ended the question: that is no error to show.
+    private static func failure(_ error: any Error) -> any Error {
+        let ns = error as NSError
+        if ns.domain == LAError.errorDomain, [LAError.userCancel, .systemCancel, .appCancel, .invalidContext, .notInteractive].map(\.rawValue).contains(ns.code) {
             return CancellationError()
         }
         return ns

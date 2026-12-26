@@ -1,4 +1,5 @@
 import AppKit
+import LocalAuthentication
 import Observation
 import ServiceManagement
 import VakhterKit
@@ -127,6 +128,12 @@ final class MacModel: Model {
         } onChange: { [weak self] in
             Task { @MainActor in self?.showRequests() }
         }
+    }
+
+    /// Approves with a finger on the sensor that a view of the app shows.
+    func approve(_ w: Waiting, in context: LAContext) async throws {
+        guard let key = keys?.approve as? EnclaveKey else { throw CancellationError() }
+        try await approve(w, key: key.asking(in: context))
     }
 
     func openRequests() { panel.open() }

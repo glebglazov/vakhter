@@ -16,22 +16,30 @@ struct ReachLabel: View {
     }
 }
 
+struct RequestText: View {
+    let waiting: Waiting
+
+    var body: some View {
+        HStack {
+            // The words come from the computer, and not from this app.
+            Text("\(waiting.gateway.name) says:").font(.subheadline.bold())
+            Spacer()
+            Text(timerInterval: .now...max(.now, waiting.request.ends))
+                .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+        }
+        Text(verbatim: waiting.request.text).textSelection(.enabled)
+    }
+}
+
 struct RequestRow: View {
     @Environment(Model.self) private var model
     let waiting: Waiting
+    @State var error: String?
     @State private var busy = false
-    @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                // The words come from the computer, and not from this app.
-                Text("\(waiting.gateway.name) says:").font(.subheadline.bold())
-                Spacer()
-                Text(timerInterval: .now...max(.now, waiting.request.ends))
-                    .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-            }
-            Text(verbatim: waiting.request.text).textSelection(.enabled)
+            RequestText(waiting: waiting)
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
             ApproveButton(busy: busy) {
                 (busy, error) = (true, nil)

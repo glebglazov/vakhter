@@ -86,9 +86,11 @@ It builds the app, puts it in `/Applications` and opens it.
 Scan the code on the screen of the Mac itself, and not on a shared screen.
 
 When a request waits, on any of your computers, a panel opens at the top right.
-It does not take the keyboard. Read it, press **Approve with Touch ID** and
-touch the sensor. When you approve on another device, the panel closes. When
-you close it, it stays closed until the next request, and the menu bar shows
+It does not take the keyboard. Read it and touch the sensor. When more than one
+request waits, or the text is too long for the panel, press **Approve with Touch
+ID** first. To refuse, close the panel. The sensor then stops, and the request
+ends by itself. When you approve on another device, the panel closes. When you
+close it, it stays closed until the next request, and the menu bar shows
 how many wait.
 
 While the app runs, the older Touch ID dialog of that Mac stays quiet for a
