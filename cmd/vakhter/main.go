@@ -41,7 +41,7 @@ func main() {
 
 const usage = `usage:
   vakhter serve --state DIR --public DIR [--socket PATH] [--listen ADDR] [--approve-name NAME --approve-addr ADDR [--approve-rp-id PASSKEY-ADDRESS]]
-  vakhter status
+  vakhter status   (also what each other gateway of the roster runs, and if it is old)
   vakhter token issue --as NAME [--ttl 12h] | token list | token revoke (--as NAME | ID...)
   vakhter policy show [--as CALLER] | policy stage [--removals-now] [DIR] | policy approve   (nothing applies before the approval; --removals-now applies what the files take away on this gateway at once)
   vakhter ca renew | ca trust   (trust starts to use the gateway CA that a policy with new hosts made)

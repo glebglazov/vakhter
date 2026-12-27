@@ -6,6 +6,7 @@
 package approve
 
 import (
+	"context"
 	"crypto/ecdh"
 	"embed"
 	"encoding/base64"
@@ -85,6 +86,9 @@ type Backend interface {
 	// signed with its gateway key. The backend checks the signature of the app
 	// itself.
 	SignedPolicy(m gatewaykey.Signed) error
+	// TellState says what this gateway runs to another gateway that signed the
+	// ask. The answer is signed with the key of this one.
+	TellState(m gatewaykey.Signed) (gatewaykey.Signed, error)
 }
 
 // Tailnet is the address space of a tailnet: the IPv4 range of Tailscale and
@@ -149,6 +153,9 @@ func Handler(b Backend) http.Handler {
 	mux.HandleFunc("POST /relay/ask", s.gate(onTailnet, s.relay(maxRelayBody, s.b.RelayAsk)))
 	mux.HandleFunc("POST /relay/values", s.gate(onTailnet, s.relay(maxRelayBody, s.b.RelayValues)))
 	mux.HandleFunc("POST /relay/notice", s.gate(onTailnet, s.relay(maxRelayBody, s.b.Notice)))
+	mux.HandleFunc("POST /relay/state", s.gate(onTailnet, answer(maxBody, func(_ context.Context, m gatewaykey.Signed) (gatewaykey.Signed, error) {
+		return s.b.TellState(m)
+	})))
 	mux.HandleFunc("POST /relay/policy", s.gate(onTailnet, s.relay(maxPolicyBody, s.b.SignedPolicy)))
 	s.appRoutes(mux)
 	mux.Handle("GET /app.js", asset("web/app.js", "text/javascript; charset=utf-8"))

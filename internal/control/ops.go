@@ -43,8 +43,8 @@ type prepared struct {
 
 // ops is every operation, with its proof rule in its prepare:
 //
-//	status, token.list, token.revoke, policy.show, policy.stage, proof.list,
-//	audit.read   no proof (a revoke only takes rights away; a stage only
+//	status, gateways, token.list, token.revoke, policy.show, policy.stage,
+//	proof.list, audit.read   no proof (a revoke only takes rights away; a stage only
 //	             waits, or with RemovalsNow takes rights away)
 //	ca.trust     no proof: it starts to use the CA that a proof let the gateway
 //	             make, and that CA covers the hosts of approved policies only
@@ -76,6 +76,7 @@ type prepared struct {
 //	             here, for a lost phone (reset.go)
 var ops = map[string]op{
 	"status":          {prepare: prepareStatus},
+	"gateways":        {prepare: prepareGateways},
 	"token.list":      {prepare: prepareTokenList},
 	"token.revoke":    {prepare: prepareTokenRevoke},
 	"token.issue":     {prepare: prepareTokenIssue},

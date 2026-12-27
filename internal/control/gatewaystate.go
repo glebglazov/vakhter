@@ -1,0 +1,163 @@
+package control
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"runtime/debug"
+	"sync"
+	"time"
+
+	"github.com/glebglazov/vakhter/internal/audit"
+	"github.com/glebglazov/vakhter/internal/gatewaykey"
+	"github.com/glebglazov/vakhter/internal/policy"
+)
+
+// The gateways of a roster tell each other what they run, so that the owner
+// sees on one of them which one missed an update. An answer is signed, so it
+// comes from that gateway. It can still be false: a gateway that somebody took
+// over says what it likes.
+
+const (
+	stateAskKind = "vakhter/state-ask/1"
+	stateKind    = "vakhter/state/1"
+	// StatePath is where a gateway answers. An older vakhter has no such page.
+	StatePath = "/relay/state"
+	// stateWait is short: a person waits for the answer at a terminal.
+	stateWait = 5 * time.Second
+)
+
+// ThisProgram is the build that runs in this process, as Go wrote it into the
+// binary. Two builds of one commit for two kinds of processor have it in
+// common, which a hash of the file has not. It is empty for a build outside a
+// git checkout, and Go also leaves it out in a linked worktree.
+func ThisProgram() Program {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return Program{}
+	}
+	var p Program
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			p.Commit = s.Value
+		case "vcs.time":
+			p.Time, _ = time.Parse(time.RFC3339, s.Value)
+		case "vcs.modified":
+			p.Modified = s.Value == "true"
+		}
+	}
+	return p
+}
+
+// gatewayState is what this gateway tells about itself. It has no line of the
+// policy, only its version.
+func (s *Server) gatewayState() GatewayState {
+	out := GatewayState{Name: s.cfg.Name, Program: s.cfg.Program}
+	v := s.policyVersion()
+	out.Policy, out.PolicyFiles, out.PolicyLocal = v.Runs, v.Files, len(v.Local) > 0
+	if r := s.rosterNow(); r.Version > 0 {
+		out.Roster, out.RosterHash = r.Version, r.Hash().String()[:12]
+	}
+	return out
+}
+
+// TellState answers another gateway of the roster. A good ask writes no audit
+// line, because it gives no secret and changes nothing.
+func (s *Server) TellState(signed gatewaykey.Signed) (gatewaykey.Signed, error) {
+	msg, err := s.openRelay(signed, stateAskKind, func(_, _ policy.Member) bool { return true })
+	if err != nil {
+		s.cfg.Audit.Write(audit.Entry{Time: s.cfg.Now(), Op: "state.tell", Outcome: audit.Refused, Reason: err.Error()})
+		s.logf("state: %v", err)
+		return gatewaykey.Signed{}, err
+	}
+	state := s.gatewayState()
+	payload, err := json.Marshal(relayMessage{Kind: stateKind, From: s.cfg.Name, To: msg.From, Nonce: msg.Nonce, Time: s.cfg.Now(), State: &state})
+	if err != nil {
+		return gatewaykey.Signed{}, err
+	}
+	return s.key.Sign(payload), nil
+}
+
+// askState asks the gateway to what it runs. The nonce ties the answer to this
+// ask, so an old answer does not count.
+func (s *Server) askState(ctx context.Context, to string) (GatewayState, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return GatewayState{}, err
+	}
+	nonce := base64.RawURLEncoding.EncodeToString(raw)
+	payload, err := json.Marshal(relayMessage{Kind: stateAskKind, From: s.cfg.Name, To: to, Nonce: nonce, Time: s.cfg.Now()})
+	if err != nil {
+		return GatewayState{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, stateWait)
+	defer cancel()
+	res, err := s.callGateway(ctx, to, StatePath, s.key.Sign(payload))
+	if err != nil {
+		if ctx.Err() != nil {
+			return GatewayState{}, fmt.Errorf("no answer in %s", stateWait)
+		}
+		return GatewayState{}, err
+	}
+	defer res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return GatewayState{}, errOldGateway
+	default:
+		return GatewayState{}, fmt.Errorf("it refused to say (HTTP %d); its log says why", res.StatusCode)
+	}
+	var signed gatewaykey.Signed
+	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&signed); err != nil {
+		return GatewayState{}, errors.New("an answer that this vakhter cannot read")
+	}
+	msg, err := s.openRelay(signed, stateKind, func(_, _ policy.Member) bool { return true })
+	if err != nil {
+		return GatewayState{}, err
+	}
+	if msg.From != to || msg.Nonce != nonce || msg.State == nil {
+		return GatewayState{}, errors.New("an answer to another question")
+	}
+	msg.State.Name = to
+	return *msg.State, nil
+}
+
+var errOldGateway = errors.New("its vakhter is too old to say what it runs")
+
+// prepareGateways gives the state of this gateway, and then of each other one
+// of the roster, in its order.
+func prepareGateways(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
+	return immediate(func(c *call) (any, error) {
+		out := []GatewayState{s.gatewayState()}
+		if !s.appsReady() {
+			return out, nil
+		}
+		for _, g := range s.rosterNow().Gateways {
+			if g.Name != s.cfg.Name {
+				out = append(out, GatewayState{Name: g.Name})
+			}
+		}
+		var wg sync.WaitGroup
+		for i := range out[1:] {
+			g := &out[i+1]
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				state, err := s.askState(c.ctx, g.Name)
+				if err != nil {
+					g.Error, g.Old = err.Error(), errors.Is(err, errOldGateway)
+					return
+				}
+				*g = state
+			}()
+		}
+		wg.Wait()
+		return out, nil
+	})
+}

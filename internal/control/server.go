@@ -59,6 +59,8 @@ type Config struct {
 	// BinarySHA256 is what status says about the daemon's program file. The
 	// caller hashes the file at start, before a later install can replace it.
 	BinarySHA256 string
+	// Program is the build of the daemon, which the other gateways may ask for.
+	Program Program
 
 	// PushClient reaches the push service of the phone's browser. Default: a
 	// client with a 10-second timeout. Tests put one that never leaves the process.

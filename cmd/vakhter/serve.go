@@ -92,8 +92,8 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 		binarySHA, _ = install.FileSHA256(self)
 	}
 	srv, err := control.New(control.Config{
-		BinarySHA256: binarySHA,
-		State:        *state, Public: *public, Socket: *socket, Gateway: gw, Audit: log,
+		BinarySHA256: binarySHA, Program: control.ThisProgram(),
+		State: *state, Public: *public, Socket: *socket, Gateway: gw, Audit: log,
 		// On Linux, vakhter run gives the programs the CA file, so the new CA
 		// needs no trust of the owner.
 		CAWaits: layout.Manager == install.ManagerLaunchd,

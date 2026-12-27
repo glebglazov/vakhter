@@ -61,6 +61,7 @@ type relayMessage struct {
 	Sealed []byte        `json:"sealed,omitempty"` // a send: the values, sealed to the ask key
 	Notice *notice       `json:"notice,omitempty"`
 	Policy *signedPolicy `json:"policy,omitempty"`
+	State  *GatewayState `json:"state,omitempty"`
 }
 
 // openAsk is an ask of this gateway that waits for its send. The private half
@@ -291,20 +292,7 @@ func (s *Server) finishSend(to string, rs *relaySend) {
 // over TLS to its tailnet name: only that gateway has the key of the name's
 // certificate.
 func (s *Server) postRelay(ctx context.Context, to, path string, m any) error {
-	base, err := s.gatewayURL(to)
-	if err != nil {
-		return err
-	}
-	body, err := json.Marshal(m)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+path, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	res, err := s.cfg.RelayClient.Do(req)
+	res, err := s.callGateway(ctx, to, path, m)
 	if err != nil {
 		return err
 	}
@@ -313,6 +301,24 @@ func (s *Server) postRelay(ctx context.Context, to, path string, m any) error {
 		return fmt.Errorf("%s refused it (HTTP %d); its log says why", to, res.StatusCode)
 	}
 	return nil
+}
+
+// callGateway posts m to a path of the gateway to. The caller closes the body.
+func (s *Server) callGateway(ctx context.Context, to, path string, m any) (*http.Response, error) {
+	base, err := s.gatewayURL(to)
+	if err != nil {
+		return nil, err
+	}
+	body, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return s.cfg.RelayClient.Do(req)
 }
 
 // RelayValues is the asker side: it takes the values of a send that answers

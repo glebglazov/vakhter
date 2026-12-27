@@ -1,0 +1,93 @@
+package main
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/glebglazov/vakhter/internal/control"
+)
+
+// printGateways shows each gateway of the roster and what it missed.
+func (c *cli) printGateways(states []control.GatewayState) {
+	fmt.Fprintln(c.out, "gateways:")
+	w := tabwriter.NewWriter(c.out, 0, 0, 2, ' ', 0)
+	for i, line := range compareGateways(states, control.ThisProgram()) {
+		fmt.Fprintf(w, "  %s\t%s\n", states[i].Name, line)
+	}
+	w.Flush()
+}
+
+// compareGateways tells for each gateway if it is up to date, or what is old.
+// The newest program is that of the latest commit, among the gateways and the
+// command that the owner runs now. Nobody asks the internet for a newer one.
+func compareGateways(states []control.GatewayState, cli control.Program) []string {
+	newest := cli
+	var top control.GatewayState
+	for _, g := range states {
+		if p := g.Program; !p.Modified && (newest.Modified || p.Time.After(newest.Time)) {
+			newest = p
+		}
+		top.Policy, top.Roster = max(top.Policy, g.Policy), max(top.Roster, g.Roster)
+	}
+	// Gateways with one version and other content are split: no version is the
+	// newer one, so each of them gets the line.
+	split := func(of func(control.GatewayState) (uint64, string), version uint64) bool {
+		var seen []string
+		for _, g := range states {
+			if v, hash := of(g); g.Error == "" && v == version && hash != "" {
+				seen = append(seen, hash)
+			}
+		}
+		slices.Sort(seen)
+		return len(slices.Compact(seen)) > 1
+	}
+	policySplit := split(func(g control.GatewayState) (uint64, string) { return g.Policy, g.PolicyFiles }, top.Policy)
+	rosterSplit := split(func(g control.GatewayState) (uint64, string) { return g.Roster, g.RosterHash }, top.Roster)
+
+	out := make([]string, len(states))
+	for i, g := range states {
+		if g.Error != "" {
+			out[i] = "unknown: " + g.Error
+			if g.Old {
+				out[i] = "old program: " + g.Error
+			}
+			continue
+		}
+		var news []string
+		switch p := g.Program; {
+		case p.Commit == "":
+			news = append(news, "a program with no commit in it, so nobody can tell its age: build it in the main checkout of the repository")
+		case p.Modified:
+			news = append(news, "a program with changes that are in no commit ("+programLine(p)+")")
+		case p.Commit != newest.Commit && p.Time.Before(newest.Time):
+			news = append(news, "old program ("+programLine(p)+", the newest is "+programLine(newest)+")")
+		case p.Commit != newest.Commit && newest.Commit != "" && !newest.Modified:
+			news = append(news, "another program ("+programLine(p)+")")
+		}
+		switch {
+		case g.Policy < top.Policy:
+			news = append(news, fmt.Sprintf("old policy (version %d, the newest is %d)", g.Policy, top.Policy))
+		case policySplit:
+			news = append(news, fmt.Sprintf("another policy with the same version %d as a different gateway: repair it in the vakhter app", g.Policy))
+		}
+		if g.PolicyLocal {
+			news = append(news, "policy changes that run only there")
+		}
+		switch {
+		case g.Roster < top.Roster:
+			news = append(news, fmt.Sprintf("old roster (version %d, the newest is %d)", g.Roster, top.Roster))
+		case rosterSplit:
+			news = append(news, fmt.Sprintf("another roster with the same version %d as a different gateway: repair it in the vakhter app", g.Roster))
+		}
+		out[i] = cmp.Or(strings.Join(news, "; "), fmt.Sprintf("up to date (%s, policy version %d)", programLine(g.Program), g.Policy))
+	}
+	return out
+}
+
+func programLine(p control.Program) string {
+	return fmt.Sprintf("commit %.7s of %s", p.Commit, p.Time.Local().Format(time.DateTime))
+}
