@@ -227,6 +227,25 @@ Update every gateway and every app before the next policy change. An old and a
 new version do not read each other's signed policy. Until then, the old policy
 runs on.
 
+To see which gateway you forgot, run this on any one of them:
+
+```sh
+vakhter status
+```
+
+It asks each gateway on the list what it runs:
+
+```text
+gateways:
+  mac     up to date (commit 1a2b3c4 of 2026-12-27 16:00:00, policy version 5)
+  laptop  unknown: no answer in 5s
+  server  old program (commit 9f8e7d6 of 2026-12-20 10:00:00, the newest is commit 1a2b3c4 of 2026-12-27 16:00:00); old policy (version 4, the newest is 5)
+```
+
+"The newest" is the newest program among your gateways and the command that you
+type. vakhter does not look for a newer one on the internet. The list does not
+show the versions of the apps.
+
 To go back to a version that has no policy in the app:
 
 1. Run `sudo vakhter reset` on each gateway and choose a passkey, because the old

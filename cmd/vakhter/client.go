@@ -147,6 +147,14 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(c.out, "roster: %s\n", rosterLine(st.Roster))
 	fmt.Fprintf(c.out, "policy version: %s\n", policyVersionLine(st.PolicyVersion))
+	if st.Roster != nil {
+		states, err := ask[[]control.GatewayState](ctx, c, f, "gateways", nil)
+		if err != nil {
+			fmt.Fprintf(c.out, "gateways: cannot ask them: %v\n", err)
+		} else {
+			c.printGateways(states)
+		}
+	}
 	printDiff(c.out, "waiting for approval:", st.Waiting)
 	for _, n := range st.NotLoaded {
 		fmt.Fprintf(c.out, "secret not loaded: %s\n", n)

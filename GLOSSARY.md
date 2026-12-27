@@ -236,6 +236,10 @@ _Avoid_: session key, app token
 The signed list of the approvers and the gateways of one owner, with their public keys. It also names the newest policy that its signer knew, which says that this policy is good. It holds no secret. Each version names the version before it, and a `phone` approver of that version signs it. Every gateway keeps a full copy and checks each version by itself (ADR 0072). The key of a gateway in the roster wins over its key in the policy.
 _Avoid_: device list, trust store, member list
 
+**Gateway state**:
+What a gateway says about itself to another gateway of the roster: the commit of its program, its policy version and its roster version. It is signed, but only that gateway vouches for it (ADR 0084). `vakhter status` compares the states and names what is old.
+_Avoid_: health, inventory, attestation
+
 **Split**:
 Two different versions of the roster, or of the policy, that both name the same version before them, because two devices signed at the same time. The next version names both, and repairs it.
 _Avoid_: fork, conflict, split brain

@@ -333,6 +333,28 @@ type Status struct {
 	Roster *RosterStatus `json:"roster,omitempty"`
 }
 
+// Program is the commit that a vakhter was built from. Modified: with changes
+// that are in no commit.
+type Program struct {
+	Commit   string    `json:"commit,omitempty"`
+	Time     time.Time `json:"time,omitzero"` // of the commit
+	Modified bool      `json:"modified,omitempty"`
+}
+
+// GatewayState is what one gateway of the roster runs, as it says itself.
+// Error says why it is not known, and Old that its vakhter is too old to say.
+type GatewayState struct {
+	Name        string  `json:"name"`
+	Program     Program `json:"program"`
+	Policy      uint64  `json:"policy"`
+	PolicyFiles string  `json:"policy_files,omitempty"` // short hash
+	PolicyLocal bool    `json:"policy_local,omitempty"`
+	Roster      uint64  `json:"roster"`
+	RosterHash  string  `json:"roster_hash,omitempty"`
+	Error       string  `json:"error,omitempty"`
+	Old         bool    `json:"old,omitempty"`
+}
+
 // RosterStatus is the roster of the gateway, for status and doctor.
 type RosterStatus struct {
 	Version   uint64           `json:"version"`

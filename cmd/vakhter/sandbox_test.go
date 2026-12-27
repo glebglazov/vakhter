@@ -129,6 +129,14 @@ func TestTheSandboxPairsAndApproves(t *testing.T) {
 	newest := versions[len(versions)-1]
 	atOne.call(approve.AppApprove, newest)
 
+	// Two real daemons tell each other what they run.
+	status, err := command(nil, nil, "", "status").Output()
+	_, gateways, _ := strings.Cut(string(status), "gateways:\n")
+	t.Logf("gateways:\n%s", gateways)
+	if err != nil || !regexp.MustCompile(`^  one +\S.*\n  two +\S`).MatchString(gateways) || strings.Contains(gateways, "unknown:") || strings.Contains(gateways, "too old") {
+		t.Errorf("status: %v\n%s", err, status)
+	}
+
 	if got := string(atTwo.call(approve.AppPush, apns.Address{Token: strings.Repeat("ab", 32), App: "dev.vakhter.sandbox"})); got != "" && got != "null" {
 		t.Fatalf("the push address: %s", got)
 	}

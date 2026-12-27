@@ -77,6 +77,10 @@ func (f *fake) RelayAsk(m gatewaykey.Signed) error {
 	f.relayed = append(f.relayed, "ask "+string(m.Payload))
 	return f.relayErr
 }
+func (f *fake) TellState(m gatewaykey.Signed) (gatewaykey.Signed, error) {
+	f.relayed = append(f.relayed, "state "+string(m.Payload))
+	return gatewaykey.Signed{Payload: []byte("answer")}, f.relayErr
+}
 func (f *fake) RelayValues(m gatewaykey.Signed) error {
 	f.relayed = append(f.relayed, "values "+string(m.Payload))
 	return f.relayErr

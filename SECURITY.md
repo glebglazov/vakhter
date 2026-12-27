@@ -335,6 +335,9 @@ Each command works only on the gateway where you run it.
 - **An attacker who controls the network of a gateway can keep it on an old
   policy.** A gateway that has a version never goes back to an older one, but
   nothing stops a delay.
+- **`vakhter status` finds a gateway that you forgot to update, and not one that
+  somebody took over.** Each gateway says itself what it runs, and signs that. A
+  gateway in the hands of somebody else can say that it is up to date.
 - **The audit log is on the same machine.** Root there can change it.
 - **Root on a Mac can show you false words.** The key does not leave the Secure
   Enclave, but another program can draw over the panel or take its place.
