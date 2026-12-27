@@ -1,0 +1,67 @@
+#!/bin/bash
+# ios-scripts 1 - the original is muxify-dev/muxify-mobile scripts/ios-scripts; fix it there, then copy it.
+#
+# Keeps the copies of the shared iOS scripts in this repo the same as their originals in muxify-dev/muxify-mobile.
+#
+#   scripts/ios-scripts check     says which copies differ from the original; exit 1 when one does
+#   scripts/ios-scripts update    writes the newest originals over the copies; read `git diff` before you commit
+#
+# It looks only at the files that this repo has. To start in a new repo, copy this file and an empty file for each
+# script you want into scripts/, then run update.
+# IOS_SCRIPTS_FROM=<folder> takes the originals from a clone's scripts/ folder, and not from GitHub.
+
+set -o pipefail
+
+cd "$(dirname "$0")" || exit 1
+REPO=muxify-dev/muxify-mobile
+FILES=(ios-install ios-install.mk ios-testflight ios-testflight.mk ios-scripts)
+TMP=$(mktemp -d) || exit 2
+trap 'rm -rf "$TMP"' EXIT
+
+say() { printf '%s\n' "$*" >&2; }
+
+# The original of one file, on stdout. All files come from one commit.
+original() {
+  if [ -n "$IOS_SCRIPTS_FROM" ]; then cat "$IOS_SCRIPTS_FROM/$1"
+  else curl -fsS "https://raw.githubusercontent.com/$REPO/$COMMIT/scripts/$1"; fi
+}
+
+newest_commit() {
+  if [ -n "$IOS_SCRIPTS_FROM" ]; then git -C "$IOS_SCRIPTS_FROM" rev-parse HEAD
+  else curl -fsS -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/$REPO/commits/master"; fi
+}
+
+# The second line of a script says where it comes from, so a copy differs from its original there.
+as_copy() {
+  sed "2s|^# \([a-z-]*\) \([0-9]*\) - .*|# \1 \2 - a copy of $REPO scripts/\1 @ ${COMMIT:0:7}; fix it there, then run scripts/ios-scripts update.|"
+}
+without_origin() { sed '2s/^# [a-z-]* [0-9]* - .*//' "$1"; }
+
+main() {
+  case "$1" in check | update) ;; *) say "Use scripts/ios-scripts check, or update."; exit 2 ;; esac
+  COMMIT=$(newest_commit) && [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { say "ios-scripts: could not read the newest commit of $REPO."; exit 2; }
+
+  # Read every original first, so that a lost connection changes nothing.
+  local file old=0
+  for file in "${FILES[@]}"; do
+    [ -e "$file" ] || continue
+    original "$file" >"$TMP/$file" || { say "ios-scripts: could not read $file of $REPO."; exit 2; }
+  done
+  for file in "${FILES[@]}"; do
+    [ -e "$file" ] || continue
+    if cmp -s <(without_origin "$file") <(without_origin "$TMP/$file"); then
+      say "$file is the same as the original."
+      continue
+    fi
+    old=1
+    if [ "$1" = check ]; then say "$file differs from the original."; continue; fi
+    # A new file in place of the old one: bash still reads this very script from the old one.
+    as_copy <"$TMP/$file" >"$TMP/$file.copy" || exit 2
+    case "$file" in *.mk) ;; *) chmod 755 "$TMP/$file.copy" ;; esac
+    mv "$TMP/$file.copy" "$file" || exit 2
+    say "$file is now the original of ${COMMIT:0:7}."
+  done
+  [ "$1" = update ] || exit "$old"
+}
+
+main "$@"

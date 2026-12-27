@@ -71,6 +71,13 @@ mac-app:
 	ditto $(MAC_BUILD)/Build/Products/Release/Vakhter.app /Applications/Vakhter.app
 	open /Applications/Vakhter.app
 
+# The iPhone and iPad app through TestFlight, with your own Apple team: docs/app.md.
+#   make testflight VERSION=0.0.1            build and upload
+#   make testflight VERSION=0.0.1 UPLOAD=0   build only
+IOS_PROJECT := apple/Vakhter.xcodeproj
+IOS_SCHEME  := Vakhter
+include scripts/ios-testflight.mk
+
 app-test:
 	swift test --package-path apple/VakhterKit
 

@@ -25,7 +25,7 @@ struct HomeView: View {
         NavigationStack {
             List {
                 if let ends = model.ends, ends.timeIntervalSinceNow < Profile.warning {
-                    Label("This app stops on \(ends.formatted(date: .long, time: .omitted)). Install it again before that day.", systemImage: "exclamationmark.triangle")
+                    Label("This app stops on \(ends.formatted(date: .long, time: .omitted)). \(Profile.renewal)", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 }
                 if let why = model.noNotices {
