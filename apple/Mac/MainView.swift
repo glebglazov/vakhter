@@ -61,7 +61,9 @@ struct ListView: View {
             }
             Section("Waiting for you") {
                 if model.waiting.isEmpty { Text("No request waits.").foregroundStyle(.secondary) }
-                ForEach(model.waiting) { RequestRow(waiting: $0) }
+                ForEach(model.waiting) { w in
+                    LabeledContent(w.gateway.name) { Button("Read and approve") { model.openRequests(w.id) } }
+                }
             }
             HistoryLink()
             Section("Computers") {
@@ -102,9 +104,7 @@ struct ListView: View {
         .formStyle(.grouped)
         .sheet(isPresented: Binding { repairs != nil } set: { if !$0 { repairs = nil } }) {
             if let repairs {
-                RepairPolicyView(other: repairs) { self.repairs = nil }
-                    .formStyle(.grouped)
-                    .frame(width: 680, height: 560)
+                RepairPolicySheet(other: repairs) { self.repairs = nil }
             }
         }
     }
@@ -122,5 +122,37 @@ struct ListView: View {
         case .split: "Two devices changed the list at the same time. Repair it on your iPhone."
         default: nil
         }
+    }
+}
+
+/// Signs a policy version that no computer asks for: the repair after a split,
+/// or after a reset.
+private struct RepairPolicySheet: View {
+    @Environment(Model.self) private var model
+    let other: SharedPolicy
+    let done: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(model.book?.policy == nil ? "Approve the policy" : "Repair the policy").font(.headline)
+            switch Result(catching: { try model.repair(other) }) {
+            case .success(let c):
+                ReadAndTouch(isOpen: true) {
+                    RepairText(other: other, change: c)
+                } approve: {
+                    try await model.approve(repairing: other, c, key: $0)
+                    done()
+                }
+                .id(c)
+            case .failure(let e):
+                Text(e.localizedDescription).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel, action: done).keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(16)
+        .frame(width: 680)
     }
 }
