@@ -318,11 +318,15 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 	}
 	entry := audit.Entry{Time: start}
 	quiet := false
+	// The audit line comes before the answer: a caller that has its answer finds
+	// the line, and no answer goes out for work that a stop left unwritten.
+	var answer Reply
 	defer func() {
 		entry.Duration = s.cfg.Now().Sub(start)
 		if !quiet {
 			s.cfg.Audit.Write(entry)
 		}
+		send(answer)
 	}()
 
 	peer, err := s.cfg.Peer(conn)
@@ -331,7 +335,7 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 	}
 	if err != nil || (peer.UID != 0 && peer.UID != s.owner) {
 		entry.Outcome = audit.Refused
-		send(Reply{Error: "refused"})
+		answer = Reply{Error: "refused"}
 		return
 	}
 
@@ -345,7 +349,7 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 	conn.SetReadDeadline(time.Time{})
 	if err != nil {
 		entry.Outcome, entry.Reason = audit.Error, "bad request"
-		send(Reply{Error: "bad request"})
+		answer = Reply{Error: "bad request"}
 		return
 	}
 	entry.Op = req.Op
@@ -353,11 +357,11 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 	switch {
 	case !ok:
 		entry.Outcome, entry.Reason = audit.Error, "unknown operation"
-		send(Reply{Error: "unknown operation " + strconv.Quote(req.Op)})
+		answer = Reply{Error: "unknown operation " + strconv.Quote(req.Op)}
 		return
 	case spec.rootOnly && peer.UID != 0:
 		entry.Outcome = audit.Refused
-		send(Reply{Error: "this operation is for root: run it with sudo"})
+		answer = Reply{Error: "this operation is for root: run it with sudo"}
 		return
 	}
 
@@ -369,7 +373,7 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 	}()
 	fail := func(outcome audit.Outcome, err error) {
 		entry.Outcome, entry.Reason = outcome, err.Error()
-		send(Reply{Error: err.Error()})
+		answer = Reply{Error: err.Error()}
 	}
 
 	prep, err := spec.prepare(s, peer, req.Args)
@@ -404,7 +408,7 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 		fail(audit.Error, err)
 		return
 	}
-	send(Reply{Result: body})
+	answer = Reply{Result: body}
 }
 
 // readLine reads one line of at most maxRequest bytes.
