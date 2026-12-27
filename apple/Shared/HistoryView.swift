@@ -55,23 +55,20 @@ struct HistoryView: View {
             .sorted { $0.day > $1.day }
     }
 
+    /// Asks each computer at the same time. The children give no value to the
+    /// group: Swift 6.4 breaks a group of these results in a Release build, and
+    /// the app then waits for ever or crashes.
     private func load() async {
-        await withTaskGroup(of: (String, Result<[Past], any Error>).self) { group in
-            for g in gateways {
-                do {
-                    let client = try model.client(of: g)
-                    group.addTask {
-                        do { return (g.name, .success(try await client.history())) } catch { return (g.name, .failure(error)) }
-                    }
-                } catch {
-                    answers[g.name] = .failure(error)
-                }
-            }
-            for await (name, answer) in group {
-                if Task.isCancelled { return } // each call then fails, which says nothing
-                answers[name] = answer
-            }
+        await withTaskGroup(of: Void.self) { group in
+            for g in gateways { group.addTask { await load(g) } }
         }
+    }
+
+    private func load(_ g: Roster.Gateway) async {
+        let answer: Result<[Past], any Error>
+        do { answer = .success(try await model.client(of: g).history()) } catch { answer = .failure(error) }
+        if Task.isCancelled { return } // the call then fails, which says nothing
+        answers[g.name] = answer
     }
 }
 
