@@ -165,9 +165,15 @@ func (s *Server) takeRoster(versions []approval.Signed) (bool, error) {
 	}
 	all, now := slices.Clone(held.versions), held.now
 	var refused error
+	type step struct {
+		signed        approval.Signed
+		before, after roster.Roster
+	}
+	var steps []step
 	for _, v := range versions {
 		r, err := now.Accept(v)
 		if refused = err; err == nil {
+			steps = append(steps, step{v, now, r})
 			all, now = append(all, v), r
 		}
 	}
@@ -179,7 +185,13 @@ func (s *Server) takeRoster(versions []approval.Signed) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return true, s.keepRoster(next)
+	if err := s.keepRoster(next); err != nil {
+		return true, err
+	}
+	for _, st := range steps {
+		s.rememberRoster(st.signed, st.before, st.after)
+	}
+	return true, nil
 }
 
 // rosterStatus is the roster for a person: its version, its short hash to

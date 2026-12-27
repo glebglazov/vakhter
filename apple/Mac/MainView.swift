@@ -11,7 +11,7 @@ struct MainView: View {
         } else if model.book == nil {
             JoinView()
         } else {
-            ListView()
+            NavigationStack { ListView() }
         }
     }
 }
@@ -63,6 +63,7 @@ struct ListView: View {
                 if model.waiting.isEmpty { Text("No request waits.").foregroundStyle(.secondary) }
                 ForEach(model.waiting) { RequestRow(waiting: $0) }
             }
+            HistoryLink()
             Section("Computers") {
                 ForEach(model.book?.roster.gateways ?? [], id: \.name) { g in
                     let reach = model.reach[g.name] ?? .connecting

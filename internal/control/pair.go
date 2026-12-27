@@ -215,6 +215,7 @@ func (s *Server) keepPaired(p *pairing, digits string) (roster.Roster, error) {
 	if err := s.keepRoster(p.offer); err != nil {
 		return roster.Roster{}, err
 	}
+	s.rememberPairing(p.offer)
 	return p.offer.now, nil
 }
 

@@ -20,6 +20,8 @@ const (
 	// AppWelcome takes the approval.MacWelcome of a phone that adds a Mac app,
 	// at the gateway of that Mac.
 	AppWelcome = "/app/welcome"
+	// AppHistory takes nothing, and gives a HistoryAnswer.
+	AppHistory = "/app/history"
 )
 
 // PullRequest is what an app has. The gateway holds the call open until it has
@@ -91,6 +93,38 @@ type AppRequest struct {
 	Policy *PolicyOffer `json:"policy,omitempty"`
 }
 
+// How a request ended.
+const (
+	PastApproved  = "approved"
+	PastExpired   = "expired"   // nobody approved in time
+	PastCancelled = "cancelled" // who asked left, or the gateway stopped
+)
+
+// What was asked.
+const (
+	PastRequest = "request"
+	PastPolicy  = "policy" // Text ends with a diff
+	PastRoster  = "roster"
+)
+
+// Past is one thing that the owner was asked or signed. It says that somebody
+// approved, and not that the operation then worked.
+type Past struct {
+	// ID is the same on each gateway for a signed policy or roster version.
+	ID      string `json:"id"`
+	Kind    string `json:"kind"`
+	Text    string `json:"text"`
+	Asked   int64  `json:"asked,omitempty"` // Unix seconds; zero: the approval came here ready
+	Ended   int64  `json:"ended"`
+	Outcome string `json:"outcome"`
+	By      string `json:"by,omitempty"` // the device or passkey that approved
+}
+
+// HistoryAnswer is the newest first.
+type HistoryAnswer struct {
+	Past []Past `json:"past"`
+}
+
 // AppBackend is the gateway side of the app routes. The control server
 // implements it.
 type AppBackend interface {
@@ -111,7 +145,7 @@ type AppBackend interface {
 // itself by its signature. A refusal is a 403 with no detail.
 func (s *server) appRoutes(mux *http.ServeMux) {
 	b := s.b
-	for _, route := range []string{AppPull, AppApprove, AppPush, AppWelcome} {
+	for _, route := range []string{AppPull, AppApprove, AppPush, AppWelcome, AppHistory} {
 		limit := int64(maxRelayBody)
 		if route == AppApprove {
 			limit = maxPolicyBody

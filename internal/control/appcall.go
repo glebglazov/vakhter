@@ -111,6 +111,8 @@ func (s *Server) appCall(ctx context.Context, route string, signed approval.Sign
 		err = s.takePushAddress(app, signed.By, call.Body)
 	case approve.AppWelcome:
 		err = s.takeMacWelcome(app, call.Body)
+	case approve.AppHistory:
+		body = s.pastAnswer()
 	default:
 		err = fmt.Errorf("no route %s", route)
 	}
@@ -292,6 +294,7 @@ func (s *Server) approveRequest(signed approval.Signed) (string, error) {
 		if !s.appsReady() {
 			return errors.New("this gateway is not on the roster any more")
 		}
+		p.given.by = who.Name
 		return nil
 	})
 }
@@ -313,6 +316,7 @@ func (s *Server) approvePolicy(nonce string, versions []approval.Signed) (string
 			return err
 		}
 		p.given.versions = versions
+		p.given.by = s.signerName(versions[len(versions)-1].By)
 		reason = fmt.Sprintf("policy version %d", next.newest().Version)
 		return nil
 	})

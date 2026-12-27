@@ -279,7 +279,9 @@ func (s *Server) bringShared(versions []approval.Signed, files map[string][]byte
 	entry.Reason = fmt.Sprintf("version %d, files %s, %s", n.Version, n.Files.Short(), who)
 	if !took {
 		entry.Reason += ": had it already"
+		return nil
 	}
+	s.rememberVersion(versions[len(versions)-1], n.Version, changes)
 	return nil
 }
 

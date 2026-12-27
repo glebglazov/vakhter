@@ -331,6 +331,10 @@ _Avoid_: title, topic (for the label)
 The record of each API call through the tool gateway: who called, which tool, which operation, and the result. It also records each change of the policy that the tool gateway applies, with the grants that changed, and each gateway token that was issued or revoked. It never holds a secret or a gateway token.
 _Avoid_: access log, journal
 
+**History**:
+How each request to the owner ended on one gateway: approved, expired or cancelled, when, and by which device. It has the signed versions of the policy and the roster too. The vakhter apps join the histories of all gateways. It holds the last 500 entries; the audit log is the full record.
+_Avoid_: approval log, activity
+
 **Gateway CA**:
 The certificate authority of one tool gateway. It can sign certificates only for the hosts of the tools, so that the tool gateway can open the TLS of a caller.
 _Avoid_: root cert, MITM CA

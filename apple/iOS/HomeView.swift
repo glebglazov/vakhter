@@ -36,6 +36,7 @@ struct HomeView: View {
                 }
                 if let digits = model.digits { DigitsSection(gateway: digits.gateway, digits: digits.text) }
                 requests
+                HistoryLink()
                 computers
                 devices
             }

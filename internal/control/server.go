@@ -150,6 +150,7 @@ type Server struct {
 
 	rosters rosters // the roster of this gateway, and an open pairing
 	apps    appCalls
+	history history // what the owner was asked, for the apps
 }
 
 // New reads the owner's uid that install wrote into the state folder.
@@ -218,6 +219,7 @@ func New(cfg Config) (*Server, error) {
 	if s.apple, err = newApple(cfg, s.logf); err != nil {
 		return nil, fmt.Errorf("notices through Apple: %w", err)
 	}
+	s.loadHistory()
 	if err := s.loadRoster(); err != nil {
 		return nil, fmt.Errorf("roster: %w", err)
 	}
@@ -443,6 +445,7 @@ type pendingOp struct {
 	nonce     string
 	challenge []byte
 	text      string
+	asked     time.Time
 	expires   time.Time
 	accepts   []policy.ProofKind
 	proven    chan struct{}
@@ -457,6 +460,8 @@ type pendingOp struct {
 // given is the proof that a pending operation got.
 type given struct {
 	kind policy.ProofKind
+	by   string // the device or the passkey
+	at   time.Time
 	// versions are what an app gave for a policy change: the version that it
 	// signed, after those that this gateway may have missed.
 	versions []approval.Signed
@@ -566,9 +571,10 @@ func (s *Server) newPendingOffer(text string, accepts []policy.ProofKind, ttl ti
 	if _, err := rand.Read(challenge); err != nil {
 		return nil, err
 	}
+	now := s.cfg.Now()
 	p := &pendingOp{
 		nonce: base64.RawURLEncoding.EncodeToString(challenge), challenge: challenge, text: text, accepts: accepts, offer: offer,
-		expires: s.cfg.Now().Add(ttl), proven: make(chan struct{}),
+		asked: now, expires: now.Add(ttl), proven: make(chan struct{}),
 	}
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
@@ -578,11 +584,13 @@ func (s *Server) newPendingOffer(text string, accepts []policy.ProofKind, ttl ti
 }
 
 // dropPending ends a pending operation, and takes its notice back from each
-// phone.
+// phone. The history keeps how it ended.
 func (s *Server) dropPending(p *pendingOp) {
 	s.pmu.Lock()
 	delete(s.pending, p.nonce)
+	given, proven := p.given, p.isProven
 	s.pmu.Unlock()
+	s.rememberPending(p, given, proven)
 	s.apps.wake()
 	if p.noticed != nil {
 		go func() { s.noticeClose(p, <-p.noticed) }()
@@ -615,7 +623,7 @@ func (s *Server) markProven(nonce string, kind policy.ProofKind, check func(p *p
 		}
 	}
 	p.isProven = true
-	p.given.kind = kind
+	p.given.kind, p.given.at = kind, s.cfg.Now()
 	close(p.proven)
 	s.apps.wake()
 	return nil
@@ -650,6 +658,7 @@ func (s *Server) Prove(nonce string, a proof.Assertion) error {
 		}
 		// The new sign count is kept before the operation runs, so a replay of
 		// this assertion fails even if the gateway stops now.
+		p.given.by = "passkey " + key.Name
 		return s.keys.Update(key)
 	})
 }

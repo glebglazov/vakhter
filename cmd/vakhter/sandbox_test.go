@@ -162,6 +162,11 @@ func TestTheSandboxPairsAndApproves(t *testing.T) {
 		t.Fatalf("the call: %v\n%s%s", err, answer.String(), callErr.String())
 	}
 
+	var past approve.HistoryAnswer
+	if err := json.Unmarshal(atOne.call(approve.AppHistory, struct{}{}), &past); err != nil || len(past.Past) < 2 || past.Past[0].Outcome != approve.PastApproved || past.Past[0].ID != r.Nonce {
+		t.Errorf("the history: %v %+v", err, past)
+	}
+
 	sandbox.Process.Signal(os.Interrupt)
 	stopped = true
 	if err := sandbox.Wait(); err != nil {
