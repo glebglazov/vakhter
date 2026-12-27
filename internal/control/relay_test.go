@@ -208,6 +208,33 @@ func TestOneProofOnTheMacGivesHetznerItsOwnerSecrets(t *testing.T) {
 	}
 }
 
+// The Mac holds github/you only to send it on. Files that an agent stages must
+// not make the Mac serve it, or send one more secret to hetzner-workbench.
+func TestRemovalsNowGivesARelayedSecretToNoOtherGateway(t *testing.T) {
+	const both = "[macbook-tds-1, hetzner-workbench]"
+	lists := func(you, agent string) map[string]string {
+		return map[string]string{"all.yaml": strings.NewReplacer(
+			"github-you/token, gateways: [hetzner-workbench]", "github-you/token, gateways: "+you,
+			"github-agent/token", "github-agent/token, gateways: "+agent,
+			"pd/password", "pd/password, gateways: [hetzner-workbench]",
+		).Replace(relayPolicy(t, testKey1, testKey2))}
+	}
+	r := newRig(t, lists("[hetzner-workbench]", "[macbook-tds-1]"), func(c *Config) { c.Name = "macbook-tds-1" })
+	if res, _ := r.load(t, LoadArgs{Values: ownerValues}); res.Loaded["personal"] != 2 {
+		t.Fatalf("load: %+v", res)
+	}
+	res := r.removeNow(lists(both, both))
+	if res.Applied || len(res.Removals) != 0 || len(res.Additions) == 0 {
+		t.Errorf("the wider lists do not wait: %+v", res)
+	}
+	if _, ok := r.srv.cfg.Gateway.State().Vault[secrets.ID{Tool: "github", Name: "you"}]; ok {
+		t.Error("the Mac serves github/you, and nobody approved it")
+	}
+	if values, _ := r.srv.relayValues("hetzner-workbench"); len(values) != 1 {
+		t.Errorf("the Mac would send %d secrets to hetzner-workbench, want 1", len(values))
+	}
+}
+
 func TestHetznerRefusesValuesThatItsPolicyDoesNotLetIn(t *testing.T) {
 	p := newPair(t, "")
 	p.waitingSend(t) // hetzner-workbench has an open ask now

@@ -58,13 +58,14 @@ func TestTheGatewaysOfASecretGoBackToFiles(t *testing.T) {
 	}
 }
 
-func TestAddingAGatewayToASecretWaitsOnlyOnThatGateway(t *testing.T) {
+func TestAddingAGatewayToASecretIsAnAdditionOnEachGateway(t *testing.T) {
 	old := parse(t, gatewaysPolicy(t, "[macbook-tds-1]"))
 	next := parse(t, gatewaysPolicy(t, "[macbook-tds-1, hetzner-workbench]"))
 
-	mac := Meet(old.OnGateway("macbook-tds-1"), next.OnGateway("macbook-tds-1"))
-	if !Equal(mac, next.OnGateway("macbook-tds-1")) {
-		t.Fatal("on the Mac the change gives no right, so it must apply at once")
+	// The Mac may be the gateway that sends the secret to hetzner-workbench.
+	macOld, macNext := old.Holds("macbook-tds-1"), next.Holds("macbook-tds-1")
+	if !Equal(Meet(macOld, macNext), macOld) {
+		t.Fatal("the Mac gives the secret to one more gateway with no proof")
 	}
 	hzOld, hzNext := old.OnGateway("hetzner-workbench"), next.OnGateway("hetzner-workbench")
 	if hz := waits(t, hzOld, hzNext); !hasLines(hz, "+  aws:", "+        reference: op://TDS/aws/secret_access_key") {
@@ -72,6 +73,35 @@ func TestAddingAGatewayToASecretWaitsOnlyOnThatGateway(t *testing.T) {
 	}
 	if back := waits(t, hzNext, hzOld); len(back) != 0 || len(applied(t, hzNext, hzOld)) == 0 {
 		t.Fatalf("taking hetzner-workbench out is a removal there:\n%s", strings.Join(back, "\n"))
+	}
+}
+
+func TestTheMeetKeepsASecretOnlyForTheGatewaysOfBothPolicies(t *testing.T) {
+	const all = "" // no list: every gateway
+	with := func(list string) Policy {
+		if list == all {
+			return parse(t, strings.Replace(gatewaysPolicy(t, "[a]"), "        gateways: [a]\n", "", 1))
+		}
+		return parse(t, gatewaysPolicy(t, list))
+	}
+	for _, c := range []struct {
+		old, next string
+		want      []string // nil: no list
+		gone      bool
+	}{
+		{old: "[a]", next: "[a, b]", want: []string{"a"}},
+		{old: "[a, b]", next: "[a]", want: []string{"a"}},
+		{old: "[a, b]", next: "[b, c]", want: []string{"b"}},
+		{old: "[a, b]", next: "[b, a]", want: []string{"a", "b"}},
+		{old: "[a]", next: "[b]", gone: true}, // an empty list would mean every gateway
+		{old: "[a]", next: all, want: []string{"a"}},
+		{old: all, next: "[a]", want: []string{"a"}},
+		{old: all, next: all},
+	} {
+		aws, ok := Meet(with(c.old), with(c.next)).Tool("aws")
+		if ok == c.gone || !slices.Equal(aws.Gateways["tds"], c.want) {
+			t.Errorf("%q to %q: kept %v for %v, want %v", c.old, c.next, ok, aws.Gateways["tds"], c.want)
+		}
 	}
 }
 
