@@ -367,6 +367,7 @@ func provedOps() []provedOp {
 				_, err := os.Stat(filepath.Join(r.state, "old-ca"))
 				return r.policyFile(t) == basePolicy && os.IsNotExist(err)
 			}},
+		{name: "approval.test", op: "approval.test", uid: ownerUID, undone: func(*testing.T, *rig) bool { return true }},
 		{name: "ca.renew", op: "ca.renew", uid: ownerUID,
 			undone: func(t *testing.T, r *rig) bool {
 				_, err := os.Stat(filepath.Join(r.state, "old-ca"))
@@ -445,6 +446,27 @@ func TestAPasskeyProofRunsTheOperationOnItsOwnConnectionOnly(t *testing.T) {
 		if b, _ := json.Marshal(l); strings.Contains(string(b), res.Token) {
 			t.Fatalf("the token is in the audit log: %s", b)
 		}
+	}
+}
+
+func TestATestRequestTakesTheWayOfARealOneAndChangesNothing(t *testing.T) {
+	r := newRig(t, defaultFiles())
+	s := r.open(r.owner, "approval.test", nil)
+	ch := s.challenge()
+	if first, _, _ := strings.Cut(ch.Text, "\n"); !strings.Contains(first, "Test") || !strings.Contains(ch.Text, "Asked-by: ") {
+		t.Errorf("the owner reads %q", ch.Text)
+	}
+	if err := r.srv.Prove(ch.Nonce, r.assertion(ch.Nonce)); err != nil {
+		t.Fatal(err)
+	}
+	if res := result[ApprovalTestResult](t, s); res.By != "passkey phone" {
+		t.Errorf("approved by %q", res.By)
+	}
+	if past := r.srv.pastAnswer().Past; len(past) != 1 || past[0].By != "passkey phone" {
+		t.Errorf("the history has %+v", past)
+	}
+	if len(r.tokens()) != 0 || r.policyFile(t) != basePolicy {
+		t.Error("a test request changed something")
 	}
 }
 

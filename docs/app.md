@@ -132,6 +132,12 @@ ends by itself. When you approve on another device, the panel closes. When you
 close it, it stays closed until the next request, and the menu bar shows
 how many wait.
 
+To try the panel or a phone, ask for an approval that changes nothing:
+
+```sh
+vakhter approval test
+```
+
 The app reaches the vakhter of its own Mac without Tailscale. It needs
 Tailscale for the other computers.
 

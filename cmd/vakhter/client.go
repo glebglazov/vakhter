@@ -400,6 +400,19 @@ func (c *cli) trustCA(ctx context.Context, args []string) error {
 	return nil
 }
 
+func (c *cli) testApproval(ctx context.Context, args []string) error {
+	fs, f := newFlags("approval test")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	res, err := ask[control.ApprovalTestResult](ctx, c, f, "approval.test", nil)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "approved by %s. It was a test, so nothing changed.\n", res.By)
+	return nil
+}
+
 func (c *cli) renewCA(ctx context.Context, args []string) error {
 	fs, f := newFlags("ca renew")
 	if err := fs.Parse(args); err != nil {

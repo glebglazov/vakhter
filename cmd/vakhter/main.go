@@ -44,6 +44,7 @@ const usage = `usage:
   vakhter status   (also what each other gateway of the roster runs, and if it is old)
   vakhter token issue --as NAME [--ttl 12h] | token list | token revoke (--as NAME | ID...)
   vakhter policy show [--as CALLER] | policy stage [--removals-now] [DIR] | policy approve   (nothing applies before the approval; --removals-now applies what the files take away on this gateway at once)
+  vakhter approval test   (asks for an approval that changes nothing, to try your devices)
   vakhter ca renew | ca trust   (trust starts to use the gateway CA that a policy with new hosts made)
   vakhter proof enroll [--name NAME] | proof remove REF | proof list   (only for a gateway that approves with passkeys and not with the app)
   vakhter proof device add --name NAME | proof device remove NAME | proof device list   (the addresses that a passkey may approve from)
@@ -105,6 +106,8 @@ func run(ctx context.Context, args []string, c *cli) error {
 		return c.stagePolicy(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "policy" && args[1] == "approve":
 		return c.approvePolicy(ctx, args[2:])
+	case len(args) >= 2 && args[0] == "approval" && args[1] == "test":
+		return c.testApproval(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "ca" && args[1] == "renew":
 		return c.renewCA(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "ca" && args[1] == "trust":

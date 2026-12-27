@@ -172,6 +172,10 @@ type ApproveArgs struct {
 	Values []LoadValue `json:"values,omitempty"`
 }
 
+type ApprovalTestResult struct {
+	By string `json:"by"` // the device or the passkey that approved
+}
+
 type CARenewResult struct {
 	CertPath string `json:"cert_path"`
 	NewSHA1  string `json:"new_sha1"`
