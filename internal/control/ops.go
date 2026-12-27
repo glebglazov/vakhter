@@ -55,6 +55,8 @@ type prepared struct {
 //	             the owner's values for the staged policy's owner secrets, and
 //	             makes a new gateway CA when the staged hosts need one)
 //	proof.enroll, proof.import a proof, or root when no passkey can approve
+//	approval.test a proof, and it changes nothing: it shows the owner how an
+//	             approval looks and that it arrives
 //	proof.export no proof: a public key is not a secret
 //	device.add   a proof, or root when no passkey can approve; it needs a
 //	             passkey that can sign, and proof.confirm keeps the device
@@ -84,6 +86,7 @@ var ops = map[string]op{
 	"policy.show":     {prepare: preparePolicyShow},
 	"policy.stage":    {prepare: preparePolicyStage},
 	"policy.approve":  {prepare: preparePolicyApprove},
+	"approval.test":   {prepare: prepareApprovalTest},
 	"ca.renew":        {prepare: prepareCARenew},
 	"ca.trust":        {prepare: prepareCATrust},
 	"proof.enroll":    {prepare: prepareProofEnroll},
@@ -428,6 +431,20 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 			c.entry.Reason += "loaded " + describeCounts(len(covered), res.Loaded)
 		}
 		return res, nil
+	}}, nil
+}
+
+// testText is what the owner reads. The first line goes into the notice.
+const testText = `Test request: nothing changes
+
+Approve it to see that an approval from this device arrives. It gives nobody a right, and it changes no policy, no token and no secret.`
+
+// approval.test takes the same way as each other request: the notice, the apps,
+// the proof and the history. Only the work after the proof is empty.
+func prepareApprovalTest(*Server, Peer, json.RawMessage) (prepared, error) {
+	return prepared{text: testText, run: func(c *call) (any, error) {
+		c.entry.Reason = "a test, approved by " + c.proof.by
+		return ApprovalTestResult{By: c.proof.by}, nil
 	}}, nil
 }
 
