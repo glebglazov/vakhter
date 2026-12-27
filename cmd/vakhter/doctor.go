@@ -665,7 +665,7 @@ func (d *doctor) checkRoster() []finding {
 	}
 	for _, a := range r.Approvers {
 		if left := time.Until(a.Ends); !a.Ends.IsZero() && left < appWarning {
-			out = append(out, finding{verdict: warn, detail: fmt.Sprintf("the vakhter app on %s stops on %s, when its Apple profile ends", a.Name, a.Ends.Local().Format("2 Jan 2006")), fix: "build the app again and install it on " + a.Name})
+			out = append(out, finding{verdict: warn, detail: fmt.Sprintf("the vakhter app on %s stops on %s, when its Apple profile or its TestFlight build ends", a.Name, a.Ends.Local().Format("2 Jan 2006")), fix: "build the app again and install it on " + a.Name})
 		}
 	}
 	return out

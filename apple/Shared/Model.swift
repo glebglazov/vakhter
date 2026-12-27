@@ -335,12 +335,18 @@ class Model {
     }
 }
 
-/// The provisioning profile in the app. When it ends, Apple stops the app.
+/// What Apple gave this build of the app: the provisioning profile in it, or a
+/// place in TestFlight. When that ends, Apple stops the app.
 enum Profile {
     static let warning: TimeInterval = 30 * 24 * 3600
 
+    static let testFlightEnd = VakhterKit.testFlightEnd(Bundle.main.object(forInfoDictionaryKey: "TestFlightEnds") as? String)
+
     /// nil in a simulator, which needs no profile.
-    static let end = read()?["ExpirationDate"] as? Date
+    static let end = testFlightEnd ?? read()?["ExpirationDate"] as? Date
+
+    /// What the owner does before the end.
+    static let renewal = testFlightEnd == nil ? "Install it again before that day." : "Upload a new version to TestFlight before that day."
 
     /// Xcode installed the app, and not TestFlight. Apple then delivers its
     /// notices through another server.

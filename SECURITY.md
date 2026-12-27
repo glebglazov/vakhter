@@ -201,6 +201,22 @@ cp /bin/echo /tmp/sign-test && codesign --force --sign "Apple Development" /tmp/
 An exception for one app on **Access Control** is not enough. macOS checks
 that `codesign` asks for the key, and not who started `codesign`.
 
+## The iPhone app and your Apple account
+
+Whoever can sign with your Apple team can make a false vakhter app. If it takes
+the place of the real one on your iPhone, it can ask for your face with false
+words. An iPhone can also change the roster, so this is worse than a false app on a
+Mac. There are two ways to your phone:
+
+| Way | What it needs | What to do |
+|---|---|---|
+| From Xcode | The certificate, and your iPhone paired with that Mac, near and unlocked | Protect the certificate, as in option a above. Remove the pairing in Xcode if you do not use it. |
+| TestFlight | Your Apple account in Xcode, or an App Store Connect API key. Your phone can be anywhere. | Turn off **Automatic Updates** for vakhter in the TestFlight app. Install a build only when you uploaded it, and compare its build number with `git rev-list --count HEAD`. Keep no API key on a machine with agents. |
+
+With automatic updates off, a false build waits until you press **Update**. So an
+update that you did not expect is a warning. Do not install it, sign out of Xcode
+and look in App Store Connect who uploaded it.
+
 ## When two approvals meet (a split)
 
 You can approve two different changes at almost the same time, on two devices

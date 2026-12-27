@@ -31,6 +31,39 @@ The app stops when its Apple profile ends, after one year or less. The app and
 `vakhter doctor` warn 30 days before. Install it again before that day: the
 new version keeps its keys.
 
+### With TestFlight, and no cable
+
+TestFlight brings a new version to all your iPhones and iPads over the internet.
+But each build works for 90 days only, so upload a new one before that day.
+With no app that works, you cannot approve.
+
+Do this once:
+
+1. In [App Store Connect](https://appstoreconnect.apple.com/apps), make an iOS
+   app with the app ID of your `apple/Local.xcconfig`.
+2. In its TestFlight tab, make an internal group and add yourself. A build for an
+   internal group needs no review by Apple.
+3. Sign in to your Apple account in Xcode, in **Settings**, **Accounts**.
+
+Then, for each version, commit your changes and run:
+
+```sh
+make testflight VERSION=0.0.1
+```
+
+The build number is the number of commits. Add `UPLOAD=0` to build the file and
+upload nothing.
+
+On each device, install the TestFlight app and open vakhter in it. **Turn off
+Automatic Updates** for vakhter there, and install only a build that you
+uploaded. [Security](../SECURITY.md#the-iphone-app-and-your-apple-account) says why.
+
+If the device has the app from Xcode, TestFlight takes its place. Do one device at
+a time, and check that it can still approve before you do the next one.
+
+The Mac app does not come through TestFlight, because Apple takes only apps in
+its sandbox there.
+
 ## Pair a computer
 
 Run this on each gateway, over SSH for a server. When it asks how you want to

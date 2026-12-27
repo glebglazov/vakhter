@@ -1,0 +1,141 @@
+#!/bin/bash
+# ios-testflight 1 - a copy of muxify-dev/muxify-mobile scripts/ios-testflight @ 8e817c0; fix it there, then run scripts/ios-scripts update.
+#
+# Archives the app of this repo and uploads it to App Store Connect, where TestFlight shows it after Apple processed
+# it. A repo gives its settings in its Makefile and includes scripts/ios-testflight.mk, so everyone runs:
+#
+#   make testflight VERSION=0.0.1             archive and upload
+#   make testflight VERSION=0.0.1 UPLOAD=0    archive and keep the .ipa in build/ios-testflight/, upload nothing
+#
+# The build number is the commit count, so it grows with every release and names one commit. That needs a clean tree.
+# The build setting TESTFLIGHT_ENDS holds the day when Apple stops the build, such as 2027-03-27. An app that wants to
+# warn before that day puts $(TESTFLIGHT_ENDS) into its Info.plist. In a build from Xcode it is empty.
+# The upload uses the account of Xcode > Settings > Accounts. The app needs a record in App Store Connect first.
+#
+# Settings: the ones of scripts/ios-install: IOS_PROJECT or IOS_WORKSPACE, IOS_SCHEME, and IOS_PREPARE.
+# Options:  VERSION=<x.y.z>, UPLOAD=1|0 (1), TEAM=<Apple team id> to sign with your own team.
+#
+# Exit: 0 done; 2 a setting or VERSION is missing or wrong; 3 the tree cannot give a build number; 4 a part of the
+# archive has another version or build number; a failed prepare, archive or upload exits with the status of that command.
+
+set -o pipefail
+
+cd "$(dirname "$0")/.." || exit 1
+UPLOAD=${UPLOAD:-1}
+BUILD_DIR=build/ios-testflight
+TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$TMP"' EXIT
+
+say() { printf '%s\n' "$*" >&2; }
+
+check_settings() {
+  local missing=
+  [ -z "$IOS_SCHEME" ] && missing=" IOS_SCHEME"
+  if [ -z "$IOS_PROJECT$IOS_WORKSPACE" ]; then missing="$missing IOS_PROJECT or IOS_WORKSPACE"
+  elif [ -n "$IOS_PROJECT" ] && [ -n "$IOS_WORKSPACE" ]; then missing="$missing (only one of IOS_PROJECT and IOS_WORKSPACE)"
+  fi
+  if [ -n "$missing" ]; then
+    say "ios-testflight: the Makefile must set:$missing. See the top of scripts/ios-testflight."
+    exit 2
+  fi
+  # Apple reads each part as a whole number, so 0.01 would become 0.1.
+  local part='(0|[1-9][0-9]*)'
+  if ! [[ "$VERSION" =~ ^$part\.$part\.$part$ ]]; then
+    say "ios-testflight: give VERSION as three whole numbers with no zero in front, such as VERSION=0.0.1."
+    exit 2
+  fi
+  case "$UPLOAD" in 0 | 1) ;; *) say "ios-testflight: UPLOAD is 1 or 0."; exit 2 ;; esac
+}
+
+check_tree() {
+  local changes
+  changes=$(git status --porcelain) || exit 3
+  if [ -n "$changes" ]; then
+    say "ios-testflight: the working tree has changes. Commit them first, because a build number names one commit:"
+    printf '%s\n' "$changes" | sed 's/^/  /' >&2
+    exit 3
+  fi
+}
+
+export_options() {
+  local plist=$TMP/ExportOptions.plist destination=export
+  [ "$UPLOAD" = 1 ] && destination=upload
+  # Without manageAppVersionAndBuildNumber=false, Xcode may upload another build number than the commit count.
+  plutil -create xml1 "$plist" &&
+    plutil -insert method -string app-store-connect "$plist" &&
+    plutil -insert destination -string "$destination" "$plist" &&
+    plutil -insert signingStyle -string automatic "$plist" &&
+    plutil -insert uploadSymbols -bool true "$plist" &&
+    plutil -insert manageAppVersionAndBuildNumber -bool false "$plist" || return
+  if [ -n "$TEAM" ]; then plutil -insert teamID -string "$TEAM" "$plist" || return; fi
+}
+
+# Apple refuses an app whose extensions carry another version. A project that writes the numbers into an Info.plist
+# ignores the ones of the command line, so read what the archive really has.
+check_archive() {
+  local bundle version number failed=0
+  while IFS= read -r -d '' bundle; do
+    version=$(plutil -extract CFBundleShortVersionString raw -o - "$bundle/Info.plist" 2>/dev/null)
+    number=$(plutil -extract CFBundleVersion raw -o - "$bundle/Info.plist" 2>/dev/null)
+    if [ "$version" != "$VERSION" ] || [ "$number" != "$BUILD" ]; then
+      say "ios-testflight: ${bundle##*/} is $version ($number), and not $VERSION ($BUILD)."
+      failed=4
+    fi
+  done < <(find "$ARCHIVE/Products/Applications" -type d \( -name '*.app' -o -name '*.appex' \) -print0)
+  if [ "$failed" != 0 ]; then
+    say "Its Info.plist must say \$(MARKETING_VERSION) and \$(CURRENT_PROJECT_VERSION)."
+  fi
+  return "$failed"
+}
+
+main() {
+  if [ -n "$1" ]; then
+    say "ios-testflight: unknown argument $1. Use VERSION=... and UPLOAD=0."
+    exit 2
+  fi
+  check_settings
+  check_tree
+  if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
+    say "ios-testflight: this clone does not have all commits, so it cannot count them. Run git fetch --unshallow."
+    exit 3
+  fi
+  BUILD=$(git rev-list --count HEAD) || exit 3
+  ARCHIVE=$TMP/app.xcarchive
+
+  if [ -n "$IOS_PREPARE" ]; then
+    say "Preparing: $IOS_PREPARE"
+    bash -c "$IOS_PREPARE" || exit
+    check_tree
+  fi
+
+  local container=(-project "$IOS_PROJECT")
+  [ -n "$IOS_WORKSPACE" ] && container=(-workspace "$IOS_WORKSPACE")
+  # A setting on the command line applies to every target, so the extensions get the numbers of the app.
+  local settings=("MARKETING_VERSION=$VERSION" "CURRENT_PROJECT_VERSION=$BUILD" "TESTFLIGHT_ENDS=$(date -u -v+90d +%F)")
+  [ -n "$TEAM" ] && settings+=("DEVELOPMENT_TEAM=$TEAM")
+  say "Archiving $IOS_SCHEME $VERSION ($BUILD)..."
+  xcodebuild "${container[@]}" -scheme "$IOS_SCHEME" -configuration Release -destination generic/platform=iOS \
+    -derivedDataPath "$BUILD_DIR/DerivedData" -archivePath "$ARCHIVE" -allowProvisioningUpdates -quiet \
+    "${settings[@]}" archive || exit
+  check_archive || exit
+
+  local out=$BUILD_DIR/$IOS_SCHEME-$VERSION-$BUILD
+  export_options || exit
+  if [ "$UPLOAD" = 1 ]; then say "Uploading $IOS_SCHEME $VERSION ($BUILD)..."
+  else say "Exporting $IOS_SCHEME $VERSION ($BUILD)..."; fi
+  xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportOptionsPlist "$TMP/ExportOptions.plist" \
+    -exportPath "$out" -allowProvisioningUpdates
+  local status=$?
+  if [ "$status" != 0 ]; then
+    say "ios-testflight: that failed. If it names accounts, sign in again in Xcode > Settings > Accounts."
+    say "If it names the app, make its record in App Store Connect first."
+    exit "$status"
+  fi
+  if [ "$UPLOAD" = 1 ]; then
+    say "Uploaded $IOS_SCHEME $VERSION ($BUILD). TestFlight shows it after Apple processed it. It works for 90 days."
+  else
+    say "Exported $IOS_SCHEME $VERSION ($BUILD) to $out. Nothing was uploaded."
+  fi
+}
+
+main "$@"
