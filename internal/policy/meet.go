@@ -27,9 +27,10 @@ import (
 //     when old has none, because a session policy only takes rights away;
 //     else it is old's, because vakhter cannot tell whether a changed policy
 //     gives more rights. The MFA device is none when next has none, because
-//     without it the keys lose IAM; else it is old's. The gateways of a
-//     secret are next's: on a gateway that runs OnGateway, a secret in both
-//     is for that gateway in both, so the list gives it no right.
+//     without it the keys lose IAM; else it is old's. A secret is for the
+//     gateways of both, and it is absent when no gateway is in both. The list
+//     gives a right also on a gateway that is in it already: that one may hold
+//     the secret only to send it on, or send it to the others.
 //   - A caller in both keeps the grants of both that the meet can still serve,
 //     the shorter session_ttl, the proof "approval" when either asks for it,
 //     for each grant the stricter of the two approvals on use, and the deny
@@ -95,6 +96,10 @@ func meetTool(old, next Tool) (Tool, bool) {
 		if !ok {
 			continue
 		}
+		gateways, ok := meetGateways(old.Gateways[name], next.Gateways[name])
+		if !ok {
+			continue
+		}
 		if t.Kind == ToolSSH {
 			key, ok := meetSSH(old.SSH[name], next.SSH[name])
 			if !ok {
@@ -114,7 +119,7 @@ func meetTool(old, next Tool) (Tool, bool) {
 			}
 			t.With[name] = old.With[name]
 		}
-		if gateways, ok := next.Gateways[name]; ok {
+		if gateways != nil {
 			if t.Gateways == nil {
 				t.Gateways = map[string][]string{}
 			}
@@ -134,6 +139,24 @@ func meetTool(old, next Tool) (Tool, bool) {
 		}
 	}
 	return t, len(t.Secrets) > 0 && (t.Kind != ToolHTTP || len(t.Hosts) > 0)
+}
+
+// meetGateways gives the gateways in both lists. An empty list is for every
+// gateway, so with no gateway in both it reports false: the secret must go.
+func meetGateways(old, next []string) ([]string, bool) {
+	if len(old) == 0 {
+		return next, true
+	}
+	if len(next) == 0 {
+		return old, true
+	}
+	var both []string
+	for _, g := range next {
+		if slices.Contains(old, g) {
+			both = append(both, g)
+		}
+	}
+	return both, len(both) > 0
 }
 
 func meetCaller(m Policy, old, next Caller) Caller {

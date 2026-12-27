@@ -10,9 +10,7 @@ import (
 // OnGateway is the part of p that the gateway named name serves. Each secret
 // whose gateways do not list name is gone, with the grants and the approvals
 // on use that name it, and so is a tool with no secret left. A secret for
-// another gateway is then never granted or served here. Adding name to the
-// gateways of a secret is an addition on that gateway, and it waits for a
-// proof there.
+// another gateway is then never granted or served here.
 func (p Policy) OnGateway(name string) Policy {
 	return p.keep(func(gateways []string, _ secrets.Location) bool { return slices.Contains(gateways, name) })
 }

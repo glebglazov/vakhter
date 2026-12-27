@@ -29,10 +29,7 @@ func morePairs(t *testing.T) []pair {
 		{name: "adapter script changed", old: adapterDoc(""), oldStar: script, next: adapterDoc(""), nextStar: changedScript, adds: true},
 		{name: "adapter reads the body", old: adapterDoc(""), oldStar: script, next: adapterDoc("    adapter_body: true\n"), nextStar: script, adds: true},
 		{name: "adapter same", old: adapterDoc(""), oldStar: script, next: adapterDoc(""), nextStar: script},
-		// In the whole policy the list of a secret gives no right: each gateway
-		// compares only its own part, where a new gateway is an addition
-		// (TestAddingAGatewayToASecretWaitsOnlyOnThatGateway).
-		{name: "secret given to one more gateway", old: gatewaysPolicy(t, "[macbook-tds-1]"), next: gatewaysPolicy(t, "[macbook-tds-1, hetzner-workbench]"), removes: true},
+		{name: "secret given to one more gateway", old: gatewaysPolicy(t, "[macbook-tds-1]"), next: gatewaysPolicy(t, "[macbook-tds-1, hetzner-workbench]"), adds: true},
 		{name: "secret taken from a gateway", old: gatewaysPolicy(t, "[macbook-tds-1, hetzner-workbench]"), next: gatewaysPolicy(t, "[macbook-tds-1]"), removes: true},
 	}
 }
