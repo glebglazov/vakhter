@@ -1,5 +1,7 @@
 # A signed roster lists the approvers and the gateways
 
+> **Built further by [ADR 0078](0078-the-apps-sign-the-policy-and-its-files-travel-with-the-signature.md):** the apps sign the policy too.
+
 A passkey approves on a web page that the gateway itself sends. A gateway that somebody took over can show one text and ask for a signature on another. A vakhter app writes its own text and signs with a key in the secure chip of its device. The gateways then need one list of those apps and of each other, and no single gateway may be able to change it.
 
 ## What is decided

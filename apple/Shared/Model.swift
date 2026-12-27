@@ -6,10 +6,13 @@ import VakhterKit
 /// Foundation has a Host of its own on a Mac.
 typealias Host = VakhterKit.Host
 
-/// What this device keeps: the roster and where the gateways are. It holds no
-/// secret; the keys are in the Secure Enclave.
+/// What this device keeps: the roster, the policy and where the gateways are. It
+/// holds no secret; the keys are in the Secure Enclave.
 struct Book {
     var chain: Chain
+    /// The newest policy version that a gateway took. An approval here does not
+    /// change it, for a gateway can still refuse that one.
+    var policy: SharedPolicy?
     var hosts: [String: Host] // by gateway name; the others are on the same tailnet
     let me: AppInvite // the public keys of this device
 
@@ -28,16 +31,21 @@ struct Book {
         let hosts: [String: Host]
         let approve: PublicKey
         let read: PublicKey
+        var policy: [Signed]? // nil in the file of an older app
+        var policyFiles: PolicyFiles?
     }
 
     static func load() throws -> Book? {
         guard let data = try BookStore.read() else { return nil }
         let f = try JSONDecoder().decode(File.self, from: data)
-        return Book(chain: try Chain(f.roster), hosts: f.hosts, me: AppInvite(approve: f.approve, read: f.read))
+        let policy = try SharedPolicy(PolicyChain(f.policy ?? []), f.policyFiles ?? [:])
+        return Book(chain: try Chain(f.roster), policy: policy, hosts: f.hosts, me: AppInvite(approve: f.approve, read: f.read))
     }
 
     func save() throws {
-        try BookStore.write(JSONEncoder().encode(File(roster: chain.signed, hosts: hosts, approve: me.approve, read: me.read)))
+        try BookStore.write(JSONEncoder().encode(File(
+            roster: chain.signed, hosts: hosts, approve: me.approve, read: me.read,
+            policy: policy?.chain.signed, policyFiles: policy?.files)))
     }
 }
 
@@ -68,6 +76,10 @@ class Model {
     private(set) var problem: String?
     var reach: [String: Reach] = [:]
     private var requests: [String: [AppRequest]] = [:] // by gateway name
+    private var policies: [String: GatewayPolicy] = [:] // by gateway name
+    /// By gateway: the newest version that this app brought there.
+    @ObservationIgnored private var brought: [String: Hash] = [:]
+    @ObservationIgnored private var changes: [String: PolicyChange] = [:] // see change(for:)
     @ObservationIgnored private(set) var keys: Keys?
     let ends = Profile.end
 
@@ -105,6 +117,7 @@ class Model {
     func startAgain() {
         BookStore.delete()
         (book, keys, problem, reach, requests) = (nil, nil, nil, [:], [:])
+        (policies, brought, changes) = ([:], [:], [:])
     }
 
     /// The keys of this device. A device that is on no roster makes new ones, so
@@ -130,7 +143,7 @@ class Model {
     }
 
     func keep(_ chain: Chain, host: Host? = nil) throws {
-        var b = try book ?? Book(chain: chain, hosts: [:], me: myKeys().publicKeys)
+        var b = try book ?? Book(chain: chain, policy: nil, hosts: [:], me: myKeys().publicKeys)
         b.chain = chain
         if let host { b.hosts[host.gateway] = host }
         try b.save()
@@ -142,18 +155,120 @@ class Model {
 
     // MARK: Requests
 
-    /// `key` is another form of the approve key, for example one that asks in a view.
-    func approve(_ w: Waiting, key: (any SigningKey)? = nil) async throws {
+    /// `change` is what the owner read, when the request is a policy change. `key` is
+    /// another form of the approve key, for example one that asks in a view.
+    func approve(_ w: Waiting, _ change: PolicyChange?, key: (any SigningKey)? = nil) async throws {
         guard let keys else { return }
+        if w.request.policy != nil {
+            guard let change else { throw Failure("The app has no text of this policy change.") }
+            try await client(of: w.gateway).approve(change, nonce: w.request.nonce, key: key ?? keys.approve)
+            requests[w.gateway.name]?.removeAll { $0.nonce == w.request.nonce }
+            return
+        }
         let r = Request(gateway: w.gateway.key, nonce: w.request.nonce, text: w.request.text)
         let signed = try await Signed.make(.request, r, key: key ?? keys.approve, reason: "Approve the request of \(w.gateway.name)")
         try await client(of: w.gateway).approve(signed)
         requests[w.gateway.name]?.removeAll { $0.nonce == w.request.nonce }
     }
 
+    // MARK: The policy
+
+    /// How the policy of a gateway fits the one of this app.
+    enum PolicyReach: Equatable {
+        case unsigned // it has no version from an app
+        case same
+        case behind(UInt64)
+        case stray(SharedPolicy) // a version that does not come before or after the one here
+        case failed(String)
+    }
+
+    func policy(of g: Roster.Gateway) -> PolicyReach? {
+        guard let p = policies[g.name] else { return nil }
+        do {
+            guard let theirs = try p.shared() else { return .unsigned }
+            guard let mine = book?.policy, mine.chain.knows(theirs.newest.hash) else { return .stray(theirs) }
+            return mine.newest.hash == theirs.newest.hash ? .same : .behind(theirs.newest.number)
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    /// What runs only on this gateway, as lines of a diff.
+    func local(_ g: Roster.Gateway) -> [String] { policies[g.name]?.local ?? [] }
+
+    /// The gateways whose policy the next version repairs, with the policy that
+    /// they run. A version names two at most, so more take more repairs.
+    private func stray(first: Roster.Gateway? = nil) -> SharedPolicy? {
+        let all = (first.map { [$0] } ?? []) + (book?.roster.gateways ?? [])
+        for g in all { if case .stray(let p) = policy(of: g) { return p } }
+        return nil
+    }
+
+    private var renames: [Rename] { book.map { Rename.all(in: $0.chain) } ?? [] }
+
+    /// The policy version that approves the request, with the text that the owner
+    /// reads. A view asks for it each time that it draws, and the text of a large
+    /// file takes long, so the model keeps the last ones.
+    func change(for w: Waiting) throws -> PolicyChange? {
+        guard let offer = w.request.policy else { return nil }
+        let mine = book?.policy, other = stray(first: w.gateway)
+        let id = [w.id, mine?.newest.hash.description ?? "", other?.newest.hash.description ?? "",
+                  book?.chain.newest.hash.description ?? ""].joined(separator: " ")
+        if let known = changes[id] { return known }
+        let c = try PolicyChange(offer.files, after: mine, and: other, runs: policies.values.map(\.runs).max() ?? 0, renames: renames)
+        if changes.count > 8 { changes = [:] }
+        changes[id] = c
+        return c
+    }
+
+    /// The version that repairs the gateways that run `other`.
+    func repair(_ other: SharedPolicy) throws -> PolicyChange {
+        try PolicyChange(repairing: other, with: book?.policy, renames: renames)
+    }
+
+    /// Signs a repair, and gives it to the gateways that it repairs. They bring it
+    /// to the others.
+    func approve(repairing other: SharedPolicy, _ c: PolicyChange) async throws {
+        guard let book, let keys else { return }
+        for g in book.roster.gateways where policy(of: g) == .stray(other) {
+            return try await client(of: g).approve(c, nonce: nil, key: keys.approve)
+        }
+        throw Failure("No computer needs this repair any more.")
+    }
+
+    /// Takes a newer version that a gateway has, and brings the newest one to a
+    /// gateway that is behind. The gateways also do that by themselves, but only
+    /// while they reach each other.
+    private func settlePolicy(_ g: Roster.Gateway, _ client: GatewayClient) async {
+        guard var b = book else { return }
+        for p in policies.values {
+            guard let theirs = try? p.shared() else { continue }
+            var chain = b.policy?.chain ?? PolicyChain()
+            // A version that it cannot take shows as stray.
+            guard (try? chain.take(theirs.chain.signed, b.roster)) == true,
+                  let next = try? SharedPolicy(chain, theirs.files) else { continue }
+            b.policy = next
+        }
+        if b.policy != book?.policy {
+            do { try b.save() } catch { return }
+            book = b
+        }
+        guard let mine = b.policy, brought[g.name] != mine.newest.hash else { return }
+        switch policy(of: g) {
+        case .behind, .unsigned:
+            brought[g.name] = mine.newest.hash
+            try? await client.bring(mine) // when it refuses, the list still shows it behind
+        default: break
+        }
+    }
+
+    // MARK: The watch
+
     /// Keeps one open call to each gateway until the task ends.
     func watch() async {
         guard let book else { return }
+        brought = [:]
+        policies = policies.filter { p in book.roster.gateways.contains { $0.name == p.key } }
         requests = requests.filter { r in book.roster.gateways.contains { $0.name == r.key } }
         await withTaskGroup(of: Void.self) { group in
             for g in book.roster.gateways { group.addTask { await self.watch(g) } }
@@ -169,12 +284,15 @@ class Model {
                 // A gateway answers at once when the app says that it has nothing. So
                 // the first call shows quickly if the gateway is there.
                 let has = reach[g.name] == .online ? book.chain.newest.hash : nil
-                let answer = try await client.pull(has: has, showing: showing.map(\.nonce), ends: ends)
+                let answer = try await client.pull(has: has, policy: policies[g.name]?.tag, showing: showing.map(\.nonce), ends: ends)
                 if Task.isCancelled { return }
                 showing = answer.requests
+                if let p = answer.policy { policies[g.name] = p }
                 requests[g.name] = showing
                 await answered(g, answer, client)
-                if try await meet(answer.roster ?? [], client, g) { continue }
+                let met = try await meet(answer.roster ?? [], client, g)
+                await settlePolicy(g, client)
+                if met { continue }
             } catch is Refused {
                 if Task.isCancelled { return }
                 (reach[g.name], requests[g.name], showing) = (.refused, [], [])

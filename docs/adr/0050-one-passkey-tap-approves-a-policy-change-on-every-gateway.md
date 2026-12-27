@@ -1,5 +1,7 @@
 # One passkey tap approves a policy change on every gateway
 
+> **Changed by [ADR 0078](0078-the-apps-sign-the-policy-and-its-files-travel-with-the-signature.md) and [ADR 0081](0081-a-passkey-approves-a-policy-on-its-own-gateway-only.md):** an app signs a policy for every gateway, with its files. A passkey tap counts on one gateway only.
+
 This follows [ADR 0046](0046-one-gateway-sends-another-its-owner-secrets-after-one-proof.md) and [ADR 0047](0047-one-passkey-address-for-all-gateways-of-the-tailnet.md). Before this decision, one policy change needed one `vakhter policy approve` and one proof on each gateway: on the Mac, and again over SSH on `hetzner-workbench`. All gateways have one passkey address now, so one passkey signature can be valid on each of them.
 
 ## What is decided

@@ -1,5 +1,7 @@
 # The approval text is a diff of the policy files
 
+> **Changed by [ADR 0078](0078-the-apps-sign-the-policy-and-its-files-travel-with-the-signature.md) and [ADR 0079](0079-a-staged-policy-waits-whole.md):** an app writes its own diff of the files as they are, and a stage applies nothing. The diff of this ADR is what the CLI and the approval page show.
+
 > **Changes [ADR 0031](0031-chezmoi-stages-the-policy-and-only-additions-wait-for-a-proof.md)** and **[ADR 0063](0063-policy-approve-makes-the-new-gateway-ca-under-the-same-proof.md)**: the prompt no longer lists each change in the gateway's own words, and the new CA is a file in the diff, not a sentence.
 
 Before this ADR, the text of `vakhter policy approve` was a list of lines in the gateway's own words, such as `+caller gleb: grant github/you`, and sentences such as `and make a new gateway CA that covers …`. Each kind of change had its own code, `Compare`, that wrote its line. A new field of the policy had to get a line too. When the change had no line, its change waited for a proof but did not show in the text (a change of one gateway's `proofs:` was one). The owner reads the policy as files, so a second language for the same change only made the owner translate it.

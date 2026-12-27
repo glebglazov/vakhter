@@ -23,8 +23,35 @@ public struct AppRequest: Codable, Hashable, Sendable {
     public let nonce: String
     public let text: String
     public let expires: Int64
+    /// The request is a policy change, and the app signs a policy version for it.
+    public let policy: PolicyOffer?
 
     public var ends: Date { Date(timeIntervalSince1970: TimeInterval(expires)) }
+}
+
+/// A policy change that waits on a gateway.
+public struct PolicyOffer: Codable, Hashable, Sendable {
+    public let files: PolicyFiles
+    /// What the approval also does on that gateway, in its own words.
+    public let here: [String]?
+}
+
+/// The policy of one gateway, as it says.
+public struct GatewayPolicy: Decodable, Sendable {
+    /// Changes with the rest.
+    public let tag: String
+    /// The number of the version that runs.
+    public let runs: UInt64
+    let versions: [Signed]?
+    let files: PolicyFiles?
+    /// What runs only there, as lines of a diff.
+    public let local: [String]?
+
+    /// The version from an app that it runs; nil: none.
+    public func shared() throws -> SharedPolicy? {
+        guard let versions, !versions.isEmpty else { return nil }
+        return try SharedPolicy(PolicyChain(versions), files ?? [:])
+    }
 }
 
 public struct PullAnswer: Decodable, Sendable {
@@ -34,6 +61,8 @@ public struct PullAnswer: Decodable, Sendable {
     public let notices: Bool?
     /// For a Mac app that has no roster yet.
     public let welcome: MacWelcome?
+    /// nil: the app has it already, or the gateway has an old vakhter.
+    public let policy: GatewayPolicy?
 }
 
 /// Where Apple delivers the notices of this app on this device.
@@ -62,12 +91,14 @@ public struct GatewayClient: Sendable {
         let roster: Hash?
         let requests: [String]
         let ends: Int64?
+        let policy: String?
     }
 
     /// Waits until the gateway has something that the app does not show yet, or
-    /// for 25 seconds. `ends` is when Apple stops this app.
-    public func pull(has roster: Hash?, showing requests: [String] = [], ends: Date? = nil) async throws -> PullAnswer {
-        let body = PullRequest(roster: roster, requests: requests, ends: ends.map { Int64($0.timeIntervalSince1970) })
+    /// for 25 seconds. `policy` is the tag of the last GatewayPolicy from there, and
+    /// `ends` is when Apple stops this app.
+    public func pull(has roster: Hash?, policy: String? = nil, showing requests: [String] = [], ends: Date? = nil) async throws -> PullAnswer {
+        let body = PullRequest(roster: roster, requests: requests, ends: ends.map { Int64($0.timeIntervalSince1970) }, policy: policy)
         guard let out: PullAnswer = try await call("/app/pull", body) else { throw Failure("The answer of the computer is empty.") }
         return out
     }
@@ -75,6 +106,33 @@ public struct GatewayClient: Sendable {
     /// Gives the gateway one approval.
     public func approve(_ signed: Signed) async throws {
         let _: Empty? = try await call("/app/approve", signed)
+    }
+
+    /// A signed policy version, with what a gateway needs to take it.
+    private struct PolicyApproval: Encodable {
+        let kind: Kind, body: Data, by: Hash, sig: Data
+        let nonce: String?
+        let before: [Signed]
+        let files: PolicyFiles?
+
+        init(_ s: Signed, nonce: String?, before: [Signed], files: PolicyFiles?) {
+            (kind, body, by, sig) = (s.kind, s.body, s.by, s.sig)
+            (self.nonce, self.before, self.files) = (nonce, before, files)
+        }
+    }
+
+    /// Signs a policy change and gives it to the gateway. `nonce` names the request
+    /// that it approves. nil: it is a repair, and the app brings the files.
+    public func approve(_ c: PolicyChange, nonce: String?, key: any SigningKey) async throws {
+        let signed = try await Signed.make(.policy, c.body, key: key, reason: "Approve policy version \(c.body.version) for each computer")
+        let _: Empty? = try await call(
+            "/app/approve", PolicyApproval(signed, nonce: nonce, before: c.before, files: nonce == nil ? c.files : nil))
+    }
+
+    /// Brings a policy that another gateway gave to one that is behind.
+    public func bring(_ p: SharedPolicy) async throws {
+        let _: Empty? = try await call(
+            "/app/approve", PolicyApproval(p.newest.signed, nonce: nil, before: p.chain.signed.dropLast(), files: p.files))
     }
 
     /// Tells the gateway where to send its notices.

@@ -1,5 +1,7 @@
 # The sudo password is no proof
 
+> **Changed by [ADR 0082](0082-the-touch-id-program-goes-away.md):** `touch_id` is no proof any more.
+
 > **Supersedes [ADR 0025](0025-each-installation-names-the-proofs-it-accepts.md)** for the sudo password. The policy no longer accepts `sudo_password`, and the CLI has no `--sudo` flag.
 
 The proofs that the policy may name are `passkey` and `touch_id`. A policy that names `sudo_password` fails to load, and the error says which proofs are valid, as for any unknown proof. The CLI has no `--sudo` flag and no `prove` command, and the socket has no `prove` operation.

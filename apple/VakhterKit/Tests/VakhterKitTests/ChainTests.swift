@@ -78,7 +78,7 @@ func gateway(_ name: String) throws -> Roster.Gateway {
     @Test func theTextNamesEachChange() async throws {
         let c = try await start()
         #expect(ChangeText.lines(from: nil, to: c.versions[0].roster) == [
-            "Add the computer “laptop”.", "Add “iPhone”, an iPhone or iPad. It can approve requests and change this list.",
+            "Add the computer “laptop”.", "Add “iPhone”, an iPhone or iPad. It can approve requests and the policy, and change this list.",
         ])
         let next = try c.next { $0.approvers.removeLast(); $0.gateways = [try! gateway("laptop")] }
         #expect(ChangeText.lines(from: c.roster, to: next) == [

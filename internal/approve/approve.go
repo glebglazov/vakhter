@@ -81,9 +81,9 @@ type Backend interface {
 	// and sends it to the phones of this page, when the policy names this
 	// gateway as its notice hub.
 	Notice(m gatewaykey.Signed) error
-	// SignedPolicy takes a policy change that a passkey approved on the page
-	// of another gateway, which that gateway carries, signed with its gateway
-	// key. The backend checks the passkey's signature itself.
+	// SignedPolicy takes the policy versions that another gateway carries,
+	// signed with its gateway key. The backend checks the signature of the app
+	// itself.
 	SignedPolicy(m gatewaykey.Signed) error
 }
 
@@ -111,8 +111,10 @@ var pages = template.Must(template.ParseFS(webFS, "web/*.html"))
 // maxBody is far above any real assertion or registration.
 const maxBody = 64 << 10
 
-// maxRelayBody holds the values of every owner secret of a gateway.
-const maxRelayBody = 1 << 20
+// maxRelayBody holds the values of every owner secret of a gateway, or every
+// policy version with the largest files (sharedpolicy.CheckFiles), which JSON
+// writes as base64 inside of base64.
+const maxRelayBody = 8 << 20
 
 // worker-src and manifest-src let the page run its service worker and be
 // added to the Home Screen; everything else stays shut.

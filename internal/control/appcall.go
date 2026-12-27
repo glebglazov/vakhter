@@ -39,12 +39,7 @@ type appCalls struct {
 	ends    map[approval.KeyID]time.Time // by read key: when the app said that it stops
 	// welcomes are by the read key of the Mac app that has not taken its own yet.
 	welcomes map[approval.KeyID]approval.MacWelcome
-	macPulls int       // open pulls of the Mac app of this computer
-	macUntil time.Time // it had an answer, and its next pull comes before this
 }
-
-// macGap is how long a Mac app may take from one answer to its next pull.
-const macGap = 5 * time.Second
 
 func newAppCalls() appCalls {
 	return appCalls{seen: map[string]time.Time{}, changed: make(chan struct{}), ends: map[approval.KeyID]time.Time{}, welcomes: map[approval.KeyID]approval.MacWelcome{}}
@@ -109,10 +104,6 @@ func (s *Server) appCall(ctx context.Context, route string, signed approval.Sign
 	var body any
 	switch route {
 	case approve.AppPull:
-		if here && app.Kind == roster.Mac {
-			done := s.apps.macPull()
-			defer func() { done(s.cfg.Now(), err == nil && ctx.Err() == nil) }()
-		}
 		body, err = s.pull(ctx, signed.By, call.Body)
 	case approve.AppApprove:
 		err = s.takeApproval(app, call.Body)
@@ -189,12 +180,21 @@ func (s *Server) pull(ctx context.Context, by approval.KeyID, body json.RawMessa
 			return approve.PullAnswer{}, errNotOnRoster
 		}
 		out := approve.PullAnswer{Roster: held.after(has.Roster), Requests: s.appRequests(), Notices: s.apple.ready(), Welcome: welcome}
+		p, err := s.appPolicy()
+		if err != nil {
+			s.logf("app: the policy: %v", err)
+		} else if p.Tag != has.Policy {
+			out.Policy = p
+		}
 		var nonces []string
 		for _, r := range out.Requests {
 			nonces = append(nonces, r.Nonce)
 		}
 		slices.Sort(nonces)
-		if waited || len(out.Roster) > 0 || !slices.Equal(nonces, has.Requests) {
+		// An app from before policy versions gives no tag, and would ask again
+		// at once if that ended the wait.
+		newPolicy := has.Policy != "" && out.Policy != nil
+		if waited || newPolicy || len(out.Roster) > 0 || !slices.Equal(nonces, has.Requests) {
 			return out, nil
 		}
 		select {
@@ -222,7 +222,7 @@ func (s *Server) appRequests() []approve.AppRequest {
 	out := []approve.AppRequest{}
 	for _, p := range s.pending {
 		if !p.isProven && now.Before(p.expires) && slices.Contains(p.accepts, policy.App) {
-			out = append(out, approve.AppRequest{Nonce: p.nonce, Text: p.text, Expires: p.expires.Unix()})
+			out = append(out, approve.AppRequest{Nonce: p.nonce, Text: p.text, Expires: p.expires.Unix(), Policy: p.offer})
 		}
 	}
 	slices.SortFunc(out, func(a, b approve.AppRequest) int {
@@ -238,16 +238,21 @@ func (s *Server) appRequests() []approve.AppRequest {
 // which need not be the one that signed it.
 func (s *Server) takeApproval(from roster.Approver, body json.RawMessage) error {
 	entry := audit.Entry{Time: s.cfg.Now(), Op: "app.approve", Outcome: audit.Done}
-	var signed approval.Signed
-	err := approval.Decode(body, &signed)
+	var a approve.Approval
+	err := approval.Decode(body, &a)
 	if err == nil {
-		switch signed.Kind {
+		switch signed := a.Signed; signed.Kind {
 		case approval.KindRoster:
 			return s.TakeRoster([]approval.Signed{signed}) // it writes its own audit entry
 		case approval.KindRequest:
 			entry.Reason, err = s.approveRequest(signed)
 		case approval.KindPolicy:
-			err = errors.New("this gateway takes no policy from an app yet: approve it on its approval page")
+			versions := append(slices.Clone(a.Before), signed)
+			if a.Nonce != "" {
+				entry.Reason, err = s.approvePolicy(a.Nonce, versions)
+			} else {
+				err = s.bringShared(versions, a.Files, "from "+from.Name, &entry)
+			}
 		default:
 			err = fmt.Errorf("an approval of the unknown kind %q", signed.Kind)
 		}
@@ -278,6 +283,9 @@ func (s *Server) approveRequest(signed approval.Signed) (string, error) {
 		return "", errors.New("the approval is for another gateway")
 	}
 	return "approved by " + who.Name, s.markProven(r.Nonce, policy.App, func(p *pendingOp) error {
+		if p.offer != nil {
+			return errors.New("this vakhter app cannot approve a policy change: install its new version")
+		}
 		if r.Text != p.text {
 			return errors.New("the app signed other words than the words of this operation")
 		}
@@ -286,4 +294,27 @@ func (s *Server) approveRequest(signed approval.Signed) (string, error) {
 		}
 		return nil
 	})
+}
+
+// approvePolicy is the proof of an app for the pending policy change: a policy
+// version with the files of that change. The operation takes the version once
+// more when it runs, for another one can come in between.
+func (s *Server) approvePolicy(nonce string, versions []approval.Signed) (string, error) {
+	reason := ""
+	err := s.markProven(nonce, policy.App, func(p *pendingOp) error {
+		if p.offer == nil {
+			return errors.New("the operation is not a policy change")
+		}
+		next, took, err := s.checkVersions(versions, p.offer.Files)
+		if err == nil && !took {
+			err = errors.New("this gateway has the policy version already")
+		}
+		if err != nil {
+			return err
+		}
+		p.given.versions = versions
+		reason = fmt.Sprintf("policy version %d", next.newest().Version)
+		return nil
+	})
+	return reason, err
 }

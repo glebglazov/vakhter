@@ -1,5 +1,11 @@
 # Sketch: vakhter as a system user, with a socket and proofs (plan step 1)
 
+> **Changed since:** the Touch ID prompt program is gone, and the vakhter app took
+> its place (ADR 0082). A staged policy waits whole, and
+> `policy stage --removals-now` applies the removals (ADR 0079). An app signs a
+> policy for every gateway (ADR 0078). The parts below on `touch_id`, the prompt
+> program and removals at the stage tell how it was.
+
 Goal: a process that runs as you cannot write the policy, issue a token,
 read the token store, or replace the binary of the tool gateway. Only a
 proof from a person does these things, and only a change that adds rights
@@ -97,7 +103,8 @@ operation of each request.
 | `token.issue` for a human, or for a caller with a broad grant | yes | writing `tokens.json` |
 | `token.issue` for an agent caller with base grants | none (ADR 0030); the token lasts the caller's `session_ttl` (8 h by default), and `vakhter run` asks for it itself (ADR 0038) | writing `tokens.json` |
 | a call that a grant's `ask` covers (a mark, or an ask rule that the call matches) | a passkey on the phone, once for each token and grant for the time of the mark (ADR 0038) | — |
-| `policy.stage` | none: a removal applies at once, an addition waits | writing `policy.d/` |
+| `policy.stage` | none: the change waits, and `--removals-now` applies only what takes rights away | writing `policy.d/` |
+| `ca.trust` | none: the approved policy names the hosts of the CA that waits (ADR 0080) | — |
 | `policy.approve` | yes: applies every waiting addition | — |
 | `secrets.needs` | none: it lists references, which are pointers | — |
 | `secrets.load` | yes: it takes the values of the secrets that the owner reads (ADR 0037) | — |

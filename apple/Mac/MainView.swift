@@ -51,6 +51,7 @@ struct ListView: View {
     @Environment(MacModel.self) private var model
     @State private var atLogin = SMAppService.mainApp.status == .enabled
     @State private var error: String?
+    @State private var repairs: SharedPolicy?
 
     var body: some View {
         Form {
@@ -68,6 +69,7 @@ struct ListView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         LabeledContent(model.isHere(g) ? "\(g.name) (this Mac)" : g.name) { ReachLabel(reach: reach) }
                         if let note = note(reach) { Text(note).font(.footnote).foregroundStyle(.secondary) }
+                        PolicyNote(gateway: g) { repairs = $0 }
                     }
                 }
                 if refusedHere { Button("Start again", role: .destructive) { model.startAgain() } }
@@ -79,8 +81,11 @@ struct ListView: View {
             } header: {
                 Text("Devices that approve")
             } footer: {
-                if let v = model.book?.chain.newest {
-                    Text("List version \(v.roster.version) (\(v.hash.description.prefix(12))). You change this list on your iPhone or iPad.")
+                VStack(alignment: .leading) {
+                    if let v = model.book?.chain.newest {
+                        Text("List version \(v.roster.version) (\(v.hash.description.prefix(12))). You change this list on your iPhone or iPad.")
+                    }
+                    PolicyVersionText()
                 }
             }
             #if !SANDBOX
@@ -94,6 +99,13 @@ struct ListView: View {
             #endif
         }
         .formStyle(.grouped)
+        .sheet(isPresented: Binding { repairs != nil } set: { if !$0 { repairs = nil } }) {
+            if let repairs {
+                RepairPolicyView(other: repairs) { self.repairs = nil }
+                    .formStyle(.grouped)
+                    .frame(width: 680, height: 560)
+            }
+        }
     }
 
     /// The gateway of this Mac has the newest list, so when it refuses the app, a

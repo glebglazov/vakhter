@@ -2,8 +2,8 @@
 // line and gets one to three back: the gateway's reply to a request is the
 // only way to read the token store, to write the policy or to issue a human
 // token, so a process that runs as the owner can do none of these by itself.
-// An operation that adds rights runs only after a proof (a passkey on the
-// phone, or Touch ID at the Mac where the policy accepts it).
+// An operation that adds rights runs only after a proof: a signature of a
+// vakhter app, or of a passkey on the approval page.
 package control
 
 import (
@@ -26,7 +26,7 @@ type Request struct {
 // words. The enroll operation sends a second one with the link of the page
 // that registers the passkey; that one has no nonce and accepts nothing.
 type Challenge struct {
-	Nonce   string             `json:"nonce,omitempty"` // base64url of the challenge: 32 random bytes, or the hash of a signed policy
+	Nonce   string             `json:"nonce,omitempty"` // base64url of the challenge: 32 random bytes
 	Text    string             `json:"text"`
 	Accepts []policy.ProofKind `json:"accepts,omitempty"`
 	Link    string             `json:"link,omitempty"` // the approval page, when it runs
@@ -132,33 +132,38 @@ type PolicyShow struct {
 	Deprecations []string `json:"deprecations,omitempty"`
 }
 
-// PolicyVersion is the signed policy version that the gateway runs, and the
-// signed policy that waits for the same staged files. The hashes are short,
-// for a person to compare gateways.
+// PolicyVersion is the policy version that the gateway runs.
 type PolicyVersion struct {
-	Runs        uint64 `json:"runs"`
-	Signed      uint64 `json:"signed,omitempty"`       // the version of the signed policy that waits; 0: none
-	SignedFiles string `json:"signed_files,omitempty"` // the hash of its files
-	StagedFiles string `json:"staged_files,omitempty"` // the hash of the staged files; empty: nothing staged
+	Runs uint64 `json:"runs"`
+	// Files is the short hash of its files, for a person to compare gateways;
+	// empty: no app signed a version yet.
+	Files string `json:"files,omitempty"`
+	// Local is what runs on this gateway only, as a diff from that version.
+	Local []string `json:"local,omitempty"`
 }
 
 type StageArgs struct {
 	Files map[string][]byte `json:"files"` // relative path -> bytes of each *.yaml
+	// RemovalsNow applies on this gateway, with no proof, what the files take
+	// away. The files still wait as a whole.
+	RemovalsNow bool `json:"removals_now,omitempty"`
 }
 
-// StageResult says what a staged policy did. Applied is true when nothing
-// waits: every change was a removal, or the policy equals the approved one.
+// StageResult says what policy.stage or policy.approve did. Applied is true
+// when nothing waits.
 type StageResult struct {
 	Applied bool `json:"applied"`
 	// Deprecations lists the old words in the staged files.
 	Deprecations []string `json:"deprecations,omitempty"`
-	Removals     []string `json:"removals,omitempty"`
-	Additions    []string `json:"additions,omitempty"` // the ones that wait
+	Removals     []string `json:"removals,omitempty"`  // applied at once, with RemovalsNow
+	Additions    []string `json:"additions,omitempty"` // what waits
+	// Earlier is the number of an older version that has exactly the staged
+	// files; 0: none.
+	Earlier uint64 `json:"earlier,omitempty"`
 	// Loaded counts, by source, the secrets that policy.approve took values for.
 	Loaded map[string]int `json:"loaded,omitempty"`
-	// Version is the policy version that runs now when a passkey signed it:
-	// with policy.approve, or with a stage whose files a kept signed policy
-	// approved. 0: the version did not change.
+	// Version is the policy version that runs; after policy.approve, 0 when the
+	// files run on this gateway only.
 	Version uint64 `json:"version,omitempty"`
 	// CA is the new gateway CA that policy.approve made because the policy
 	// adds hosts that the old CA did not cover. The owner must trust it.
@@ -178,6 +183,21 @@ type CARenewResult struct {
 	NewSHA1  string `json:"new_sha1"`
 	OldSHA1  string `json:"old_sha1,omitempty"`
 	OldKept  string `json:"old_kept,omitempty"`
+	// Waits: the CA does not run yet, so the hosts that only it covers fail
+	// until vakhter ca trust.
+	Waits bool `json:"waits,omitempty"`
+}
+
+// NextCA is the gateway CA that waits for vakhter ca trust, and the hosts that
+// fail until then.
+type NextCA struct {
+	CertPath string   `json:"cert_path"`
+	SHA1     string   `json:"sha1"`
+	Hosts    []string `json:"hosts"`
+}
+
+type CATrustArgs struct {
+	SHA1 string `json:"sha1"`
 }
 
 type EnrollArgs struct {
@@ -299,11 +319,11 @@ type Status struct {
 	OtherAddress   int           `json:"other_address,omitempty"`
 	Notices        int           `json:"notices"`         // devices that get a notice when a passkey is needed
 	Apple          *AppleStatus  `json:"apple,omitempty"` // nil: no Apple push key
-	TouchID        TouchIDStatus `json:"touch_id"`
 	Waiting        []string      `json:"waiting,omitempty"`
 	PolicyVersion  PolicyVersion `json:"policy_version"`
 	NotLoaded      []string      `json:"not_loaded,omitempty"` // secrets that did not load
 	CASHA1         string        `json:"ca_sha1"`
+	NextCA         *NextCA       `json:"next_ca,omitempty"` // nil: none waits
 	// NotLoadedSources maps the name of each source with a secret that did
 	// not load ("" is the default source) to the lines for its secrets.
 	NotLoadedSources map[string][]string `json:"not_loaded_sources,omitempty"`
@@ -333,21 +353,6 @@ type RosterStatus struct {
 type ApproverStatus struct {
 	Name string    `json:"name"`
 	Ends time.Time `json:"ends,omitzero"`
-}
-
-// TouchIDStatus says how far Touch ID is ready, for status and doctor.
-type TouchIDStatus struct {
-	Pinned   bool `json:"pinned"`   // setup pinned a prompt program
-	Attached bool `json:"attached"` // the program is connected, and its code is the pinned code
-	Enrolled bool `json:"enrolled"` // the gateway holds the public key of the Mac
-	// Failure is the last reason the program gave for a key that does not work
-	// ("no_key" or "key_unusable"); empty when it said nothing, or after a proof worked.
-	Failure string `json:"failure,omitempty"`
-}
-
-// TouchIDEnrolled is the result of touchid.enroll.
-type TouchIDEnrolled struct {
-	Added time.Time `json:"added"`
 }
 
 // ResetResult says which passkeys and approver devices proof.reset removed.

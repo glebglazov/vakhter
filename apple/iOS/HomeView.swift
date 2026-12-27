@@ -9,12 +9,14 @@ struct HomeView: View {
         case add
         case remove(String, (inout Roster) -> Void)
         case repair(Chain)
+        case repairPolicy(SharedPolicy)
 
         var id: String {
             switch self {
             case .add: "add"
             case .remove(let name, _): "remove " + name
             case .repair: "repair"
+            case .repairPolicy(let p): "policy \(p.newest.hash)"
             }
         }
     }
@@ -49,6 +51,8 @@ struct HomeView: View {
                         ChangeView(title: "Take “\(name)” off") { try model.proposal(change) }
                     case .repair(let other):
                         ChangeView(title: "Repair the list") { try model.proposal(repairing: other) }
+                    case .repairPolicy(let other):
+                        RepairPolicyView(other: other) { sheet = nil }
                     }
                 }
             }
@@ -83,7 +87,7 @@ struct HomeView: View {
                         note("Two devices changed the list at the same time.")
                         Button("Repair the list") { sheet = .repair(other) }
                     default:
-                        EmptyView()
+                        PolicyNote(gateway: g) { sheet = .repairPolicy($0) }
                     }
                 }
                 // Not .destructive: the list would take the row away before the approval.
@@ -113,7 +117,10 @@ struct HomeView: View {
         } header: {
             Text("Devices that approve")
         } footer: {
-            if let v = model.book?.chain.newest { Text("List version \(v.roster.version) (\(v.hash.description.prefix(12)))") }
+            VStack(alignment: .leading) {
+                if let v = model.book?.chain.newest { Text("List version \(v.roster.version) (\(v.hash.description.prefix(12)))") }
+                PolicyVersionText()
+            }
         }
     }
 

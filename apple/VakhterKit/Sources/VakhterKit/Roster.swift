@@ -172,9 +172,18 @@ public struct Chain: Equatable, Sendable {
         return .split(other)
     }
 
-    /// The version after the newest one, for a change.
-    public func next(_ change: (inout Roster) -> Void) throws -> Roster {
+    /// The policy that the next roster names. It says that everything up to this
+    /// policy is good, so it never goes back to an older one.
+    private func names(_ policy: PolicyChain?) -> Hash? {
+        guard let policy, let newest = policy.newest else { return roster.policy }
+        return roster.policy.map(policy.knows) ?? true ? newest.hash : roster.policy
+    }
+
+    /// The version after the newest one, for a change. It names the newest policy
+    /// that this app knows.
+    public func next(knowing policy: PolicyChain? = nil, _ change: (inout Roster) -> Void) throws -> Roster {
         var r = roster
+        r.policy = names(policy)
         change(&r)
         (r.version, r.prev) = (r.version + 1, [newest.hash])
         try r.check()
@@ -183,7 +192,7 @@ public struct Chain: Equatable, Sendable {
 
     /// The version that repairs a split. It has what either side added, and not
     /// what either side took off.
-    public func repair(with other: Chain) throws -> Roster {
+    public func repair(with other: Chain, knowing policy: PolicyChain? = nil) throws -> Roster {
         let shared = zip(versions, other.versions).filter { $0.hash == $1.hash }.last?.0.roster
         func merge<T: Hashable>(_ list: KeyPath<Roster, [T]>, same: (T, T) -> Bool) -> [T] {
             let before = Set(shared?[keyPath: list] ?? []), theirs = other.roster[keyPath: list]
@@ -192,7 +201,7 @@ public struct Chain: Equatable, Sendable {
             return ours + added
         }
         let r = Roster(
-            version: max(roster.version, other.roster.version) + 1, prev: [newest.hash, other.newest.hash], policy: roster.policy,
+            version: max(roster.version, other.roster.version) + 1, prev: [newest.hash, other.newest.hash], policy: names(policy),
             approvers: merge(\.approvers) { $0.name == $1.name || $0.approve == $1.approve },
             gateways: merge(\.gateways) { $0.name == $1.name || $0.key == $1.key })
         try r.check()

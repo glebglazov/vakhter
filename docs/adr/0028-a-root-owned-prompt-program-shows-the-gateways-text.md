@@ -1,4 +1,9 @@
+---
+status: superseded by ADR-0082
+---
 # A prompt program that root owns shows the gateway's text for each Touch ID proof
+
+> **Superseded by [ADR 0082](0082-the-touch-id-program-goes-away.md):** the Mac app approves, and the prompt program is gone.
 
 > **Built by [ADR-0040](0040-the-mac-prompt-program-gives-a-touch-id-proof-asked-with-the-phone-passkey.md):** the program is built, and the gateway asks it at the same time as the phone. The ADR records how setup pins the program and what the limits are.
 

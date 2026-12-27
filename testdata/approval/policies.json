@@ -1,0 +1,1250 @@
+[
+  {
+    "name": "the first version",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      }
+    ]
+  },
+  {
+    "name": "a first version can have a higher number",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjo0MiwiZmlsZXMiOiI1NjQzMzAzZGI0MjNjMGM4YzE0Zjg0ZGVkMTVjNmI5NjU2ZDViM2JhZjg4MzEyOGNlZDcxMTU0NzQ4MmFhYTYzIn0=",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEUCIQD5sU4p/h6Amjt0Z/xbCy3K0C6nFAnsx4SCnKL+/zBkMAIgRw9BBxViY/fmR/9DD14eoXav0rHec0pbiwSoNBc9Nrg="
+      }
+    ]
+  },
+  {
+    "name": "the next version, from a Mac",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEQCIFbvuGVV4K4ZDtymBl4epD8TUSMNjSeShvBAkIqHEOLAAiAjLEK6138INH9dv5AMnpHYzjwwmJmK4j4OK508K6dptw=="
+      }
+    ]
+  },
+  {
+    "name": "the versions that it missed",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEQCIFbvuGVV4K4ZDtymBl4epD8TUSMNjSeShvBAkIqHEOLAAiAjLEK6138INH9dv5AMnpHYzjwwmJmK4j4OK508K6dptw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjozLCJwcmV2IjpbIjNmNDJlN2JlOWNiNTM4YmY4NWUzMjg4OTA2ZTZmODVjODNhOTlmYWU2M2IyY2RhZGRkNDAwNTc3M2ZlNDRlY2EiXSwiZmlsZXMiOiIxMzk3NzkyZWY3ZDVmNjk0Mzg5ZDMxMDg0MzU0MGFiZjY0MTAxYjQyZTUzMGY2NDdmZjFiMWRiY2Q2MTJhMjk5In0=",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEUCICVzMnZz+bjYxci274ofBfUu1rUVZiJz/231YLarl6N+AiEA06bN0RLTNG2PWrXy/Z07IpWjHe0qrWikX5dghUIt8XU="
+      }
+    ]
+  },
+  {
+    "name": "all versions, to one that has none",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEQCIFbvuGVV4K4ZDtymBl4epD8TUSMNjSeShvBAkIqHEOLAAiAjLEK6138INH9dv5AMnpHYzjwwmJmK4j4OK508K6dptw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjozLCJwcmV2IjpbIjNmNDJlN2JlOWNiNTM4YmY4NWUzMjg4OTA2ZTZmODVjODNhOTlmYWU2M2IyY2RhZGRkNDAwNTc3M2ZlNDRlY2EiXSwiZmlsZXMiOiIxMzk3NzkyZWY3ZDVmNjk0Mzg5ZDMxMDg0MzU0MGFiZjY0MTAxYjQyZTUzMGY2NDdmZjFiMWRiY2Q2MTJhMjk5In0=",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEUCICVzMnZz+bjYxci274ofBfUu1rUVZiJz/231YLarl6N+AiEA06bN0RLTNG2PWrXy/Z07IpWjHe0qrWikX5dghUIt8XU="
+      }
+    ]
+  },
+  {
+    "name": "a gap",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjozLCJwcmV2IjpbIjNmNDJlN2JlOWNiNTM4YmY4NWUzMjg4OTA2ZTZmODVjODNhOTlmYWU2M2IyY2RhZGRkNDAwNTc3M2ZlNDRlY2EiXSwiZmlsZXMiOiIxMzk3NzkyZWY3ZDVmNjk0Mzg5ZDMxMDg0MzU0MGFiZjY0MTAxYjQyZTUzMGY2NDdmZjFiMWRiY2Q2MTJhMjk5In0=",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEUCICVzMnZz+bjYxci274ofBfUu1rUVZiJz/231YLarl6N+AiEA06bN0RLTNG2PWrXy/Z07IpWjHe0qrWikX5dghUIt8XU="
+      }
+    ],
+    "refused": "it does not come after the version here"
+  },
+  {
+    "name": "a gap, to one that has none",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjozLCJwcmV2IjpbIjNmNDJlN2JlOWNiNTM4YmY4NWUzMjg4OTA2ZTZmODVjODNhOTlmYWU2M2IyY2RhZGRkNDAwNTc3M2ZlNDRlY2EiXSwiZmlsZXMiOiIxMzk3NzkyZWY3ZDVmNjk0Mzg5ZDMxMDg0MzU0MGFiZjY0MTAxYjQyZTUzMGY2NDdmZjFiMWRiY2Q2MTJhMjk5In0=",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEUCICVzMnZz+bjYxci274ofBfUu1rUVZiJz/231YLarl6N+AiEA06bN0RLTNG2PWrXy/Z07IpWjHe0qrWikX5dghUIt8XU="
+      }
+    ],
+    "refused": "came without the versions before it"
+  },
+  {
+    "name": "a jump of the number",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjozLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIF1xRthEB7jcp4vCSCAHiRLSFKMbz6PVZeG9tUIZDDc8AiAkPY4JZjr6CD/35kr6ErXMJjS29/zvggQF2LHjBDLqXQ=="
+      }
+    ],
+    "refused": "has the wrong number after version 1"
+  },
+  {
+    "name": "a number that goes back",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEQCIFbvuGVV4K4ZDtymBl4epD8TUSMNjSeShvBAkIqHEOLAAiAjLEK6138INH9dv5AMnpHYzjwwmJmK4j4OK508K6dptw=="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJwcmV2IjpbIjNmNDJlN2JlOWNiNTM4YmY4NWUzMjg4OTA2ZTZmODVjODNhOTlmYWU2M2IyY2RhZGRkNDAwNTc3M2ZlNDRlY2EiXSwiZmlsZXMiOiI1NjQzMzAzZGI0MjNjMGM4YzE0Zjg0ZGVkMTVjNmI5NjU2ZDViM2JhZjg4MzEyOGNlZDcxMTU0NzQ4MmFhYTYzIn0=",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCID2ewoDv1C7+bZZdJvaTCXOyFWXIUgUzjYDq2j8GEWsLAiB35PDUkE+7SsQBJcwvFYptSLFsprOt4cscr3xwxXbTuA=="
+      }
+    ],
+    "refused": "has the wrong number after version 2"
+  },
+  {
+    "name": "a second first version",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEQCIFbvuGVV4K4ZDtymBl4epD8TUSMNjSeShvBAkIqHEOLAAiAjLEK6138INH9dv5AMnpHYzjwwmJmK4j4OK508K6dptw=="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjozLCJmaWxlcyI6ImQzODhhYmU5Y2NhYTRlZDBiOTA3ODVlNWQ4ZjIyYjA1MGU5YjBlNzFlNzJiZWQ1NTM1NjkxYWE5Mzk0M2NmOTgifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCICl+/vh/KC0bd4IzFUF92E/Du0yYRe4bVYPsPAp1XSFgAiAiOgyV1UnyDrEKlqGzZ5JQr1ZbFysQTsL27oQ3v6HiDw=="
+      }
+    ],
+    "refused": "it does not come after the version here"
+  },
+  {
+    "name": "the other side of a split",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEQCIFbvuGVV4K4ZDtymBl4epD8TUSMNjSeShvBAkIqHEOLAAiAjLEK6138INH9dv5AMnpHYzjwwmJmK4j4OK508K6dptw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjozLCJwcmV2IjpbIjNmNDJlN2JlOWNiNTM4YmY4NWUzMjg4OTA2ZTZmODVjODNhOTlmYWU2M2IyY2RhZGRkNDAwNTc3M2ZlNDRlY2EiXSwiZmlsZXMiOiIxMzk3NzkyZWY3ZDVmNjk0Mzg5ZDMxMDg0MzU0MGFiZjY0MTAxYjQyZTUzMGY2NDdmZjFiMWRiY2Q2MTJhMjk5In0=",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEUCICVzMnZz+bjYxci274ofBfUu1rUVZiJz/231YLarl6N+AiEA06bN0RLTNG2PWrXy/Z07IpWjHe0qrWikX5dghUIt8XU="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEQCIFbvuGVV4K4ZDtymBl4epD8TUSMNjSeShvBAkIqHEOLAAiAjLEK6138INH9dv5AMnpHYzjwwmJmK4j4OK508K6dptw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjozLCJwcmV2IjpbIjNmNDJlN2JlOWNiNTM4YmY4NWUzMjg4OTA2ZTZmODVjODNhOTlmYWU2M2IyY2RhZGRkNDAwNTc3M2ZlNDRlY2EiXSwiZmlsZXMiOiIxYTgzYzI1NGE3NTM1ZTYyOTVmNGM2ZGNiOWRhMmRiYWIwMzI2NmI2ZGYwODgyNTIxOTMxOGU4MGZhYmQ5MzQ3In0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEUCIQCzcwX8MduZeglHqiBTSqFh2yctDiOBlT5+x9ekQEBOigIgKVq3Xu8DJAJw1DGDK8DjdfilKS41IwZg+jirzGK1S74="
+      }
+    ],
+    "refused": "it does not come after the version here"
+  },
+  {
+    "name": "one version repairs a split, on one side",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEQCIFbvuGVV4K4ZDtymBl4epD8TUSMNjSeShvBAkIqHEOLAAiAjLEK6138INH9dv5AMnpHYzjwwmJmK4j4OK508K6dptw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjozLCJwcmV2IjpbIjNmNDJlN2JlOWNiNTM4YmY4NWUzMjg4OTA2ZTZmODVjODNhOTlmYWU2M2IyY2RhZGRkNDAwNTc3M2ZlNDRlY2EiXSwiZmlsZXMiOiIxMzk3NzkyZWY3ZDVmNjk0Mzg5ZDMxMDg0MzU0MGFiZjY0MTAxYjQyZTUzMGY2NDdmZjFiMWRiY2Q2MTJhMjk5In0=",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEUCICVzMnZz+bjYxci274ofBfUu1rUVZiJz/231YLarl6N+AiEA06bN0RLTNG2PWrXy/Z07IpWjHe0qrWikX5dghUIt8XU="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjo1LCJwcmV2IjpbIjRiMTQ1YjdiOTFkMWQ4Mzc0YzI0ZGFhOTgwNTI0MmY4Y2Y2MGRhZTdmNDFkYzA0MDgyZGEyMTNiYmNiN2NlZjQiLCJkZjA5ZGVhMDM3OWU3ODY2ODFiNTlhM2UyMGU4NjhhZDA2Y2Y5YmJlOTNjNmZkNzBjZjVhMGRiNjZjMDA3MTgzIl0sImZpbGVzIjoiMTM5Nzc5MmVmN2Q1ZjY5NDM4OWQzMTA4NDM1NDBhYmY2NDEwMWI0MmU1MzBmNjQ3ZmYxYjFkYmNkNjEyYTI5OSJ9",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEUCIQCP/xSaWGZ/UOaM2YbTE4GMPXuKE2p9hRCxZhHJlaSQnwIgGiTs1dIYI5teDgLqN7CffNW1A5+U8d5G5fm3f/J3x0o="
+      }
+    ]
+  },
+  {
+    "name": "one version repairs a split, on the other side",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEQCIFbvuGVV4K4ZDtymBl4epD8TUSMNjSeShvBAkIqHEOLAAiAjLEK6138INH9dv5AMnpHYzjwwmJmK4j4OK508K6dptw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjozLCJwcmV2IjpbIjNmNDJlN2JlOWNiNTM4YmY4NWUzMjg4OTA2ZTZmODVjODNhOTlmYWU2M2IyY2RhZGRkNDAwNTc3M2ZlNDRlY2EiXSwiZmlsZXMiOiIxYTgzYzI1NGE3NTM1ZTYyOTVmNGM2ZGNiOWRhMmRiYWIwMzI2NmI2ZGYwODgyNTIxOTMxOGU4MGZhYmQ5MzQ3In0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEUCIQCzcwX8MduZeglHqiBTSqFh2yctDiOBlT5+x9ekQEBOigIgKVq3Xu8DJAJw1DGDK8DjdfilKS41IwZg+jirzGK1S74="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjo0LCJwcmV2IjpbImZjMzhkNjhmZGNlZDFiYjI1ZDQ4ZjA1N2M5NGNjOTg4MWE2NTNlY2FkNWFhZDczZDNkMTQ1NWNkYzNhYzFkODIiXSwiZmlsZXMiOiJkOGNhMTZmZGI4ZmFlNDM0NDg5ODdiYjlhODcwNDY3ZWVmMzg2MWQ1YTY1NTNmMmM0ZWFmY2ExNTEyYzdjN2I4In0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEUCIQDH9OMk30mqpQtiBYQLm/iLU0tz6JYtmxB34yPtJCwzcgIgAVkamHlwW0hqs73fUJVVA9oYIytLV+rgmk0bH8bjEkA="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjozLCJwcmV2IjpbIjNmNDJlN2JlOWNiNTM4YmY4NWUzMjg4OTA2ZTZmODVjODNhOTlmYWU2M2IyY2RhZGRkNDAwNTc3M2ZlNDRlY2EiXSwiZmlsZXMiOiIxMzk3NzkyZWY3ZDVmNjk0Mzg5ZDMxMDg0MzU0MGFiZjY0MTAxYjQyZTUzMGY2NDdmZjFiMWRiY2Q2MTJhMjk5In0=",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEUCICVzMnZz+bjYxci274ofBfUu1rUVZiJz/231YLarl6N+AiEA06bN0RLTNG2PWrXy/Z07IpWjHe0qrWikX5dghUIt8XU="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjo1LCJwcmV2IjpbIjRiMTQ1YjdiOTFkMWQ4Mzc0YzI0ZGFhOTgwNTI0MmY4Y2Y2MGRhZTdmNDFkYzA0MDgyZGEyMTNiYmNiN2NlZjQiLCJkZjA5ZGVhMDM3OWU3ODY2ODFiNTlhM2UyMGU4NjhhZDA2Y2Y5YmJlOTNjNmZkNzBjZjVhMGRiNjZjMDA3MTgzIl0sImZpbGVzIjoiMTM5Nzc5MmVmN2Q1ZjY5NDM4OWQzMTA4NDM1NDBhYmY2NDEwMWI0MmU1MzBmNjQ3ZmYxYjFkYmNkNjEyYTI5OSJ9",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEUCIQCP/xSaWGZ/UOaM2YbTE4GMPXuKE2p9hRCxZhHJlaSQnwIgGiTs1dIYI5teDgLqN7CffNW1A5+U8d5G5fm3f/J3x0o="
+      }
+    ]
+  },
+  {
+    "name": "a stranger",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "e5123dc44e9ca16f5f67b4f42f0c9d9ca19aa251ccd777ae0f64ab73bd4ff92a",
+        "sig": "MEYCIQCU9neeUxX/URHQ7O3e8aCocSjBkVK0bomPu5Za7uUVCAIhAPr/R9bCHDtASBMVF3O0tciJqC9eWRWlprHnzz2ojyVk"
+      }
+    ],
+    "refused": "its signer is not an approver on the roster"
+  },
+  {
+    "name": "a signature under another name",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEQCIFbvuGVV4K4ZDtymBl4epD8TUSMNjSeShvBAkIqHEOLAAiAjLEK6138INH9dv5AMnpHYzjwwmJmK4j4OK508K6dptw=="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjozLCJwcmV2IjpbIjNmNDJlN2JlOWNiNTM4YmY4NWUzMjg4OTA2ZTZmODVjODNhOTlmYWU2M2IyY2RhZGRkNDAwNTc3M2ZlNDRlY2EiXSwiZmlsZXMiOiIxMzk3NzkyZWY3ZDVmNjk0Mzg5ZDMxMDg0MzU0MGFiZjY0MTAxYjQyZTUzMGY2NDdmZjFiMWRiY2Q2MTJhMjk5In0=",
+        "by": "e5123dc44e9ca16f5f67b4f42f0c9d9ca19aa251ccd777ae0f64ab73bd4ff92a",
+        "sig": "MEUCICVzMnZz+bjYxci274ofBfUu1rUVZiJz/231YLarl6N+AiEA06bN0RLTNG2PWrXy/Z07IpWjHe0qrWikX5dghUIt8XU="
+      }
+    ],
+    "refused": "its signer is not an approver on the roster"
+  },
+  {
+    "name": "the signature of another version",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEQCIFbvuGVV4K4ZDtymBl4epD8TUSMNjSeShvBAkIqHEOLAAiAjLEK6138INH9dv5AMnpHYzjwwmJmK4j4OK508K6dptw=="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjozLCJwcmV2IjpbIjNmNDJlN2JlOWNiNTM4YmY4NWUzMjg4OTA2ZTZmODVjODNhOTlmYWU2M2IyY2RhZGRkNDAwNTc3M2ZlNDRlY2EiXSwiZmlsZXMiOiIxMzk3NzkyZWY3ZDVmNjk0Mzg5ZDMxMDg0MzU0MGFiZjY0MTAxYjQyZTUzMGY2NDdmZjFiMWRiY2Q2MTJhMjk5In0=",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      }
+    ],
+    "refused": "version 3"
+  },
+  {
+    "name": "a version of a removed app that the roster names",
+    "roster": {
+      "version": 1,
+      "policy": "3f42e7be9cb538bf85e3288906e6f85c83a99fae63b2cdaddd4005773fe44eca",
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "e5123dc44e9ca16f5f67b4f42f0c9d9ca19aa251ccd777ae0f64ab73bd4ff92a",
+        "sig": "MEUCIQCcxZ/xKEuTrDyQfQ6ux0ob5F4z44VhSFeK5tuIR3XmDQIgdZrD0GFt8a6IXYkYxYYpNg9CjfPjgL9xTECmqGm/3MM="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "e5123dc44e9ca16f5f67b4f42f0c9d9ca19aa251ccd777ae0f64ab73bd4ff92a",
+        "sig": "MEQCIFYESdKnksYC7gvULLHkDzo0eGQXkyAN1gDCmR7RmrVNAiBDqH1PHRl9jCT2Cp6l6uXbWYU3LlpjOSU8hc2ePmSw5A=="
+      }
+    ]
+  },
+  {
+    "name": "a later version of the removed app",
+    "roster": {
+      "version": 1,
+      "policy": "3f42e7be9cb538bf85e3288906e6f85c83a99fae63b2cdaddd4005773fe44eca",
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "e5123dc44e9ca16f5f67b4f42f0c9d9ca19aa251ccd777ae0f64ab73bd4ff92a",
+        "sig": "MEUCIQCcxZ/xKEuTrDyQfQ6ux0ob5F4z44VhSFeK5tuIR3XmDQIgdZrD0GFt8a6IXYkYxYYpNg9CjfPjgL9xTECmqGm/3MM="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "e5123dc44e9ca16f5f67b4f42f0c9d9ca19aa251ccd777ae0f64ab73bd4ff92a",
+        "sig": "MEQCIFYESdKnksYC7gvULLHkDzo0eGQXkyAN1gDCmR7RmrVNAiBDqH1PHRl9jCT2Cp6l6uXbWYU3LlpjOSU8hc2ePmSw5A=="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjozLCJwcmV2IjpbIjNmNDJlN2JlOWNiNTM4YmY4NWUzMjg4OTA2ZTZmODVjODNhOTlmYWU2M2IyY2RhZGRkNDAwNTc3M2ZlNDRlY2EiXSwiZmlsZXMiOiIxMzk3NzkyZWY3ZDVmNjk0Mzg5ZDMxMDg0MzU0MGFiZjY0MTAxYjQyZTUzMGY2NDdmZjFiMWRiY2Q2MTJhMjk5In0=",
+        "by": "e5123dc44e9ca16f5f67b4f42f0c9d9ca19aa251ccd777ae0f64ab73bd4ff92a",
+        "sig": "MEQCIFyDLk5gFGLAjtz9Y0OrNgjwmdTU/H0w1LB3qHYvMNxYAiBQZyEL4ktylDSkGvsSjqRqF28A+qg33e+nImmNUMOmhA=="
+      }
+    ],
+    "refused": "its signer is not an approver on the roster"
+  },
+  {
+    "name": "the next app goes on after the removed one",
+    "roster": {
+      "version": 1,
+      "policy": "3f42e7be9cb538bf85e3288906e6f85c83a99fae63b2cdaddd4005773fe44eca",
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "e5123dc44e9ca16f5f67b4f42f0c9d9ca19aa251ccd777ae0f64ab73bd4ff92a",
+        "sig": "MEUCIQCcxZ/xKEuTrDyQfQ6ux0ob5F4z44VhSFeK5tuIR3XmDQIgdZrD0GFt8a6IXYkYxYYpNg9CjfPjgL9xTECmqGm/3MM="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "e5123dc44e9ca16f5f67b4f42f0c9d9ca19aa251ccd777ae0f64ab73bd4ff92a",
+        "sig": "MEQCIFYESdKnksYC7gvULLHkDzo0eGQXkyAN1gDCmR7RmrVNAiBDqH1PHRl9jCT2Cp6l6uXbWYU3LlpjOSU8hc2ePmSw5A=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjozLCJwcmV2IjpbIjNmNDJlN2JlOWNiNTM4YmY4NWUzMjg4OTA2ZTZmODVjODNhOTlmYWU2M2IyY2RhZGRkNDAwNTc3M2ZlNDRlY2EiXSwiZmlsZXMiOiIxMzk3NzkyZWY3ZDVmNjk0Mzg5ZDMxMDg0MzU0MGFiZjY0MTAxYjQyZTUzMGY2NDdmZjFiMWRiY2Q2MTJhMjk5In0=",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEYCIQDoqChY31F/xXA3iMVEuoQ7dQA1YmH+Vm+M9RNnhyzf/wIhAI43olTcFA/UXHpSikZebEebNb+pAhqaW579b7F0in5f"
+      }
+    ]
+  },
+  {
+    "name": "a chain that hides the version that the roster names",
+    "roster": {
+      "version": 1,
+      "policy": "3f42e7be9cb538bf85e3288906e6f85c83a99fae63b2cdaddd4005773fe44eca",
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIAhcUAkfVtZW5Mrfvply/Bb7aw1vFXfjAmJyoWC9tQUSAiAfqSicaiW5Q5gpHCA1JAK8yoTPYtkEEyNd5oXTQrAyyQ=="
+      }
+    ],
+    "refused": "came without the version that the roster names"
+  },
+  {
+    "name": "three versions before it",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiLCIzZjQyZTdiZTljYjUzOGJmODVlMzI4ODkwNmU2Zjg1YzgzYTk5ZmFlNjNiMmNkYWRkZDQwMDU3NzNmZTQ0ZWNhIiwiNGIxNDViN2I5MWQxZDgzNzRjMjRkYWE5ODA1MjQyZjhjZjYwZGFlN2Y0MWRjMDQwODJkYTIxM2JiY2I3Y2VmNCJdLCJmaWxlcyI6ImJjMDUwYWRkZTE0MDU2YTlmNDk5MDJiZDQzOGViYzVlMjQxNGRjZGExMTY1MTJiMTRlMTY1NGIxODc5OWU0NWQifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCID2V9niz+mVHJQkt5cRSlHvcw1YDF/8XpZOX5Y2WPkiBAiBBW6uwnrnt1oplQICpPVk6ImgEZObvcHTwfhjmXShrZA=="
+      }
+    ],
+    "refused": "names more than two versions"
+  },
+  {
+    "name": "the same version before it, twice",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiLCIyYTJkMjczZjQzMjc2NGNkNjkyMjlmZmNiZWY5MWM0OTdkM2Q2OGQwMTg4ZjE5YWQ5NDk1MzMzZGY4ZmJiNzBkIl0sImZpbGVzIjoiYmMwNTBhZGRlMTQwNTZhOWY0OTkwMmJkNDM4ZWJjNWUyNDE0ZGNkYTExNjUxMmIxNGUxNjU0YjE4Nzk5ZTQ1ZCJ9",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEUCIQCKZvXu+3MrSoOaqyVWougildTRT4eZxHwrjYKn66ZmtQIgAYRgsk9kCRGc8Ex2QDVlh1QfPvRC53a+RzHFjt99H2M="
+      }
+    ],
+    "refused": "names the same version before it twice"
+  },
+  {
+    "name": "version 0",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjowLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEUCIQDFsKyHRmubTiXK3AsVrfQWPBH+6bA+/Fk2F+w8fLpafwIgLKtYELL0ahTPXRbr2NXe86Ul+uQEjIyT5urE1HP9Az4="
+      }
+    ],
+    "refused": "start at 1"
+  },
+  {
+    "name": "no version",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [],
+    "offered": [],
+    "refused": "a policy with no version"
+  },
+  {
+    "name": "an older version",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEQCIFbvuGVV4K4ZDtymBl4epD8TUSMNjSeShvBAkIqHEOLAAiAjLEK6138INH9dv5AMnpHYzjwwmJmK4j4OK508K6dptw=="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      }
+    ],
+    "known": true
+  },
+  {
+    "name": "the same version",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEQCIFbvuGVV4K4ZDtymBl4epD8TUSMNjSeShvBAkIqHEOLAAiAjLEK6138INH9dv5AMnpHYzjwwmJmK4j4OK508K6dptw=="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEQCIFbvuGVV4K4ZDtymBl4epD8TUSMNjSeShvBAkIqHEOLAAiAjLEK6138INH9dv5AMnpHYzjwwmJmK4j4OK508K6dptw=="
+      }
+    ],
+    "known": true
+  },
+  {
+    "name": "the side of a split that was repaired",
+    "roster": {
+      "version": 1,
+      "approvers": [
+        {
+          "name": "iPhone",
+          "kind": "phone",
+          "approve": "p256:BMvK0R6SrUdLYwRxwgsqEPxGzMShvOvihudXA/07wlH7ajfLxFXrxEUVS0ydDzeYbZL7l8xf0q+RBQWsUP3Gp+0=",
+          "read": "p256:BCYEuRNO5GZPwL39XBIPwIC05Wx+9HkQhmx2tO6lTL9VswViK6nJirNrKj+Oil8w9wJUonCYj/AYF0mYjzz4EkI="
+        },
+        {
+          "name": "laptop",
+          "kind": "mac",
+          "approve": "p256:BJmxfuIlR/VvgzQv9xA/A8DVo1eHDaMM5+5osUjDl8vPzusF5JUG/njiLE6AafMeIUUvFDHXEwEfQa1jaZPmlYY=",
+          "read": "p256:BIJmuSo0L59wYaKwouDvuh8AhqZIN1dvY8sTQ+hJ4LfntMGT2Bkq8kXV3YfH+hkdjYnu6t5bKnLDpiN+oLxvCXY="
+        }
+      ],
+      "gateways": [
+        {
+          "name": "laptop",
+          "key": "ed25519:7C9b2IuIxhFBJ69j01HCOvnl4UBSnRmFMy/AH9KSB3c="
+        }
+      ]
+    },
+    "have": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoxLCJmaWxlcyI6IjU2NDMzMDNkYjQyM2MwYzhjMTRmODRkZWQxNWM2Yjk2NTZkNWIzYmFmODgzMTI4Y2VkNzExNTQ3NDgyYWFhNjMifQ==",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEQCIHN1kKbCWERAaMYQuoBdochFuFUU6SW76nO0+hGC8r3EAiAwKlTnciJskEWRyRPQaENHGxOEZT1TTY8yOf2fSU96sw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjoyLCJwcmV2IjpbIjJhMmQyNzNmNDMyNzY0Y2Q2OTIyOWZmY2JlZjkxYzQ5N2QzZDY4ZDAxODhmMTlhZDk0OTUzMzNkZjhmYmI3MGQiXSwiZmlsZXMiOiJiYzA1MGFkZGUxNDA1NmE5ZjQ5OTAyYmQ0MzhlYmM1ZTI0MTRkY2RhMTE2NTEyYjE0ZTE2NTRiMTg3OTllNDVkIn0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEQCIFbvuGVV4K4ZDtymBl4epD8TUSMNjSeShvBAkIqHEOLAAiAjLEK6138INH9dv5AMnpHYzjwwmJmK4j4OK508K6dptw=="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjozLCJwcmV2IjpbIjNmNDJlN2JlOWNiNTM4YmY4NWUzMjg4OTA2ZTZmODVjODNhOTlmYWU2M2IyY2RhZGRkNDAwNTc3M2ZlNDRlY2EiXSwiZmlsZXMiOiIxMzk3NzkyZWY3ZDVmNjk0Mzg5ZDMxMDg0MzU0MGFiZjY0MTAxYjQyZTUzMGY2NDdmZjFiMWRiY2Q2MTJhMjk5In0=",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEUCICVzMnZz+bjYxci274ofBfUu1rUVZiJz/231YLarl6N+AiEA06bN0RLTNG2PWrXy/Z07IpWjHe0qrWikX5dghUIt8XU="
+      },
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjo1LCJwcmV2IjpbIjRiMTQ1YjdiOTFkMWQ4Mzc0YzI0ZGFhOTgwNTI0MmY4Y2Y2MGRhZTdmNDFkYzA0MDgyZGEyMTNiYmNiN2NlZjQiLCJkZjA5ZGVhMDM3OWU3ODY2ODFiNTlhM2UyMGU4NjhhZDA2Y2Y5YmJlOTNjNmZkNzBjZjVhMGRiNjZjMDA3MTgzIl0sImZpbGVzIjoiMTM5Nzc5MmVmN2Q1ZjY5NDM4OWQzMTA4NDM1NDBhYmY2NDEwMWI0MmU1MzBmNjQ3ZmYxYjFkYmNkNjEyYTI5OSJ9",
+        "by": "f535fea7a4be1f8daa042ca0eda432585fd8f4f8ecd8673d3310d0ecc9509585",
+        "sig": "MEUCIQCP/xSaWGZ/UOaM2YbTE4GMPXuKE2p9hRCxZhHJlaSQnwIgGiTs1dIYI5teDgLqN7CffNW1A5+U8d5G5fm3f/J3x0o="
+      }
+    ],
+    "offered": [
+      {
+        "kind": "policy",
+        "body": "eyJ2ZXJzaW9uIjo0LCJwcmV2IjpbImZjMzhkNjhmZGNlZDFiYjI1ZDQ4ZjA1N2M5NGNjOTg4MWE2NTNlY2FkNWFhZDczZDNkMTQ1NWNkYzNhYzFkODIiXSwiZmlsZXMiOiJkOGNhMTZmZGI4ZmFlNDM0NDg5ODdiYjlhODcwNDY3ZWVmMzg2MWQ1YTY1NTNmMmM0ZWFmY2ExNTEyYzdjN2I4In0=",
+        "by": "2314c705a0fea49ed90aea143b06a1b3e9ea2a080afea2aab94db986293fe4fb",
+        "sig": "MEUCIQDH9OMk30mqpQtiBYQLm/iLU0tz6JYtmxB34yPtJCwzcgIgAVkamHlwW0hqs73fUJVVA9oYIytLV+rgmk0bH8bjEkA="
+      }
+    ],
+    "known": true
+  }
+]

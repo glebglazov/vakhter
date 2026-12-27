@@ -97,7 +97,7 @@ An agent can:
 An agent cannot:
 
 - approve a policy change, issue a human token, or load the secrets of a
-  source that the owner reads. Each needs a proof on the phone.
+  source that the owner reads. Each needs a proof of yours.
 - run `sudo`. It must not ask for the password.
 
 ## Approve a call on use (you: phone)
@@ -209,13 +209,12 @@ A rule is `METHOD /path`, or `METHOD /path field` for a GraphQL endpoint:
 
 A refused call gets 403 and a line in `vakhter audit`, and it does not go
 upstream or to your phone: the gateway checks the deny rules before the ask. Rules are for `http` tools only. A new rule
-applies at once when you stage it. A dropped rule waits for
-`vakhter policy approve`. `vakhter policy show` lists the rules, and
+waits for `vakhter policy approve`, as each change does. `vakhter policy show` lists the rules, and
 `vakhter policy show --as coding` shows them on the line of each host.
 
-A new ask rule and a stricter mark apply at once, too. A dropped ask rule and
-a weaker mark wait. A grant that changes from a mark to a map, or back, waits
-whole: until you approve, it keeps the ask that it has.
+`vakhter policy stage --removals-now` applies a new deny rule, a new ask rule and
+a stricter mark at once, on this gateway. It does not apply a grant that changes
+from a mark to a map, or back.
 
 A deny list or an ask list covers only what it names. When an API has another
 way to do the same thing, add a rule for it too
@@ -236,24 +235,27 @@ there. Never edit the state folder of the gateway. Then stage the folder:
 vakhter policy stage
 ```
 
-The gateway compares the staged policy with the one that runs:
+Nothing changes yet. The output shows what waits, as the diff that `git diff`
+prints ([ADR 0079](adr/0079-a-staged-policy-waits-whole.md)).
 
-- A removal applies at once: a removed grant, tool, or secret, or a narrower
-  rule. The output shows them after `applied:`, as a diff of your policy
-  files.
-- An addition waits: a new grant or caller, a new host, a changed reference
-  or header, a wider rule, or a weaker approval mark. The output shows them
-  after `waiting:`, as a diff of your policy files.
+To take a right away at once, for example after a leak, add `--removals-now`:
 
-The diff is the one that `git diff` prints. The phone shows the same diff
-before you approve
-([ADR 0067](adr/0067-the-approval-text-is-a-diff-of-the-policy-files.md)).
+```sh
+vakhter policy stage --removals-now
+```
 
-Approve what waits with one tap on the phone:
+It applies what only takes rights away, on this gateway only and with no
+approval. Approve the staged files too. Else the next policy version can give
+the right back, and the app says so.
+
+Approve what waits:
 
 ```sh
 vakhter policy approve
 ```
+
+With [the vakhter app](app.md#approve-a-policy), one approval changes every
+gateway. On the web page, a tap changes this gateway only.
 
 Check the result. `--as` shows what the calls of one caller get:
 
@@ -287,10 +289,16 @@ that carries the secret, and its `secrets`. A host is in one tool only.
 shows a full example.
 
 The gateway CA signs only for the hosts of the policy. When the new host is
-not in the CA, `vakhter policy approve` makes a new CA in the same proof. The
-phone says so. The command trusts the new CA in your login keychain and
-removes the old one. Then restart each program that `vakhter run` started
-before the approval. It trusts only the old CA.
+not in the CA, the approval makes a new CA beside the old one. On Linux it works
+at once. On a Mac, run this on each Mac:
+
+```sh
+vakhter ca trust
+```
+
+It trusts the new CA in your login keychain, starts to use it, and removes the old
+one. Until then only the calls to the new host fail. Then restart each program
+that `vakhter run` started before. It trusts only the old CA.
 
 ### Add a grant
 
@@ -417,7 +425,7 @@ never holds a secret or a token.
 | 503 `vakhter: the secret of this grant is not loaded` | The gateway restarted, and the secrets of a `read_by: owner` source are not loaded. | `vakhter secrets load` |
 | 403 `vakhter: this host is no longer a host of a tool; connect again` | The policy changed while the program kept its connection. | Run the program again. |
 | The program reports a TLS or certificate error. | The program does not trust the gateway CA. It runs with no `vakhter run` and no shim, or `vakhter run` started it before a new CA. | Run it as `vakhter run -- CMD`. Restart it after each new CA. `vakhter doctor` checks that you trust the CA. |
-| `restart each program that vakhter run started, ...` | `vakhter policy approve` made a new gateway CA. | Restart those programs, for example each agent session. |
+| `restart each program that vakhter run started, ...` | The gateway uses a new CA. | Restart those programs, for example each agent session. |
 | `vakhter: the policy is approved, but the new gateway CA is not trusted: ...` | The keychain did not take the new CA. | `vakhter doctor` prints the command that trusts it. |
 | Connection refused on `127.0.0.1:7841` | The gateway does not run. | `sudo vakhter doctor --fix` |
 | `vakhter: the gateway does not answer at SOCKET: ...` | The gateway does not run, or its socket is not there. | `sudo vakhter doctor --fix` |

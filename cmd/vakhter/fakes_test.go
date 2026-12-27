@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -127,14 +126,10 @@ func (f *fakeTailscale) Cert(name, certFile, keyFile string) error {
 // real ones, and makes the process root.
 func useMac(t *testing.T) (*fakeSystem, *fakeTailscale, install.Layout) {
 	t.Helper()
-	oldSys, oldAgents, oldTS, oldLayout, oldRoot, oldPrompt := system, agents, tailscale, layout, isRoot, promptInstaller
+	oldSys, oldAgents, oldTS, oldLayout, oldRoot := system, agents, tailscale, layout, isRoot
 	t.Cleanup(func() {
-		system, agents, tailscale, layout, isRoot, promptInstaller = oldSys, oldAgents, oldTS, oldLayout, oldRoot, oldPrompt
+		system, agents, tailscale, layout, isRoot = oldSys, oldAgents, oldTS, oldLayout, oldRoot
 	})
-	// The real one needs swiftc. A Mac without it must still set up.
-	promptInstaller = func(context.Context, int) (install.PromptReport, error) {
-		return install.PromptReport{}, errors.New("swiftc is missing")
-	}
 	root, err := os.MkdirTemp("", "vk")
 	if err != nil {
 		t.Fatal(err)

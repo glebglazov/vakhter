@@ -75,6 +75,11 @@ func LoadOrCreate(keyDir, certDir string, hosts []string) (*CA, error) {
 // uses it to find a CA that ca.renew made while serve runs.
 func Open(keyDir, certDir string) (*CA, error) { return load(keyDir, certDir) }
 
+// In is ca for other folders. Keep then writes it there.
+func (ca *CA) In(keyDir, certDir string) *CA {
+	return &CA{keyDir: keyDir, certDir: certDir, cert: ca.cert, key: ca.key, leaves: map[string]*tls.Certificate{}}
+}
+
 // Keep writes ca to its folders and returns the CA that was there, nil when
 // there was none. The old CA moves to old-ca/<SHA-1>/ in keyDir: it is kept,
 // not deleted, so a renew that went wrong can be undone by hand.

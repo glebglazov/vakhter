@@ -68,7 +68,11 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 	}
 	c.removeOwnerCAKeys(owner)
 
-	promptOn := layout.HasPromptProgram() && c.installPrompt(ctx, owner.uid)
+	if removed, err := install.RemovePrompt(agents, layout); err != nil {
+		fmt.Fprintf(c.errOut, "the Touch ID program of an older vakhter is not removed: %v\n", err)
+	} else if removed {
+		c.done(false, "Touch ID program of an older vakhter removed: the vakhter app took its place")
+	}
 
 	renewed, _, err := install.EnsureCert(system, tailscale, layout, time.Now())
 	if err != nil {
@@ -104,10 +108,6 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 			return err
 		}
 		c.done(false, "passkey enrolled")
-	}
-
-	if promptOn {
-		c.enrollTouchID(ctx, f)
 	}
 
 	token, err := c.ensureToken(ctx, f, *as, owner)

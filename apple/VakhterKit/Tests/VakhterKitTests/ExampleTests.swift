@@ -49,6 +49,33 @@ struct Envelope: Decodable {
     }
 }
 
+@Test func policies() throws {
+    struct Example: Decodable { let name: String, roster: Roster, have: [Signed]?, offered: [Signed]?, known: Bool?, refused: String? }
+    let all: [Example] = try examples("policies.json")
+    #expect(all.count == 27)
+    for e in all {
+        var c = try PolicyChain(e.have ?? [])
+        let took = try? c.take(e.offered ?? [], e.roster)
+        #expect(took == ((e.refused ?? "").isEmpty ? !(e.known ?? false) : nil), "\(e.name)")
+        #expect(c.newest?.signed == (took == true ? e.offered : e.have)?.last, "\(e.name)")
+        for (i, v) in c.versions.enumerated() { // a later take must be able to walk it
+            #expect(!v.prev.contains { p in c.versions[i...].contains { $0.hash == p } }, "\(e.name)")
+        }
+    }
+}
+
+@Test func policyText() throws {
+    struct Example: Decodable { let name: String, old: [String: String]?, new: [String: String], renames: [Rename]?, hash: Hash, lines: [String]? }
+    let all: [Example] = try examples("policytext.json")
+    #expect(all.count > 10)
+    for e in all {
+        func files(_ f: [String: String]) -> PolicyFiles { f.mapValues { Data($0.utf8) } }
+        let lines = PolicyText.lines(from: e.old.map(files), to: files(e.new), renames: e.renames ?? [])
+        #expect(lines.map { Array($0.utf8) } == (e.lines ?? []).map { Array($0.utf8) }, "\(e.name)")
+        #expect(SharedPolicy.hash(files(e.new)) == e.hash, "\(e.name)")
+    }
+}
+
 @Test func pairing() throws {
     struct Example: Decodable {
         let code: String, host: String, key: GatewayKey, secret: Data, typed: String, offer: KeyOffer, welcome: Welcome

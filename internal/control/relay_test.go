@@ -20,6 +20,20 @@ import (
 	"golang.org/x/crypto/nacl/box"
 )
 
+// syncBuffer is a log that a test reads while the gateway writes it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string { b.mu.Lock(); defer b.mu.Unlock(); return b.buf.String() }
+
 // pair is the Mac and hetzner-workbench, each a rig with its approval page on
 // a real TLS socket, and a policy where hetzner-workbench gets its owner
 // secrets from the Mac.

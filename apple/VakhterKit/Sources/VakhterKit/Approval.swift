@@ -93,7 +93,7 @@ public enum Kind: String, Codable, Sendable { case roster, policy, request }
 
 /// One approval of one approver. The signature covers `kind` and `body` as they
 /// are, so Go and Swift never need to write the same JSON.
-public struct Signed: Codable, Equatable, Sendable {
+public struct Signed: Codable, Hashable, Sendable {
     public let kind: Kind
     public let body: Data
     public let by: Hash

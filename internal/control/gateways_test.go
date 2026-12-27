@@ -37,13 +37,12 @@ func TestAGatewayLoadsOnlyTheSecretsThatAreForIt(t *testing.T) {
 	}
 }
 
-func TestAddingAGatewayToASecretWaitsForAProofOnlyOnThatGateway(t *testing.T) {
+func TestAChangeForOneGatewayWaitsOnEachGateway(t *testing.T) {
 	both := strings.Replace(onlyOnMac, "gateways: [macbook-tds-1]", "gateways: [macbook-tds-1, hetzner-workbench]", 1)
-	for name, applied := range map[string]bool{"macbook-tds-1": true, "hetzner-workbench": false} {
+	for _, name := range []string{"macbook-tds-1", "hetzner-workbench"} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, map[string]string{"all.yaml": onlyOnMac}, func(c *Config) { c.Name = name })
-			res := r.stage(map[string]string{"all.yaml": both})
-			if res.Applied != applied || (len(res.Additions) > 0) == applied {
+			if res := r.stage(map[string]string{"all.yaml": both}); res.Applied || len(res.Additions) == 0 {
 				t.Fatalf("%+v", res)
 			}
 		})

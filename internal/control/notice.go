@@ -395,7 +395,7 @@ func (s *Server) noticeQuiet(me policy.Member) {
 	})
 }
 
-// noticePolicy tells the apps that a policy version runs, which a passkey
+// noticePolicy tells the apps that a policy version runs, which an app
 // approved on this gateway. An owner who did not do it learns it here.
 func (s *Server) noticePolicy(version uint64) {
 	s.tell(notice{NoPage: true, TTL: ttlSeconds(policyNoticeTTL), App: &appNotice{Kind: policyRuns, Version: version}})

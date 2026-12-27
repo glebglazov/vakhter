@@ -72,9 +72,6 @@ func (c *cli) onChallenge() func(control.Challenge) error {
 		if ch.Nonce == "" { // a second line of enroll: nothing to prove here
 			return nil
 		}
-		if slices.Contains(ch.Accepts, policy.TouchID) {
-			fmt.Fprintln(c.errOut, "Or touch the sensor at the Mac when it asks.")
-		}
 		fmt.Fprintf(c.errOut, "Waiting for the proof until %s ...\n", ch.Expires.Local().Format("15:04:05"))
 		return nil
 	}
@@ -115,7 +112,9 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(c.out, "gateway key: %s\n", st.GatewayKey)
 	fmt.Fprintf(c.out, "gateway CA: SHA-1 %s\naccepted proofs: %s\npasskeys enrolled: %d\n", st.CASHA1, strings.Join(proofs, ", "), st.Passkeys)
-	c.printTouchIDStatus(st.TouchID)
+	if n := st.NextCA; n != nil {
+		fmt.Fprintf(c.out, "a new gateway CA waits: %s\n", nextCALine(*n))
+	}
 	if st.BinarySHA256 != "" {
 		fmt.Fprintf(c.out, "daemon binary: SHA-256 %.12s\n", st.BinarySHA256)
 	}
@@ -247,10 +246,12 @@ func (c *cli) revokeTokens(ctx context.Context, args []string) error {
 	return nil
 }
 
-// stagePolicy sends the files of a policy folder. It needs no proof: a removal
-// applies at once and an addition waits for policy approve.
+// stagePolicy sends the files of a policy folder. It needs no proof, because
+// the whole change waits for policy approve. With --removals-now this gateway
+// applies what the change takes away at once.
 func (c *cli) stagePolicy(ctx context.Context, args []string) error {
 	fs, f := newFlags("policy stage")
+	now := fs.Bool("removals-now", false, "apply what the files take away on this gateway now; the files still wait for policy approve")
 	names, err := parseMixed(fs, args)
 	if err != nil {
 		return err
@@ -276,17 +277,17 @@ func (c *cli) stagePolicy(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("read the policy folder: %w", err)
 	}
-	res, err := ask[control.StageResult](ctx, c, f, "policy.stage", control.StageArgs{Files: files})
+	res, err := ask[control.StageResult](ctx, c, f, "policy.stage", control.StageArgs{Files: files, RemovalsNow: *now})
 	if err != nil {
 		return err
 	}
 	printDeprecations(c.errOut, res.Deprecations)
-	printDiff(c.out, "applied:", res.Removals)
-	if res.Version > 0 {
-		fmt.Fprintf(c.out, "the signed policy version %d approved these files\n", res.Version)
+	if res.Earlier > 0 {
+		fmt.Fprintf(c.errOut, "warning: these are the files of version %d, and version %d runs\n", res.Earlier, res.Version)
 	}
+	printDiff(c.out, "applied on this gateway only:", res.Removals)
 	if res.Applied {
-		fmt.Fprintln(c.out, "the policy is applied")
+		fmt.Fprintln(c.out, "these files run: nothing waits")
 		return nil
 	}
 	printDiff(c.out, "waiting:", res.Additions)
@@ -344,22 +345,51 @@ func printDiff(w io.Writer, title string, diff []string) {
 	}
 }
 
-// policyVersionLine says which signed policy version runs, and which signed
-// policy waits for its files, with the hashes that a person compares between
-// gateways.
+// policyVersionLine says which policy version runs, with the hash of its files
+// that a person compares between gateways.
 func policyVersionLine(v control.PolicyVersion) string {
-	line := fmt.Sprint(v.Runs)
-	if v.Runs == 0 {
-		line += " (no passkey has signed a policy here yet)"
+	switch {
+	case v.Files == "" && v.Runs == 0:
+		return "0 (no app has signed a policy here yet)"
+	case v.Files == "":
+		return fmt.Sprintf("%d (signed with a passkey; no app has signed a policy here yet)", v.Runs)
 	}
-	if v.Signed > 0 {
-		staged := "nothing is staged"
-		if v.StagedFiles != "" {
-			staged = "the staged files are " + v.StagedFiles
-		}
-		line += fmt.Sprintf("; the signed version %d waits for the files %s (%s)", v.Signed, v.SignedFiles, staged)
+	line := fmt.Sprintf("%d (files %s)", v.Runs, v.Files)
+	if len(v.Local) > 0 {
+		line += ", with changes that run on this gateway only: the next version replaces them"
 	}
 	return line
+}
+
+func nextCALine(n control.NextCA) string {
+	return fmt.Sprintf("SHA-1 %s: calls to %s fail until you run vakhter ca trust", n.SHA1, strings.Join(n.Hosts, ", "))
+}
+
+// trustCA makes this user trust the CA that waits, and then the gateway starts
+// to use it. In the other order, each call would fail until the trust is there.
+func (c *cli) trustCA(ctx context.Context, args []string) error {
+	fs, f := newFlags("ca trust")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	st, err := ask[control.Status](ctx, c, f, "status", nil)
+	if err != nil {
+		return err
+	}
+	if st.NextCA == nil {
+		fmt.Fprintln(c.out, "no gateway CA waits")
+		return nil
+	}
+	fmt.Fprintf(c.out, "new gateway CA (SHA-1 %s): %s\n", st.NextCA.SHA1, st.NextCA.CertPath)
+	if err := c.trust(st.NextCA.CertPath); err != nil {
+		return err
+	}
+	res, err := ask[control.CARenewResult](ctx, c, f, "ca.trust", control.CATrustArgs{SHA1: st.NextCA.SHA1})
+	if err != nil {
+		return err
+	}
+	c.dropOldCA(res)
+	return nil
 }
 
 func (c *cli) renewCA(ctx context.Context, args []string) error {
@@ -374,15 +404,33 @@ func (c *cli) renewCA(ctx context.Context, args []string) error {
 	return c.trustRenewed(res)
 }
 
-// trustRenewed makes this user trust the new CA and takes the old one out.
+// trustRenewed makes this user trust the new CA and takes the old one out. A CA
+// that waits is left to vakhter ca trust.
 func (c *cli) trustRenewed(res control.CARenewResult) error {
 	fmt.Fprintf(c.out, "new gateway CA (SHA-1 %s): %s\n", res.NewSHA1, res.CertPath)
-	if err := userKeychain.Trust(res.CertPath); err != nil {
-		return fmt.Errorf("%w; trust %s by hand", err, res.CertPath)
+	if res.Waits {
+		fmt.Fprintln(c.out, "it waits beside the old one, and calls to the new hosts fail until then: run vakhter ca trust")
+		return nil
+	}
+	if err := c.trust(res.CertPath); err != nil {
+		return err
+	}
+	c.dropOldCA(res)
+	return nil
+}
+
+func (c *cli) trust(certPath string) error {
+	if err := userKeychain.Trust(certPath); err != nil {
+		return fmt.Errorf("%w; trust %s by hand", err, certPath)
 	}
 	fmt.Fprintf(c.out, "trusted in %s\n", userKeychain.Where())
+	return nil
+}
+
+// dropOldCA ends the trust in the CA that no longer runs.
+func (c *cli) dropOldCA(res control.CARenewResult) {
 	if res.OldSHA1 == "" {
-		return nil
+		return
 	}
 	fmt.Fprintf(c.out, "old CA kept in %s\n", res.OldKept)
 	if err := userKeychain.Remove(res.OldSHA1); err != nil {
@@ -393,18 +441,13 @@ func (c *cli) trustRenewed(res control.CARenewResult) error {
 	// The gateway signs with the new CA at once, but a program reads the CA
 	// file only when it starts, and Node keeps it in memory.
 	fmt.Fprintln(c.out, "restart each program that vakhter run started, such as each agent session: it trusts only the old CA, and its calls through the gateway fail TLS")
-	return nil
 }
 
 func (c *cli) enrollProof(ctx context.Context, args []string) error {
 	fs, f := newFlags("proof enroll")
 	name := fs.String("name", "phone", "a name for the passkey")
-	touchID := fs.Bool("touch-id", false, "enroll the Touch ID key of this Mac instead of a passkey")
 	if err := fs.Parse(args); err != nil {
 		return err
-	}
-	if *touchID {
-		return c.enrollTouchIDKey(ctx, f)
 	}
 	return c.enrollPasskey(ctx, f, *name)
 }

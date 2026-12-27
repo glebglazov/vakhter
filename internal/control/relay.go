@@ -207,7 +207,7 @@ func (s *Server) RelayAsk(signed gatewaykey.Signed) error {
 		return errors.New("no proof can be given: " + s.noProofReason(nil))
 	}
 	text := fmt.Sprintf("Send %s to %s.\n\nAsked by the gateway %s, signed with its key.", describeCounts(len(values), counts), msg.From, msg.From)
-	p, err := s.newPending(text, accepts, relayWait, nil)
+	p, err := s.newPending(text, accepts, relayWait)
 	if err != nil {
 		s.rmu.Unlock()
 		return err

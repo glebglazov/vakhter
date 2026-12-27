@@ -30,6 +30,9 @@ type PullRequest struct {
 	// Ends is when Apple stops the app, in Unix seconds, so that vakhter doctor
 	// can warn. Zero: the app does not know, as in a simulator.
 	Ends int64 `json:"ends,omitempty"`
+	// Policy is the tag of the newest AppPolicy that the app got from this
+	// gateway; empty: none yet.
+	Policy string `json:"policy,omitempty"`
 }
 
 // PullAnswer is what the app must show now.
@@ -41,14 +44,51 @@ type PullAnswer struct {
 	Notices bool `json:"notices,omitempty"`
 	// Welcome is for a Mac app that has no roster yet.
 	Welcome *approval.MacWelcome `json:"welcome,omitempty"`
+	// Policy is nil when the app has it already.
+	Policy *AppPolicy `json:"policy,omitempty"`
+}
+
+// AppPolicy is the policy of one gateway. The app checks the versions by
+// itself.
+type AppPolicy struct {
+	Tag string `json:"tag"` // changes with the rest
+	// Runs is the number of the version that runs. The first version of an app
+	// comes after it, for a passkey can have signed some before.
+	Runs     uint64            `json:"runs"`
+	Versions []approval.Signed `json:"versions,omitempty"`
+	Files    map[string][]byte `json:"files,omitempty"` // of the newest version
+	// Local is what runs on this gateway only, as lines of a diff.
+	Local []string `json:"local,omitempty"`
+}
+
+// PolicyOffer is a policy change that waits.
+type PolicyOffer struct {
+	Files map[string][]byte `json:"files"`
+	// Here is what the approval also does on this gateway, and who asked, in
+	// the words of the gateway.
+	Here []string `json:"here,omitempty"`
+}
+
+// Approval is the body of AppApprove: what an approver signed, and for a policy
+// version what a gateway needs to take it.
+type Approval struct {
+	approval.Signed
+	// Nonce names the policy change that the version approves, whose files the
+	// gateway has. Empty: the app brings the version with its Files.
+	Nonce  string            `json:"nonce,omitempty"`
+	Before []approval.Signed `json:"before,omitempty"` // versions that the gateway may have missed
+	Files  map[string][]byte `json:"files,omitempty"`
 }
 
 // AppRequest is an operation that waits for an app. The app signs its nonce and
-// its text in an approval.Request.
+// its text in an approval.Request. With a Policy it signs a policy version with
+// those files.
 type AppRequest struct {
 	Nonce   string `json:"nonce"`
 	Text    string `json:"text"`
 	Expires int64  `json:"expires"` // Unix seconds
+
+	Policy *PolicyOffer `json:"policy,omitempty"`
 }
 
 // AppBackend is the gateway side of the app routes. The control server

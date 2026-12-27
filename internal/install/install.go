@@ -131,17 +131,16 @@ func Install(sys System, l Layout, o Options) (Report, error) {
 }
 
 // Uninstall stops the daemon and removes its definition, the binary and the
-// user. Agents is nil when the layout has no prompt program and no owner SSH agent. It keeps state and public files unless purge is set.
-func Uninstall(sys System, agents PromptAgents, l Layout, purge bool) error {
+// user. Agents is nil when
+// the layout has no LaunchAgent. It keeps state and public files unless purge is set.
+func Uninstall(sys System, agents OwnerAgents, l Layout, purge bool) error {
 	for _, svc := range []Service{l.Daemon, l.Renewal} {
 		if err := stopService(sys, svc.Name); err != nil {
 			return err
 		}
 	}
-	if l.HasPromptProgram() {
-		if err := uninstallPrompt(agents, l); err != nil {
-			return err
-		}
+	if _, err := RemovePrompt(agents, l); err != nil {
+		return err
 	}
 	if l.HasSSHAgent() {
 		if err := uninstallSSHAgent(agents, l); err != nil {

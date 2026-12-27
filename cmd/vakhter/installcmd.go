@@ -12,7 +12,7 @@ import (
 
 // What the root commands change and ask. A test puts fakes and a temp layout here.
 var (
-	system, agents                   = install.Real(runtime.GOOS) // agents is nil where the layout has no prompt program
+	system, agents                   = install.Real(runtime.GOOS) // agents is nil where the system has no LaunchAgents
 	tailscale      install.Tailscale = install.TailscaleCLI{}
 	layout                           = install.DefaultLayout()
 	isRoot                           = func() bool { return os.Geteuid() == 0 }

@@ -224,7 +224,7 @@ func TestDoctorPassesEveryCheckOnAHealthyMacAndPrintsNoToken(t *testing.T) {
 		"✓ socket answers this user", "✓ daemon binary is this CLI: SHA-256 ", "✓ secrets loaded", "✓ a passkey can approve: 1 passkey(s)",
 		"✓ tailnet: mac.tail1234.ts.net, 100.64.0.1", "✓ approval page answers: TLS to 100.64.0.1:7843",
 		"✓ approval certificate name: mac.tail1234.ts.net", "✓ approval certificate days left: 8", // 89 days or 90
-		"✓ approver device phone (100.64.0.31): iphone is online", "✓ notice hub: none: this gateway sends its own notices", "✓ policy version: 0 (no passkey has signed a policy here yet)", "✓ gateway CA trusted by this user", "✓ VAKHTER_TOKEN is set",
+		"✓ approver device phone (100.64.0.31): iphone is online", "✓ notice hub: none: this gateway sends its own notices", "✓ policy version: 0 (no app has signed a policy here yet)", "✓ gateway CA trusted by this user", "✓ VAKHTER_TOKEN is set",
 		"✓ token known to the gateway: gleb, 29 days left", "✓ shim for gh", "✓ shim for npm", "✓ owner SSH agent for apps", "Every check passed.")
 	if strings.Contains(out, w.token) {
 		t.Fatal("doctor printed the gateway token")
@@ -356,7 +356,7 @@ func TestDoctorSaysWhoMustDoEachStep(t *testing.T) {
 	for fix, want := range map[string]string{
 		"vakhter init": whoAgent, "vakhter shims sync gh npm": whoAgent, "sudo vakhter setup": whoSudo, "sudo vakhter doctor --fix": whoSudo,
 		"vakhter policy approve": whoPhone, "vakhter token issue --as gleb": whoPhone, "vakhter proof enroll": whoPhone,
-		`add eval "$(vakhter shell-init zsh)" to ~/.zshrc`: whoPerson, "": "",
+		`add eval "$(vakhter shell-init zsh)" to ~/.zshrc`: whoPerson, "vakhter ca trust": whoPerson, "": "",
 	} {
 		if got := whoOf(fix); got != want {
 			t.Errorf("%q: %q, want %q", fix, got, want)
@@ -733,10 +733,13 @@ func TestDoctorDoesNotOfferALoadThatThePolicyRefuses(t *testing.T) {
 		"✓ owner source accounts added to op: not needed: the owner secrets come only from big")
 }
 
-func TestDoctorWarnsWhileASignedPolicyWaitsForItsFiles(t *testing.T) {
-	d := &doctor{status: control.Status{PolicyVersion: control.PolicyVersion{Runs: 3, Signed: 4, SignedFiles: "0123456789ab", StagedFiles: "ba9876543210"}}}
-	got := d.checkPolicyVersion()
-	if len(got) != 1 || got[0].verdict != warn || got[0].detail != "3; the signed version 4 waits for the files 0123456789ab (the staged files are ba9876543210)" {
+func TestDoctorWarnsOfPolicyChangesThatRunOnThisGatewayOnly(t *testing.T) {
+	v := control.PolicyVersion{Runs: 3, Files: "0123456789ab"}
+	if got := (&doctor{status: control.Status{PolicyVersion: v}}).checkPolicyVersion(); len(got) != 1 || got[0].verdict != pass || got[0].detail != "3 (files 0123456789ab)" {
+		t.Fatalf("%+v", got)
+	}
+	v.Local = []string{"+  coding:"}
+	if got := (&doctor{status: control.Status{PolicyVersion: v}}).checkPolicyVersion(); len(got) != 1 || got[0].verdict != warn || !strings.Contains(got[0].detail, "on this gateway only") {
 		t.Fatalf("%+v", got)
 	}
 }

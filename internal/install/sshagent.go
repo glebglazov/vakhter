@@ -28,7 +28,7 @@ type SSHAgentReport struct {
 // and loads it in the owner's session. The agent runs the installed binary.
 // Each step does nothing when it is done already: the agent starts again only
 // when its plist or its binary changed.
-func InstallSSHAgent(sys System, agents PromptAgents, l Layout, o SSHAgentOptions) (SSHAgentReport, error) {
+func InstallSSHAgent(sys System, agents OwnerAgents, l Layout, o SSHAgentOptions) (SSHAgentReport, error) {
 	var rep SSHAgentReport
 	if o.Owner <= 0 || o.OwnerHome == "" || o.TokenFile == "" {
 		return rep, errors.New("install: the owner SSH agent needs the owner, the home and the token file")
@@ -63,7 +63,7 @@ func InstallSSHAgent(sys System, agents PromptAgents, l Layout, o SSHAgentOption
 }
 
 // uninstallSSHAgent stops the owner SSH agent and removes its plist.
-func uninstallSSHAgent(agents PromptAgents, l Layout) error {
+func uninstallSSHAgent(agents OwnerAgents, l Layout) error {
 	if owner := stateOwner(l); owner > 0 {
 		if err := stopAgent(agents, owner, SSHAgentLabel); err != nil {
 			return err

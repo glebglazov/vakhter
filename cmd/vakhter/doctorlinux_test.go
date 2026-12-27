@@ -10,7 +10,7 @@ import (
 )
 
 // useLinux turns the healthy Mac of newWorld into a healthy Linux gateway: the
-// systemd units are the jobs, there is no prompt program, the socket folder is
+// systemd units are the jobs, the socket folder is
 // gone until the unit makes it, and the CA is trusted through the run bundle.
 func (w *world) useLinux(t *testing.T) {
 	t.Helper()
@@ -29,13 +29,13 @@ func (w *world) useLinux(t *testing.T) {
 	t.Setenv("SSL_CERT_FILE", filepath.Join(w.g.public, "ca.pem")) // a file of certificates stands in for the public roots
 }
 
-func TestDoctorPassesEveryCheckOnAHealthyLinuxGatewayAndHasNoTouchID(t *testing.T) {
+func TestDoctorPassesEveryCheckOnAHealthyLinuxGateway(t *testing.T) {
 	w := newWorld(t, worldOptions{})
 	w.useLinux(t)
 	out, _ := w.doctor(t)
 	has(t, out, "✓ state, public and socket folders", "✓ daemon loaded: vakhter.service",
 		"✓ certificate renewal job loaded: vakhter-cert.timer", "✓ socket answers this user", "✓ gateway CA trusted by this user")
-	for _, not := range []string{"Touch ID", "keychain", "✗"} {
+	for _, not := range []string{"keychain", "✗"} {
 		if strings.Contains(out, not) {
 			t.Errorf("a healthy Linux gateway shows %q:\n%s", not, out)
 		}

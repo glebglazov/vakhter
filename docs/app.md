@@ -1,8 +1,8 @@
 # The vakhter app
 
 With the app on an iPhone, iPad or Mac, you approve the requests of your agents
-with one look or touch. No passkey is needed for this. You still approve a
-policy on the approval page.
+and each change of the policy with one look or touch. No passkey is needed for
+this.
 
 The first device is an iPhone or iPad. Only these can change the list of your
 computers and devices, so a program that takes over a Mac cannot add itself.
@@ -93,9 +93,6 @@ ends by itself. When you approve on another device, the panel closes. When you
 close it, it stays closed until the next request, and the menu bar shows
 how many wait.
 
-While the app runs, the older Touch ID dialog of that Mac stays quiet for a
-request. It still asks for a policy.
-
 The app reaches the vakhter of its own Mac without Tailscale. It needs
 Tailscale for the other computers.
 
@@ -104,10 +101,43 @@ Tailscale for the other computers.
 The key is in the chip of the Mac. Each approval needs a finger, and macOS lets
 only a program with your Apple signature use the key. But a program can sign
 itself with the Apple certificate in your keychain, and then ask for your finger
-with words of its own. So on a Mac where agents run, open **Keychain Access**,
-find the private key of your "Apple Development" certificate, and on **Access
-Control** choose **Confirm before allowing access**. Then macOS asks you each
-time that a program signs with it.
+with words of its own. A touch on a Mac counts for every gateway, so this can
+change the policy of all of them. Touch the sensor only when you expect a
+question, and when the panel of vakhter shows it.
+
+On a Mac where you do not accept this, do not install the app. Approve on the
+iPhone.
+
+## Approve a policy
+
+Stage the files on any gateway and ask for the approval there:
+
+```sh
+vakhter policy stage && vakhter policy approve
+```
+
+The app shows what changes in the files. It writes this text by itself, from the
+files and the last version that it knows. Below it comes what the gateway says:
+which secrets it loads, and if it makes a new CA. One approval changes the policy
+on every gateway of the list. A gateway that is off gets it when it is back.
+
+With no earlier version, the app shows all files. This is so for the first
+policy that you approve in an app.
+
+A computer with a new name and the same key shows as one line, and not as a
+removal and an addition of all its lines.
+
+| The app says | What to do |
+| --- | --- |
+| It runs policy version N, and not the newest one yet | Wait. The app and the other gateways bring it the new one. If it stays, its log says why |
+| It runs policy version N, which does not fit | Two devices approved at the same time. Press **Repair the policy**, or approve the next change. Both give every gateway the same files again |
+| It runs policy version N of an app that is not on your list | You used `pair --replace`. The old policy runs on. Press **Read the policy** and approve it |
+| Runs only here | Somebody approved it on the web page of that gateway, or used `--removals-now`. The next version from an app replaces it |
+
+### With no app
+
+The link of `vakhter policy approve` opens the approval page. A tap there with a
+passkey changes the policy of that gateway only.
 
 ## Notices
 
@@ -157,12 +187,7 @@ When the hub is off, a gateway sends its own notices to the web page, if you
 turned them on there. The app still shows each request while it is open.
 
 If you also have the approval page on your Home Screen, you get each request
-twice. Turn off its notices only when you do not need them for a policy: a
-policy that waits for your approval sends its notice only there.
-
-Before you install a vakhter from before this version, take `notices_to` out
-of `gateway:` and approve that policy. The old version does not know the line,
-and does not start with it.
+twice. You can turn off its notices there.
 
 ## Take something off
 
@@ -178,10 +203,29 @@ lost all of them, run this on each gateway, and pair the new one:
 sudo vakhter pair --replace
 ```
 
+The policy runs on. The new app shows all of its files, and you approve them
+once.
+
 A new face or finger on the device ends its approve key, so nobody can add
 their own and approve. Then the app says that this device cannot approve. It
 is the same as a lost device. On a Mac, choose **Start again** and scan the new
 code with your iPhone. It takes the place of the old one on the list.
+
+## Update vakhter
+
+Update every gateway and every app before the next policy change. An old and a
+new version do not read each other's signed policy. Until then, the old policy
+runs on.
+
+To go back to a version that has no policy in the app:
+
+1. Take `notices_to` out of `gateway:`, and put back each line that you took out
+   for the new version, such as `key`. Approve this on the web page of each
+   gateway: the old version reads the files of its own gateway.
+2. If `vakhter status` says that a new CA waits, run `vakhter ca trust`. With a CA
+   that does not cover the policy, the old version does not start.
+3. Install the old version.
+4. For Touch ID on the Mac, run `vakhter proof enroll --touch-id` again.
 
 ## Test the app
 

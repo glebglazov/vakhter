@@ -22,12 +22,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/glebglazov/vakhter/internal/approval"
 	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/audit"
-	"github.com/glebglazov/vakhter/internal/codeid"
+	"github.com/glebglazov/vakhter/internal/gatewayca"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
-	"github.com/glebglazov/vakhter/internal/prompt"
 	"github.com/glebglazov/vakhter/internal/proof"
 	"github.com/glebglazov/vakhter/internal/proxy"
 	"github.com/glebglazov/vakhter/internal/secrets"
@@ -68,15 +68,11 @@ type Config struct {
 	// Peer reads who is at the other end of a connection. Default: the kernel's
 	// answer (LOCAL_PEERCRED and LOCAL_PEERPID). Tests put their own.
 	Peer func(*net.UnixConn) (Peer, error)
-	// Code reads the code signature of the process at the other end of a
-	// connection. Default: the kernel's and the Security framework's answer.
-	Code func(*net.UnixConn) (codeid.Identity, error)
-	// PromptBinary and PromptPlist are the installed prompt program and its
-	// LaunchAgent plist. The gateway takes the program's connection only when
-	// it runs from PromptBinary and root owns both files. Empty: no program.
-	PromptBinary, PromptPlist string
-	// RootUID is the uid that must own those files. Default 0; tests put their own.
-	RootUID    int
+	// CAWaits: a person must trust a new gateway CA before programs do, as on
+	// macOS. The CA for the new hosts of a policy then waits beside the one
+	// that runs, until vakhter ca trust. False: it runs at once.
+	CAWaits bool
+
 	ProofWait  time.Duration // default 60 s
 	UseWait    time.Duration // how long a call holds for an approval on use; default 30 s
 	EnrollWait time.Duration // default 5 min
@@ -112,7 +108,6 @@ type Server struct {
 	approvers *proof.Approvers
 	notices   notices
 	apple     *apple
-	touch     *touchID
 	// key signs what this gateway sends to another gateway, and the policy of
 	// the other gateway lists its public half.
 	key gatewaykey.Key
@@ -121,6 +116,7 @@ type Server struct {
 	cur     proxy.State
 	haveCur bool
 	view    atomic.Pointer[view]
+	nextCA  *gatewayca.CA // waits for vakhter ca trust; nil: none does
 
 	pmu     sync.Mutex // the pending proofs and registrations
 	pending map[string]*pendingOp
@@ -136,9 +132,10 @@ type Server struct {
 
 	hub hubLast // the last answer of the notice hub
 
-	// signed is the policy version that runs and the newest signed policy,
-	// as state/policy-version.json keeps them. mu guards it.
-	signed versionState
+	// shared is the policy versions that an app signed, and runs the number of
+	// the version that runs. Only a holder of mu changes them.
+	shared atomic.Pointer[sharedPolicy]
+	runs   atomic.Uint64
 	// carry wakes carryPolicy when there is a new signed policy to send.
 	carry chan struct{}
 
@@ -158,9 +155,6 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.Peer == nil {
 		cfg.Peer = ReadPeer
-	}
-	if cfg.Code == nil {
-		cfg.Code = codeid.OfPeer
 	}
 	if cfg.ProofWait == 0 {
 		cfg.ProofWait = proofWait
@@ -198,7 +192,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("gateway key: %w", err)
 	}
 	s := &Server{
-		cfg: cfg, owner: owner, key: key, notices: n, touch: newTouchID(cfg.State),
+		cfg: cfg, owner: owner, key: key, notices: n,
 		keys:      proof.OpenKeys(filepath.Join(cfg.State, "proof-keys.json")),
 		approvers: proof.OpenApprovers(filepath.Join(cfg.State, "approvers.json")),
 		pending:   map[string]*pendingOp{}, enrolls: map[string]*enrollment{}, links: map[string]*deviceLink{}, waiting: map[string]*registration{},
@@ -208,6 +202,7 @@ func New(cfg Config) (*Server, error) {
 		carry:   make(chan struct{}, 1),
 		apps:    newAppCalls(),
 	}
+	s.shared.Store(&sharedPolicy{})
 	if s.apple, err = newApple(cfg, s.logf); err != nil {
 		return nil, fmt.Errorf("notices through Apple: %w", err)
 	}
@@ -327,10 +322,6 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 		return
 	}
 	entry.Op = req.Op
-	if req.Op == prompt.AttachOp {
-		s.attachPrompt(conn, br, peer, req.Args, &entry)
-		return
-	}
 	spec, ok := ops[req.Op]
 	switch {
 	case !ok:
@@ -361,7 +352,7 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 	}
 	var proven given
 	if prep.text != "" {
-		if proven, err = s.awaitProof(ctx, prep.text+"\n\n"+askedBy(peer), prep.challenge, prep.without, gone, send); err != nil {
+		if proven, err = s.awaitProof(ctx, prep, askedBy(peer), gone, send); err != nil {
 			outcome := audit.Error
 			switch {
 			case errors.Is(err, errExpired):
@@ -431,17 +422,19 @@ type pendingOp struct {
 	accepts   []policy.ProofKind
 	proven    chan struct{}
 	isProven  bool
-	// What dispatch started, so that dropPending ends it. noticed gives the
-	// hub that took the notice, or "": nil when no notice went out.
-	noticed  <-chan string
-	prompted bool
-	given    given // set when proven closes
+	offer     *approve.PolicyOffer // for a policy change
+	// noticed gives the hub that took the notice of dispatch, or "", so that
+	// dropPending takes it back: nil when no notice went out.
+	noticed <-chan string
+	given   given // set when proven closes
 }
 
 // given is the proof that a pending operation got.
 type given struct {
-	kind      policy.ProofKind
-	assertion proof.Assertion // the passkey's signature, for a passkey
+	kind policy.ProofKind
+	// versions are what an app gave for a policy change: the version that it
+	// signed, after those that this gateway may have missed.
+	versions []approval.Signed
 }
 
 var (
@@ -462,9 +455,6 @@ func (s *Server) accepts(without ...policy.ProofKind) []policy.ProofKind {
 		if k == policy.Passkey && s.cfg.Party.Origin == "" {
 			continue
 		}
-		if k == policy.TouchID && !s.touchIDReady() {
-			continue
-		}
 		out = append(out, k)
 	}
 	if s.appsReady() && !slices.Contains(without, policy.App) {
@@ -481,8 +471,6 @@ func (s *Server) noProofReason(without []policy.ProofKind) string {
 		case slices.Contains(without, k):
 		case k == policy.Passkey:
 			why = append(why, "the policy accepts a passkey and the approval page does not run")
-		case k == policy.TouchID:
-			why = append(why, "the policy accepts Touch ID and the prompt program is not connected or no key is enrolled (run vakhter doctor)")
 		}
 	}
 	if len(why) == 0 {
@@ -494,15 +482,18 @@ func (s *Server) noProofReason(without []policy.ProofKind) string {
 // awaitProof sends the challenge of an operation and waits until a proof
 // comes, the time is up, or the client leaves. It returns the proof.
 //
-// challenge is what the passkey must sign; nil gives a random one. without
-// are proofs that may not approve it, such as Touch ID for an operation that
-// makes a Touch ID key.
-func (s *Server) awaitProof(ctx context.Context, text string, challenge []byte, without []policy.ProofKind, gone <-chan struct{}, send func(Reply)) (given, error) {
-	accepts := s.accepts(without...)
+// by names who asked; the person sees it after the text.
+func (s *Server) awaitProof(ctx context.Context, prep prepared, by string, gone <-chan struct{}, send func(Reply)) (given, error) {
+	text := prep.text + "\n\n" + by
+	accepts := s.accepts(prep.without...)
 	if len(accepts) == 0 {
-		return given{}, errors.New("no proof can be given: " + s.noProofReason(without))
+		return given{}, errors.New("no proof can be given: " + s.noProofReason(prep.without))
 	}
-	p, err := s.newPending(text, accepts, s.cfg.ProofWait, challenge)
+	var offer *approve.PolicyOffer
+	if prep.offer != nil {
+		offer = &approve.PolicyOffer{Files: prep.offer.Files, Here: append(slices.Clone(prep.offer.Here), by)}
+	}
+	p, err := s.newPendingOffer(text, accepts, s.cfg.ProofWait, offer)
 	if err != nil {
 		return given{}, err
 	}
@@ -535,34 +526,29 @@ func (s *Server) awaitProof(ctx context.Context, text string, challenge []byte, 
 }
 
 // newPending makes an operation that waits for a proof of one of accepts for
-// ttl, and lists it where the approval page finds it. The nonce is the
-// challenge: a random one when challenge is nil. A given challenge, such as
-// that of a signed policy, can be asked only once at a time.
-func (s *Server) newPending(text string, accepts []policy.ProofKind, ttl time.Duration, challenge []byte) (*pendingOp, error) {
-	if challenge == nil {
-		challenge = make([]byte, 32)
-		if _, err := rand.Read(challenge); err != nil {
-			return nil, err
-		}
+// ttl, and lists it where the approval page and the apps find it.
+func (s *Server) newPending(text string, accepts []policy.ProofKind, ttl time.Duration) (*pendingOp, error) {
+	return s.newPendingOffer(text, accepts, ttl, nil)
+}
+
+func (s *Server) newPendingOffer(text string, accepts []policy.ProofKind, ttl time.Duration, offer *approve.PolicyOffer) (*pendingOp, error) {
+	challenge := make([]byte, 32)
+	if _, err := rand.Read(challenge); err != nil {
+		return nil, err
 	}
 	p := &pendingOp{
-		nonce: base64.RawURLEncoding.EncodeToString(challenge), challenge: challenge, text: text, accepts: accepts,
+		nonce: base64.RawURLEncoding.EncodeToString(challenge), challenge: challenge, text: text, accepts: accepts, offer: offer,
 		expires: s.cfg.Now().Add(ttl), proven: make(chan struct{}),
 	}
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
-	if _, ok := s.pending[p.nonce]; ok {
-		return nil, errors.New("the same operation waits for a proof already")
-	}
 	s.pending[p.nonce] = p
 	s.apps.wake()
 	return p, nil
 }
 
-// dropPending ends a pending operation, and takes back what dispatch asked:
-// the notice on each phone and the dialog on the Mac. The one that gave the
-// proof is done already; the other must not stay as a notice or a dialog that
-// asks for nothing.
+// dropPending ends a pending operation, and takes its notice back from each
+// phone.
 func (s *Server) dropPending(p *pendingOp) {
 	s.pmu.Lock()
 	delete(s.pending, p.nonce)
@@ -571,22 +557,11 @@ func (s *Server) dropPending(p *pendingOp) {
 	if p.noticed != nil {
 		go func() { s.noticeClose(p, <-p.noticed) }()
 	}
-	if p.prompted {
-		s.closeMac(p)
-	}
 }
 
-// dispatch asks every way that the operation accepts, at once: a notice to
-// each phone for a passkey or an app, and the dialog on the Mac for Touch ID, unless the Mac app there
-// shows the same operation. The first proof wins.
+// dispatch sends a notice of the operation to each phone and app.
 func (s *Server) dispatch(p *pendingOp) {
-	if slices.Contains(p.accepts, policy.Passkey) || slices.Contains(p.accepts, policy.App) {
-		p.noticed = s.notify(p)
-	}
-	inApp := slices.Contains(p.accepts, policy.App) && s.apps.macListens(s.cfg.Now())
-	if slices.Contains(p.accepts, policy.TouchID) && !inApp {
-		s.askMac(p)
-	}
+	p.noticed = s.notify(p)
 }
 
 // markProven ends the wait of the pending operation, once, when its proof
@@ -643,7 +618,6 @@ func (s *Server) Prove(nonce string, a proof.Assertion) error {
 		if err != nil {
 			return err
 		}
-		p.given.assertion = a
 		// The new sign count is kept before the operation runs, so a replay of
 		// this assertion fails even if the gateway stops now.
 		return s.keys.Update(key)

@@ -1,5 +1,7 @@
 # The gateway runs on Linux with systemd and passkey proofs only
 
+> **Changed by [ADR 0082](0082-the-touch-id-program-goes-away.md):** the prompt program is gone on the Mac too, and `touch_id` in a policy is a warning on every system.
+
 This extends [ADR 0032](0032-a-passkey-on-the-phone-is-the-proof-on-every-machine.md) and [ADR 0040](0040-the-mac-prompt-program-gives-a-touch-id-proof-asked-with-the-phone-passkey.md). The first target is `hetzner-workbench`, Ubuntu 24.04 with systemd. `vakhter setup`, `vakhter doctor` and `vakhter serve` are the same commands on the Mac and on Linux. The control protocol, the proxy on `127.0.0.1:7841`, the approval page, `tailscale cert`, Web Push, the vault handoff and the start notice do not change.
 
 ## D1. No Touch ID on Linux. Safari on the Mac is one more passkey device.

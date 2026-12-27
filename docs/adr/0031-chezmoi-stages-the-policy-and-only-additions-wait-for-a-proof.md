@@ -1,5 +1,7 @@
 # chezmoi stages the policy, removals apply at once, and additions wait for one proof
 
+> **Changed by [ADR 0079](0079-a-staged-policy-waits-whole.md):** a removal waits with the rest. `--removals-now` applies the removals on one gateway.
+
 > **Changed by [ADR 0067](0067-the-approval-text-is-a-diff-of-the-policy-files.md)**: the prompt shows a unified diff of the policy files, not each change in the gateway's own words.
 
 `vakhter policy stage DIR` sends a new policy over the socket and never waits for a person. A `run_onchange_` script of chezmoi runs it, so `chezmoi apply` never blocks. The tool gateway compares the staged policy with the current one. A change that only takes rights away applies at once. A change that adds rights waits, and one proof approves all waiting changes together. The prompt lists each change in the gateway's own text.

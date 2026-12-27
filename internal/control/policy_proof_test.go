@@ -17,7 +17,10 @@ func grantsOf(t *testing.T, r *rig, caller string) map[string][]string {
 func TestARemovalCannotComeBackWithNoProof(t *testing.T) {
 	r := newRig(t, defaultFiles())
 	both := strings.NewReplacer("grants: {github: you}", "grants: {}", "hosts: [api.github.com]", "hosts: [api.github.com, uploads.github.com]").Replace(basePolicy)
-	r.stage(map[string]string{"all.yaml": both})
+	if r.stage(map[string]string{"all.yaml": both}); len(grantsOf(t, r, "gleb")) == 0 {
+		t.Fatal("a removal applied with no approval and no flag")
+	}
+	r.removeNow(map[string]string{"all.yaml": both})
 	if g := grantsOf(t, r, "gleb"); len(g) != 0 {
 		t.Fatalf("the removal did not apply: %v", g)
 	}
@@ -36,7 +39,7 @@ func TestAnApproveFailsWhenTheRunningPolicyChangedAfterItsText(t *testing.T) {
 	r.stage(map[string]string{"all.yaml": added})
 	s := r.open(r.owner, "policy.approve", nil)
 	ch := s.challenge()
-	r.stage(map[string]string{"all.yaml": strings.Replace(added, "grants: {github: you}", "grants: {}", 1)})
+	r.removeNow(map[string]string{"all.yaml": strings.Replace(added, "grants: {github: you}", "grants: {}", 1)})
 	if err := r.srv.Prove(ch.Nonce, r.assertion(ch.Nonce)); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +53,7 @@ func TestAnApproveFailsWhenTheRunningPolicyChangedAfterItsText(t *testing.T) {
 
 func TestTheApproveTextShowsTheReferenceOfANewTool(t *testing.T) {
 	r := newRig(t, defaultFiles())
-	r.stage(map[string]string{"all.yaml": "callers:\n  gleb: {kind: human}\n  coding: {kind: agent, session_ttl: 12h}\n"})
+	r.removeNow(map[string]string{"all.yaml": "callers:\n  gleb: {kind: human}\n  coding: {kind: agent, session_ttl: 12h}\n"})
 	swapped := strings.Replace(basePolicy, "agent: op://Gateway/github-agent/token", "agent: op://Gateway/github-you/token", 1)
 	r.stage(map[string]string{"all.yaml": swapped})
 	ch := r.open(r.owner, "policy.approve", nil).challenge()

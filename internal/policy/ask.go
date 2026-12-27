@@ -138,6 +138,17 @@ func Deprecations(files map[string][]byte) []string {
 		if err != nil {
 			continue
 		}
+		noTouchID := func(where string, proofs []string) {
+			if slices.Contains(proofs, touchID) {
+				out = append(out, fmt.Sprintf("policy %s: %s: proofs: touch_id does nothing any more: remove it, because a later version of vakhter will not read it; the vakhter app on the Mac asks for the finger, and it needs no word in the policy", path, where))
+			}
+		}
+		if f.Gateway != nil {
+			noTouchID("gateway", f.Gateway.Proofs)
+		}
+		for _, name := range sortedNames(f.Members) {
+			noTouchID("gateways: "+name, f.Members[name].Proofs)
+		}
 		for _, name := range sortedNames(f.Callers) {
 			if len(f.Callers[name].Approvals) > 0 {
 				out = append(out, fmt.Sprintf("policy %s: caller %s: approvals is the old name of ask; rename it to ask, because a later version of vakhter will not read approvals", path, name))

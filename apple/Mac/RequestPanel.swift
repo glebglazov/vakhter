@@ -65,7 +65,8 @@ struct RequestsView: View {
             rows(whole: true)
             ScrollView { rows(whole: false) }
         }
-        .frame(width: 440)
+        // The lines of a policy file are longer than those of a request.
+        .frame(width: model.waiting.contains { $0.request.policy != nil } ? 680 : 440)
         .frame(maxHeight: 560)
     }
 
@@ -86,6 +87,7 @@ struct RequestsView: View {
 
 /// A request with the sensor, or with the button after the sensor stopped.
 private struct PanelRow: View {
+    @Environment(Model.self) private var model
     let waiting: Waiting
     let listens: Bool
     @State private var stopped = false
@@ -95,10 +97,11 @@ private struct PanelRow: View {
         #if SANDBOX
         RequestRow(waiting: waiting) // its key asks for no finger
         #else
-        if listens, !stopped {
+        if listens, !stopped, let change = try? model.change(for: waiting) as PolicyChange?? {
             VStack(alignment: .leading, spacing: 10) {
-                RequestText(waiting: waiting)
-                TouchToApprove(waiting: waiting) { (stopped, error) = (true, $0) }
+                RequestText(waiting: waiting, change: change)
+                // Another text needs another finger.
+                TouchToApprove(waiting: waiting, change: change) { (stopped, error) = (true, $0) }.id(change)
             }
             .padding(.vertical, 4)
         } else {
@@ -112,6 +115,7 @@ private struct PanelRow: View {
 private struct TouchToApprove: View {
     @Environment(MacModel.self) private var model
     let waiting: Waiting
+    let change: PolicyChange?
     let stopped: (String?) -> Void
     @State private var context = LAContext()
     @State private var gone = false
@@ -128,7 +132,7 @@ private struct TouchToApprove: View {
                     // A finger that is on its way to something else must not approve this.
                     try await Task.sleep(for: .seconds(1))
                     if gone { return }
-                    try await model.approve(waiting, in: context)
+                    try await model.approve(waiting, change, in: context)
                 } catch {
                     if !gone { stopped(error is CancellationError ? nil : error.localizedDescription) }
                 }

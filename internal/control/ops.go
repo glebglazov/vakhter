@@ -13,11 +13,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/callers"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/proof"
 	"github.com/glebglazov/vakhter/internal/secrets"
+	"github.com/glebglazov/vakhter/internal/sharedpolicy"
 )
 
 // op is one operation of the socket. prepare checks the arguments against the
@@ -35,16 +37,19 @@ type prepared struct {
 	text string // empty: no proof needed
 	// without are proofs that may not approve this operation.
 	without []policy.ProofKind
-	// challenge is what a passkey must sign; nil: a random one.
-	challenge []byte
-	run       func(c *call) (any, error)
+	// offer is set for a policy change. An app then signs a policy version with
+	// its files, and not the text.
+	offer *approve.PolicyOffer
+	run   func(c *call) (any, error)
 }
 
 // ops is every operation, with its proof rule in its prepare:
 //
 //	status, token.list, token.revoke, policy.show, policy.stage, proof.list,
-//	audit.read   no proof (a revoke and a removal only take rights away; a
-//	             stage only ever adds to the waiting policy)
+//	audit.read   no proof (a revoke only takes rights away; a stage only
+//	             waits, or with RemovalsNow takes rights away)
+//	ca.trust     no proof: it starts to use the CA that a proof let the gateway
+//	             make, and that CA covers the hosts of approved policies only
 //	token.issue  a proof for a human caller, none for an agent
 //	intent.register no proof: it takes a valid gateway token, and an intent
 //	             only adds text to the approval requests of that token
@@ -69,8 +74,6 @@ type prepared struct {
 //	vault.handoff, vault.receive   root, no proof: the root process that
 //	             restarts the daemon carries the owner's loaded secrets from
 //	             the old daemon to the new one, through its own memory
-//	touchid.enroll a proof that is not Touch ID: it makes the Mac's key in the
-//	             prompt program and keeps its public key
 //	proof.reset  root (sudo is its proof): removes every passkey, for a lost phone
 var ops = map[string]op{
 	"status":          {prepare: prepareStatus},
@@ -82,6 +85,7 @@ var ops = map[string]op{
 	"policy.stage":    {prepare: preparePolicyStage},
 	"policy.approve":  {prepare: preparePolicyApprove},
 	"ca.renew":        {prepare: prepareCARenew},
+	"ca.trust":        {prepare: prepareCATrust},
 	"proof.enroll":    {prepare: prepareProofEnroll},
 	"proof.confirm":   {prepare: prepareProofConfirm},
 	"proof.remove":    {prepare: prepareProofRemove},
@@ -92,7 +96,6 @@ var ops = map[string]op{
 	"device.add":      {prepare: prepareDeviceAdd},
 	"device.remove":   {prepare: prepareDeviceRemove},
 	"device.list":     {prepare: prepareDeviceList},
-	"touchid.enroll":  {prepare: prepareTouchIDEnroll},
 	"app.call":        {prepare: prepareAppCall, quiet: true},
 	"audit.read":      {prepare: prepareAuditRead},
 	"secrets.needs":   {prepare: prepareSecretsNeeds},
@@ -128,6 +131,10 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		}
 		s.mu.Lock()
 		sha := s.cur.CA.SHA1()
+		var next *NextCA
+		if s.nextCA != nil {
+			next = &NextCA{CertPath: s.nextCA.CertPath(), SHA1: s.nextCA.SHA1(), Hosts: s.cur.CA.Uncovered(s.nextCA.Hosts())}
+		}
 		s.mu.Unlock()
 		devices, err := s.approvers.Load()
 		if err != nil {
@@ -147,8 +154,8 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 			SecretsFrom: me.SecretsFrom, OwnerLoadRefused: me.OwnerLoad == policy.OwnerLoadRefused,
 			NoticeHub: hub, NoticeHubLast: s.hub.get(hub), NoticesFor: s.noticesFor(), Apple: s.apple.status(s.rosterNow()),
 			Name: s.cfg.Name, GatewayKey: s.key.Public().String(), PasskeyAddress: s.cfg.Party.ID,
-			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", PageAddress: strings.TrimPrefix(s.cfg.Party.Origin, "https://"), Passkeys: usable, Devices: len(devices), OtherAddress: otherAddress, Notices: s.Notices(), TouchID: s.touchIDStatus(),
-			Waiting: v.waiting(), PolicyVersion: s.policyVersion(v), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha,
+			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", PageAddress: strings.TrimPrefix(s.cfg.Party.Origin, "https://"), Passkeys: usable, Devices: len(devices), OtherAddress: otherAddress, Notices: s.Notices(),
+			Waiting: v.waiting(), PolicyVersion: s.policyVersion(), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha, NextCA: next,
 			BinarySHA256: s.cfg.BinarySHA256, Roster: s.rosterStatus(),
 		}, nil
 	})
@@ -260,12 +267,14 @@ func preparePolicyShow(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 				}
 			}
 		}
-		return PolicyShow{Running: v.approved.OnGateway(s.cfg.Name), Waiting: v.waiting(), Version: s.policyVersion(v), Deprecations: deprecations}, nil
+		return PolicyShow{Running: v.approved.OnGateway(s.cfg.Name), Waiting: v.waiting(), Version: s.policyVersion(), Deprecations: deprecations}, nil
 	})
 }
 
-// policy.stage needs no proof. The part of the staged policy that takes rights
-// away applies at once; each addition waits for policy.approve.
+// policy.stage needs no proof, for the staged policy only waits: what it takes
+// away stays until policy.approve too, so that a rename or a move of a secret
+// happens in one step. RemovalsNow takes the removals out of the policy that
+// runs here at once.
 func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
 	a, err := decode[StageArgs](args)
 	if err != nil {
@@ -282,45 +291,42 @@ func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 	if err := whole.CheckGatewayNames(); err != nil {
 		return prepared{}, err
 	}
-	staged, err := s.loadPolicy(files, false)
-	if err != nil {
+	if err := sharedpolicy.CheckFiles(files); err != nil {
 		return prepared{}, err
-	}
-	// Staging is where a policy meets this gateway. An ignored proof kind
-	// would make two machines with one policy file differ without a word.
-	if slices.Contains(staged.Gateway.Proofs, policy.TouchID) && s.cfg.PromptBinary == "" {
-		return prepared{}, errors.New("the policy lists touch_id in the proofs of this gateway, but this gateway has no Touch ID prompt program (only a Mac has one): list touch_id only in the proofs of the Mac's entry in gateways:")
 	}
 	return immediate(func(c *call) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		before := s.view.Load()
-		v, changes, err := s.settle(c.ctx, before.approvedFiles, files, &load{})
+		runs := s.view.Load().approvedFiles
+		if a.RemovalsNow {
+			var err error
+			if runs, err = s.meet(runs, files); err != nil {
+				return nil, err
+			}
+		}
+		shared := s.shared.Load()
+		v, changes, err := s.settle(c.ctx, runs, files, shared.files, &load{})
 		if err != nil {
 			return nil, err
-		}
-		appliedNow := changes
-		signedChanges, version, err := s.applyWaiting(c.ctx)
-		if err != nil {
-			return nil, fmt.Errorf("a signed policy waits for these files, but it did not apply: %w", err)
-		}
-		if version > 0 {
-			v = s.view.Load()
-			changes = append(changes, signedChanges...)
-			c.entry.Reason = fmt.Sprintf("applied the signed policy version %d", version)
 		}
 		c.entry.Changes = changes
 		if len(changes) > 0 {
 			c.entry.Outcome = audit.Reloaded
 		}
-		res := StageResult{Applied: !v.hasStaged(), Removals: appliedNow, Additions: v.waiting(), Version: version, Deprecations: policy.Deprecations(files)}
-		return res, nil
+		return StageResult{
+			Applied: !v.hasStaged(), Removals: changes, Additions: v.waiting(), Deprecations: policy.Deprecations(files),
+			Earlier: shared.earlier(files), Version: s.runs.Load(),
+		}, nil
 	})
 }
 
 // policy.approve needs a proof, and the text is the diff of what waits
 // (ADR 0067). It applies the bytes that it reads here, not what the staged
-// folder holds when the proof comes. The owner may send values for the secrets of the staged
+// folder holds when the proof comes. An app gives its proof as a policy
+// version, which this gateway then carries to the others. A tap on the
+// approval page applies the files on this gateway only.
+//
+// The owner may send values for the secrets of the staged
 // policy that the owner reads, as secrets.load takes them; they load in the
 // same step, so one proof covers the policy and its secrets, and the text
 // lists them in its loads file. When the staged policy adds hosts that the
@@ -334,15 +340,12 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 	s.mu.Lock()
 	v := s.view.Load()
 	var ws []want
-	var caHosts, caMissing []string
-	var caOld string
+	var caHosts []string
 	if v.hasStaged() {
 		ws = s.stagedWants(v)
-		if caHosts, caMissing = s.caRenewal(v.staged); len(caMissing) > 0 {
-			caOld = caText(s.cur.CA.SHA1(), s.cur.CA.Hosts())
-		}
+		caHosts, _ = s.caRenewal(v.staged)
 	}
-	version := s.signed.next()
+	caOld := s.caNow()
 	s.mu.Unlock()
 	if !v.hasStaged() {
 		return prepared{}, errors.New("no policy change waits")
@@ -355,35 +358,46 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 		return prepared{}, fmt.Errorf("%w; the staged policy changed since secrets.needs, run policy approve again", err)
 	}
 	base, captured, staged := v.approvedFiles, v.stagedFiles, v.staged
-	hash := policy.HashFiles(captured)
-	lines := append([]string{approvalHeader(version, hash.Short())}, v.waiting()...)
+	var here []string // what the proof does on this gateway only
 	if len(covered) > 0 {
-		lines = append(lines, fileDiff(loadsFile, "", loadsText(covered))...)
+		here = append(here, fileDiff(loadsFile, "", loadsText(covered))...)
 	}
-	if len(caMissing) > 0 {
-		lines = append(lines, fileDiff(caFile, caOld, caText(madeAfterTheTap, caHosts))...)
+	if caHosts != nil {
+		here = append(here, fileDiff(caFile, caOld, caText(madeAfterTheTap, caHosts))...)
 	}
-	text := strings.Join(lines, "\n")
-	// An app does not sign a policy version yet, so its approval would leave
-	// the other gateways with the old policy.
-	return prepared{text: text, challenge: policyChallenge(version, hash), without: []policy.ProofKind{policy.App}, run: func(c *call) (any, error) {
+	lines := slices.Concat([]string{approvalHeader(s.cfg.Name, policy.HashFiles(captured).Short())}, v.waiting(), here)
+	var without []policy.ProofKind
+	if v.runsStaged() {
+		if !s.appsReady() {
+			return prepared{}, errors.New("these files run here already, and only the vakhter app approves them for the other gateways: pair it with sudo vakhter pair")
+		}
+		without = append(without, policy.Passkey)
+	}
+	offer := &approve.PolicyOffer{Files: captured, Here: here}
+	return prepared{text: strings.Join(lines, "\n"), offer: offer, without: without, run: func(c *call) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		now := s.view.Load()
-		// The text lists the additions to the policy that ran at prepare. If
-		// that policy changed, the commit would give more than the text says.
+		// The text is a diff from the policy that ran at prepare. If that
+		// policy changed, the commit would give more than the text says.
 		if !sameFiles(now.approvedFiles, base) {
 			return nil, errors.New("the running policy changed while the proof was pending; run policy approve again")
 		}
-		signed := c.proof.kind == policy.Passkey
-		if signed {
-			if err := s.signed.newer(version); err != nil {
-				return nil, fmt.Errorf("another gateway signed a policy while the proof was pending (%w); run policy approve again", err)
+		var next *sharedPolicy
+		var sharedFiles map[string][]byte
+		if c.proof.kind == policy.App {
+			var took bool
+			if next, took, err = s.checkVersions(c.proof.versions, captured); err != nil {
+				return nil, fmt.Errorf("%w; run policy approve again", err)
 			}
+			if !took {
+				return nil, errors.New("this gateway has the policy version already")
+			}
+			sharedFiles = next.files
 		}
 		// A new CA only with a text that names it. The CA that runs now may
 		// cover more than at prepare, after a ca.renew, never less.
-		if _, missing := s.caRenewal(staged); len(missing) > 0 {
+		if hosts, _ := s.caRenewal(staged); hosts != nil {
 			if caHosts == nil {
 				return nil, errors.New("the gateway CA changed while the proof was pending; run policy approve again")
 			}
@@ -392,7 +406,7 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 			}
 		}
 		// What was staged after the prepare step waits as it did before.
-		_, changes, err := s.settle(c.ctx, captured, now.stagedFiles, plan)
+		_, changes, err := s.settle(c.ctx, captured, now.stagedFiles, sharedFiles, plan)
 		if err != nil {
 			return nil, err
 		}
@@ -401,18 +415,22 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 			changes = append(changes, fileDiff(caFile, caOld, caText(res.CA.NewSHA1, caHosts))...)
 		}
 		c.entry.Outcome, c.entry.Changes = audit.Reloaded, changes
-		if signed {
-			// The policy is written first, so a stop here leaves the
-			// version behind it, and no gateway gets a signature for files
-			// that this one did not apply.
-			if err := s.signNew(signedPolicy{Version: version, Hash: hash, Assertion: c.proof.assertion}); err != nil {
-				return nil, fmt.Errorf("the policy is approved here, but its signature was not kept for the other gateways: %w", err)
+		if next != nil {
+			// The policy is written first, so no gateway gets a version that
+			// this one did not apply.
+			if err := s.keepShared(next); err != nil {
+				return nil, fmt.Errorf("the policy is approved here, but its version was not kept for the other gateways: %w", err)
 			}
-			res.Version = version
+			res.Version = next.newest().Version
+			c.entry.Reason = fmt.Sprintf("policy version %d", res.Version)
+			go s.noticePolicy(res.Version)
 		}
 		if len(covered) > 0 {
 			res.Loaded = countBySource(covered)
-			c.entry.Reason = "loaded " + describeCounts(len(covered), res.Loaded)
+			if c.entry.Reason != "" {
+				c.entry.Reason += ", "
+			}
+			c.entry.Reason += "loaded " + describeCounts(len(covered), res.Loaded)
 		}
 		return res, nil
 	}}, nil
@@ -424,24 +442,52 @@ func prepareCARenew(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 	s.mu.Lock()
 	v := s.view.Load()
 	hosts := s.hostsOf(v.approved, v.staged)
-	old := caText(s.cur.CA.SHA1(), s.cur.CA.Hosts())
+	old := s.caNow()
 	s.mu.Unlock()
 	text := strings.Join(append([]string{"ca renew"}, fileDiff(caFile, old, caText(madeAfterTheTap, hosts))...), "\n")
 	return prepared{text: text, run: func(c *call) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		l := &load{}
-		if err := s.renewCA(l, hosts); err != nil {
+		if err := s.replaceCA(l, hosts); err != nil {
 			return nil, err
 		}
 		now := s.view.Load()
-		if _, _, err := s.settle(c.ctx, now.approvedFiles, now.stagedFiles, l); err != nil {
+		if _, _, err := s.settle(c.ctx, now.approvedFiles, now.stagedFiles, s.shared.Load().files, l); err != nil {
 			return nil, err
 		}
 		res := s.renewed(l)
 		c.entry.Outcome, c.entry.Changes = audit.Reloaded, fileDiff(caFile, old, caText(res.NewSHA1, hosts))
 		return *res, nil
 	}}, nil
+}
+
+// ca.trust starts to use the gateway CA that waits. The caller names the one
+// that it trusts now, so that a CA made in the meantime does not run untrusted.
+func prepareCATrust(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[CATrustArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
+	return immediate(func(c *call) (any, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.nextCA == nil {
+			return nil, errors.New("no gateway CA waits")
+		}
+		if s.nextCA.SHA1() != a.SHA1 {
+			return nil, errors.New("another gateway CA waits now: run vakhter ca trust again")
+		}
+		old, hosts := s.caNow(), s.nextCA.Hosts()
+		l := &load{newCA: s.nextCA.In(s.cfg.State, s.cfg.Public)}
+		now := s.view.Load()
+		if _, _, err := s.settle(c.ctx, now.approvedFiles, now.stagedFiles, s.shared.Load().files, l); err != nil {
+			return nil, err
+		}
+		res := s.renewed(l)
+		c.entry.Outcome, c.entry.Changes = audit.Reloaded, fileDiff(caFile, old, caText(res.NewSHA1, hosts))
+		return *res, nil
+	})
 }
 
 // proof.enroll needs a proof, or a root peer while no passkey can approve. Its
@@ -839,16 +885,14 @@ func prepareSourceSet(s *Server, _ Peer, args json.RawMessage) (prepared, error)
 }
 
 // policyVersion is the version part of status and policy.show.
-func (s *Server) policyVersion(v *view) PolicyVersion {
-	s.mu.Lock()
-	vs := s.signed
-	s.mu.Unlock()
-	out := PolicyVersion{Runs: vs.Runs}
-	if w := vs.waiting(); w != nil {
-		out.Signed, out.SignedFiles = w.Version, w.Hash.Short()
+func (s *Server) policyVersion() PolicyVersion {
+	local, err := s.localChanges()
+	if err != nil {
+		s.logf("compare the policy with the shared one: %v", err)
 	}
-	if v.hasStaged() {
-		out.StagedFiles = policy.HashFiles(v.stagedFiles).Short()
+	out := PolicyVersion{Runs: s.runs.Load(), Local: local}
+	if p := s.shared.Load(); len(p.chain) > 0 {
+		out.Files = p.newest().Files.Short()
 	}
 	return out
 }

@@ -1,5 +1,7 @@
 # The Mac app approves, and never changes the roster
 
+> **Changed by [ADR 0078](0078-the-apps-sign-the-policy-and-its-files-travel-with-the-signature.md) and [ADR 0082](0082-the-touch-id-program-goes-away.md):** the Mac app also signs the policy, and the Touch ID program is gone.
+
 ADR 0072 lets a Mac app approve and keeps the roster to phones. This says how a Mac app joins, how it reaches the gateways, and what it guards against. An agent of the owner can run on the same Mac, as the same user.
 
 ## What is decided

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -118,16 +119,23 @@ func TestARequestOfTheMacReachesTheAppThroughTheHubAndItsEndTakesItsPlace(t *tes
 	}
 }
 
-func TestANewPolicyVersionReachesTheAppsOnce(t *testing.T) {
+func TestAPolicyChangeAndItsEndReachTheApps(t *testing.T) {
 	h := newAppleHub(t)
-	for _, r := range []*rig{h.hz, h.mac} {
-		r.stage(map[string]string{"all.yaml": h.next})
+	p := &pairedPair{signedPair: h.signedPair, phone: h.app, macURL: h.macURL, hzURL: h.hubURL}
+	p.mustApprove(1, h.next)
+	var kinds []appKind
+	for len(kinds) < 3 {
+		got := open(t, h.apple.Next(t))
+		kinds = append(kinds, got.Kind)
+		if got.Kind == policyRuns && got.APS.Alert.Body != "Policy version 1 runs, approved on macbook-tds-1." {
+			t.Errorf("%+v", got)
+		}
 	}
-	// A policy waits for the approval page, so the app gets no request.
-	version := h.approveOnMac().Version
-	got := open(t, h.apple.Next(t))
-	if got.Kind != policyRuns || version != 1 || got.APS.Alert.Body != "Policy version 1 runs, approved on macbook-tds-1." {
-		t.Errorf("%+v", got)
+	slices.Sort(kinds)
+	want := []appKind{policyRuns, requestClosed, requestWaits}
+	slices.Sort(want)
+	if !slices.Equal(kinds, want) {
+		t.Errorf("notices %q, want %q", kinds, want)
 	}
 	h.apple.None(t)
 }

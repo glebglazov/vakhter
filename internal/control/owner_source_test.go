@@ -215,9 +215,9 @@ func TestLoadHoldsAValueAcrossPolicyChangesAndRefreshReplacesIt(t *testing.T) {
 	r := newRig(t, map[string]string{"all.yaml": sourcesPolicy}, func(c *Config) { c.Resolve = reads.resolve })
 	r.load(t, LoadArgs{Values: ownerValues})
 
-	// A staged removal applies at once and builds the state again.
+	// A removal applies at once and builds the state again.
 	narrow := strings.Replace(sourcesPolicy, "grants: {github: [agent, you], pagerduty: account}", "grants: {github: you, pagerduty: account}", 1)
-	if res := r.stage(map[string]string{"all.yaml": narrow}); !res.Applied {
+	if res := r.removeNow(map[string]string{"all.yaml": narrow}); !res.Applied {
 		t.Fatalf("stage: %+v", res)
 	}
 	if v, ok := r.held(secrets.ID{Tool: "github", Name: "you"}); !ok || v != "owner-you-token" {

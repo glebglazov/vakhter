@@ -1,0 +1,357 @@
+[
+  {
+    "name": "nothing changed",
+    "old": {
+      "all.yaml": "gateways:\n  mac: {key: \"ed25519:A\"}\n  server: {key: \"ed25519:B\", secrets_from: mac}\ntools:\n  github:\n    hosts: [api.github.com]\n    secrets:\n      agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}\ncallers:\n  gleb: {kind: human}\n  coding: {kind: agent, session_ttl: 12h}\n  macro: {kind: agent}\n"
+    },
+    "new": {
+      "all.yaml": "gateways:\n  mac: {key: \"ed25519:A\"}\n  server: {key: \"ed25519:B\", secrets_from: mac}\ntools:\n  github:\n    hosts: [api.github.com]\n    secrets:\n      agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}\ncallers:\n  gleb: {kind: human}\n  coding: {kind: agent, session_ttl: 12h}\n  macro: {kind: agent}\n"
+    },
+    "hash": "b71e6bfc6d2d93f25c2888c005dd50d17a20ab950b7e1289da4d6107a0edd52c",
+    "lines": []
+  },
+  {
+    "name": "all files, with no version before",
+    "old": null,
+    "new": {
+      "a/c.yaml": "c: 1\nd: 2\n",
+      "b.yaml": "b: 1\n"
+    },
+    "hash": "6a4ca60a929435eb0047892826e2a0ff888e1ab2416780c5710c8253f3901703",
+    "lines": [
+      "--- /dev/null",
+      "+++ b/a/c.yaml",
+      "@@ -0,0 +1,2 @@",
+      "+c: 1",
+      "+d: 2",
+      "--- /dev/null",
+      "+++ b/b.yaml",
+      "@@ -0,0 +1,1 @@",
+      "+b: 1"
+    ]
+  },
+  {
+    "name": "a grant added and a caller removed",
+    "old": {
+      "all.yaml": "gateways:\n  mac: {key: \"ed25519:A\"}\n  server: {key: \"ed25519:B\", secrets_from: mac}\ntools:\n  github:\n    hosts: [api.github.com]\n    secrets:\n      agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}\ncallers:\n  gleb: {kind: human}\n  coding: {kind: agent, session_ttl: 12h}\n  macro: {kind: agent}\n"
+    },
+    "new": {
+      "all.yaml": "gateways:\n  mac: {key: \"ed25519:A\"}\n  server: {key: \"ed25519:B\", secrets_from: mac}\ntools:\n  github:\n    hosts: [api.github.com]\n    secrets:\n      agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}\ncallers:\n  gleb: {kind: human, grants: {github: agent}}\n  coding: {kind: agent, session_ttl: 12h}\n"
+    },
+    "hash": "a3256e671e380951d34edc45d4e3f49f293ea7deb5870319d2d1cd6e93b61fb3",
+    "lines": [
+      "--- a/all.yaml",
+      "+++ b/all.yaml",
+      "@@ -7,6 +7,5 @@",
+      "     secrets:",
+      "       agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}",
+      " callers:",
+      "-  gleb: {kind: human}",
+      "+  gleb: {kind: human, grants: {github: agent}}",
+      "   coding: {kind: agent, session_ttl: 12h}",
+      "-  macro: {kind: agent}"
+    ]
+  },
+  {
+    "name": "a file removed and a file added",
+    "old": {
+      "a.yaml": "a: 1\n",
+      "b.yaml": "b: 1\n"
+    },
+    "new": {
+      "b.yaml": "b: 1\n",
+      "c.yaml": "c: 1\n"
+    },
+    "hash": "704caed297f6c613fa746bab963b80cb08258e5681d921f25357e7713074393f",
+    "lines": [
+      "--- a/a.yaml",
+      "+++ /dev/null",
+      "@@ -1,1 +0,0 @@",
+      "-a: 1",
+      "--- /dev/null",
+      "+++ b/c.yaml",
+      "@@ -0,0 +1,1 @@",
+      "+c: 1"
+    ]
+  },
+  {
+    "name": "near changes share a hunk and far ones do not",
+    "old": {
+      "all.yaml": "line\nlinex\nlinexx\noldxxx\nlinexxxx\nlinexxxxx\nlinexxxxxx\nline\nlinex\nlinexx\noldxxx\nlinexxxx\nlinexxxxx\nlinexxxxxx\nline\nlinex\nlinexx\nlinexxx\nlinexxxx\nlinexxxxx\nlinexxxxxx\nline\nlinex\nlinexx\nlinexxx\nlinexxxx\nlinexxxxx\nlinexxxxxx\nline\nlinex\noldxx\nlinexxx\nlinexxxx\nlinexxxxx\nlinexxxxxx\nline\nlinex\nlinexx\nlinexxx\nlinexxxx\n"
+    },
+    "new": {
+      "all.yaml": "line\nlinex\nlinexx\nnewxxx\nlinexxxx\nlinexxxxx\nlinexxxxxx\nline\nlinex\nlinexx\nnewxxx\nlinexxxx\nlinexxxxx\nlinexxxxxx\nline\nlinex\nlinexx\nlinexxx\nlinexxxx\nlinexxxxx\nlinexxxxxx\nline\nlinex\nlinexx\nlinexxx\nlinexxxx\nlinexxxxx\nlinexxxxxx\nline\nlinex\nnewxx\nlinexxx\nlinexxxx\nlinexxxxx\nlinexxxxxx\nline\nlinex\nlinexx\nlinexxx\nlinexxxx\n"
+    },
+    "hash": "3ab14a49895cb52a1758a6f45041c122e805d16aaa362fbb33c25369913ecf56",
+    "lines": [
+      "--- a/all.yaml",
+      "+++ b/all.yaml",
+      "@@ -1,14 +1,14 @@",
+      " line",
+      " linex",
+      " linexx",
+      "-oldxxx",
+      "+newxxx",
+      " linexxxx",
+      " linexxxxx",
+      " linexxxxxx",
+      " line",
+      " linex",
+      " linexx",
+      "-oldxxx",
+      "+newxxx",
+      " linexxxx",
+      " linexxxxx",
+      " linexxxxxx",
+      "@@ -28,7 +28,7 @@",
+      " linexxxxxx",
+      " line",
+      " linex",
+      "-oldxx",
+      "+newxx",
+      " linexxx",
+      " linexxxx",
+      " linexxxxx"
+    ]
+  },
+  {
+    "name": "no new line at the end",
+    "old": {
+      "all.yaml": "a: 1\nb: 2"
+    },
+    "new": {
+      "all.yaml": "a: 1\nb: 3\n"
+    },
+    "hash": "0039834d8a28c894b58b932eeb0381c96da606892932f84127d24a114ed52759",
+    "lines": [
+      "--- a/all.yaml",
+      "+++ b/all.yaml",
+      "@@ -1,2 +1,2 @@",
+      " a: 1",
+      "-b: 2",
+      "+b: 3"
+    ]
+  },
+  {
+    "name": "only the new line at the end",
+    "old": {
+      "all.yaml": "a: 1"
+    },
+    "new": {
+      "all.yaml": "a: 1\n"
+    },
+    "hash": "722afc77b1e3f2f5ae0548272092d121c9f15dc06ab500f197f268651eb39b23",
+    "lines": [
+      "--- a/all.yaml",
+      "+++ b/all.yaml"
+    ]
+  },
+  {
+    "name": "an empty file added",
+    "old": {
+      "all.yaml": "a: 1\n"
+    },
+    "new": {
+      "all.yaml": "a: 1\n",
+      "b.yaml": ""
+    },
+    "hash": "5da301d43f8ebf85b2615366ade53a84afc5bd1cb19d557f286bfbd5938a8d1e",
+    "lines": [
+      "--- /dev/null",
+      "+++ b/b.yaml"
+    ]
+  },
+  {
+    "name": "an empty file",
+    "old": {
+      "a.yaml": ""
+    },
+    "new": {
+      "a.yaml": "a: 1\n"
+    },
+    "hash": "cd2b6476b0dfe9118035a6e02331dbcdcae238a4d38ad4126834c2091190ecb4",
+    "lines": [
+      "--- a/a.yaml",
+      "+++ b/a.yaml",
+      "@@ -0,0 +1,1 @@",
+      "+a: 1"
+    ]
+  },
+  {
+    "name": "signs that hide are shown",
+    "old": {
+      "all.yaml": "a: 1\n"
+    },
+    "new": {
+      "all.yaml": "a: 1 ‮​\t# é 日本   \u0007🔑\r\n"
+    },
+    "hash": "00139802dc61f0b40dce2e472ac831889fdd5da1f4bf5e002392795bfaf745bc",
+    "lines": [
+      "--- a/all.yaml",
+      "+++ b/all.yaml",
+      "@@ -1,1 +1,1 @@",
+      "-a: 1",
+      "+a: 1 \\u{202e}\\u{200b}\t# é 日本 \\u{a0} \\u{7}🔑\\u{d}"
+    ]
+  },
+  {
+    "name": "one letter written in two ways",
+    "old": {
+      "all.yaml": "a: é\n"
+    },
+    "new": {
+      "all.yaml": "a: é\n"
+    },
+    "hash": "b9a70b53dac01e8cb31618aac23c7e40c8adde2875cd49ca97e5f6d6fa295897",
+    "lines": [
+      "--- a/all.yaml",
+      "+++ b/all.yaml",
+      "@@ -1,1 +1,1 @@",
+      "-a: é",
+      "+a: é"
+    ]
+  },
+  {
+    "name": "a computer with a new name",
+    "old": {
+      "all.yaml": "gateways:\n  mac: {key: \"ed25519:A\"}\n  server: {key: \"ed25519:B\", secrets_from: mac}\ntools:\n  github:\n    hosts: [api.github.com]\n    secrets:\n      agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}\ncallers:\n  gleb: {kind: human}\n  coding: {kind: agent, session_ttl: 12h}\n  macro: {kind: agent}\n"
+    },
+    "new": {
+      "all.yaml": "gateways:\n  laptop: {key: \"ed25519:A\"}\n  server: {key: \"ed25519:B\", secrets_from: laptop}\ntools:\n  github:\n    hosts: [api.github.com]\n    secrets:\n      agent: {reference: op://Dev/GitHub/token, gateways: [laptop, server]}\ncallers:\n  gleb: {kind: human}\n  coding: {kind: agent, session_ttl: 12h}\n  macro: {kind: agent}\n"
+    },
+    "renames": [
+      {
+        "from": "mac",
+        "to": "laptop"
+      }
+    ],
+    "hash": "9e24990a5d03a5e7bbe67115673dd70c9ad00d81c385f1534a64e60fc62b7b6c",
+    "lines": [
+      "The computer “mac” is “laptop” now, with the same key. Each “mac” in the files becomes “laptop”."
+    ]
+  },
+  {
+    "name": "a new name and one more change",
+    "old": {
+      "all.yaml": "gateways:\n  mac: {key: \"ed25519:A\"}\n  server: {key: \"ed25519:B\", secrets_from: mac}\ntools:\n  github:\n    hosts: [api.github.com]\n    secrets:\n      agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}\ncallers:\n  gleb: {kind: human}\n  coding: {kind: agent, session_ttl: 12h}\n  macro: {kind: agent}\n"
+    },
+    "new": {
+      "all.yaml": "gateways:\n  laptop: {key: \"ed25519:A\"}\n  server: {key: \"ed25519:B\", secrets_from: laptop}\ntools:\n  github:\n    hosts: [api.github.com]\n    secrets:\n      agent: {reference: op://Dev/GitHub/token, gateways: [laptop, server]}\ncallers:\n  gleb: {kind: human}\n  coding: {kind: agent, session_ttl: 24h}\n  macro: {kind: agent}\n"
+    },
+    "renames": [
+      {
+        "from": "mac",
+        "to": "laptop"
+      }
+    ],
+    "hash": "295c4a8358d9888e28f46cc72927847063957a33501ba75b903f3b43fb01b015",
+    "lines": [
+      "The computer “mac” is “laptop” now, with the same key. Each “mac” in the files becomes “laptop”.",
+      "--- a/all.yaml",
+      "+++ b/all.yaml",
+      "@@ -8,5 +8,5 @@",
+      "       agent: {reference: op://Dev/GitHub/token, gateways: [laptop, server]}",
+      " callers:",
+      "   gleb: {kind: human}",
+      "-  coding: {kind: agent, session_ttl: 12h}",
+      "+  coding: {kind: agent, session_ttl: 24h}",
+      "   macro: {kind: agent}"
+    ]
+  },
+  {
+    "name": "a new name that stays the old one in a place",
+    "old": {
+      "all.yaml": "gateways:\n  mac: {key: \"ed25519:A\"}\n  server: {key: \"ed25519:B\", secrets_from: mac}\ntools:\n  github:\n    hosts: [api.github.com]\n    secrets:\n      agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}\ncallers:\n  gleb: {kind: human}\n  coding: {kind: agent, session_ttl: 12h}\n  macro: {kind: agent}\n"
+    },
+    "new": {
+      "all.yaml": "gateways:\n  laptop: {key: \"ed25519:A\"}\n  server: {key: \"ed25519:B\", secrets_from: mac}\ntools:\n  github:\n    hosts: [api.github.com]\n    secrets:\n      agent: {reference: op://Dev/GitHub/token, gateways: [laptop, server]}\ncallers:\n  gleb: {kind: human}\n  coding: {kind: agent, session_ttl: 12h}\n  macro: {kind: agent}\n"
+    },
+    "renames": [
+      {
+        "from": "mac",
+        "to": "laptop"
+      }
+    ],
+    "hash": "a598afee308e3ea7f4ccf13ae0ba050e76a8d236f0352ad3429c4473dc1f83f6",
+    "lines": [
+      "--- a/all.yaml",
+      "+++ b/all.yaml",
+      "@@ -1,11 +1,11 @@",
+      " gateways:",
+      "-  mac: {key: \"ed25519:A\"}",
+      "+  laptop: {key: \"ed25519:A\"}",
+      "   server: {key: \"ed25519:B\", secrets_from: mac}",
+      " tools:",
+      "   github:",
+      "     hosts: [api.github.com]",
+      "     secrets:",
+      "-      agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}",
+      "+      agent: {reference: op://Dev/GitHub/token, gateways: [laptop, server]}",
+      " callers:",
+      "   gleb: {kind: human}",
+      "   coding: {kind: agent, session_ttl: 12h}"
+    ]
+  },
+  {
+    "name": "a new name that was another computer",
+    "old": {
+      "all.yaml": "gateways:\n  mac: {key: \"ed25519:A\"}\n  server: {key: \"ed25519:B\", secrets_from: mac}\ntools:\n  github:\n    hosts: [api.github.com]\n    secrets:\n      agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}\ncallers:\n  gleb: {kind: human}\n  coding: {kind: agent, session_ttl: 12h}\n  macro: {kind: agent}\n# laptop\n"
+    },
+    "new": {
+      "all.yaml": "gateways:\n  laptop: {key: \"ed25519:A\"}\n  server: {key: \"ed25519:B\", secrets_from: laptop}\ntools:\n  github:\n    hosts: [api.github.com]\n    secrets:\n      agent: {reference: op://Dev/GitHub/token, gateways: [laptop, server]}\ncallers:\n  gleb: {kind: human}\n  coding: {kind: agent, session_ttl: 12h}\n  macro: {kind: agent}\n# laptop\n"
+    },
+    "renames": [
+      {
+        "from": "mac",
+        "to": "laptop"
+      }
+    ],
+    "hash": "952f5c4f225bbb2de6480f6c95e1260513a818902efb927b737412a97cd4aba1",
+    "lines": [
+      "--- a/all.yaml",
+      "+++ b/all.yaml",
+      "@@ -1,11 +1,11 @@",
+      " gateways:",
+      "-  mac: {key: \"ed25519:A\"}",
+      "-  server: {key: \"ed25519:B\", secrets_from: mac}",
+      "+  laptop: {key: \"ed25519:A\"}",
+      "+  server: {key: \"ed25519:B\", secrets_from: laptop}",
+      " tools:",
+      "   github:",
+      "     hosts: [api.github.com]",
+      "     secrets:",
+      "-      agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}",
+      "+      agent: {reference: op://Dev/GitHub/token, gateways: [laptop, server]}",
+      " callers:",
+      "   gleb: {kind: human}",
+      "   coding: {kind: agent, session_ttl: 12h}"
+    ]
+  },
+  {
+    "name": "a new name on the roster only",
+    "old": {
+      "all.yaml": "gateways:\n  mac: {key: \"ed25519:A\"}\n  server: {key: \"ed25519:B\", secrets_from: mac}\ntools:\n  github:\n    hosts: [api.github.com]\n    secrets:\n      agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}\ncallers:\n  gleb: {kind: human}\n  coding: {kind: agent, session_ttl: 12h}\n  macro: {kind: agent}\n"
+    },
+    "new": {
+      "all.yaml": "gateways:\n  mac: {key: \"ed25519:A\"}\n  server: {key: \"ed25519:B\", secrets_from: mac}\ntools:\n  github:\n    hosts: [api.github.com]\n    secrets:\n      agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}\ncallers:\n  gleb: {kind: human}\n  coding: {kind: agent, session_ttl: 24h}\n  macro: {kind: agent}\n"
+    },
+    "renames": [
+      {
+        "from": "mac",
+        "to": "laptop"
+      }
+    ],
+    "hash": "1a8831e3322db162eee09160b2cbdbd11d66ff42f2b695499152648d3914e597",
+    "lines": [
+      "--- a/all.yaml",
+      "+++ b/all.yaml",
+      "@@ -8,5 +8,5 @@",
+      "       agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}",
+      " callers:",
+      "   gleb: {kind: human}",
+      "-  coding: {kind: agent, session_ttl: 12h}",
+      "+  coding: {kind: agent, session_ttl: 24h}",
+      "   macro: {kind: agent}"
+    ]
+  }
+]
