@@ -1,11 +1,17 @@
 #!/bin/bash
-# ios-testflight 1 - a copy of muxify-dev/muxify-mobile scripts/ios-testflight @ 38bb7af; fix it there, then run scripts/ios-scripts update.
+# ios-testflight 2 - a copy of muxify-dev/muxify-mobile scripts/ios-testflight @ 7b9dd2c; fix it there, then run scripts/ios-scripts update.
 #
 # Archives the app of this repo and uploads it to App Store Connect, where TestFlight shows it after Apple processed
 # it. A repo gives its settings in its Makefile and includes scripts/ios-testflight.mk, so everyone runs:
 #
-#   make testflight VERSION=0.0.1             archive and upload
-#   make testflight VERSION=0.0.1 UPLOAD=0    archive and keep the .ipa in build/ios-testflight/, upload nothing
+#   make testflight                    archive and upload the next version
+#   make testflight UPLOAD=0           archive and keep the .ipa in build/ios-testflight/, upload nothing
+#   make testflight-cut                close the version, so that the next upload gets the next one
+#   make testflight-cut NEXT=0.1.0     the same, and choose what the next one is
+#
+# Nobody types the version of an upload. Each closed version is a tag on origin, such as ios/0.0.2, and an upload has
+# the version after the newest one: 0.0.3, or the NEXT of its cut. With no tag it is 0.0.1. Until a cut, all uploads
+# have the same version, and only the build number grows. The tag is on the commit that was checked out at the cut.
 #
 # The build number is the commit count, so it grows with every release and names one commit. That needs a clean tree.
 # The build setting TESTFLIGHT_ENDS holds the day when Apple stops the build, such as 2027-03-27. An app that wants to
@@ -13,10 +19,11 @@
 # The upload uses the account of Xcode > Settings > Accounts. The app needs a record in App Store Connect first.
 #
 # Settings: the ones of scripts/ios-install: IOS_PROJECT or IOS_WORKSPACE, IOS_SCHEME, and IOS_PREPARE.
-# Options:  VERSION=<x.y.z>, UPLOAD=1|0 (1), TEAM=<Apple team id> to sign with your own team.
+# Options:  UPLOAD=1|0 (1), NEXT=<x.y.z> for a cut, TEAM=<Apple team id> to sign with your own team.
 #
-# Exit: 0 done; 2 a setting or VERSION is missing or wrong; 3 the tree cannot give a build number; 4 a part of the
-# archive has another version or build number; a failed prepare, archive or upload exits with the status of that command.
+# Exit: 0 done; 2 a setting or option is missing or wrong; 3 git cannot give the version or the build number, or cannot
+# take the tag; 4 a part of the archive has another version or build number; a failed prepare, archive or upload exits
+# with the status of that command.
 
 set -o pipefail
 
@@ -38,13 +45,78 @@ check_settings() {
     say "ios-testflight: the Makefile must set:$missing. See the top of scripts/ios-testflight."
     exit 2
   fi
-  # Apple reads each part as a whole number, so 0.01 would become 0.1.
-  local part='(0|[1-9][0-9]*)'
-  if ! [[ "$VERSION" =~ ^$part\.$part\.$part$ ]]; then
-    say "ios-testflight: give VERSION as three whole numbers with no zero in front, such as VERSION=0.0.1."
+  if [ -n "$VERSION" ]; then
+    say "ios-testflight: leave out VERSION, because the script knows the next one."
+    say "To choose another, close the open one first: make testflight-cut NEXT=<x.y.z>."
     exit 2
   fi
   case "$UPLOAD" in 0 | 1) ;; *) say "ios-testflight: UPLOAD is 1 or 0."; exit 2 ;; esac
+}
+
+# Apple reads each part as a whole number, so 0.01 would become 0.1.
+PART='(0|[1-9][0-9]*)'
+is_version() { [[ "$1" =~ ^$PART\.$PART\.$PART$ ]]; }
+
+# Sets VERSION to the version that no cut closed yet, and CLOSED_AT to the commit of the newest cut. The tags are read
+# from origin into refs of their own, so a tag that only this clone has, or still has, does not count.
+read_version() {
+  local name next
+  git fetch -q --no-tags --prune origin '+refs/tags/ios/*:refs/ios-testflight/*' || {
+    say "ios-testflight: could not read the closed versions from origin, so the version is not known."
+    exit 3
+  }
+  VERSION=0.0.1 CLOSED_AT=
+  while read -r name; do
+    is_version "$name" || continue
+    CLOSED_AT=$(git rev-parse "refs/ios-testflight/$name^{commit}") || exit 3
+    next=$(git for-each-ref --format='%(contents:subject)' "refs/ios-testflight/$name")
+    next=${next#Next: }
+    if is_version "$next"; then VERSION=$next; else VERSION=${name%.*}.$((${name##*.} + 1)); fi
+    return
+  done < <(git for-each-ref --sort=-version:refname --format='%(refname:lstrip=2)' refs/ios-testflight)
+}
+
+is_higher() {
+  local IFS=. i
+  local a=($1) b=($2)
+  for i in 0 1 2; do
+    [ "${a[i]}" = "${b[i]}" ] || { [ "${a[i]}" -gt "${b[i]}" ]; return; }
+  done
+  return 1
+}
+
+cut() {
+  if [ -n "$NEXT" ] && ! is_version "$NEXT"; then
+    say "ios-testflight: give NEXT as three whole numbers with no zero in front, such as NEXT=0.1.0."
+    exit 2
+  fi
+  read_version
+  if [ -n "$NEXT" ] && ! is_higher "$NEXT" "$VERSION"; then
+    say "ios-testflight: NEXT must be higher than $VERSION, the version that this cut closes."
+    exit 2
+  fi
+  # A second cut by mistake would skip a version. With NEXT it is a change of mind.
+  if [ -z "$NEXT" ] && [ "$CLOSED_AT" = "$(git rev-parse HEAD)" ]; then
+    say "ios-testflight: the last cut is at this commit already. The next upload is $VERSION."
+    exit 3
+  fi
+  # The push of a tag sends its commits too, so work that nobody pushed must not go out with it.
+  git fetch -q origin || exit 3
+  if [ -z "$(git for-each-ref --contains HEAD refs/remotes/origin)" ]; then
+    say "ios-testflight: this commit is not on origin. Push it first."
+    exit 3
+  fi
+  local tag=ios/$VERSION message="TestFlight $VERSION"
+  [ -n "$NEXT" ] && message="Next: $NEXT"
+  git tag -a -m "$message" "$tag" || exit 3
+  if ! git push -q origin "refs/tags/$tag"; then
+    git tag -d "$tag" >/dev/null
+    say "ios-testflight: origin did not take the tag $tag, so $VERSION is still open."
+    exit 3
+  fi
+  say "Closed $VERSION with the tag $tag."
+  read_version
+  say "The next upload is $VERSION."
 }
 
 check_tree() {
@@ -89,10 +161,11 @@ check_archive() {
 }
 
 main() {
-  if [ -n "$1" ]; then
-    say "ios-testflight: unknown argument $1. Use VERSION=... and UPLOAD=0."
-    exit 2
-  fi
+  case "$1" in
+    '') ;;
+    cut) cut; exit ;;
+    *) say "ios-testflight: unknown argument $1. Use cut, or nothing."; exit 2 ;;
+  esac
   check_settings
   check_tree
   if [ "$(git rev-parse --is-shallow-repository)" != false ]; then
@@ -100,6 +173,7 @@ main() {
     exit 3
   fi
   BUILD=$(git rev-list --count HEAD) || exit 3
+  read_version
   ARCHIVE=$TMP/app.xcarchive
 
   if [ -n "$IOS_PREPARE" ]; then

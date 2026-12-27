@@ -4,7 +4,7 @@ The app came to an iPhone or iPad only from Xcode, on a Mac that is paired with 
 
 ## What is decided
 
-**`make testflight VERSION=x.y.z` uploads the app.** Its script, `scripts/ios-testflight`, is a copy. The original is in muxify-dev/muxify-mobile, and more apps use it. `scripts/ios-scripts check` says when a copy is old. The build number is the commit count, so it names one commit.
+**`make testflight` uploads the app.** Its script, `scripts/ios-testflight`, is a copy. The original is in muxify-dev/muxify-mobile, and more apps use it. `scripts/ios-scripts check` says when a copy is old. The build number is the commit count, so it names one commit.
 
 **The build knows the day when it ends.** Apple stops a TestFlight build after 90 days, and the app has no profile there to read. So the script writes the day into the build. The app and `vakhter doctor` warn 30 days before, as they do for a profile.
 

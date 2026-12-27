@@ -72,8 +72,9 @@ mac-app:
 	open /Applications/Vakhter.app
 
 # The iPhone and iPad app through TestFlight, with your own Apple team: docs/app.md.
-#   make testflight VERSION=0.0.1            build and upload
-#   make testflight VERSION=0.0.1 UPLOAD=0   build only
+#   make testflight            build and upload the next version
+#   make testflight UPLOAD=0   build only
+#   make testflight-cut        close the version, so that the next upload gets the next one
 IOS_PROJECT := apple/Vakhter.xcodeproj
 IOS_SCHEME  := Vakhter
 include scripts/ios-testflight.mk

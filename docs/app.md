@@ -45,14 +45,23 @@ Do this once:
    internal group needs no review by Apple.
 3. Sign in to your Apple account in Xcode, in **Settings**, **Accounts**.
 
-Then, for each version, commit your changes and run:
+Then, for each upload, commit your changes and run:
 
 ```sh
-make testflight VERSION=0.0.1
+make testflight
 ```
 
-The build number is the number of commits. Add `UPLOAD=0` to build the file and
-upload nothing.
+The build number is the number of commits, and the version stays the same until
+you close it. Add `UPLOAD=0` to build the file and upload nothing.
+
+When a version is done, close it:
+
+```sh
+make testflight-cut
+```
+
+This puts a tag such as `ios/0.0.2` on GitHub, and the next upload is then
+0.0.3. Add `NEXT=0.1.0` to choose another next version.
 
 On each device, install the TestFlight app and open vakhter in it. **Turn off
 Automatic Updates** for vakhter there, and install only a build that you
