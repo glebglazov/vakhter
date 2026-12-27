@@ -209,7 +209,8 @@ func (s *Server) noticeFor(p *pendingOp, kind appKind) notice {
 // Like a notice, it proves nothing.
 func (s *Server) noticeClose(p *pendingOp, hub string) {
 	n := s.noticeFor(p, requestClosed)
-	n.Close, n.TTL = true, ttlSeconds(s.cfg.ProofWait)
+	// The notice that it takes back can still wait for a phone until p expires.
+	n.Close, n.TTL = true, ttlSeconds(max(s.cfg.ProofWait, p.expires.Sub(s.cfg.Now())))
 	if hub == "" {
 		s.show(s.cfg.Name, n, "")
 		return

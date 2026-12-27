@@ -105,8 +105,21 @@ with words of its own. A touch on a Mac counts for every gateway, so this can
 change the policy of all of them. Touch the sensor only when you expect a
 question, and when the panel of vakhter shows it.
 
-On a Mac where you do not accept this, do not install the app. Approve on the
-iPhone.
+If you do not accept this, choose one:
+
+- **Let macOS ask before each use of the certificate.** Open **Keychain
+  Access** and find the private key of your "Apple Development" certificate.
+  On **Access Control**, choose **Confirm before allowing access** and **Ask
+  for Keychain password**. An exception for one app is not enough, because any
+  program can start `codesign`. Sign out of your Apple account in Xcode too, or
+  a program could make a new certificate. Then test it. This must ask for your
+  password, and it must fail when you press **Deny**:
+
+  ```sh
+  cp /bin/echo /tmp/sign-test && codesign --force --sign "Apple Development" /tmp/sign-test; rm /tmp/sign-test
+  ```
+
+- **Do not install the app on that Mac.** Approve on the iPhone.
 
 ## Approve a policy
 
@@ -122,7 +135,8 @@ which secrets it loads, and if it makes a new CA. One approval changes the polic
 on every gateway of the list. A gateway that is off gets it when it is back.
 
 With no earlier version, the app shows all files. This is so for the first
-policy that you approve in an app.
+policy that you approve in an app. A policy change waits for 10 minutes, so that
+you have the time to read it. Each other request waits for 60 seconds.
 
 A computer with a new name and the same key shows as one line, and not as a
 removal and an addition of all its lines.

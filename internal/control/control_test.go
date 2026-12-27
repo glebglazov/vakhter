@@ -114,7 +114,7 @@ func newRig(t *testing.T, files map[string]string, tweak ...func(*Config)) *rig 
 			return "s3cr3t-" + string(at.Reference), nil
 		},
 		Peer:      func(*net.UnixConn) (Peer, error) { return Peer{UID: int(r.who.Load()), PID: 4242}, nil },
-		ProofWait: 300 * time.Millisecond, EnrollWait: 2 * time.Second,
+		ProofWait: 300 * time.Millisecond, PolicyWait: 300 * time.Millisecond, EnrollWait: 2 * time.Second,
 	}
 	for _, f := range tweak {
 		f(&cfg)

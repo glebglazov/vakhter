@@ -215,7 +215,7 @@ before the change approve it.
 A notice is a Web Push message that tells the phone that an operation
 waits for a passkey. A tap on it opens the page of that operation
 (ADR 0034). A notice proves nothing. The passkey is still the proof, and
-the challenge still lives 60 seconds.
+the challenge still lives 60 seconds, or 10 minutes for a policy change.
 
 - **Phone setup.** On an iPhone (iOS 16.4 or later), add the approval page
   to the Home Screen. Open it from the Home Screen and tap "Turn on
@@ -248,7 +248,7 @@ the challenge still lives 60 seconds.
   `manifest-src 'self'`, and nothing else.
 - **Status.** `vakhter status` prints `devices with notices: N`. It never
   prints an endpoint.
-- **Limits.** A tap on a notice after the 60 seconds opens a page that says
+- **Limits.** A tap on a notice after that time opens a page that says
   the operation is not found. The page has no button that turns notices
   off: turn them off in the iOS settings of the Home Screen app. The
   gateway needs a route to the push service, so the notice goes through the

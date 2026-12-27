@@ -35,6 +35,7 @@ import (
 
 const (
 	proofWait  = 60 * time.Second // how long a prepared operation waits for its proof
+	policyWait = 10 * time.Minute // the same for a policy change, whose text can be all files
 	enrollWait = 5 * time.Minute  // how long a registration waits for the phone
 	useWait    = 30 * time.Second // how long a call holds for an approval on use
 	maxRequest = 4 << 20          // a policy folder, base64 in JSON, fits
@@ -74,6 +75,7 @@ type Config struct {
 	CAWaits bool
 
 	ProofWait  time.Duration // default 60 s
+	PolicyWait time.Duration // default 10 min
 	UseWait    time.Duration // how long a call holds for an approval on use; default 30 s
 	EnrollWait time.Duration // default 5 min
 	// StartNoticeWait is how long after the start the gateway waits before it
@@ -158,6 +160,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.ProofWait == 0 {
 		cfg.ProofWait = proofWait
+	}
+	if cfg.PolicyWait == 0 {
+		cfg.PolicyWait = policyWait
 	}
 	if cfg.UseWait == 0 {
 		cfg.UseWait = useWait
@@ -490,10 +495,12 @@ func (s *Server) awaitProof(ctx context.Context, prep prepared, by string, gone 
 		return given{}, errors.New("no proof can be given: " + s.noProofReason(prep.without))
 	}
 	var offer *approve.PolicyOffer
+	wait := s.cfg.ProofWait
 	if prep.offer != nil {
+		wait = s.cfg.PolicyWait
 		offer = &approve.PolicyOffer{Files: prep.offer.Files, Here: append(slices.Clone(prep.offer.Here), by)}
 	}
-	p, err := s.newPendingOffer(text, accepts, s.cfg.ProofWait, offer)
+	p, err := s.newPendingOffer(text, accepts, wait, offer)
 	if err != nil {
 		return given{}, err
 	}
@@ -506,7 +513,7 @@ func (s *Server) awaitProof(ctx context.Context, prep prepared, by string, gone 
 	send(Reply{Challenge: &ch})
 	s.dispatch(p)
 
-	timer := time.NewTimer(s.cfg.ProofWait)
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case <-p.proven:
