@@ -50,6 +50,7 @@ struct ReadAndTouch<Content: View>: View {
 /// Listens for one finger while it is on the screen.
 private struct Listening: View {
     @Environment(MacModel.self) private var model
+    @Environment(\.controlActiveState) private var windowState
     let approve: (any SigningKey) async throws -> Void
     let stopped: (String?) -> Void
     @State private var context = LAContext()
@@ -61,7 +62,8 @@ private struct Listening: View {
         #else
         HStack(spacing: 12) {
             Sensor(context: context).fixedSize()
-            Text("Touch the sensor to approve")
+            // macOS turns the sensor off while another window has the keyboard.
+            Text(windowState == .key ? "Touch the sensor to approve" : "Click here, then touch the sensor")
         }
         .onAppear {
             Task {
