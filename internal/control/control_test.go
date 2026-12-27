@@ -883,6 +883,22 @@ func auditLines(t *testing.T, state string) []map[string]any {
 	return out
 }
 
+// auditLine waits for the newest line of op with outcome. A job with no caller,
+// such as a policy from another gateway, writes its line after its work shows.
+func auditLine(t *testing.T, state, op string, outcome audit.Outcome) map[string]any {
+	t.Helper()
+	var found map[string]any
+	eventually(t, "an audit line of "+op+" with "+string(outcome), func() bool {
+		for _, l := range auditLines(t, state) {
+			if l["op"] == op && l["outcome"] == string(outcome) {
+				found = l
+			}
+		}
+		return found != nil
+	})
+	return found
+}
+
 func TestASecretThatDoesNotLoadLeavesTheGatewayUpAndSourceSetRetriesIt(t *testing.T) {
 	r := newRig(t, defaultFiles())
 	var fail atomic.Bool

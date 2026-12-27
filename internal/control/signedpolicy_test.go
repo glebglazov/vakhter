@@ -25,6 +25,7 @@ import (
 
 	"github.com/glebglazov/vakhter/internal/approval"
 	"github.com/glebglazov/vakhter/internal/approve"
+	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/proof"
@@ -269,13 +270,7 @@ func TestOneTouchInAnAppChangesThePolicyOfEachGateway(t *testing.T) {
 	if !hasCaller(p.mac, "coding") || !hasCaller(p.hz, "coding") {
 		t.Fatal("a gateway runs version 1 without its change")
 	}
-	var taken map[string]any
-	for _, l := range auditLines(t, p.hz.state) {
-		if l["op"] == "policy.signed" && l["outcome"] == "reloaded" {
-			taken = l
-		}
-	}
-	if taken == nil || taken["reason"] != "version 1, files "+policy.HashFiles(files(p.next)).Short()+", from macbook-tds-1" {
+	if taken := auditLine(t, p.hz.state, "policy.signed", audit.Reloaded); taken["reason"] != "version 1, files "+policy.HashFiles(files(p.next)).Short()+", from macbook-tds-1" {
 		t.Fatalf("audit: %v", auditLines(t, p.hz.state))
 	}
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/gatewayca"
 )
 
@@ -200,13 +201,8 @@ func TestASignedPolicyWithANewHostRenewsTheCAOfEachGateway(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	var taken map[string]any
-	for _, l := range auditLines(t, p.hz.state) {
-		if l["op"] == "policy.signed" && l["outcome"] == "reloaded" {
-			taken = l
-		}
-	}
-	if taken == nil || !slices.Contains(anyStrings(taken["changes"]), "+sha1: "+runningCA(p.hz.srv)) {
+	taken := auditLine(t, p.hz.state, "policy.signed", audit.Reloaded)
+	if !slices.Contains(anyStrings(taken["changes"]), "+sha1: "+runningCA(p.hz.srv)) {
 		t.Fatalf("the audit of hetzner-workbench does not name its new CA: %v", taken)
 	}
 }
