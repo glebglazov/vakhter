@@ -94,8 +94,9 @@ func execThroughGateway(ctx context.Context, o gatewayOpts, path string, cmd []s
 	if err := runenv.WriteBundle(opts.BundlePath, roots, opts.CAPath); err != nil {
 		return err
 	}
-	// ssh, git and ssh-keygen sign through the gateway with the caller's SSH keys.
-	sock, err := startSSHAgent(ctx, o.proxy, environ)
+	// ssh, git and ssh-keygen sign through the gateway with the caller's SSH
+	// keys. The agent gets env and not environ, because env has the intent.
+	sock, err := startSSHAgent(ctx, o.proxy, env)
 	if err != nil {
 		return err
 	}
