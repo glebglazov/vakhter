@@ -235,10 +235,10 @@ class Model {
 
     /// Signs a repair, and gives it to the gateways that it repairs. They bring it
     /// to the others.
-    func approve(repairing other: SharedPolicy, _ c: PolicyChange) async throws {
+    func approve(repairing other: SharedPolicy, _ c: PolicyChange, key: (any SigningKey)? = nil) async throws {
         guard let book, let keys else { return }
         for g in book.roster.gateways where policy(of: g) == .stray(other) {
-            return try await client(of: g).approve(c, nonce: nil, key: keys.approve)
+            return try await client(of: g).approve(c, nonce: nil, key: key ?? keys.approve)
         }
         throw Failure("No computer needs this repair any more.")
     }

@@ -103,47 +103,19 @@ struct PolicyVersionText: View {
     }
 }
 
-/// Signs a policy version that no computer asks for: the repair after a split,
-/// or after a reset.
-struct RepairPolicyView: View {
+/// What the owner reads before a repair of the policy.
+struct RepairText: View {
     @Environment(Model.self) private var model
     let other: SharedPolicy
-    let done: () -> Void
-    @State private var busy = false
-    @State private var error: String?
+    let change: PolicyChange
 
     var body: some View {
-        Form {
-            switch Result(catching: { try model.repair(other) }) {
-            case .success(let c):
-                Section {
-                    if let mine = model.book?.policy {
-                        Text("Each computer gets the files of version \(mine.newest.number) of this device. This changes where version \(other.newest.number) runs:")
-                    } else {
-                        Text("The policy stays as it is, and this device signs it. Read all of it: after this, it is what you approved.")
-                    }
-                    PolicyChangeText(change: c)
-                }
-                Section {
-                    ApproveButton(busy: busy) {
-                        (busy, error) = (true, nil)
-                        Task {
-                            do {
-                                try await model.approve(repairing: other, c)
-                                done()
-                            } catch is CancellationError {} catch { self.error = error.localizedDescription }
-                            busy = false
-                        }
-                    }
-                } footer: {
-                    if let error { Text(error).foregroundStyle(.red) }
-                }
-            case .failure(let e):
-                Text(e.localizedDescription).foregroundStyle(.red)
-            }
+        if let mine = model.book?.policy {
+            Text("Each computer gets the files of version \(mine.newest.number) of this device. This changes where version \(other.newest.number) runs:")
+        } else {
+            Text("The policy stays as it is, and this device signs it. Read all of it: after this, it is what you approved.")
         }
-        .navigationTitle(model.book?.policy == nil ? "Approve the policy" : "Repair the policy")
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) } }
+        PolicyChangeText(change: change)
     }
 }
 
@@ -180,52 +152,12 @@ struct RequestText: View {
     }
 }
 
-struct RequestRow: View {
-    @Environment(Model.self) private var model
-    let waiting: Waiting
-    @State var error: String?
-    @State private var busy = false
+/// In place of the approval, when the app cannot show what it would sign.
+struct NoChangeText: View {
+    let error: any Error
 
     var body: some View {
-        switch Result(catching: { try model.change(for: waiting) }) {
-        case .success(let change): row(change)
-        case .failure(let e):
-            VStack(alignment: .leading, spacing: 10) {
-                RequestText(waiting: waiting, change: nil)
-                Text("This app cannot show the policy change, so it cannot approve it: \(e.localizedDescription)").foregroundStyle(.red)
-            }
-        }
-    }
-
-    private func row(_ change: PolicyChange?) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            RequestText(waiting: waiting, change: change)
-            if let error { Text(error).font(.footnote).foregroundStyle(.red) }
-            ApproveButton(busy: busy) {
-                (busy, error) = (true, nil)
-                Task {
-                    do { try await model.approve(waiting, change) } catch is CancellationError {} catch { self.error = error.localizedDescription }
-                    busy = false
-                }
-            }
-        }
-        .padding(.vertical, 4)
-    }
-}
-
-struct ApproveButton: View {
-    let busy: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Group {
-                if busy { ProgressView() } else { Text("Approve with \(Model.biometry)") }
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.borderedProminent)
-        .disabled(busy)
+        Text("This app cannot show the policy change, so it cannot approve it: \(error.localizedDescription)").foregroundStyle(.red)
     }
 }
 

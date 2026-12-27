@@ -1,6 +1,4 @@
 import AppKit
-import LocalAuthentication
-import LocalAuthenticationEmbeddedUI
 import SwiftUI
 import VakhterKit
 
@@ -37,117 +35,78 @@ final class RequestPanel: NSObject, NSWindowDelegate {
         if !new.isSubset(of: shown) { open() }
     }
 
-    func open() {
+    func open(_ id: String? = nil) {
+        if let id { state.request = id }
+        state.isOpen = true
         window.layoutIfNeeded()
         if let screen = NSScreen.main?.visibleFrame {
             window.setFrameTopLeftPoint(NSPoint(x: screen.maxX - window.frame.width - 16, y: screen.maxY - 16))
         }
         window.orderFrontRegardless()
-        state.isOpen = true
     }
 
     func windowWillClose(_: Notification) { state.isOpen = false }
 }
 
-/// The sensor listens only while the panel is open.
 @MainActor @Observable
 final class PanelState {
     var isOpen = false
+    var request: String? // the one that the panel shows
 }
 
+/// One request at a time, so it is always clear what a touch approves.
 struct RequestsView: View {
     @Environment(Model.self) private var model
     let state: PanelState
 
     var body: some View {
-        // A long text of many requests scrolls, a short one has no empty space.
-        ViewThatFits(in: .vertical) {
-            rows(whole: true)
-            ScrollView { rows(whole: false) }
-        }
-        // The lines of a policy file are longer than those of a request.
-        .frame(width: model.waiting.contains { $0.request.policy != nil } ? 680 : 440)
-        .frame(maxHeight: 560)
-    }
-
-    /// The sensor listens at once only when it is clear what a touch approves: one
-    /// request waits, and the owner sees the whole text of it.
-    private func rows(whole: Bool) -> some View {
+        let all = model.waiting
+        let at = all.firstIndex { $0.id == state.request } ?? 0
         VStack(alignment: .leading, spacing: 12) {
-            if model.waiting.isEmpty { Text("No request waits.").foregroundStyle(.secondary) }
-            ForEach(model.waiting) { w in
-                if w != model.waiting.first { Divider() }
-                PanelRow(waiting: w, listens: whole && state.isOpen && model.waiting.count == 1)
+            if all.isEmpty {
+                Text("No request waits.").foregroundStyle(.secondary)
+            } else {
+                if all.count > 1 { pages(all, at) }
+                RequestPage(waiting: all[at], isOpen: state.isOpen)
             }
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // The lines of a policy file are longer than those of a request.
+        .frame(width: all.contains { $0.request.policy != nil } ? 680 : 440, alignment: .leading)
+        // The list has the first to end at its start. A request that comes later
+        // must not take the place of the one that the owner reads.
+        .onChange(of: all.isEmpty ? nil : all[at].id, initial: true) { state.request = $1 }
+    }
+
+    private func pages(_ all: [Waiting], _ at: Int) -> some View {
+        HStack {
+            Text("Request \(at + 1) of \(all.count)").font(.subheadline).foregroundStyle(.secondary)
+            Spacer()
+            Button("Previous request", systemImage: "chevron.left") { state.request = all[at - 1].id }.disabled(at == 0)
+            Button("Next request", systemImage: "chevron.right") { state.request = all[at + 1].id }.disabled(at == all.count - 1)
+        }
+        .labelStyle(.iconOnly)
     }
 }
 
-/// A request with the sensor, or with the button after the sensor stopped.
-private struct PanelRow: View {
+private struct RequestPage: View {
     @Environment(Model.self) private var model
     let waiting: Waiting
-    let listens: Bool
-    @State private var stopped = false
-    @State private var error: String?
+    let isOpen: Bool
 
     var body: some View {
-        #if SANDBOX
-        RequestRow(waiting: waiting) // its key asks for no finger
-        #else
-        if listens, !stopped, let change = try? model.change(for: waiting) as PolicyChange?? {
-            VStack(alignment: .leading, spacing: 10) {
+        switch Result(catching: { try model.change(for: waiting) }) {
+        case .success(let change):
+            ReadAndTouch(isOpen: isOpen) {
                 RequestText(waiting: waiting, change: change)
-                // Another text needs another finger.
-                TouchToApprove(waiting: waiting, change: change) { (stopped, error) = (true, $0) }.id(change)
+            } approve: {
+                try await model.approve(waiting, change, key: $0)
             }
-            .padding(.vertical, 4)
-        } else {
-            RequestRow(waiting: waiting, error: error)
-        }
-        #endif
-    }
-}
-
-/// Listens for a finger while it is on the screen.
-private struct TouchToApprove: View {
-    @Environment(MacModel.self) private var model
-    let waiting: Waiting
-    let change: PolicyChange?
-    let stopped: (String?) -> Void
-    @State private var context = LAContext()
-    @State private var gone = false
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Sensor(context: context).fixedSize()
-            Text("Touch the sensor to approve")
-        }
-        .frame(maxWidth: .infinity)
-        .onAppear {
-            Task {
-                do {
-                    // A finger that is on its way to something else must not approve this.
-                    try await Task.sleep(for: .seconds(1))
-                    if gone { return }
-                    try await model.approve(waiting, change, in: context)
-                } catch {
-                    if !gone { stopped(error is CancellationError ? nil : error.localizedDescription) }
-                }
-            }
-        }
-        .onDisappear {
-            gone = true
-            context.invalidate()
+            // Another text needs another finger.
+            .id(change).id(waiting.id)
+        case .failure(let e):
+            RequestText(waiting: waiting, change: nil)
+            NoChangeText(error: e)
         }
     }
-}
-
-private struct Sensor: NSViewRepresentable {
-    let context: LAContext
-
-    func makeNSView(context _: Context) -> LAAuthenticationView { LAAuthenticationView(context: context, controlSize: .regular) }
-    func updateNSView(_: LAAuthenticationView, context _: Context) {}
 }

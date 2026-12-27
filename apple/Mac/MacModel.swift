@@ -130,11 +130,16 @@ final class MacModel: Model {
         }
     }
 
-    /// Approves with a finger on the sensor that a view of the app shows.
-    func approve(_ w: Waiting, _ change: PolicyChange?, in context: LAContext) async throws {
-        guard let key = keys?.approve as? EnclaveKey else { throw CancellationError() }
-        try await approve(w, change, key: key.asking(in: context))
+    /// The Mac has one sensor, so one view at a time listens on it.
+    @ObservationIgnored var sensorIsTaken = false
+
+    /// The approve key, for one signature. A view that is paired with `context`
+    /// shows the sensor, and macOS opens no window of its own.
+    func approveKey(asking context: LAContext) throws -> any SigningKey {
+        guard let key = keys?.approve else { throw Failure("This Mac has no list yet.") }
+        return (key as? EnclaveKey)?.asking(in: context) ?? key
     }
 
-    func openRequests() { panel.open() }
+    /// Puts the panel in front, with this request, or with the one it had.
+    func openRequests(_ id: String? = nil) { panel.open(id) }
 }
