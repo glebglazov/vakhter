@@ -56,8 +56,6 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 	listen := fs.String("listen", proxyAddr, "address of the proxy; must be a loopback address")
 	approveName := fs.String("approve-name", "", "tailnet name of the approval page")
 	approveRPID := fs.String("approve-rp-id", "", "the passkey address: the approval page's name or a suffix of it after a dot, which several gateways can share; default: the name")
-	promptBinary := fs.String("prompt-binary", "", "the installed Touch ID prompt program; empty: no Touch ID")
-	promptPlist := fs.String("prompt-plist", "", "the LaunchAgent plist of the prompt program")
 	approveAddr := fs.String("approve-addr", "", "tailnet ip:port of the approval page")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -96,7 +94,9 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 	srv, err := control.New(control.Config{
 		BinarySHA256: binarySHA,
 		State:        *state, Public: *public, Socket: *socket, Gateway: gw, Audit: log,
-		PromptBinary: *promptBinary, PromptPlist: *promptPlist,
+		// On Linux, vakhter run gives the programs the CA file, so the new CA
+		// needs no trust of the owner.
+		CAWaits: layout.Manager == install.ManagerLaunchd,
 		Resolve: resolve, Peer: socketPeer, Party: approveCfg.party, Name: approveCfg.gateway, Log: c.out,
 		RelayClient: relayClient, AppleClient: appleClient,
 	})

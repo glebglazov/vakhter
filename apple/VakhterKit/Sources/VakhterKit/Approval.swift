@@ -93,7 +93,7 @@ public enum Kind: String, Codable, Sendable { case roster, policy, request }
 
 /// One approval of one approver. The signature covers `kind` and `body` as they
 /// are, so Go and Swift never need to write the same JSON.
-public struct Signed: Codable, Equatable, Sendable {
+public struct Signed: Codable, Hashable, Sendable {
     public let kind: Kind
     public let body: Data
     public let by: Hash
@@ -129,12 +129,28 @@ public struct Request: Codable, Equatable, Sendable {
     }
 }
 
+/// Counts the fields of all objects in valid JSON: the colons outside of strings.
+private func fields(_ json: Data) -> Int {
+    var n = 0, text = false, escaped = false
+    for c in json {
+        if escaped { escaped = false; continue }
+        switch c {
+        case UInt8(ascii: "\\"): escaped = text
+        case UInt8(ascii: "\""): text.toggle()
+        case UInt8(ascii: ":") where !text: n += 1
+        default: break
+        }
+    }
+    return n
+}
+
 /// Reads signed JSON and refuses each part that `T` does not know: a person must
 /// not approve on top of something that the app cannot show.
 func decodeStrictly<T: Codable>(_ type: T.Type, _ data: Data) throws -> T {
     let value = try JSONDecoder().decode(type, from: data)
     let known = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
-    guard let read = try JSONSerialization.jsonObject(with: data) as? NSObject, read.isEqual(known) else {
+    guard let read = try JSONSerialization.jsonObject(with: data) as? NSObject, read.isEqual(known),
+          fields(data) == fields(try JSONEncoder().encode(value)) else { // a field twice reads in two ways
         throw Failure("This message has a part that this version of the app does not know.")
     }
     return value

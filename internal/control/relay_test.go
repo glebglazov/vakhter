@@ -20,6 +20,20 @@ import (
 	"golang.org/x/crypto/nacl/box"
 )
 
+// syncBuffer is a log that a test reads while the gateway writes it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string { b.mu.Lock(); defer b.mu.Unlock(); return b.buf.String() }
+
 // pair is the Mac and hetzner-workbench, each a rig with its approval page on
 // a real TLS socket, and a policy where hetzner-workbench gets its owner
 // secrets from the Mac.
@@ -266,6 +280,25 @@ func TestTheMacRefusesAnAskThatIsNotSignedByTheAsker(t *testing.T) {
 	}
 	if n := len(p.mac.srv.Pending()); n != 1 {
 		t.Fatalf("%d operations wait; one send for each gateway", n)
+	}
+}
+
+func TestAStrangerWritesOnlyAShortNameInTheLog(t *testing.T) {
+	p := newPairedPair(t)
+	key, err := gatewaykey.LoadOrCreate(filepath.Join(t.TempDir(), "key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	long, err := json.Marshal(map[string]string{"kind": signedPolicyKind, "from": strings.Repeat("x", 1<<20)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.mac.srv.SignedPolicy(key.Sign(long)) == nil {
+		t.Fatal("the message of a stranger was taken")
+	}
+	lines := auditLines(t, p.mac.state)
+	if why, _ := lines[len(lines)-1]["reason"].(string); why == "" || len(why) > 300 {
+		t.Errorf("the reason has %d bytes", len(why))
 	}
 }
 

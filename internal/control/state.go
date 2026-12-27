@@ -2,7 +2,9 @@ package control
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/proxy"
 	"github.com/glebglazov/vakhter/internal/secrets"
+	"github.com/glebglazov/vakhter/internal/sharedpolicy"
 	"github.com/glebglazov/vakhter/internal/totp"
 )
 
@@ -22,8 +25,8 @@ import (
 const readByOwnerReason = "read by the owner: run vakhter secrets load"
 
 // view is the policy on disk: the approved folder (state/policy.d), which is
-// the policy that runs, and the staged one (state/staged), whose additions wait
-// for a proof, with the files each was read from.
+// the policy that runs, and the staged one (state/staged), which waits for a
+// proof as a whole, with the files each was read from.
 type view struct {
 	approvedFiles, stagedFiles map[string][]byte // stagedFiles nil: nothing waits
 	approved, staged           policy.Policy
@@ -34,16 +37,38 @@ type view struct {
 
 func (v *view) hasStaged() bool { return v.stagedFiles != nil }
 
-// waiting is what the staged policy adds: the lines of a unified diff from the
-// policy that runs to the staged one. The removals are in the policy that runs
-// already, so each line of it waits for a proof.
+// runsStaged says whether the staged files run on this gateway already.
+func (v *view) runsStaged() bool { return v.hasStaged() && sameFiles(v.stagedFiles, v.approvedFiles) }
+
+// waiting is what the staged policy changes, for every gateway and not only for
+// this one: the lines of a unified diff from the files that run to the staged
+// ones. A change that gives and takes no right, such as a comment, is a diff of
+// the files as they are, for it is part of what the owner signs.
 func (v *view) waiting() []string { return v.waits }
 
 // setWaits writes the diff that waiting returns.
-func (v *view) setWaits() (err error) {
+// When the staged files run here already, by a tap on the approval page, they
+// wait for the other gateways, and the diff is from sharedFiles, those of the
+// newest version.
+func (v *view) setWaits(sharedFiles map[string][]byte) error {
 	v.waits = nil
-	if v.hasStaged() {
-		v.waits, err = policy.Changes(v.approved, v.staged)
+	if !v.hasStaged() {
+		return nil
+	}
+	old := v.approvedFiles
+	if v.runsStaged() && sharedFiles != nil {
+		old = sharedFiles
+	}
+	from, err := policy.LoadApprovedFiles(old)
+	if err != nil {
+		return err
+	}
+	to, err := policy.LoadFiles(v.stagedFiles)
+	if err != nil {
+		return err
+	}
+	if v.waits, err = policy.Changes(from, to); err == nil && len(v.waits) == 0 {
+		v.waits = sharedpolicy.Text(old, v.stagedFiles, nil)
 	}
 	return err
 }
@@ -108,22 +133,22 @@ func (s *Server) Load(ctx context.Context) error {
 			v.stagedFiles, v.staged = stagedFiles, staged
 		}
 	}
-	if err := v.setWaits(); err != nil {
+	if err := s.loadShared(); err != nil {
+		return err
+	}
+	if err := v.setWaits(s.shared.Load().files); err != nil {
 		return fmt.Errorf("write the diff of the staged policy: %w", err)
+	}
+	if s.cfg.CAWaits {
+		if err := s.loadNextCA(approved); err != nil {
+			return err
+		}
 	}
 	state, err := s.build(ctx, v, &load{})
 	if err != nil {
 		return err
 	}
 	s.commit(v, state)
-	if s.signed, err = s.readVersion(); err != nil {
-		return err
-	}
-	if _, version, err := s.applyWaiting(ctx); err != nil {
-		s.logf("the signed policy version %d waits, and it did not apply: %v", s.signed.Newest.Version, err)
-	} else if version > 0 {
-		s.logf("applied the signed policy version %d", version)
-	}
 	return nil
 }
 
@@ -141,15 +166,77 @@ type load struct {
 	// it in place of the CA on disk, and settle writes it to disk only when
 	// the build works. oldCA is then the CA that it replaced.
 	newCA, oldCA *gatewayca.CA
+	// nextCA is a gateway CA made for this change that waits beside the one
+	// that runs, until vakhter ca trust (see Config.CAWaits).
+	nextCA *gatewayca.CA
+}
+
+// The CA that waits has folders of its own, in those of the CA that runs.
+func (s *Server) nextCADirs() (keyDir, certDir string) {
+	return filepath.Join(s.cfg.State, "next-ca"), filepath.Join(s.cfg.Public, "next-ca")
+}
+
+// loadNextCA opens the CA that waits. A start with a policy whose hosts neither
+// CA covers makes one, so that a gateway starts with any policy it approved.
+func (s *Server) loadNextCA(p policy.Policy) error {
+	keyDir, certDir := s.nextCADirs()
+	next, err := gatewayca.Open(keyDir, certDir)
+	var file *fs.PathError
+	switch {
+	case err == nil:
+	case errors.As(err, &file) && !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("the gateway CA that waits: %w", err)
+	default:
+		// None waits, or a stop left a part of it, which must not stop the start.
+		if err := s.dropNextCA(); err != nil {
+			return err
+		}
+	}
+	hosts := p.OnGateway(s.cfg.Name).Hosts()
+	cur, err := gatewayca.Open(s.cfg.State, s.cfg.Public)
+	if err != nil {
+		return nil // build makes the first CA, or says what is wrong with this one
+	}
+	missing := cur.Uncovered(hosts)
+	if len(missing) > 0 && (next == nil || len(next.Uncovered(hosts)) > 0) {
+		if next, err = gatewayca.New(keyDir, certDir, hosts); err != nil {
+			return err
+		}
+		if err := s.keepNextCA(next); err != nil {
+			return err
+		}
+	}
+	if len(missing) > 0 {
+		s.nextCA = next
+	}
+	return nil
+}
+
+// keepNextCA puts next in place of the CA that waits. Nobody trusts the old one,
+// so it goes, and a stop between the writes only leaves one that
+// loadNextCA drops.
+func (s *Server) keepNextCA(next *gatewayca.CA) error {
+	if err := s.dropNextCA(); err != nil {
+		return err
+	}
+	_, err := next.Keep()
+	return err
+}
+
+func (s *Server) dropNextCA() error {
+	keyDir, certDir := s.nextCADirs()
+	return errors.Join(os.RemoveAll(keyDir), os.RemoveAll(certDir))
 }
 
 // caRenewal says whether p, as the approved policy, needs a new gateway CA:
 // missing are its hosts that the CA that runs does not cover. hosts are what
 // the new CA covers: the hosts of p and of the policy that runs, so that the
 // CA on disk covers whichever of the two the next start finds. Both are nil
-// when the CA covers p. The caller holds s.mu.
+// when the CA covers p, or the CA that waits does. The caller holds s.mu.
 func (s *Server) caRenewal(p policy.Policy) (hosts, missing []string) {
-	if missing = s.cur.CA.Uncovered(p.OnGateway(s.cfg.Name).Hosts()); len(missing) == 0 {
+	need := p.OnGateway(s.cfg.Name).Hosts()
+	missing = s.cur.CA.Uncovered(need)
+	if len(missing) == 0 || s.nextCA != nil && len(s.nextCA.Uncovered(need)) == 0 {
 		return nil, nil
 	}
 	return s.hostsOf(s.view.Load().approved, p), missing
@@ -165,8 +252,27 @@ func (s *Server) hostsOf(ps ...policy.Policy) []string {
 	return slices.Compact(hosts)
 }
 
-// renewCA makes the new gateway CA for hosts that l carries into settle.
+// caNow is the gateway-ca file of the CA that runs. The caller holds s.mu.
+func (s *Server) caNow() string { return caText(s.cur.CA.SHA1(), s.cur.CA.Hosts()) }
+
+// renewCA makes the new gateway CA for the hosts of a policy, which l carries
+// into settle. Where a person must trust it first, it waits beside the CA that
+// runs, so that only the calls to the new hosts fail until then.
 func (s *Server) renewCA(l *load, hosts []string) error {
+	if s.cfg.CAWaits {
+		keyDir, certDir := s.nextCADirs()
+		ca, err := gatewayca.New(keyDir, certDir, hosts)
+		if err != nil {
+			return fmt.Errorf("make a gateway CA for the new hosts: %w", err)
+		}
+		l.nextCA = ca
+		return nil
+	}
+	return s.replaceCA(l, hosts)
+}
+
+// replaceCA makes a gateway CA for hosts that runs at once.
+func (s *Server) replaceCA(l *load, hosts []string) error {
 	ca, err := gatewayca.New(s.cfg.State, s.cfg.Public, hosts)
 	if err != nil {
 		return fmt.Errorf("make a new gateway CA: %w", err)
@@ -177,6 +283,9 @@ func (s *Server) renewCA(l *load, hosts []string) error {
 
 // renewed is what the owner needs to trust the CA that settle kept for l.
 func (s *Server) renewed(l *load) *CARenewResult {
+	if l.nextCA != nil {
+		return &CARenewResult{CertPath: l.nextCA.CertPath(), NewSHA1: l.nextCA.SHA1(), Waits: true}
+	}
 	if l.newCA == nil {
 		return nil
 	}
@@ -186,6 +295,20 @@ func (s *Server) renewed(l *load) *CARenewResult {
 		res.OldKept = filepath.Join(s.cfg.State, "old-ca", l.oldCA.SHA1())
 	}
 	return res
+}
+
+// runningCAHosts are those of hosts that the CA that runs must cover: all of
+// them, but none when a CA that covers them waits. The proxy then refuses the
+// calls to the hosts that are new.
+func (s *Server) runningCAHosts(l *load, hosts []string) []string {
+	next := s.nextCA
+	if l.nextCA != nil {
+		next = l.nextCA
+	}
+	if next != nil && len(next.Uncovered(hosts)) == 0 {
+		return nil
+	}
+	return hosts
 }
 
 // build makes the gateway state for the policy of v. It reads only the
@@ -202,12 +325,12 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 	if l.newCA != nil {
 		ca, err = l.newCA, l.newCA.Covers(hosts)
 	} else if !s.haveCur {
-		ca, err = gatewayca.LoadOrCreate(s.cfg.State, s.cfg.Public, hosts)
+		ca, err = gatewayca.LoadOrCreate(s.cfg.State, s.cfg.Public, s.runningCAHosts(l, hosts))
 	} else if ca, err = gatewayca.Open(s.cfg.State, s.cfg.Public); err == nil {
 		if ca.SHA1() == s.cur.CA.SHA1() {
 			ca = s.cur.CA // keeps its cache of leaves
 		}
-		err = ca.Covers(hosts)
+		err = ca.Covers(s.runningCAHosts(l, hosts))
 	}
 	if err != nil {
 		return proxy.State{}, err
@@ -302,45 +425,47 @@ func (s *Server) reload(ctx context.Context) (*view, error) {
 	return &next, nil
 }
 
+// meet gives the files of the policy that runs without the rights that the
+// staged files take away, for policy stage --removals-now.
+func (s *Server) meet(approvedFiles, stagedFiles map[string][]byte) (map[string][]byte, error) {
+	approved, err := s.loadPolicy(approvedFiles, true)
+	if err != nil {
+		return nil, err
+	}
+	staged, err := s.loadPolicy(stagedFiles, false)
+	if err != nil {
+		return nil, err
+	}
+	met := policy.Meet(approved, staged)
+	switch {
+	case policy.Equal(met, approved):
+		return approvedFiles, nil
+	case policy.Equal(met, staged):
+		return stagedFiles, nil
+	}
+	return policy.Files(met)
+}
+
 // settle makes approvedFiles the approved policy and stagedFiles the staged
-// one. What the staged policy takes away applies at once: the approved policy
-// becomes Meet(approved, staged) and is written to disk, so a later stage is
-// compared with the policy that runs and cannot bring a removal back. A staged
-// policy that adds nothing becomes the approved one. It builds the new state
-// first and writes the files only when that works; then it swaps the state
-// in. l carries the values that the owner sent, for the build. It returns the
-// new view and the changes of the running policy, as the lines of a diff. With l.newCA, it also
-// writes that CA, which then runs.
-func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[string][]byte, l *load) (*view, []string, error) {
+// one. Staged files wait only while they differ from the files that run or
+// from sharedFiles, those of the newest version. It builds the new state
+// first and writes the files only when that works; then it swaps the state in.
+// l carries the values that the owner sent, for the build, and a new CA, which
+// settle writes. It returns the new view and the changes of the running
+// policy, as the lines of a diff.
+func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles, sharedFiles map[string][]byte, l *load) (*view, []string, error) {
 	approved, err := s.loadPolicy(approvedFiles, true)
 	if err != nil {
 		return nil, nil, err
 	}
 	v := &view{approvedFiles: approvedFiles, approved: approved}
-	if stagedFiles != nil {
-		staged, err := s.loadPolicy(stagedFiles, false)
-		if err != nil {
+	if stagedFiles != nil && !(sameFiles(stagedFiles, approvedFiles) && (sharedFiles == nil || sameFiles(stagedFiles, sharedFiles))) {
+		if v.staged, err = s.loadPolicy(stagedFiles, false); err != nil {
 			return nil, nil, err
 		}
-		met := policy.Meet(approved, staged)
-		switch {
-		case policy.Equal(met, staged):
-			v.approvedFiles, v.approved = stagedFiles, staged
-		case policy.Equal(met, approved):
-			v.stagedFiles, v.staged = stagedFiles, staged
-		default:
-			metFiles, err := policy.Files(met)
-			if err != nil {
-				return nil, nil, err
-			}
-			if v.approved, err = s.loadPolicy(metFiles, false); err != nil {
-				return nil, nil, fmt.Errorf("the policy after the removals is not valid: %w", err)
-			}
-			v.approvedFiles = metFiles
-			v.stagedFiles, v.staged = stagedFiles, staged
-		}
+		v.stagedFiles = stagedFiles
 	}
-	if err := v.setWaits(); err != nil {
+	if err := v.setWaits(sharedFiles); err != nil {
 		return nil, nil, fmt.Errorf("write the diff of the staged policy: %w", err)
 	}
 	before := s.view.Load()
@@ -360,6 +485,12 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[stri
 			return nil, nil, fmt.Errorf("write the new gateway CA: %w", err)
 		}
 	}
+	if l.nextCA != nil {
+		if err := s.keepNextCA(l.nextCA); err != nil {
+			return nil, nil, fmt.Errorf("write the gateway CA for the new hosts: %w", err)
+		}
+		s.nextCA = l.nextCA
+	}
 	if !sameFiles(v.approvedFiles, before.approvedFiles) {
 		if err := replaceFolder(s.policyDir(), v.approvedFiles); err != nil {
 			return nil, nil, fmt.Errorf("write the approved policy: %w", err)
@@ -371,6 +502,14 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles map[stri
 		}
 	}
 	s.commit(v, state)
+	if s.nextCA != nil && len(state.CA.Uncovered(v.approved.OnGateway(s.cfg.Name).Hosts())) == 0 {
+		// The CA that runs covers all hosts, so nothing waits for the other.
+		s.nextCA = nil
+		if err := s.dropNextCA(); err != nil {
+			s.logf("remove the gateway CA that waited: %v", err)
+		}
+	}
+	s.apps.wake()
 	return v, changes, nil
 }
 

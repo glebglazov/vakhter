@@ -126,7 +126,6 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest, in intent) (*useAsk, err
 	if r.CallerKind == policy.Agent && in.reason == "" {
 		return nil, proxy.ErrNoReason
 	}
-	// Touch ID alone is not enough: the owner may be away from the Mac.
 	kinds := s.accepts()
 	switch {
 	case slices.Contains(kinds, policy.App):
@@ -135,7 +134,7 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest, in intent) (*useAsk, err
 	case !s.passkeyReady():
 		return nil, fmt.Errorf("%w: no passkey is enrolled (vakhter proof enroll)", proxy.ErrCannotAsk)
 	}
-	p, err := s.newPending(useText(r, in), kinds, s.cfg.ProofWait, nil)
+	p, err := s.newPending(useText(r, in), kinds, s.cfg.ProofWait)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +189,7 @@ func (s *Server) auditUse(outcome audit.Outcome, r proxy.UseRequest, in intent, 
 	})
 }
 
-// useText is what the phone and the Touch ID prompt show. Its first line goes
+// useText is what the phone and the vakhter apps show. Its first line goes
 // into the notice, so it names who asks and for which secret, and holds no
 // text that the caller chose freely. Then come the facts of the call, and last
 // the reason, under a heading that says nobody checked it.

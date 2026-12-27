@@ -1,5 +1,7 @@
 # Each installation names the proofs it accepts: Touch ID, the sudo password, or both
 
+> **Changed by [ADR 0082](0082-the-touch-id-program-goes-away.md):** `touch_id` is no proof any more.
+
 > **Superseded by [ADR 0062](0062-the-sudo-password-is-no-proof.md) for the sudo password:** the policy accepts `passkey` and `touch_id` only.
 >
 > **Changed by [ADR-0032](0032-a-passkey-on-the-phone-is-the-proof-on-every-machine.md):** a passkey on the phone is the proof on every machine, and the sudo password is a proof only where no agent runs as your user.

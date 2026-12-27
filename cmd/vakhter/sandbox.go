@@ -64,7 +64,7 @@ callers:
 
 // sandboxCommands are the commands that stay inside the sandbox. The others
 // look at this computer: its services, keychain, Tailscale or 1Password.
-var sandboxCommands = []string{"status", "token", "policy", "pair", "audit", "run", "help"}
+var sandboxCommands = []string{"status", "token", "policy", "ca", "pair", "audit", "run", "help"}
 
 // sandboxGateway is one of the two. Its layout is the installed one under a
 // root folder of its own, so each default path of a command is in there too.
@@ -382,6 +382,7 @@ func sandboxDo(ctx context.Context, dir, name string, args []string, c *cli) err
 	os.Setenv("HOME", g.home())
 	os.Setenv(runenv.TokenVar, string(token))
 	layout.Root, proxyAddr = g.Root, g.Proxy
+	userKeychain = runBundle{} // never the login keychain of this computer
 	return run(ctx, args, c)
 }
 

@@ -54,8 +54,6 @@ type gatewayState struct {
 	needs     control.NeedsResult // what secrets.needs says
 	notLoaded map[string][]string // what status says, by source
 	owner     []string            // the sources that status says the owner reads
-	touchID   control.TouchIDStatus
-	enrolls   int // how many touchid.enroll calls
 }
 
 func (g *gatewayState) answer(req control.Request) []control.Reply {
@@ -63,14 +61,7 @@ func (g *gatewayState) answer(req control.Request) []control.Reply {
 	defer g.mu.Unlock()
 	switch req.Op {
 	case "status":
-		return []control.Reply{result(control.Status{ApprovePage: g.approvePg, Passkeys: g.passkeys, Devices: g.passkeys, NotLoadedSources: g.notLoaded, OwnerSources: g.owner, TouchID: g.touchID})}
-	case "touchid.enroll":
-		g.enrolls++
-		g.touchID.Enrolled = true
-		return []control.Reply{
-			{Challenge: &control.Challenge{Nonce: "t", Text: "Enroll Touch ID.", Link: "https://mac.tail1234.ts.net:7843/op/t", Expires: time.Now().Add(time.Minute), Accepts: []policy.ProofKind{policy.Passkey}}},
-			result(control.TouchIDEnrolled{Added: time.Now()}),
-		}
+		return []control.Reply{result(control.Status{ApprovePage: g.approvePg, Passkeys: g.passkeys, Devices: g.passkeys, NotLoadedSources: g.notLoaded, OwnerSources: g.owner})}
 	case "secrets.needs":
 		return []control.Reply{result(g.needs)}
 	case "proof.enroll":
@@ -372,74 +363,33 @@ func TestSetupWhoseLoadFailsStillFinishesAndNamesTheCommandThatLoads(t *testing.
 	}
 }
 
-func TestSetupWithNoSwiftSaysTouchIDIsOffAndStillFinishes(t *testing.T) {
-	useMac(t)
+func TestSetupRemovesTheTouchIDProgramOfAnOlderVakhter(t *testing.T) {
+	_, _, l := useMac(t)
 	useOwner(t)
-	state := &gatewayState{approvePg: true, humans: []string{"gleb"}}
-	g := startFakeGateway(t, state.answer)
-	out, errOut, err := runSetup(t, g, "y\n")
-	if err != nil || !strings.Contains(out, "Setup is done") {
-		t.Fatalf("%v\n%s\n%s", err, out, errOut)
+	old := l.At(l.PromptBinary)
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(errOut, "Touch ID is not set up: swiftc is missing") || !strings.Contains(errOut, "passkey on the phone still works") {
-		t.Errorf("stderr: %s", errOut)
+	if err := os.WriteFile(old, []byte("program"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if state.enrolls != 0 {
-		t.Error("enrolled a key with no program")
+	g := startFakeGateway(t, (&gatewayState{approvePg: true, humans: []string{"gleb"}}).answer)
+	for i, said := range []bool{true, false} {
+		out, errOut, err := runSetup(t, g, "y\n")
+		if err != nil || strings.Contains(out, "+ Touch ID program of an older vakhter removed") != said {
+			t.Fatalf("run %d: %v\n%s\n%s", i, err, out, errOut)
+		}
+	}
+	if _, err := os.Stat(old); err == nil {
+		t.Error("the program stays")
 	}
 }
 
-func TestSetupEnrollsTheTouchIDKeyOnceTheProgramConnects(t *testing.T) {
-	useMac(t)
-	useOwner(t)
-	var built int
-	promptInstaller = func(context.Context, int) (install.PromptReport, error) {
-		built++
-		return install.PromptReport{Steps: []install.Step{{Name: "Touch ID prompt program", Already: false}}}, nil
-	}
-	state := &gatewayState{approvePg: true, humans: []string{"gleb"}, touchID: control.TouchIDStatus{Pinned: true, Attached: true}}
-	g := startFakeGateway(t, state.answer)
-	out, errOut, err := runSetup(t, g, "y\n")
-	if err != nil {
-		t.Fatalf("%v\n%s\n%s", err, out, errOut)
-	}
-	if built != 1 || state.enrolls != 1 || !strings.Contains(out, "+ Touch ID key enrolled") {
-		t.Fatalf("built %d, enrolls %d\n%s", built, state.enrolls, out)
-	}
-	// A second run finds the key and asks nothing.
-	out, _, err = runSetup(t, g, "y\n")
-	if err != nil || state.enrolls != 1 || !strings.Contains(out, "✓ Touch ID key enrolled") {
-		t.Fatalf("%v enrolls %d\n%s", err, state.enrolls, out)
-	}
-}
-
-func TestSetupSaysTheProgramIsNotConnectedWhenNobodyIsLoggedIn(t *testing.T) {
-	useMac(t)
-	useOwner(t)
-	setupWait, setupPoll = 50*time.Millisecond, 10*time.Millisecond
-	promptInstaller = func(context.Context, int) (install.PromptReport, error) {
-		return install.PromptReport{NotRunning: "no graphical session"}, nil
-	}
-	state := &gatewayState{approvePg: true, humans: []string{"gleb"}, touchID: control.TouchIDStatus{Pinned: true}}
-	g := startFakeGateway(t, state.answer)
-	out, errOut, err := runSetup(t, g, "y\n")
-	if err != nil {
-		t.Fatalf("%v\n%s\n%s", err, out, errOut)
-	}
-	if !strings.Contains(out, "does not run yet: no graphical session") || !strings.Contains(out, "run vakhter proof enroll --touch-id") || state.enrolls != 0 {
-		t.Errorf("%s", out)
-	}
-}
-
-func TestSetupOnLinuxStartsSystemdUnitsAndHasNoTouchIDStep(t *testing.T) {
+func TestSetupOnLinuxStartsSystemdUnits(t *testing.T) {
 	f, _, mac := useMac(t)
 	linux := install.DefaultLayoutFor("linux")
 	linux.Root = mac.Root
 	layout = linux
-	promptInstaller = func(context.Context, int) (install.PromptReport, error) {
-		t.Error("setup on Linux built a prompt program")
-		return install.PromptReport{}, nil
-	}
 	useOwner(t)
 	state := &gatewayState{approvePg: true, humans: []string{"gleb"}}
 	g := startFakeGateway(t, state.answer)
@@ -452,9 +402,6 @@ func TestSetupOnLinuxStartsSystemdUnitsAndHasNoTouchIDStep(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout lacks %q:\n%s", want, out)
 		}
-	}
-	if strings.Contains(out+errOut, "Touch ID") {
-		t.Errorf("Touch ID is mentioned:\n%s\n%s", out, errOut)
 	}
 	if !f.loaded[install.SystemdService] || !f.loaded[install.SystemdTimer] {
 		t.Errorf("services: %v", f.loaded)

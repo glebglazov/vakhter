@@ -167,8 +167,9 @@ sudo vakhter setup --approve-rp-id tail1234.ts.net
 ```
 
 - Both gateways have the same policy source: the same files, for example
-  from one dotfiles repository. A change that one tap approves applies only
-  on the gateways whose staged files are the same.
+  from one dotfiles repository. With [the vakhter app](app.md#approve-a-policy),
+  one approval gives the files to every gateway. With a passkey, stage and
+  approve on each one.
 
 On a server, run the commands of `server` over SSH.
 
@@ -229,18 +230,13 @@ it. Leave `server` out for each secret that it does not need. In
 
 ### 3. Approve the policy on each gateway (you: phone ×2)
 
-A new gateway key is an addition, so it waits for a proof. The `gateways` list
-gives no new right, so it applies at once. Stage and approve on the Mac:
+Stage the policy on the Mac. The whole change waits for your approval:
 
 ```sh
 vakhter policy stage
 ```
 
 ```output
-applied:
---- a/tools/github.yaml
-+++ b/tools/github.yaml
-...
 waiting:
 --- /dev/null
 +++ b/gateways.yaml
@@ -252,6 +248,9 @@ waiting:
 +    key: {{any}}
 +    secrets_from: mac
 +    owner_load: refused
+--- a/tools/github.yaml
++++ b/tools/github.yaml
+...
 run vakhter policy approve to apply what waits
 ```
 
@@ -263,7 +262,7 @@ vakhter policy approve
 The phone shows:
 
 ```phone
-policy approve: version 1, files {{hex}}
+policy approve on {{any}}: files {{hex}}
 --- /dev/null
 +++ b/gateways.yaml
 ...
@@ -271,13 +270,11 @@ policy approve: version 1, files {{hex}}
 
 ```output
 ...
-signed as policy version 1: each gateway that stages the same files applies it
 the policy is applied
 ```
 
-The policy that runs on `server` does not list `mac` yet, so `server`
-cannot check the signature of `mac`. This first time, approve on `server`
-too:
+A tap on the approval page of a gateway counts on that gateway only. So
+approve on `server` too:
 
 <!-- journey: on server -->
 ```sh
@@ -285,10 +282,6 @@ vakhter policy stage
 ```
 
 ```output
-applied:
---- a/tools/github.yaml
-+++ b/tools/github.yaml
-...
 waiting:
 --- /dev/null
 +++ b/gateways.yaml
@@ -300,6 +293,9 @@ waiting:
 +    key: {{any}}
 +    secrets_from: mac
 +    owner_load: refused
+--- a/tools/github.yaml
++++ b/tools/github.yaml
+...
 run vakhter policy approve to apply what waits
 ```
 
@@ -313,8 +309,8 @@ vakhter policy approve
 the policy is applied
 ```
 
-After this, one tap on one gateway approves a later change on both
-([ADR 0050](adr/0050-one-passkey-tap-approves-a-policy-change-on-every-gateway.md)).
+With a vakhter app, you do this step once: one touch in the app approves the
+policy on every gateway ([The vakhter app](app.md)).
 
 ### 4. Check the relay (you: sudo, phone ×1)
 

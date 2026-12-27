@@ -223,13 +223,19 @@ func TestPolicyShowPrintsThePolicyWithFilesAndWhatEachHostGets(t *testing.T) {
 	}
 }
 
-func TestPolicyStageAppliesARemovalAtOnce(t *testing.T) {
+func TestPolicyStageAppliesARemovalOnlyWhenTheOwnerAsks(t *testing.T) {
 	g := startGateway(t, map[string]string{"all.yaml": testPolicy})
 	dir := t.TempDir()
 	smaller := strings.Replace(testPolicy, "  coding:\n    kind: agent\n    session_ttl: 12h\n    grants: {github: agent}\n", "", 1)
 	os.WriteFile(filepath.Join(dir, "all.yaml"), []byte(smaller), 0o600)
-	out, _, err := g.vk("", "policy", "stage", dir)
-	if err != nil || !strings.Contains(out, "the policy is applied") {
+	if out, _, err := g.vk("", "policy", "stage", dir); err != nil || !strings.Contains(out, "waiting:\n") {
+		t.Fatalf("%q %v", out, err)
+	}
+	if shown, _, _ := g.vk("", "policy", "show"); !strings.Contains(shown, "coding") {
+		t.Fatalf("a removal applied before the approval:\n%s", shown)
+	}
+	out, _, err := g.vk("", "policy", "stage", "--removals-now", dir)
+	if err != nil || !strings.Contains(out, "applied on this gateway only:\n") || !strings.Contains(out, "these files run: nothing waits") {
 		t.Fatalf("%q %v", out, err)
 	}
 	if shown, _, _ := g.vk("", "policy", "show"); strings.Contains(shown, "coding") {
@@ -287,6 +293,44 @@ func TestRenewedCAIsTrustedAndTheOldOneRemoved(t *testing.T) {
 	}
 	if !slices.Equal(k.trusted, []string{"/p/ca.pem"}) || !slices.Equal(k.removed, []string{"OLD"}) {
 		t.Fatalf("%+v", k)
+	}
+}
+
+func TestCATrustTrustsTheWaitingCABeforeTheGatewayUsesIt(t *testing.T) {
+	k := &fakeKeychain{}
+	useKeychain(t, k)
+	next := &control.NextCA{CertPath: "/p/next-ca/ca.pem", SHA1: "NEW", Hosts: []string{"uploads.github.com"}}
+	g := startFakeGateway(t, func(req control.Request) []control.Reply {
+		if req.Op == "status" {
+			return []control.Reply{result(control.Status{NextCA: next})}
+		}
+		if !slices.Equal(k.trusted, []string{next.CertPath}) || string(req.Args) != `{"sha1":"NEW"}` {
+			t.Errorf("%s %s with the trust %v", req.Op, req.Args, k.trusted)
+		}
+		next = nil
+		return []control.Reply{result(control.CARenewResult{CertPath: "/p/ca.pem", NewSHA1: "NEW", OldSHA1: "OLD", OldKept: "/k/old-ca"})}
+	})
+	trust := func() string {
+		var out bytes.Buffer
+		if err := run(context.Background(), []string{"ca", "trust", "--socket", g.socket}, &cli{out: &out, errOut: &out}); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	if out := trust(); !slices.Equal(k.removed, []string{"OLD"}) || !strings.Contains(out, "old CA removed") {
+		t.Errorf("%s", out)
+	}
+	if out := trust(); !strings.Contains(out, "no gateway CA waits") || len(k.trusted) != 1 {
+		t.Errorf("%s", out)
+	}
+}
+
+func TestACAThatWaitsIsLeftToCATrust(t *testing.T) {
+	k := &fakeKeychain{}
+	useKeychain(t, k)
+	var out bytes.Buffer
+	if err := (&cli{out: &out}).trustRenewed(control.CARenewResult{CertPath: "/p/next-ca/ca.pem", NewSHA1: "NEW", Waits: true}); err != nil || len(k.trusted) != 0 || !strings.Contains(out.String(), "vakhter ca trust") {
+		t.Fatalf("%q %v %+v", out.String(), err, k)
 	}
 }
 

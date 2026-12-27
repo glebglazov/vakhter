@@ -9,8 +9,7 @@ approval` is parsed, and the token is refused until approval exists),
 the remote tool gateway. Secret sources (ADR 0015, below) came later.
 The gateway runs as a system user and keeps its policy in its own state
 folder. You send a policy folder with `vakhter policy stage`, and
-`system-user-and-proofs.md` says how a removal applies at once and an
-addition waits for `vakhter policy approve`.
+it waits whole for `vakhter policy approve` (ADR 0079).
 
 ## Policy folder
 

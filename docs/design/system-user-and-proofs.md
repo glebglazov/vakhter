@@ -1,5 +1,11 @@
 # Sketch: vakhter as a system user, with a socket and proofs (plan step 1)
 
+> **Changed since:** the Touch ID prompt program is gone, and the vakhter app took
+> its place (ADR 0082). A staged policy waits whole, and
+> `policy stage --removals-now` applies the removals (ADR 0079). An app signs a
+> policy for every gateway (ADR 0078). The parts below on `touch_id`, the prompt
+> program and removals at the stage tell how it was.
+
 Goal: a process that runs as you cannot write the policy, issue a token,
 read the token store, or replace the binary of the tool gateway. Only a
 proof from a person does these things, and only a change that adds rights
@@ -97,7 +103,8 @@ operation of each request.
 | `token.issue` for a human, or for a caller with a broad grant | yes | writing `tokens.json` |
 | `token.issue` for an agent caller with base grants | none (ADR 0030); the token lasts the caller's `session_ttl` (8 h by default), and `vakhter run` asks for it itself (ADR 0038) | writing `tokens.json` |
 | a call that a grant's `ask` covers (a mark, or an ask rule that the call matches) | a passkey on the phone, once for each token and grant for the time of the mark (ADR 0038) | — |
-| `policy.stage` | none: a removal applies at once, an addition waits | writing `policy.d/` |
+| `policy.stage` | none: the change waits, and `--removals-now` applies only what takes rights away | writing `policy.d/` |
+| `ca.trust` | none: the approved policy names the hosts of the CA that waits (ADR 0080) | — |
 | `policy.approve` | yes: applies every waiting addition | — |
 | `secrets.needs` | none: it lists references, which are pointers | — |
 | `secrets.load` | yes: it takes the values of the secrets that the owner reads (ADR 0037) | — |
@@ -208,7 +215,7 @@ before the change approve it.
 A notice is a Web Push message that tells the phone that an operation
 waits for a passkey. A tap on it opens the page of that operation
 (ADR 0034). A notice proves nothing. The passkey is still the proof, and
-the challenge still lives 60 seconds.
+the challenge still lives 60 seconds, or 10 minutes for a policy change.
 
 - **Phone setup.** On an iPhone (iOS 16.4 or later), add the approval page
   to the Home Screen. Open it from the Home Screen and tap "Turn on
@@ -241,7 +248,7 @@ the challenge still lives 60 seconds.
   `manifest-src 'self'`, and nothing else.
 - **Status.** `vakhter status` prints `devices with notices: N`. It never
   prints an endpoint.
-- **Limits.** A tap on a notice after the 60 seconds opens a page that says
+- **Limits.** A tap on a notice after that time opens a page that says
   the operation is not found. The page has no button that turns notices
   off: turn them off in the iOS settings of the Home Screen app. The
   gateway needs a route to the push service, so the notice goes through the

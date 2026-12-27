@@ -13,7 +13,6 @@ import (
 	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
-	"github.com/glebglazov/vakhter/internal/prompt"
 	"github.com/glebglazov/vakhter/internal/roster"
 )
 
@@ -114,39 +113,5 @@ func TestAWelcomeNeedsARosterThatAddsTheMac(t *testing.T) {
 	welcome.App = a.read.Public().ID()
 	if ans, _ := a.call(url, p.macKey.Public(), approve.AppWelcome, welcome); ans.Error == "" {
 		t.Error("a welcome for a phone was taken")
-	}
-}
-
-func TestTheTouchIDProgramStaysQuietWhileTheMacAppListens(t *testing.T) {
-	p := newSignedPair(t)
-	p.before = "gateway: {proofs: [passkey, touch_id]}\n" + p.before
-	r, url := p.startWithApps("macbook-tds-1", promptProgram(t))
-	a, gw := newApp(p), p.macKey.Public()
-	a.sign(p.listed("macbook-tds-1"))
-	a.pairWith(r, url)
-	m, welcome := a.addMac()
-	a.call(url, gw, approve.AppWelcome, welcome)
-	program := r.attach(t, r.enrollMac(t))
-
-	open := r.open(r.owner, "app.call", m.socketArgs(gw, approve.AppPull, approve.PullRequest{Roster: a.now.Hash()}))
-	waitFor(t, func() bool { return r.srv.apps.macListens(time.Now()) })
-	go r.srv.Require(context.Background(), useRequest("tok-aaaa", policy.ApprovalFor(10*time.Minute)))
-	result[gatewaykey.Signed](t, open) // the app has the request
-	if !r.srv.apps.macListens(time.Now()) {
-		t.Error("the app counts as gone between two pulls")
-	}
-
-	first := r.srv.appRequests()[0].Nonce
-
-	// The app quits: its open pull ends with no answer.
-	quit := r.open(r.owner, "app.call", m.socketArgs(gw, approve.AppPull, approve.PullRequest{Roster: a.now.Hash(), Requests: []string{first}}))
-	time.Sleep(50 * time.Millisecond)
-	quit.conn.Close()
-	waitFor(t, func() bool { return !r.srv.apps.macListens(time.Now()) })
-	go r.srv.Require(context.Background(), useRequest("tok-bbbb", policy.ApprovalFor(10*time.Minute)))
-	if got := program.next(); got.Type != prompt.Ask || len(r.srv.appRequests()) != 2 {
-		t.Errorf("the program got %+v, want the second request only", got)
-	} else if got.Nonce == first {
-		t.Error("the program asked for the request that the app shows")
 	}
 }

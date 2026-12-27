@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/glebglazov/vakhter/internal/control"
+	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
@@ -166,12 +167,21 @@ func (c *cli) approveWithSecrets(ctx context.Context, f socketFlags) error {
 	for _, line := range unread {
 		fmt.Fprintf(c.errOut, "not read: %s\n", line)
 	}
-	res, err := ask[control.StageResult](ctx, c, f, "policy.approve", control.ApproveArgs{Values: values})
+	app := false // an app can approve, and so for every gateway
+	res, err := control.Call[control.StageResult](ctx, *f.socket, "policy.approve", control.ApproveArgs{Values: values}, func(ch control.Challenge) error {
+		app = slices.Contains(ch.Accepts, policy.App)
+		if app && slices.Contains(ch.Accepts, policy.Passkey) {
+			fmt.Fprintln(c.errOut, "The vakhter app approves for every gateway, and the link for this gateway only.")
+		}
+		return c.onChallenge()(ch)
+	})
 	if err != nil {
 		return err
 	}
 	if res.Version > 0 {
-		fmt.Fprintf(c.out, "signed as policy version %d: each gateway that stages the same files applies it\n", res.Version)
+		fmt.Fprintf(c.out, "policy version %d is signed, and each gateway gets it\n", res.Version)
+	} else if app {
+		fmt.Fprintln(c.out, "approved on this gateway only: the next version from an app replaces these files")
 	}
 	if res.Applied {
 		fmt.Fprintln(c.out, "the policy is applied")

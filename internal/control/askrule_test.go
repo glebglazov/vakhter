@@ -55,7 +55,7 @@ func TestTheHoldOfAnAskRuleCoversOnlyThatRule(t *testing.T) {
 func TestStageAndShowWarnOfApprovals(t *testing.T) {
 	r := newRig(t, defaultFiles())
 	old := strings.Replace(basePolicy, "grants: {github: agent}", "grants: {github: agent}\n    approvals: {github/agent: command}", 1)
-	res := r.stage(map[string]string{"all.yaml": old})
+	res := r.removeNow(map[string]string{"all.yaml": old})
 	const want = "policy all.yaml: caller coding: approvals is the old name of ask"
 	if len(res.Deprecations) != 1 || !strings.HasPrefix(res.Deprecations[0], want) {
 		t.Fatalf("stage deprecations = %q", res.Deprecations)
@@ -67,9 +67,11 @@ func TestStageAndShowWarnOfApprovals(t *testing.T) {
 		t.Fatalf("show deprecations = %q", d)
 	}
 	renamed := strings.Replace(old, "approvals:", "ask:", 1)
-	if res := r.stage(map[string]string{"all.yaml": renamed}); len(res.Deprecations) != 0 || !res.Applied || len(res.Removals) != 0 {
+	// The change gives and takes nothing, but the owner signs each file as it is.
+	if res := r.stage(map[string]string{"all.yaml": renamed}); len(res.Deprecations) != 0 || res.Applied || !hasLines(res.Additions, "-    approvals: {github/agent: command}", "+    ask: {github/agent: command}") {
 		t.Fatalf("the rename: %+v", res)
 	}
+	r.approve(t, ApproveArgs{})
 	if d := r.show().Deprecations; len(d) != 0 {
 		t.Fatalf("show deprecations after the rename = %q", d)
 	}

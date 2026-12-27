@@ -51,10 +51,6 @@ type ProofKind string
 
 const (
 	Passkey ProofKind = "passkey"
-	// TouchID is a fingerprint at the Mac, shown by the root-owned prompt
-	// program. It is asked at the same time as the passkey, and the first
-	// proof wins.
-	TouchID ProofKind = "touch_id"
 	// App is an approval of a vakhter app on the roster. No policy names it:
 	// it counts as soon as the gateway has a roster (checkProofs refuses it).
 	App ProofKind = "app"
@@ -550,6 +546,11 @@ func checkGateway(fg fileGateway, path string) (Gateway, error) {
 	return g, nil
 }
 
+// touchID was the proof of a Touch ID program on the Mac. The vakhter app took
+// its place and needs no word in the policy, so the word does nothing. An old
+// policy with it still loads, and Deprecations says to remove it.
+const touchID = "touch_id"
+
 // checkProofs reads the proofs of the gateway: key or of one entry of
 // gateways:, sorted.
 func checkProofs(names []string) ([]ProofKind, error) {
@@ -560,14 +561,19 @@ func checkProofs(names []string) ([]ProofKind, error) {
 	for _, name := range names {
 		kind := ProofKind(name)
 		switch kind {
-		case Passkey, TouchID:
+		case Passkey:
+		case touchID:
+			continue
 		default:
-			return nil, fmt.Errorf("proof must be passkey or touch_id, got %q", name)
+			return nil, fmt.Errorf("proof must be passkey, got %q", name)
 		}
 		if slices.Contains(out, kind) {
 			return nil, fmt.Errorf("proof %s is listed twice", name)
 		}
 		out = append(out, kind)
+	}
+	if len(out) == 0 {
+		return []ProofKind{Passkey}, nil
 	}
 	slices.Sort(out)
 	return out, nil

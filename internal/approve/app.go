@@ -30,6 +30,9 @@ type PullRequest struct {
 	// Ends is when Apple stops the app, in Unix seconds, so that vakhter doctor
 	// can warn. Zero: the app does not know, as in a simulator.
 	Ends int64 `json:"ends,omitempty"`
+	// Policy is the tag of the newest AppPolicy that the app got from this
+	// gateway; empty: none yet.
+	Policy string `json:"policy,omitempty"`
 }
 
 // PullAnswer is what the app must show now.
@@ -41,14 +44,51 @@ type PullAnswer struct {
 	Notices bool `json:"notices,omitempty"`
 	// Welcome is for a Mac app that has no roster yet.
 	Welcome *approval.MacWelcome `json:"welcome,omitempty"`
+	// Policy is nil when the app has it already.
+	Policy *AppPolicy `json:"policy,omitempty"`
+}
+
+// AppPolicy is the policy of one gateway. The app checks the versions by
+// itself.
+type AppPolicy struct {
+	Tag string `json:"tag"` // changes with the rest
+	// Runs is the number of the version that runs. The first version of an app
+	// comes after it, for a passkey can have signed some before.
+	Runs     uint64            `json:"runs"`
+	Versions []approval.Signed `json:"versions,omitempty"`
+	Files    map[string][]byte `json:"files,omitempty"` // of the newest version
+	// Local is what runs on this gateway only, as lines of a diff.
+	Local []string `json:"local,omitempty"`
+}
+
+// PolicyOffer is a policy change that waits.
+type PolicyOffer struct {
+	Files map[string][]byte `json:"files"`
+	// Here is what the approval also does on this gateway, and who asked, in
+	// the words of the gateway.
+	Here []string `json:"here,omitempty"`
+}
+
+// Approval is the body of AppApprove: what an approver signed, and for a policy
+// version what a gateway needs to take it.
+type Approval struct {
+	approval.Signed
+	// Nonce names the policy change that the version approves, whose files the
+	// gateway has. Empty: the app brings the version with its Files.
+	Nonce  string            `json:"nonce,omitempty"`
+	Before []approval.Signed `json:"before,omitempty"` // versions that the gateway may have missed
+	Files  map[string][]byte `json:"files,omitempty"`
 }
 
 // AppRequest is an operation that waits for an app. The app signs its nonce and
-// its text in an approval.Request.
+// its text in an approval.Request. With a Policy it signs a policy version with
+// those files.
 type AppRequest struct {
 	Nonce   string `json:"nonce"`
 	Text    string `json:"text"`
 	Expires int64  `json:"expires"` // Unix seconds
+
+	Policy *PolicyOffer `json:"policy,omitempty"`
 }
 
 // AppBackend is the gateway side of the app routes. The control server
@@ -72,14 +112,18 @@ type AppBackend interface {
 func (s *server) appRoutes(mux *http.ServeMux) {
 	b := s.b
 	for _, route := range []string{AppPull, AppApprove, AppPush, AppWelcome} {
-		mux.HandleFunc("POST "+route, s.gate(onTailnet, answer(func(ctx context.Context, c approval.SignedCall) (gatewaykey.Signed, error) {
+		limit := int64(maxRelayBody)
+		if route == AppApprove {
+			limit = maxPolicyBody
+		}
+		mux.HandleFunc("POST "+route, s.gate(onTailnet, answer(limit, func(ctx context.Context, c approval.SignedCall) (gatewaykey.Signed, error) {
 			return b.AppCall(ctx, route, c)
 		})))
 	}
-	mux.HandleFunc("POST /app/invite", s.gate(onTailnet, answer(func(_ context.Context, _ struct{}) (approval.KeyOffer, error) {
+	mux.HandleFunc("POST /app/invite", s.gate(onTailnet, answer(maxRelayBody, func(_ context.Context, _ struct{}) (approval.KeyOffer, error) {
 		return b.OfferKey()
 	})))
-	mux.HandleFunc("POST /app/pair", s.gate(onTailnet, answer(func(_ context.Context, w approval.Welcome) (gatewaykey.Signed, error) {
+	mux.HandleFunc("POST /app/pair", s.gate(onTailnet, answer(maxRelayBody, func(_ context.Context, w approval.Welcome) (gatewaykey.Signed, error) {
 		return b.Welcome(w)
 	})))
 	mux.HandleFunc("POST /relay/roster", s.gate(onTailnet, func(w http.ResponseWriter, r *http.Request) {
@@ -97,9 +141,9 @@ func (s *server) appRoutes(mux *http.ServeMux) {
 }
 
 // answer passes the body to take, and sends back what it gives.
-func answer[T, R any](take func(context.Context, T) (R, error)) http.HandlerFunc {
+func answer[T, R any](limit int64, take func(context.Context, T) (R, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		in, err := readBodyUpTo[T](w, r, maxRelayBody)
+		in, err := readBodyUpTo[T](w, r, limit)
 		if err != nil {
 			reply(w, http.StatusBadRequest, err.Error())
 			return

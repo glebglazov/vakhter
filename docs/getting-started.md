@@ -325,7 +325,8 @@ run vakhter policy approve to apply what waits
 ```
 
 Approve it. One tap applies the policy, loads the new secret, and makes a
-new gateway CA that covers the new host:
+new gateway CA that covers the new host. The new CA waits beside the old one,
+so nothing that runs now breaks:
 
 <!-- journey: taps 1 -->
 ```sh
@@ -338,7 +339,7 @@ the CA that the tap makes. The SHA-1 of the new CA does not exist before the
 tap:
 
 ```phone
-policy approve: version {{n}}, files {{hex}}
+policy approve on {{any}}: files {{hex}}
 ...
 +++ b/tools/example.yaml
 ...
@@ -361,7 +362,21 @@ policy approve: version {{n}}, files {{hex}}
 ...
 the policy is applied
 ✓ 1 secrets loaded. They stay loaded until the gateway restarts.
-new gateway CA (SHA-1 {{any}}): /Library/Application Support/vakhter/public/ca.pem
+new gateway CA (SHA-1 {{any}}): /Library/Application Support/vakhter/public/next-ca/ca.pem
+it waits beside the old one, and calls to the new hosts fail until then: run vakhter ca trust
+...
+```
+
+Start to use the new CA. macOS asks you to trust it. After this step, each
+program that `vakhter run` started must start again, because it trusts only
+the old CA:
+
+```sh
+vakhter ca trust
+```
+
+```output
+new gateway CA (SHA-1 {{any}}): /Library/Application Support/vakhter/public/next-ca/ca.pem
 trusted in the login keychain
 old CA kept in /Library/Application Support/vakhter/state/old-ca/{{any}}
 old CA removed from the login keychain

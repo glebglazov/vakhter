@@ -4,7 +4,7 @@ import Observation
 import ServiceManagement
 import VakhterKit
 
-/// The app on a Mac. It approves the requests of every gateway, and it cannot
+/// The app on a Mac. It approves the requests and the policy of every gateway, and it cannot
 /// change the roster.
 @MainActor @Observable
 final class MacModel: Model {
@@ -131,9 +131,9 @@ final class MacModel: Model {
     }
 
     /// Approves with a finger on the sensor that a view of the app shows.
-    func approve(_ w: Waiting, in context: LAContext) async throws {
+    func approve(_ w: Waiting, _ change: PolicyChange?, in context: LAContext) async throws {
         guard let key = keys?.approve as? EnclaveKey else { throw CancellationError() }
-        try await approve(w, key: key.asking(in: context))
+        try await approve(w, change, key: key.asking(in: context))
     }
 
     func openRequests() { panel.open() }

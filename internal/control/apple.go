@@ -31,7 +31,7 @@ type appKind string
 const (
 	requestWaits   appKind = "request"
 	requestClosed  appKind = "closed"
-	policyRuns     appKind = "policy"
+	policyVersion  appKind = "policy"
 	secretsMissing appKind = "secrets"
 	sourceQuiet    appKind = "source"
 )
@@ -50,7 +50,7 @@ var gatewayName = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
 // check refuses a notice of another gateway that could carry other words.
 func (a appNotice) check() error {
 	switch a.Kind {
-	case requestWaits, requestClosed, policyRuns, secretsMissing, sourceQuiet:
+	case requestWaits, requestClosed, policyVersion, secretsMissing, sourceQuiet:
 	default:
 		return errors.New("of a kind that this gateway does not know")
 	}
@@ -66,8 +66,8 @@ func (a appNotice) words(from string) string {
 		return "A request waits for you."
 	case requestClosed:
 		return "The request is closed."
-	case policyRuns:
-		return fmt.Sprintf("Policy version %d runs, approved on %s.", a.Version, from)
+	case policyVersion:
+		return fmt.Sprintf("Policy version %d is approved.", a.Version)
 	case sourceQuiet:
 		return fmt.Sprintf("It waits for its secrets, and %s does not answer.", a.Source)
 	}

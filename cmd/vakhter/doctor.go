@@ -20,7 +20,6 @@ import (
 	"github.com/glebglazov/vakhter/internal/callers"
 	"github.com/glebglazov/vakhter/internal/control"
 	"github.com/glebglazov/vakhter/internal/install"
-	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
@@ -74,7 +73,7 @@ const (
 	whoAgent  = "agent"  // a command an agent can run
 	whoSudo   = "sudo"   // the person types their password
 	whoPhone  = "phone"  // the person taps the approval device
-	whoPerson = "person" // the person does it by hand, with no password and no tap
+	whoPerson = "person" // the person does it at the computer
 )
 
 var phoneFixes = []string{"policy approve", "token issue", "proof enroll", "proof device add", "secrets load", "tap the notice", "on the phone", "vakhter app"}
@@ -88,6 +87,8 @@ func whoOf(fix string) string {
 		return whoSudo
 	case slices.ContainsFunc(phoneFixes, func(p string) bool { return strings.Contains(fix, p) }):
 		return whoPhone
+	case fix == "vakhter ca trust": // macOS asks the person at the screen
+		return whoPerson
 	case strings.HasPrefix(fix, "vakhter "):
 		return whoAgent
 	}
@@ -324,7 +325,6 @@ func (d *doctor) checks() []check {
 		{"secrets loaded", []string{"socket answers this user"}, (*doctor).checkSecrets},
 		{"owner source accounts added to op", []string{"socket answers this user"}, (*doctor).checkOwnerAccounts},
 		{"a passkey can approve", []string{"socket answers this user"}, (*doctor).checkPasskeys},
-		{"Touch ID can prove", []string{"socket answers this user"}, (*doctor).checkTouchID},
 		{"notice hub", []string{"socket answers this user"}, (*doctor).checkNoticeHub},
 		{"roster", []string{"socket answers this user"}, (*doctor).checkRoster},
 		{"policy version", []string{"socket answers this user"}, (*doctor).checkPolicyVersion},
@@ -341,11 +341,9 @@ func (d *doctor) checks() []check {
 		{"no CA key in your folder", nil, (*doctor).checkOwnerCAKeys},
 		{"owner SSH agent for apps", []string{installed}, (*doctor).checkOwnerAgent},
 	}
-	// A system with no prompt program has no Touch ID to check, and one with
-	// no LaunchAgents has no owner SSH agent.
+	// A system with no LaunchAgents has no owner SSH agent.
 	return slices.DeleteFunc(checks, func(c check) bool {
-		return (c.name == "Touch ID can prove" && !layout.HasPromptProgram()) ||
-			(c.name == "owner SSH agent for apps" && !layout.HasSSHAgent())
+		return c.name == "owner SSH agent for apps" && !layout.HasSSHAgent()
 	})
 }
 
@@ -581,40 +579,6 @@ func notLoadedSummary(lines []string) string {
 	return fmt.Sprintf("%d not loaded: %s", len(lines), strings.Join(reasons, "; "))
 }
 
-// checkTouchID speaks only when the policy lists touch_id or setup pinned a
-// program: a Mac with no Touch ID wish has nothing to fault.
-func (d *doctor) checkTouchID() []finding {
-	t := d.status.TouchID
-	wanted := slices.Contains(d.status.Proofs, policy.TouchID)
-	if !wanted && !t.Pinned {
-		return []finding{{verdict: skip, detail: "not set up: the policy does not list touch_id"}}
-	}
-	if !t.Pinned {
-		return bad("the policy lists touch_id, but no prompt program is pinned", "sudo vakhter setup")
-	}
-	faults, err := install.PromptFaults(layout, ownerOfFile)
-	if err != nil {
-		return bad(err.Error(), "sudo vakhter setup")
-	}
-	if len(faults) > 0 {
-		return bad(strings.Join(faults, "; "), "sudo vakhter setup")
-	}
-	if !t.Attached {
-		return bad("the prompt program is not connected, or its code is not the pinned code", "sudo vakhter setup")
-	}
-	if !t.Enrolled || t.Failure != "" {
-		detail := "no Touch ID key is enrolled"
-		if t.Failure != "" {
-			detail = "the Touch ID key does not work (" + t.Failure + "): the fingerprints on this Mac changed"
-		}
-		return bad(detail, "vakhter proof enroll --touch-id")
-	}
-	if !wanted {
-		return []finding{{verdict: warn, detail: "ready, but the policy does not list touch_id in gateway proofs", fix: "add touch_id to gateway: proofs in the policy"}}
-	}
-	return ok("program connected, key enrolled")
-}
-
 func (d *doctor) checkPasskeys() []finding {
 	var unusable []string
 	if d.status.OtherAddress > 0 {
@@ -706,14 +670,13 @@ func (d *doctor) checkRoster() []finding {
 // appWarning is how long before its end the app and doctor warn.
 const appWarning = 30 * 24 * time.Hour
 
-// checkPolicyVersion says which signed policy version runs. A signed policy
-// that waits is a warning: a passkey approved files on another gateway that
-// this gateway has not staged.
+// checkPolicyVersion says which policy version runs, and warns of changes that
+// run on this gateway only: they end with the next version.
 func (d *doctor) checkPolicyVersion() []finding {
 	v := d.status.PolicyVersion
-	if v.Signed > 0 {
+	if v.Files != "" && len(v.Local) > 0 {
 		return []finding{{verdict: warn, detail: policyVersionLine(v),
-			fix: "stage here the same policy files as on the gateway where the passkey signed: vakhter policy stage"}}
+			fix: "stage the files that every gateway must have with vakhter policy stage, and approve them in the vakhter app"}}
 	}
 	return ok(policyVersionLine(v))
 }
@@ -794,6 +757,9 @@ func (d *doctor) checkCA() []finding {
 	}
 	if err := userKeychain.Verify(ca); err != nil {
 		return bad(err.Error(), userKeychain.Fix(ca))
+	}
+	if n := d.status.NextCA; n != nil {
+		return []finding{{verdict: warn, detail: "a new gateway CA waits: " + nextCALine(*n), fix: "vakhter ca trust"}}
 	}
 	return ok("")
 }

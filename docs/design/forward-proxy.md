@@ -119,8 +119,9 @@ standard library: `gopkg.in/yaml.v3`.
   is `O=vakhter, OU=<user>@<host>, CN=vakhter gateway CA <date> <key id>`, so
   a keychain with several CAs tells them apart. When a staged policy adds a
   host that the CA does not cover, `policy approve` makes a new CA under the
-  same proof, and its text says so (ADR 0063). A signed policy does the same on
-  each other gateway. `vakhter ca renew` makes a new CA on its own, with a
+  same proof, and its text says so (ADR 0063). A shared version does the same on
+  each other gateway. On a Mac, that CA waits in `next-ca/` beside the old one
+  until `vakhter ca trust` (ADR 0080). `vakhter ca renew` makes a new CA on its own, with a
   proof, for the hosts of the policy and of the staged policy. Both move the
   old CA to `old-ca/<SHA-1>/` and write `public/ca.pem` only after the new
   gateway state builds. The CLI trusts the new CA in the login keychain (macOS

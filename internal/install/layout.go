@@ -37,12 +37,10 @@ type Layout struct {
 	// systemd it is the timer, and RenewalRun is the service the timer starts.
 	Renewal    Service
 	RenewalRun string
-	// PromptBinary and PromptPlist are the Touch ID prompt program and the
-	// LaunchAgent that starts it in the owner's session. Root owns both, and
-	// nobody else may write them: the gateway checks this before it trusts
-	// the program. Both are empty where there is no prompt program (Linux).
-	PromptBinary string // root:wheel 0755
-	PromptPlist  string // root:wheel 0644
+	// PromptBinary and PromptPlist are the Touch ID prompt program that an
+	// older vakhter installed. Setup and uninstall remove both. Empty on Linux.
+	PromptBinary string
+	PromptPlist  string
 	// SSHAgentPlist is the LaunchAgent of the owner SSH agent, which serves
 	// the owner's SSH keys to the owner's apps. Root owns it, so no process of
 	// the owner can change what it runs. Empty where there is none (Linux).
@@ -77,14 +75,11 @@ func DefaultLayoutFor(goos string) Layout {
 		Renewal:   Service{CertLabel, "/Library/LaunchDaemons/" + CertLabel + ".plist"},
 
 		PromptBinary: "/usr/local/libexec/vakhter/vakhter-prompt",
-		PromptPlist:  "/Library/LaunchAgents/" + PromptLabel + ".plist",
+		PromptPlist:  "/Library/LaunchAgents/" + promptLabel + ".plist",
 
 		SSHAgentPlist: "/Library/LaunchAgents/" + SSHAgentLabel + ".plist",
 	}
 }
-
-// HasPromptProgram says whether this system has the Touch ID prompt program.
-func (l Layout) HasPromptProgram() bool { return l.PromptBinary != "" }
 
 // HasSSHAgent says whether this system has the owner SSH agent.
 func (l Layout) HasSSHAgent() bool { return l.SSHAgentPlist != "" }

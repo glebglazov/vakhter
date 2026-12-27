@@ -201,10 +201,7 @@ func (j *Journey) AddMachine(name string, ip netip.Addr) *machine {
 	}
 	m.layout = install.DefaultLayoutFor("darwin")
 	m.layout.Root = root
-	// The Touch ID prompt program needs swiftc and a GUI session: the journey
-	// has no Touch ID, as a Mac without the program.
-	m.layout.PromptBinary, m.layout.PromptPlist = "", ""
-	// The owner SSH agent is a LaunchAgent of a GUI session too.
+	// The owner SSH agent is a LaunchAgent of a GUI session.
 	m.layout.SSHAgentPlist = ""
 	m.proxyAddr, m.pageAddr = freeAddr(t), freeAddr(t)
 	m.Keychain = &journeyKeychain{trusted: map[string]bool{}}

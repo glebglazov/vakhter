@@ -6,8 +6,11 @@ package approval
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"unicode/utf8"
 
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 )
@@ -58,7 +61,7 @@ func (s Signed) Check(key PublicKey) error {
 	switch s.Kind {
 	case KindRoster, KindPolicy, KindRequest:
 	default:
-		return fmt.Errorf("an approval of the unknown kind %q", s.Kind)
+		return fmt.Errorf("an approval of the unknown kind %.32q", s.Kind)
 	}
 	if s.By != key.ID() || !key.verify(s.Hash(), s.Sig) {
 		return ErrSignature
@@ -71,12 +74,52 @@ func (s Signed) Check(key PublicKey) error {
 // It does not check the signature.
 func (s Signed) Read(kind Kind, v any) error {
 	if s.Kind != kind {
-		return fmt.Errorf("an approval of kind %q where %q goes", s.Kind, kind)
+		return fmt.Errorf("an approval of kind %.32q where %q goes", s.Kind, kind)
 	}
-	if err := Decode(s.Body, v); err != nil {
+	err := Decode(s.Body, v)
+	if err == nil {
+		err = readsOneWay(s.Body, v)
+	}
+	if err != nil {
 		return fmt.Errorf("the body of a %s approval: %w", kind, err)
 	}
 	return nil
+}
+
+// readsOneWay refuses JSON that Swift could read as something else than v, or
+// not at all: a field twice, in another case or null, or a value in another
+// form. A gateway would else run what no app can show. body and v must be the
+// same JSON value with the same number of fields.
+func readsOneWay(body []byte, v any) error {
+	again, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	var is, want any
+	if err := errors.Join(json.Unmarshal(body, &is), json.Unmarshal(again, &want)); err != nil {
+		return err
+	}
+	if !utf8.Valid(body) || !reflect.DeepEqual(is, want) || fields(body) != fields(again) {
+		return errors.New("it is not in the form that the app writes")
+	}
+	return nil
+}
+
+// fields counts the fields of all objects in valid JSON: the colons outside of
+// strings.
+func fields(data []byte) int {
+	n, text := 0, false
+	for i := 0; i < len(data); i++ {
+		switch c := data[i]; {
+		case text && c == '\\':
+			i++
+		case c == '"':
+			text = !text
+		case c == ':' && !text:
+			n++
+		}
+	}
+	return n
 }
 
 // Hash is a SHA-256, written as 64 hex digits.

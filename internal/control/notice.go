@@ -209,7 +209,8 @@ func (s *Server) noticeFor(p *pendingOp, kind appKind) notice {
 // Like a notice, it proves nothing.
 func (s *Server) noticeClose(p *pendingOp, hub string) {
 	n := s.noticeFor(p, requestClosed)
-	n.Close, n.TTL = true, ttlSeconds(s.cfg.ProofWait)
+	// The notice that it takes back can still wait for a phone until p expires.
+	n.Close, n.TTL = true, ttlSeconds(max(s.cfg.ProofWait, p.expires.Sub(s.cfg.Now())))
 	if hub == "" {
 		s.show(s.cfg.Name, n, "")
 		return
@@ -393,12 +394,6 @@ func (s *Server) noticeQuiet(me policy.Member) {
 		Title: "vakhter waits for its secrets", Body: body, TTL: ttlSeconds(startNoticeTTL),
 		App: &appNotice{Kind: sourceQuiet, Source: me.SecretsFrom},
 	})
-}
-
-// noticePolicy tells the apps that a policy version runs, which a passkey
-// approved on this gateway. An owner who did not do it learns it here.
-func (s *Server) noticePolicy(version uint64) {
-	s.tell(notice{NoPage: true, TTL: ttlSeconds(policyNoticeTTL), App: &appNotice{Kind: policyRuns, Version: version}})
 }
 
 // push sends one payload to every phone with a subscription. It returns at

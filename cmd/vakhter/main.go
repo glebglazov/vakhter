@@ -43,9 +43,9 @@ const usage = `usage:
   vakhter serve --state DIR --public DIR [--socket PATH] [--listen ADDR] [--approve-name NAME --approve-addr ADDR [--approve-rp-id PASSKEY-ADDRESS]]
   vakhter status
   vakhter token issue --as NAME [--ttl 12h] | token list | token revoke (--as NAME | ID...)
-  vakhter policy show [--as CALLER] | policy stage [DIR] | policy approve
-  vakhter ca renew
-  vakhter proof enroll [--name NAME | --touch-id] | proof remove REF | proof list | proof reset   (root; removes every passkey and approver device, for a lost phone)
+  vakhter policy show [--as CALLER] | policy stage [--removals-now] [DIR] | policy approve   (nothing applies before the approval; --removals-now applies what the files take away on this gateway at once)
+  vakhter ca renew | ca trust   (trust starts to use the gateway CA that a policy with new hosts made)
+  vakhter proof enroll [--name NAME] | proof remove REF | proof list | proof reset   (root; removes every passkey and approver device, for a lost phone)
   vakhter proof device add --name NAME | proof device remove NAME | proof device list   (the addresses that a passkey may approve from)
   vakhter proof export [--name NAME] | proof import [FILE]   (export prints the public half of each passkey; import on another gateway of the same passkey address reads it)
   vakhter pair [--replace]   (root: sudo vakhter pair; shows a code that the vakhter app on an iPhone or iPad scans, and asks for the 6 digits that the app shows. --replace throws the roster of this gateway away, for lost phones)
@@ -106,6 +106,8 @@ func run(ctx context.Context, args []string, c *cli) error {
 		return c.approvePolicy(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "ca" && args[1] == "renew":
 		return c.renewCA(ctx, args[2:])
+	case len(args) >= 2 && args[0] == "ca" && args[1] == "trust":
+		return c.trustCA(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "proof" && args[1] == "enroll":
 		return c.enrollProof(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "proof" && args[1] == "remove":

@@ -4,7 +4,7 @@
 // that gateway, which the hub made from the gateway's name, and a tap opens
 // that page: it shows that gateway's own text and takes the proof itself. The
 // notice proves nothing: the page still needs the passkey. When the operation
-// ends by another proof, such as Touch ID at the Mac, the gateway sends a close
+// ends by another proof, such as one in the vakhter app, the gateway sends a close
 // message with the nonce, and the worker takes the notice away.
 "use strict";
 

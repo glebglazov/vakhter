@@ -53,9 +53,9 @@ type Services interface {
 	UnloadService(name string) error
 }
 
-// PromptAgents is the part of launchd that runs the Touch ID prompt program
-// in the owner's graphical session. Only macOS has it.
-type PromptAgents interface {
+// OwnerAgents is the part of launchd that runs programs in the owner's
+// graphical session, such as the owner SSH agent. Only macOS has it.
+type OwnerAgents interface {
 	// AgentLoaded says whether launchd has the LaunchAgent in the owner's
 	// graphical session, the gui/<uid> domain.
 	AgentLoaded(uid int, label string) (bool, error)

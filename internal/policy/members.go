@@ -27,9 +27,7 @@ type Member struct {
 	// of the gateway: key, and with none there, this gateway sends its own.
 	NoticesTo string
 	// Proofs are the proofs that this gateway accepts, in place of the ones
-	// of the gateway: key. Empty: those. Thus one set of policy files, which
-	// one signed policy can cover, gives the Mac touch_id and a Linux
-	// gateway the passkey only.
+	// of the gateway: key. Empty: those.
 	Proofs []ProofKind
 	File   string
 }

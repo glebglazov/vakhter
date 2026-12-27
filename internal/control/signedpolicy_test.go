@@ -10,21 +10,26 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/glebglazov/vakhter/internal/approval"
 	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
-	"github.com/glebglazov/vakhter/internal/prompt"
 	"github.com/glebglazov/vakhter/internal/proof"
+	"github.com/glebglazov/vakhter/internal/roster"
+	"github.com/glebglazov/vakhter/internal/sharedpolicy"
 )
 
 const passkeyAddress = "test.ts.net"
@@ -165,9 +170,9 @@ func (p *signedPair) sign(challenge []byte, origin string) proof.Assertion {
 	return proof.Assertion{ID: p.phone.id, ClientDataJSON: cd, AuthenticatorData: ad, Signature: sig}
 }
 
-// approveOnMac runs policy approve on the Mac and taps the passkey on the
-// Mac's page.
-func (p *signedPair) approveOnMac() StageResult {
+// tapOnMac runs policy approve on the Mac and taps the passkey on the Mac's
+// page.
+func (p *signedPair) tapOnMac() StageResult {
 	p.t.Helper()
 	s := p.mac.open(p.mac.owner, "policy.approve", nil)
 	ch := s.challenge()
@@ -178,34 +183,91 @@ func (p *signedPair) approveOnMac() StageResult {
 	return result[StageResult](p.t, s)
 }
 
-// carried is a signed policy message from the Mac to hetzner-workbench.
-func (p *signedPair) carried(sp signedPolicy) gatewaykey.Signed {
-	payload, _ := json.Marshal(relayMessage{Kind: signedPolicyKind, From: "macbook-tds-1", To: "hetzner-workbench", Time: time.Now(), Policy: &sp})
-	return p.macKey.Sign(payload)
-}
-
-func hashOf(doc string) policy.FilesHash {
-	return policy.HashFiles(map[string][]byte{"all.yaml": []byte(doc)})
-}
+func files(doc string) map[string][]byte { return map[string][]byte{"all.yaml": []byte(doc)} }
 
 func hasCaller(r *rig, name string) bool {
 	_, ok := r.show().Running.Caller(name)
 	return ok
 }
 
-func TestOneTapOnTheMacApprovesThePolicyChangeOnEachGateway(t *testing.T) {
-	p := newRunningPair(t)
-	p.mac.stage(map[string]string{"all.yaml": p.next})
-	p.hz.stage(map[string]string{"all.yaml": p.next})
-	if res := p.approveOnMac(); !res.Applied || res.Version != 1 {
-		t.Fatalf("Mac: %+v", res)
+// pairedPair is the two gateways, both on the roster of one iPhone.
+type pairedPair struct {
+	*signedPair
+	phone         *app
+	macURL, hzURL string
+}
+
+func newPairedPair(t *testing.T, tweak ...func(*Config)) *pairedPair {
+	t.Helper()
+	p := &pairedPair{signedPair: newSignedPair(t)}
+	tweak = append(tweak, func(c *Config) { c.PullWait = 300 * time.Millisecond })
+	p.mac, p.macURL = p.startWithApps("macbook-tds-1", tweak...)
+	p.hz, p.hzURL = p.startWithApps("hetzner-workbench", tweak...)
+	p.phone = newApp(p.signedPair)
+	p.phone.sign(p.listed("macbook-tds-1"))
+	p.phone.pairWith(p.mac, p.macURL)
+	p.phone.sign(p.listed("macbook-tds-1"), p.listed("hetzner-workbench"))
+	p.phone.pairWith(p.hz, p.hzURL)
+	eventually(t, "the Mac has both gateways", func() bool { return p.mac.srv.rosterNow().Version == 2 })
+	return p
+}
+
+// version signs a policy version with these files.
+func (a *app) version(n uint64, files map[string][]byte, prev ...approval.Signed) approval.Signed {
+	b := sharedpolicy.Body{Version: n, Files: policy.HashFiles(files)}
+	for _, p := range prev {
+		b.Prev = append(b.Prev, p.Hash())
 	}
-	eventually(t, "hetzner-workbench applies the signed policy", func() bool { return p.hz.show().Version.Runs == 1 })
-	if !hasCaller(p.hz, "coding") {
-		t.Fatal("hetzner-workbench runs version 1 without its change")
+	return a.approve.Sign(approval.KindPolicy, b)
+}
+
+// approvePolicy stages doc on the Mac, runs policy approve there, and gives the
+// proof with the version that sign makes for the offered files.
+func (p *pairedPair) approvePolicy(doc string, sign func(files map[string][]byte) approve.Approval) (StageResult, string) {
+	p.t.Helper()
+	p.mac.stage(map[string]string{"all.yaml": doc})
+	s := p.mac.open(p.mac.owner, "policy.approve", nil)
+	ch := s.challenge()
+	got := p.phone.pull(p.macURL, p.macKey.Public(), approve.PullRequest{Roster: p.phone.now.Hash()})
+	if len(got.Requests) != 1 || got.Requests[0].Nonce != ch.Nonce || got.Requests[0].Policy == nil || got.Policy == nil {
+		p.t.Fatalf("the phone got %+v", got)
 	}
-	if v := p.hz.show().Version; v.Signed != 0 || v.StagedFiles != "" {
-		t.Fatalf("hetzner-workbench: %+v", v)
+	a := sign(got.Requests[0].Policy.Files)
+	a.Nonce = ch.Nonce
+	if ans, _ := p.phone.call(p.macURL, p.macKey.Public(), approve.AppApprove, a); ans.Error != "" {
+		s.conn.Close()
+		return StageResult{}, ans.Error
+	}
+	return result[StageResult](p.t, s), ""
+}
+
+// first is the policy of the first version: before, with another duration. An
+// app signs nothing while no change waits.
+func (p *pairedPair) first() string {
+	return strings.Replace(p.before, "duration: 1h", "duration: 30m", 1)
+}
+
+// mustApprove approves doc as version n after prev, and waits until
+// hetzner-workbench runs it.
+func (p *pairedPair) mustApprove(n uint64, doc string, prev ...approval.Signed) approval.Signed {
+	p.t.Helper()
+	var signed approval.Signed
+	res, refused := p.approvePolicy(doc, func(files map[string][]byte) approve.Approval {
+		signed = p.phone.version(n, files, prev...)
+		return approve.Approval{Signed: signed}
+	})
+	if refused != "" || !res.Applied || res.Version != n {
+		p.t.Fatalf("version %d: %q %+v", n, refused, res)
+	}
+	eventually(p.t, fmt.Sprintf("hetzner-workbench runs version %d", n), func() bool { return p.hz.show().Version.Runs == n })
+	return signed
+}
+
+func TestOneTouchInAnAppChangesThePolicyOfEachGateway(t *testing.T) {
+	p := newPairedPair(t)
+	one := p.mustApprove(1, p.next)
+	if !hasCaller(p.mac, "coding") || !hasCaller(p.hz, "coding") {
+		t.Fatal("a gateway runs version 1 without its change")
 	}
 	var taken map[string]any
 	for _, l := range auditLines(t, p.hz.state) {
@@ -213,166 +275,272 @@ func TestOneTapOnTheMacApprovesThePolicyChangeOnEachGateway(t *testing.T) {
 			taken = l
 		}
 	}
-	if taken == nil || !strings.Contains(taken["reason"].(string), "version 1, files "+hashOf(p.next).Short()+", from macbook-tds-1: applied") {
+	if taken == nil || taken["reason"] != "version 1, files "+policy.HashFiles(files(p.next)).Short()+", from macbook-tds-1" {
 		t.Fatalf("audit: %v", auditLines(t, p.hz.state))
 	}
-}
 
-func TestAGatewayWithOtherStagedFilesKeepsTheSignatureUntilTheSameFilesArrive(t *testing.T) {
-	p := newRunningPair(t)
-	other := strings.Replace(p.next, "Action: s3:GetObject", "Action: [s3:GetObject, s3:PutObject]", 1)
-	p.mac.stage(map[string]string{"all.yaml": p.next})
-	p.hz.stage(map[string]string{"all.yaml": other})
-	p.approveOnMac()
-	eventually(t, "hetzner-workbench keeps the signed policy", func() bool { return p.hz.show().Version.Signed == 1 })
-	if v := p.hz.show().Version; v.Runs != 0 || v.SignedFiles != hashOf(p.next).Short() || v.StagedFiles != hashOf(other).Short() {
-		t.Fatalf("hetzner-workbench: %+v", v)
+	// A change that only removes is signed as well, and until then it waits.
+	p.mac.stage(map[string]string{"all.yaml": p.before})
+	if !hasCaller(p.mac, "coding") {
+		t.Fatal("a removal applied with no approval")
 	}
-	if hasCaller(p.hz, "coding") {
-		t.Fatal("hetzner-workbench applied files that the passkey did not sign")
+	p.mustApprove(2, p.before, one)
+	if hasCaller(p.mac, "coding") || hasCaller(p.hz, "coding") {
+		t.Fatal("the removal did not apply on each gateway")
 	}
-	if res := p.hz.stage(map[string]string{"all.yaml": p.next}); !res.Applied || res.Version != 1 {
-		t.Fatalf("the stage of the signed files: %+v", res)
+
+	// The same files as before: the gateway says which version they are from.
+	if res := p.mac.stage(map[string]string{"all.yaml": p.next}); res.Earlier != 1 || res.Version != 2 {
+		t.Errorf("files of version 1 staged again: %+v", res)
 	}
-	if !hasCaller(p.hz, "coding") || p.hz.show().Version.Runs != 1 {
-		t.Fatal("the signed files did not apply with their stage")
+	if res := p.mac.stage(map[string]string{"all.yaml": p.before}); !res.Applied || res.Earlier != 0 {
+		t.Errorf("the files that run: %+v", res)
 	}
 }
 
-func TestAGatewayThatWasDownAppliesTheKeptSignatureWhenItComesBack(t *testing.T) {
-	p := newSignedPair(t)
-	p.mac = p.start("macbook-tds-1", "")
-	p.mac.stage(map[string]string{"all.yaml": p.next})
-	if res := p.approveOnMac(); res.Version != 1 {
-		t.Fatalf("Mac: %+v", res)
-	}
-	// hetzner-workbench staged the change before it stopped, and starts only
-	// now: the Mac sends the signature again until it takes it.
-	p.hz = p.start("hetzner-workbench", p.next)
-	eventually(t, "hetzner-workbench applies the signed policy", func() bool { return p.hz.show().Version.Runs == 1 })
-	if !hasCaller(p.hz, "coding") {
-		t.Fatal("hetzner-workbench runs version 1 without its change")
-	}
-}
-
-func TestAKeptSignatureAppliesAtTheStartWhenItsFilesAreStaged(t *testing.T) {
-	p := newRunningPair(t)
-	p.mac.stage(map[string]string{"all.yaml": p.next})
-	p.approveOnMac()
-	eventually(t, "hetzner-workbench keeps the signed policy", func() bool { return p.hz.show().Version.Signed == 1 })
-	os.MkdirAll(filepath.Join(p.hz.state, "staged"), 0o700)
-	os.WriteFile(filepath.Join(p.hz.state, "staged", "all.yaml"), []byte(p.next), 0o600)
-	if err := p.hz.srv.Load(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if v := p.hz.show().Version; v.Runs != 1 || v.Signed != 0 || !hasCaller(p.hz, "coding") {
-		t.Fatalf("after the start: %+v", v)
-	}
-}
-
-func TestASignedPolicyThatIsNotNewerIsRefused(t *testing.T) {
-	p := newRunningPair(t)
-	p.mac.stage(map[string]string{"all.yaml": p.next})
-	p.hz.stage(map[string]string{"all.yaml": p.next})
-	p.approveOnMac()
-	eventually(t, "hetzner-workbench applies the signed policy", func() bool { return p.hz.show().Version.Runs == 1 })
-
-	removed := strings.Replace(p.next, "  coding: {kind: agent, session_ttl: 8h, grants: {aws-state: agent}}\n", "", 1)
+func TestAPolicyVersionThatDoesNotFitChangesNothing(t *testing.T) {
+	p := newPairedPair(t)
+	one := p.mustApprove(1, p.next)
 	larger := strings.Replace(p.next, "Action: s3:GetObject", "Action: [s3:GetObject, s3:PutObject]", 1)
-	p.hz.stage(map[string]string{"all.yaml": larger})
-	for _, version := range []uint64{0, 1} {
-		h := hashOf(larger)
-		sp := signedPolicy{Version: version, Hash: h, Assertion: p.sign(policyChallenge(version, h), pageOf("macbook-tds-1"))}
-		if err := p.hz.srv.SignedPolicy(p.carried(sp)); err == nil || !strings.Contains(err.Error(), "is not higher than 1") {
-			t.Fatalf("version %d: %v", version, err)
-		}
-	}
-	if v := p.hz.show().Version; v.Runs != 1 || v.Signed != 0 {
-		t.Fatalf("a refused signature changed the version: %+v", v)
-	}
-	if res := p.hz.stage(map[string]string{"all.yaml": removed}); !res.Applied || hasCaller(p.hz, "coding") {
-		t.Fatalf("a removal did not apply at once: %+v", res)
-	}
-	if v := p.hz.show().Version; v.Runs != 1 {
-		t.Fatalf("a removal moved the version: %+v", v)
-	}
-}
-
-func TestASignatureFromAPageOutsideTheGatewaysIsRefused(t *testing.T) {
-	p := newRunningPair(t)
-	p.hz.stage(map[string]string{"all.yaml": p.next})
-	h := hashOf(p.next)
-	// The page of the Mac comes last: its signature applies version 1.
-	for _, c := range []struct{ page, want string }{
-		{pageOf("zavod"), "origin"},
-		{"https://evil.example", "origin"},
-		{pageOf("macbook-tds-1"), ""},
+	stranger := newApp(p.signedPair)
+	for _, c := range []struct {
+		name, want string
+		sign       func(files map[string][]byte) approve.Approval
+	}{
+		{"a stranger", "not an approver", func(f map[string][]byte) approve.Approval {
+			return approve.Approval{Signed: stranger.version(2, f, one)}
+		}},
+		{"other files", "files are not those", func(map[string][]byte) approve.Approval {
+			return approve.Approval{Signed: p.phone.version(2, files(p.before), one)}
+		}},
+		{"no version before it", "does not come after", func(f map[string][]byte) approve.Approval {
+			return approve.Approval{Signed: p.phone.version(1, f)}
+		}},
+		{"a jump", "wrong number", func(f map[string][]byte) approve.Approval {
+			return approve.Approval{Signed: p.phone.version(3, f, one)}
+		}},
+		{"the version that runs", "has the policy version already", func(map[string][]byte) approve.Approval {
+			return approve.Approval{Signed: one}
+		}},
 	} {
-		page, want := c.page, c.want
-		sp := signedPolicy{Version: 1, Hash: h, Assertion: p.sign(policyChallenge(1, h), page)}
-		err := p.hz.srv.SignedPolicy(p.carried(sp))
-		if want == "" {
-			if err != nil {
-				t.Fatalf("%s: %v", page, err)
-			}
-			continue
-		}
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Fatalf("%s: %v", page, err)
-		}
-		if p.hz.show().Version.Signed != 0 || hasCaller(p.hz, "coding") {
-			t.Fatalf("%s: the signature was kept", page)
+		if _, got := p.approvePolicy(larger, c.sign); !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
-	if !hasCaller(p.hz, "coding") {
-		t.Fatal("the signature from the Mac's page did not apply")
-	}
-}
-
-func TestASignatureOfOneKindCannotApproveTheOtherKind(t *testing.T) {
-	p := newRunningPair(t)
-	h := hashOf(p.next)
-	policySig := p.sign(policyChallenge(1, h), pageOf("macbook-tds-1"))
-	s := p.mac.open(p.mac.owner, "token.issue", IssueArgs{As: "gleb"})
-	ch := s.challenge()
-	if err := p.mac.srv.Prove(ch.Nonce, policySig); err == nil {
-		t.Fatal("a policy signature proved a token issue")
-	}
-	nonce, _ := base64.RawURLEncoding.DecodeString(ch.Nonce)
-	issueSig := p.sign(nonce, pageOf("macbook-tds-1"))
-	p.hz.stage(map[string]string{"all.yaml": p.next})
-	if err := p.hz.srv.SignedPolicy(p.carried(signedPolicy{Version: 1, Hash: h, Assertion: issueSig})); err == nil {
-		t.Fatal("the signature of a token issue approved a policy")
-	}
-	if hasCaller(p.hz, "coding") {
-		t.Fatal("hetzner-workbench applied the change")
-	}
-}
-
-func TestAProofThatIsNotAPasskeyApprovesTheMacAlone(t *testing.T) {
-	p := newSignedPair(t)
-	p.before = strings.Replace(p.before, "macbook-tds-1: {key: "+p.macKey.Public().String()+"}", "macbook-tds-1: {key: "+p.macKey.Public().String()+", proofs: [passkey, touch_id]}", 1)
-	p.next = p.before + "  coding: {kind: agent, session_ttl: 8h, grants: {aws-state: agent}}\n"
-	p.mac = p.start("macbook-tds-1", "", promptProgram(t))
-	p.hz = p.start("hetzner-workbench", "")
-	if got := p.hz.open(p.hz.owner, "status", nil); len(result[Status](t, got).Proofs) != 1 {
-		t.Fatal("the Mac's proofs reached hetzner-workbench")
-	}
-	m := p.mac.attach(t, p.mac.enrollMac(t))
-	p.mac.stage(map[string]string{"all.yaml": p.next})
-	p.hz.stage(map[string]string{"all.yaml": p.next})
+	// The words of the gateway are not enough: an old app signs only those.
 	s := p.mac.open(p.mac.owner, "policy.approve", nil)
-	s.challenge()
-	ask := m.next()
-	m.send(m.signed(prompt.Proof, ask.Nonce, ask.Text))
-	if res := result[StageResult](t, s); !res.Applied || res.Version != 0 {
+	ch := s.challenge()
+	ans, _ := p.phone.call(p.macURL, p.macKey.Public(), approve.AppApprove,
+		p.phone.approve.Sign(approval.KindRequest, approval.Request{Gateway: p.macKey.Public(), Nonce: ch.Nonce, Text: ch.Text}))
+	if !strings.Contains(ans.Error, "install its new version") {
+		t.Errorf("a request signature approved a policy: %+v", ans)
+	}
+	if v := p.mac.show().Version; v.Runs != 1 || p.hz.show().Version.Runs != 1 {
+		t.Errorf("the version moved: %+v", v)
+	}
+}
+
+func TestATapOnTheApprovalPageCountsOnItsOwnGatewayOnly(t *testing.T) {
+	p := newPairedPair(t)
+	one := p.mustApprove(1, p.first())
+	p.mac.stage(map[string]string{"all.yaml": p.next})
+	if res := p.tapOnMac(); !res.Applied || res.Version != 0 {
 		t.Fatalf("Mac: %+v", res)
 	}
-	if v := p.mac.show().Version; v.Runs != 0 || !hasCaller(p.mac, "coding") {
+	v := p.mac.show().Version
+	if !hasCaller(p.mac, "coding") || v.Runs != 1 || !strings.Contains(strings.Join(v.Local, "\n"), "+  coding:") {
 		t.Fatalf("Mac: %+v", v)
 	}
 	time.Sleep(100 * time.Millisecond)
 	if hasCaller(p.hz, "coding") {
-		t.Fatal("Touch ID approved hetzner-workbench")
+		t.Fatal("the tap counted on the other gateway")
+	}
+
+	// The same files, staged again, wait for the app: they reach the others.
+	res := p.mac.stage(map[string]string{"all.yaml": p.next})
+	if res.Applied || !strings.Contains(strings.Join(res.Additions, "\n"), "+  coding:") {
+		t.Fatalf("staged again: %+v", res)
+	}
+	s := p.mac.open(p.mac.owner, "policy.approve", nil)
+	if ch := s.challenge(); slices.Contains(ch.Accepts, policy.Passkey) {
+		t.Error("the page asks for a tap that changes nothing")
+	}
+	s.conn.Close()
+	waitFor(t, func() bool { return len(p.mac.srv.appRequests()) == 0 })
+
+	// The next version replaces what only the Mac had.
+	third := strings.Replace(p.before, "duration: 1h", "duration: 2h", 1)
+	p.mustApprove(2, third, one)
+	if v := p.mac.show().Version; hasCaller(p.mac, "coding") || len(v.Local) != 0 {
+		t.Fatalf("Mac: %+v", v)
+	}
+}
+
+func TestAGatewayThatWasOffGetsTheVersionsThatItMissed(t *testing.T) {
+	p := newPairedPair(t)
+	one := p.mustApprove(1, p.next)
+	p.hz.srv.cfg.Party.Origin = "" // it sends nothing now
+	third := strings.Replace(p.next, "duration: 1h", "duration: 2h", 1)
+	two := p.phone.version(2, files(p.before), one)
+	three := p.phone.version(3, files(third), two)
+
+	// The newest version alone does not show what came before.
+	send := func(files map[string][]byte, versions ...approval.Signed) error {
+		payload, _ := json.Marshal(relayMessage{Kind: signedPolicyKind, From: "macbook-tds-1", To: "hetzner-workbench", Time: time.Now(), Policy: &signedPolicy{versions, files}})
+		return p.hz.srv.SignedPolicy(p.macKey.Sign(payload))
+	}
+	if err := send(files(third), three); !errors.Is(err, sharedpolicy.ErrSplit) {
+		t.Fatalf("version 3 with a gap: %v", err)
+	}
+	if err := send(files(p.before), two, three); err == nil || !strings.Contains(err.Error(), "files are not those") {
+		t.Fatalf("version 3 with the files of version 2: %v", err)
+	}
+	if v := p.hz.show().Version; v.Runs != 1 {
+		t.Fatalf("a refused version moved it: %+v", v)
+	}
+	if err := send(files(third), one, two, three); err != nil {
+		t.Fatal(err)
+	}
+	if v := p.hz.show().Version; v.Runs != 3 {
+		t.Fatalf("%+v", v)
+	}
+	if err := send(files(third), one, two, three); err != nil {
+		t.Errorf("the same versions again: %v", err)
+	}
+	if err := send(files(p.next), one); err != nil {
+		t.Errorf("an old version: %v", err)
+	}
+	if v := p.hz.show().Version; v.Runs != 3 {
+		t.Fatalf("an old version moved it back: %+v", v)
+	}
+
+	// All of it is there after a start.
+	if err := p.hz.srv.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if v := p.hz.show().Version; v.Runs != 3 || len(p.hz.srv.shared.Load().chain) != 3 {
+		t.Fatalf("after a start: %+v", v)
+	}
+}
+
+func TestOneVersionRepairsASplitOnEachGateway(t *testing.T) {
+	p := newPairedPair(t)
+	one := p.mustApprove(1, p.first())
+	third := strings.Replace(p.before, "duration: 1h", "duration: 2h", 1)
+	left, right := p.phone.version(2, files(p.next), one), p.phone.version(2, files(third), one)
+	bring := func(url string, gw gatewaykey.PublicKey, a approve.Approval) string {
+		ans, _ := p.phone.call(url, gw, approve.AppApprove, a)
+		return ans.Error
+	}
+	// Neither gateway hears of the other for now.
+	p.mu.Lock()
+	urls := p.urls
+	p.urls = map[string]string{}
+	p.mu.Unlock()
+	if e := bring(p.macURL, p.macKey.Public(), approve.Approval{Signed: left, Files: files(p.next)}); e != "" {
+		t.Fatal(e)
+	}
+	if e := bring(p.hzURL, p.hzKey.Public(), approve.Approval{Signed: right, Files: files(third)}); e != "" {
+		t.Fatal(e)
+	}
+	if e := bring(p.hzURL, p.hzKey.Public(), approve.Approval{Signed: left, Files: files(p.next)}); !strings.Contains(e, "does not come after") {
+		t.Fatalf("the other side of a split: %q", e)
+	}
+	p.mu.Lock()
+	p.urls = urls
+	p.mu.Unlock()
+
+	repair := p.phone.version(3, files(p.next), left, right)
+	if e := bring(p.macURL, p.macKey.Public(), approve.Approval{Signed: repair, Before: []approval.Signed{left, right}, Files: files(p.next)}); e != "" {
+		t.Fatal(e)
+	}
+	eventually(t, "hetzner-workbench runs version 3", func() bool { return p.hz.show().Version.Runs == 3 })
+	if !hasCaller(p.hz, "coding") {
+		t.Fatal("hetzner-workbench runs other files")
+	}
+}
+
+func TestAVersionOfARemovedAppCountsOnlyWhenTheRosterNamesIt(t *testing.T) {
+	p := newPairedPair(t)
+	one := p.mustApprove(1, p.first())
+	two := p.phone.version(2, files(p.next), one)
+
+	// The iPhone is replaced: the new one signs a roster without the old one.
+	next := newApp(p.signedPair)
+	r := p.phone.now
+	r.Version, r.Prev = r.Version+1, []approval.Hash{p.phone.now.Hash()}
+	r.Policy = two.Hash()
+	r.Approvers = []roster.Approver{{Name: "new iphone", Kind: roster.Phone, Approve: next.approve.Public(), Read: next.read.Public()}}
+	if err := p.hz.srv.TakeRoster([]approval.Signed{p.phone.approve.Sign(approval.KindRoster, r)}); err != nil {
+		t.Fatal(err)
+	}
+	late := p.phone.version(3, files(p.before), two)
+	bring := func(versions []approval.Signed, f map[string][]byte) error {
+		_, _, err := p.hz.srv.takeShared(context.Background(), versions, f)
+		return err
+	}
+	if err := bring([]approval.Signed{two, late}, files(p.before)); err == nil || !strings.Contains(err.Error(), "not an approver") {
+		t.Fatalf("a later version of the removed iPhone: %v", err)
+	}
+	if err := bring([]approval.Signed{two}, files(p.next)); err != nil {
+		t.Fatalf("the version that the roster names: %v", err)
+	}
+	if !hasCaller(p.hz, "coding") {
+		t.Fatal("version 2 does not run")
+	}
+}
+
+// T6: the owner lost each phone, and pairs a new one in place of the old roster.
+func TestThePolicyRunsOnAfterPairReplaceAndANewAppTakesItOver(t *testing.T) {
+	p := newPairedPair(t)
+	one := p.mustApprove(1, p.next)
+	phone := newApp(p.signedPair)
+	phone.sign(p.listed("macbook-tds-1"))
+	pair, err := p.mac.srv.startPairing(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, body := phone.post(p.macURL+"/app/pair", welcome(pair.invite, phone.versions)); status != 200 {
+		t.Fatalf("pair: %d %s", status, body)
+	}
+	if _, err := p.mac.srv.confirmPairing(pair, phone.now.Hash().Digits()); err != nil {
+		t.Fatal(err)
+	}
+	if v := p.mac.show().Version; v.Runs != 1 || !hasCaller(p.mac, "coding") {
+		t.Fatalf("the policy did not run on: %+v", v)
+	}
+	got := phone.pull(p.macURL, p.macKey.Public(), approve.PullRequest{}).Policy
+	if got == nil || len(got.Versions) != 1 || !sameFiles(got.Files, files(p.next)) {
+		t.Fatalf("the new app cannot show the policy that runs: %+v", got)
+	}
+
+	// The lost phone changes nothing any more.
+	old := p.phone.version(2, files(p.before), one)
+	if _, _, err := p.mac.srv.takeShared(context.Background(), []approval.Signed{old}, files(p.before)); err == nil {
+		t.Fatal("the lost phone changed the policy")
+	}
+	two := phone.version(2, files(p.next), one)
+	ans, _ := phone.call(p.macURL, p.macKey.Public(), approve.AppApprove, approve.Approval{Signed: two, Files: got.Files})
+	if ans.Error != "" || p.mac.show().Version.Runs != 2 {
+		t.Fatalf("the new app does not take the policy over: %+v", ans)
+	}
+}
+
+func TestAPullEndsWhenThePolicyChanges(t *testing.T) {
+	p := newPairedPair(t)
+	has := approve.PullRequest{Roster: p.phone.now.Hash()}
+	first := p.phone.pull(p.macURL, p.macKey.Public(), has) // an app that never says a tag waits as before
+	if first.Policy == nil || len(first.Policy.Versions) != 0 || first.Policy.Tag == "" {
+		t.Fatalf("%+v", first.Policy)
+	}
+	has.Policy = first.Policy.Tag
+	if again := p.phone.pull(p.macURL, p.macKey.Public(), has); again.Policy != nil {
+		t.Fatalf("the same policy again: %+v", again.Policy)
+	}
+	p.mustApprove(1, p.next)
+	start := time.Now()
+	got := p.phone.pull(p.macURL, p.macKey.Public(), has)
+	if got.Policy == nil || got.Policy.Runs != 1 || len(got.Policy.Versions) != 1 || !sameFiles(got.Policy.Files, files(p.next)) || time.Since(start) > 200*time.Millisecond {
+		t.Fatalf("%+v after %s", got.Policy, time.Since(start))
 	}
 }

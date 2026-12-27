@@ -37,7 +37,11 @@ run in them. `one` and `two` are the vakhter of each gateway:
 - `one sudo pair` pairs a gateway. There is no real sudo.
 - `one run -- CMD` runs a command through the gateway. Each call of the demo
   tool waits for your approval in the app.
-- `one status`, `one token list`, `one policy show` and `one audit` work too.
+- `one policy stage DIR` and `one policy approve` change the policy of both
+  gateways, with your approval in the app. `one policy show` shows it.
+- `one ca trust` starts to use the CA for a new host. It never touches your
+  keychain.
+- `one status`, `one token list` and `one audit` work too.
 - `two` is the notice hub. Pair it too, and the simulator shows a notice for
   each request while the app is closed. The sandbox plays Apple and prints each
   notice.

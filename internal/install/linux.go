@@ -121,8 +121,8 @@ func (Linux) Chown(path string, uid, gid int) error { return os.Chown(path, uid,
 func (Linux) PortBusy(addr string) (bool, error) { return portBusy(addr) }
 
 // Real is the System of the system that runs now. The second value is the
-// part that runs the prompt program: nil where there is none.
-func Real(goos string) (System, PromptAgents) {
+// part that runs programs in the owner's session: nil where there is none.
+func Real(goos string) (System, OwnerAgents) {
 	if goos == "linux" {
 		return Linux{}, nil
 	}

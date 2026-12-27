@@ -26,9 +26,13 @@ const (
 )
 
 // approvalHeader is the first line of the text of a policy approve. The
-// phone notice shows it.
-func approvalHeader(version uint64, files string) string {
-	return fmt.Sprintf("policy approve: version %d, files %s", version, files)
+// phone notice shows it. It names the gateway, for a tap on its approval page
+// counts there only.
+func approvalHeader(gateway, files string) string {
+	if gateway == "" {
+		return "policy approve: files " + files
+	}
+	return fmt.Sprintf("policy approve on %s: files %s", gateway, files)
 }
 
 // loadsText is the loads file for the secrets that covered names, by ID.

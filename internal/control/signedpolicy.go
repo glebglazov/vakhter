@@ -3,130 +3,149 @@ package control
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
+	"github.com/glebglazov/vakhter/internal/approval"
+	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
-	"github.com/glebglazov/vakhter/internal/proof"
+	"github.com/glebglazov/vakhter/internal/sharedpolicy"
 )
 
-// One passkey tap approves one policy change on every gateway. policy.approve
-// asks the passkey to sign the hash of the staged files with the next policy
-// version. Each gateway sends that signed policy to the other gateways of its
-// policy, and each one checks the signature itself, against its own passkeys
-// and its own staged files, before it applies its own part. No gateway trusts
-// another for a policy: the gateway key of the sender only says who carried
-// the signature.
+// One touch in an app approves a policy change on every gateway. The app signs
+// a policy version: a number, the version before it, and the hash of the
+// files. The files travel with it. Each gateway checks the signature by itself
+// against its own roster, so it does not matter who brings a version: an app,
+// or another gateway. No gateway trusts another one for a policy.
+//
+// A tap on the approval page signs no version. Its files run on that gateway
+// only, until the next version replaces them.
 
-const signedPolicyKind = "vakhter/signed-policy/1"
+const signedPolicyKind = "vakhter/signed-policy/2"
 
-// signedPolicy is a passkey's approval of the policy files with Hash, as
-// policy version Version.
+// signedPolicy is what one gateway sends to another: every version, and the
+// files of the newest one.
 type signedPolicy struct {
-	Version   uint64           `json:"version"`
-	Hash      policy.FilesHash `json:"hash"`
-	Assertion proof.Assertion  `json:"assertion"`
+	Versions []approval.Signed `json:"versions"`
+	Files    map[string][]byte `json:"files"`
 }
 
-// policyChallenge is what the passkey signs for a signed policy. Its prefix
-// keeps it apart from the random challenge of any other operation, so a
-// signature of one kind cannot approve the other.
-func policyChallenge(version uint64, hash policy.FilesHash) []byte {
-	h := sha256.New()
-	h.Write([]byte("vakhter signed policy 1\n"))
-	h.Write(binary.BigEndian.AppendUint64(nil, version))
-	h.Write(hash[:])
-	return h.Sum(nil)
+// sharedPolicy is the chain of versions that this gateway took, and the files
+// of the newest one. A gateway keeps a version only once it runs, so a version
+// that it cannot run stays with the sender, which tries again.
+type sharedPolicy struct {
+	chain sharedpolicy.Chain
+	files map[string][]byte // nil: no version yet
 }
 
-// versionState is what state/policy-version.json keeps: the policy version
-// that runs, and the newest signed policy that this gateway took. Newest is
-// kept after it applies, so the gateway can send it to a gateway that was
-// down. Only a passkey proof moves the version: a stage and Touch ID leave it.
-type versionState struct {
-	Runs   uint64        `json:"runs"`
-	Newest *signedPolicy `json:"newest,omitempty"`
+// newest is the version that counts here; its number is 0 when there is none.
+func (p *sharedPolicy) newest() sharedpolicy.Version {
+	v, _ := p.chain.Newest()
+	return v
 }
 
-// waiting is the signed policy whose files this gateway has not staged yet.
-func (v versionState) waiting() *signedPolicy {
-	if v.Newest != nil && v.Newest.Version > v.Runs {
-		return v.Newest
+// earlier is the number of an older version with exactly these files; 0: none.
+func (p *sharedPolicy) earlier(files map[string][]byte) uint64 {
+	hash := policy.HashFiles(files)
+	if p.newest().Files == hash {
+		return 0
 	}
-	return nil
-}
-
-// next is the version that the next signed policy gets.
-func (v versionState) next() uint64 {
-	n := v.Runs
-	if v.Newest != nil {
-		n = max(n, v.Newest.Version)
+	for i := len(p.chain) - 1; i >= 0; i-- {
+		if p.chain[i].Files == hash {
+			return p.chain[i].Version
+		}
 	}
-	return n + 1
+	return 0
 }
 
-// newer refuses a signed policy that is not higher than the version that runs
-// and the newest one that waits.
-func (v versionState) newer(version uint64) error {
-	top := v.next() - 1
-	if version <= top {
-		return fmt.Errorf("policy version %d is not higher than %d, the newest that this gateway has", version, top)
-	}
-	return nil
-}
+func (s *Server) sharedPath() string { return filepath.Join(s.cfg.State, "shared-policy.json") }
 
+// versionPath holds only the number of the version that runs. An older vakhter
+// reads it, so the numbers go on when the owner goes back to one, and the
+// first version of an app comes after those that a passkey signed.
 func (s *Server) versionPath() string { return filepath.Join(s.cfg.State, "policy-version.json") }
 
-func (s *Server) readVersion() (versionState, error) {
-	var v versionState
-	data, err := os.ReadFile(s.versionPath())
-	if errors.Is(err, fs.ErrNotExist) {
-		return v, nil
-	}
-	if err != nil {
-		return v, err
-	}
-	if err := json.Unmarshal(data, &v); err != nil {
-		return v, fmt.Errorf("%s: %w", s.versionPath(), err)
-	}
-	return v, nil
+type versionFile struct {
+	Runs uint64 `json:"runs"`
 }
 
-// keepVersion writes v and makes it what the gateway has. The caller holds
-// s.mu.
-func (s *Server) keepVersion(v versionState) error {
+// loadShared reads the versions from disk. The caller holds s.mu.
+func (s *Server) loadShared() error {
+	var number versionFile
+	if err := readJSON(s.versionPath(), &number); err != nil {
+		return err
+	}
+	s.runs.Store(number.Runs)
+	var file signedPolicy
+	if err := readJSON(s.sharedPath(), &file); err != nil {
+		return err
+	}
+	chain, err := sharedpolicy.Open(file.Versions)
+	if err != nil {
+		return fmt.Errorf("%s: %w", s.sharedPath(), err)
+	}
+	p := &sharedPolicy{chain, file.Files}
+	if len(chain) > 0 && policy.HashFiles(p.files) != p.newest().Files {
+		return fmt.Errorf("%s: the files are not those of version %d", s.sharedPath(), p.newest().Version)
+	}
+	s.shared.Store(p)
+	return nil
+}
+
+// readJSON reads a file of the state folder. A missing file leaves v as it is.
+func readJSON(path string, v any) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, v)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
+}
+
+func writeJSON(path string, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	tmp := s.versionPath() + ".new"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	f, err := os.OpenFile(path+".new", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, s.versionPath()); err != nil {
+	_, err = f.Write(data)
+	// Without Sync, a power loss after the rename can leave an empty file.
+	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	s.signed = v
-	return nil
+	return os.Rename(f.Name(), path)
 }
 
-// signNew keeps sp as the newest signed policy, which now runs, wakes
-// carryLoop to send it, and tells the apps. The caller holds s.mu.
-func (s *Server) signNew(sp signedPolicy) error {
-	if err := s.keepVersion(versionState{Runs: sp.Version, Newest: &sp}); err != nil {
+// keepShared writes p, whose files run now, and wakes who waits for it: the
+// other gateways and the apps. The caller holds s.mu.
+func (s *Server) keepShared(p *sharedPolicy) error {
+	if err := writeJSON(s.sharedPath(), signedPolicy{p.chain.Signed(), p.files}); err != nil {
 		return err
 	}
+	runs := p.newest().Version
+	if err := writeJSON(s.versionPath(), versionFile{runs}); err != nil {
+		return err
+	}
+	s.shared.Store(p)
+	s.runs.Store(runs)
 	s.wakeCarry()
-	go s.noticePolicy(sp.Version)
+	s.apps.wake()
 	return nil
 }
 
@@ -137,144 +156,169 @@ func (s *Server) wakeCarry() {
 	}
 }
 
-// applyWaiting applies the signed policy that waits when this gateway has its
-// files: staged, or approved already after a stop between the two writes. It
-// writes the policy first and the version after it, so a stop between them
-// leaves files that the next start finds approved. Otherwise the signature
-// waits for the next stage. When the files add hosts that the gateway CA does
-// not cover, it makes a new CA too. The caller holds s.mu. It returns the changes of
-// the running policy and the version that applied, 0 when none did.
-func (s *Server) applyWaiting(ctx context.Context) ([]string, uint64, error) {
-	w := s.signed.waiting()
-	if w == nil {
-		return nil, 0, nil
+// checkVersions gives the chain with the offered versions, when they come after
+// the one that runs here. took is false when this gateway has them already.
+func (s *Server) checkVersions(versions []approval.Signed, files map[string][]byte) (next *sharedPolicy, took bool, err error) {
+	if !s.appsReady() {
+		return nil, false, errors.New("this gateway is not on a roster, so it takes no policy from an app")
 	}
-	v := s.view.Load()
-	var changes []string
-	switch {
-	case v.hasStaged() && policy.HashFiles(v.stagedFiles) == w.Hash:
-		// The signature approves the files, and with them the new gateway
-		// CA that their hosts need here, as policy.approve makes one on the
-		// gateway where the passkey signed.
-		l := &load{}
-		var caOld string
-		caHosts, _ := s.caRenewal(v.staged)
-		if caHosts != nil {
-			caOld = caText(s.cur.CA.SHA1(), s.cur.CA.Hosts())
-			if err := s.renewCA(l, caHosts); err != nil {
-				return nil, 0, err
-			}
-		}
-		var err error
-		if _, changes, err = s.settle(ctx, v.stagedFiles, nil, l); err != nil {
-			return nil, 0, err
-		}
-		if ca := s.renewed(l); ca != nil {
-			changes = append(changes, fileDiff(caFile, caOld, caText(ca.NewSHA1, caHosts))...)
-			s.logf("made the new gateway CA %s (%s) for the hosts of the signed policy version %d: vakhter doctor on this machine checks that you trust it, and each program that vakhter run started must start again", ca.NewSHA1, ca.CertPath, w.Version)
-		}
-	case !v.hasStaged() && policy.HashFiles(v.approvedFiles) == w.Hash:
-	default:
-		return nil, 0, nil
+	s.tellVersion(versions)
+	chain, took, err := s.shared.Load().chain.Take(versions, s.rosterNow())
+	if err != nil || !took {
+		return nil, false, err
 	}
-	next := s.signed
-	next.Runs = w.Version
-	if err := s.keepVersion(next); err != nil {
-		return nil, 0, err
+	if err := sharedpolicy.CheckFiles(files); err != nil {
+		return nil, false, err
 	}
-	return changes, w.Version, nil
+	next = &sharedPolicy{chain, files}
+	if n := next.newest(); policy.HashFiles(files) != n.Files {
+		return nil, false, fmt.Errorf("the files are not those of policy version %d", n.Version)
+	}
+	return next, true, nil
 }
 
-// SignedPolicy takes a signed policy that another gateway of the policy
-// carries. The approval page posts it.
+// maxTold is how many versions a gateway remembers that it told of.
+const maxTold = 1000
+
+// tellVersion tells the owner's apps once of a well signed version that is new
+// here, when this gateway has the push key of Apple. It does so also for a
+// version that this gateway then refuses, for another one may run it, and with
+// no look at notices_to. So neither the version nor the gateway that brought it
+// can keep the notice back.
+func (s *Server) tellVersion(versions []approval.Signed) {
+	if len(versions) == 0 {
+		return
+	}
+	v, err := sharedpolicy.Read(versions[len(versions)-1])
+	if err != nil || v.Counts(s.rosterNow()) != nil || s.shared.Load().chain.Knows(v.Hash) {
+		return
+	}
+	s.told.mu.Lock()
+	defer s.told.mu.Unlock()
+	if !s.told.versions[v.Hash] {
+		if len(s.told.versions) >= maxTold || s.told.versions == nil {
+			s.told.versions = map[approval.Hash]bool{}
+		}
+		s.told.versions[v.Hash] = true
+		s.apple.send(s.rosterNow(), s.cfg.Name, "", appNotice{Kind: policyVersion, Version: v.Version}, policyNoticeTTL)
+	}
+}
+
+// takeShared runs a policy version that somebody brought and then keeps it. Its
+// files replace those that run, also the ones that only this gateway had from
+// a tap on its approval page. A stop between the two writes leaves the files
+// without their version, and the sender brings it again. It returns the
+// changes of the running policy, and false when this gateway had the version.
+func (s *Server) takeShared(ctx context.Context, versions []approval.Signed, files map[string][]byte) ([]string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next, took, err := s.checkVersions(versions, files)
+	if err != nil || !took {
+		return nil, false, err
+	}
+	p, err := s.loadPolicy(files, false)
+	if err != nil {
+		return nil, false, fmt.Errorf("policy version %d does not load here, so the old policy runs on: %w", next.newest().Version, err)
+	}
+	l := &load{}
+	caHosts, _ := s.caRenewal(p)
+	caOld := s.caNow()
+	if caHosts != nil {
+		if err := s.renewCA(l, caHosts); err != nil {
+			return nil, false, err
+		}
+	}
+	_, changes, err := s.settle(ctx, files, s.view.Load().stagedFiles, next.files, l)
+	if err != nil {
+		return nil, false, fmt.Errorf("policy version %d did not apply, so the old policy runs on: %w", next.newest().Version, err)
+	}
+	if ca := s.renewed(l); ca != nil {
+		changes = append(changes, fileDiff(caFile, caOld, caText(ca.NewSHA1, caHosts))...)
+		if ca.Waits {
+			s.logf("made the gateway CA %s for the new hosts of policy version %d: they work after vakhter ca trust on this machine", ca.NewSHA1, next.newest().Version)
+		} else {
+			s.logf("made the new gateway CA %s (%s) for the hosts of policy version %d: each program that vakhter run started must start again", ca.NewSHA1, ca.CertPath, next.newest().Version)
+		}
+	}
+	return changes, true, s.keepShared(next)
+}
+
+// SignedPolicy takes the policy versions that another gateway carries. The
+// approval page posts it.
 func (s *Server) SignedPolicy(signed gatewaykey.Signed) error {
 	entry := audit.Entry{Time: s.cfg.Now(), Op: "policy.signed"}
-	defer func() { s.cfg.Audit.Write(entry) }()
-	reason, changes, err := s.takeSigned(signed)
+	err := func() error {
+		msg, err := s.openRelay(signed, signedPolicyKind, func(_, _ policy.Member) bool { return true })
+		if err != nil {
+			return err
+		}
+		if msg.Policy == nil {
+			return fmt.Errorf("a signed policy message from %s with no policy", msg.From)
+		}
+		return s.bringShared(msg.Policy.Versions, msg.Policy.Files, "from "+msg.From, &entry)
+	}()
 	if err != nil {
 		entry.Outcome, entry.Reason = audit.Refused, err.Error()
 		s.logf("signed policy: %v", err)
-		return err
 	}
-	entry.Outcome, entry.Reason, entry.Changes = audit.Done, reason, changes
+	s.cfg.Audit.Write(entry)
+	return err
+}
+
+// bringShared takes versions from who, and says in entry what they did.
+func (s *Server) bringShared(versions []approval.Signed, files map[string][]byte, who string, entry *audit.Entry) error {
+	changes, took, err := s.takeShared(context.Background(), versions, files)
+	if err != nil {
+		return fmt.Errorf("%w (%s)", err, who)
+	}
+	entry.Outcome, entry.Changes = audit.Done, changes
 	if len(changes) > 0 {
 		entry.Outcome = audit.Reloaded
+	}
+	n := s.shared.Load().newest()
+	entry.Reason = fmt.Sprintf("version %d, files %s, %s", n.Version, n.Files.Short(), who)
+	if !took {
+		entry.Reason += ": had it already"
 	}
 	return nil
 }
 
-func (s *Server) takeSigned(signed gatewaykey.Signed) (string, []string, error) {
-	msg, err := s.openRelay(signed, signedPolicyKind, func(_, _ policy.Member) bool { return true })
+// localChanges is what runs only here, as a diff from the files of the newest
+// version: what a tap on the approval page approved, and the removals of
+// policy stage --removals-now. nil: nothing, or there is no version.
+func (s *Server) localChanges() ([]string, error) {
+	p, v := s.shared.Load(), s.view.Load()
+	if p.files == nil || sameFiles(p.files, v.approvedFiles) {
+		return nil, nil
+	}
+	shared, err := s.loadPolicy(p.files, true)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	sp := msg.Policy
-	if sp == nil {
-		return "", nil, fmt.Errorf("a signed policy message from %s with no policy", msg.From)
-	}
-	about := fmt.Sprintf("version %d, files %s, from %s", sp.Version, sp.Hash.Short(), msg.From)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if n := s.signed.Newest; n != nil && n.Version == sp.Version && n.Hash == sp.Hash {
-		return about + ": had it already", nil, nil
-	}
-	if err := s.signed.newer(sp.Version); err != nil {
-		return "", nil, fmt.Errorf("%s: %w", about, err)
-	}
-	if !slices.Contains(s.view.Load().approved.Gateway.Proofs, policy.Passkey) {
-		return "", nil, fmt.Errorf("%s: the policy of this gateway does not accept a passkey", about)
-	}
-	keys, err := s.usableKeys()
-	if err != nil {
-		return "", nil, err
-	}
-	origins, err := s.policyOrigins()
-	if err != nil {
-		return "", nil, err
-	}
-	key, err := s.cfg.Party.CheckAssertionFrom(origins, policyChallenge(sp.Version, sp.Hash), sp.Assertion, keys)
-	if err != nil {
-		return "", nil, fmt.Errorf("%s: %w", about, err)
-	}
-	if err := s.keys.Update(key); err != nil {
-		return "", nil, err
-	}
-	next := s.signed
-	next.Newest = sp
-	if err := s.keepVersion(next); err != nil {
-		return "", nil, err
-	}
-	s.wakeCarry()
-	changes, applied, err := s.applyWaiting(context.Background())
-	if err != nil {
-		return "", nil, fmt.Errorf("%s: kept, but it did not apply: %w", about, err)
-	}
-	if applied == 0 {
-		return about + ": waits for the same staged files", nil, nil
-	}
-	return about + ": applied", changes, nil
+	return policy.Changes(shared, v.approved)
 }
 
-// policyOrigins are the approval pages where a passkey may sign a signed
-// policy: this gateway's own, and the one of each gateway of its policy. Only
-// a signed policy takes the pages of other gateways; every other proof comes
-// from this gateway's own page.
-func (s *Server) policyOrigins() ([]string, error) {
-	origins := []string{s.cfg.Party.Origin}
-	for _, g := range s.otherGateways() {
-		o, err := s.memberOrigin(g.Name)
-		if err != nil {
-			return nil, err
-		}
-		origins = append(origins, o)
+// appPolicy is what a pull says about the policy. The tag changes with the rest.
+func (s *Server) appPolicy() (*approve.AppPolicy, error) {
+	p := s.shared.Load()
+	local, err := s.localChanges()
+	if err != nil {
+		return nil, err
 	}
-	return origins, nil
+	out := &approve.AppPolicy{Runs: s.runs.Load(), Versions: p.chain.Signed(), Files: p.files, Local: local}
+	data, err := json.Marshal(out)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(data)
+	out.Tag = hex.EncodeToString(sum[:8])
+	return out, nil
 }
 
-// carryPolicy sends the newest signed policy to each other gateway of the
-// policy until each one takes it.
+// carryPolicy sends the policy versions to each other gateway until each one
+// has the newest.
 func (s *Server) carryPolicy(ctx context.Context) {
-	took := map[string]uint64{} // by gateway: the version that it took
+	took := map[string]approval.Hash{} // by gateway: the version that it took
 	s.carryLoop(ctx, s.carry, func() bool { return s.carryOnce(ctx, took) })
 }
 
@@ -300,27 +344,24 @@ func (s *Server) carryLoop(ctx context.Context, wake <-chan struct{}, once func(
 	}
 }
 
-// carryOnce sends the newest signed policy to each gateway that has not taken
-// it. It reports whether each one took it.
-func (s *Server) carryOnce(ctx context.Context, took map[string]uint64) bool {
-	s.mu.Lock()
-	newest := s.signed.Newest
-	others := s.otherGateways()
-	s.mu.Unlock()
-	if newest == nil || s.cfg.Name == "" || s.cfg.Party.Origin == "" {
+// carryOnce reports whether each other gateway has the newest version.
+func (s *Server) carryOnce(ctx context.Context, took map[string]approval.Hash) bool {
+	p := s.shared.Load()
+	if len(p.chain) == 0 || s.cfg.Name == "" || s.cfg.Party.Origin == "" {
 		return true
 	}
+	newest := p.newest()
 	all := true
-	for _, g := range others {
-		if took[g.Name] >= newest.Version {
+	for _, g := range s.otherGateways() {
+		if took[g.Name] == newest.Hash {
 			continue
 		}
-		if err := s.sendSigned(ctx, g.Name, newest); err != nil {
+		if err := s.sendSigned(ctx, g.Name, &signedPolicy{p.chain.Signed(), p.files}); err != nil {
 			s.logf("signed policy: send version %d to %s: %v", newest.Version, g.Name, err)
 			all = false
 			continue
 		}
-		took[g.Name] = newest.Version
+		took[g.Name] = newest.Hash
 	}
 	return all
 }

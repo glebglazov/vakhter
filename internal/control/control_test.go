@@ -114,7 +114,7 @@ func newRig(t *testing.T, files map[string]string, tweak ...func(*Config)) *rig 
 			return "s3cr3t-" + string(at.Reference), nil
 		},
 		Peer:      func(*net.UnixConn) (Peer, error) { return Peer{UID: int(r.who.Load()), PID: 4242}, nil },
-		ProofWait: 300 * time.Millisecond, EnrollWait: 2 * time.Second,
+		ProofWait: 300 * time.Millisecond, PolicyWait: 300 * time.Millisecond, EnrollWait: 2 * time.Second,
 	}
 	for _, f := range tweak {
 		f(&cfg)
@@ -257,6 +257,16 @@ func (r *rig) tokens() []TokenInfo {
 	r.t.Helper()
 	s := r.open(r.owner, "token.list", nil)
 	return result[[]TokenInfo](r.t, s)
+}
+
+// removeNow stages files and applies what they remove on this gateway.
+func (r *rig) removeNow(files map[string]string) StageResult {
+	r.t.Helper()
+	args := StageArgs{Files: map[string][]byte{}, RemovalsNow: true}
+	for name, content := range files {
+		args.Files[name] = []byte(content)
+	}
+	return result[StageResult](r.t, r.open(r.owner, "policy.stage", args))
 }
 
 func (r *rig) stage(files map[string]string) StageResult {
@@ -521,15 +531,18 @@ func TestAnAgentTokenNeedsNoProofAndARevokeNeedsNone(t *testing.T) {
 	}
 }
 
-func TestStageAppliesARemovalAtOnce(t *testing.T) {
+func TestStageAppliesARemovalAtOnceOnlyWhenTheOwnerAsks(t *testing.T) {
 	r := newRig(t, defaultFiles())
 	next := strings.Replace(basePolicy, "    grants: {github: you}\n", "    grants: {github: you}\n  guest:\n    kind: human\n    grants: {github: you}\n", 1)
 	if res := r.stage(map[string]string{"all.yaml": next}); res.Applied || len(res.Additions) == 0 {
 		t.Fatalf("%+v", res)
 	}
-	// Now remove gleb's grant and the new caller: the removal applies, the rest is as before.
+	// Now remove gleb's grant and the new caller: the removal waits like an addition.
 	removed := strings.Replace(basePolicy, "    grants: {github: you}\n", "    grants: {}\n", 1)
-	res := r.stage(map[string]string{"all.yaml": removed})
+	if res := r.stage(map[string]string{"all.yaml": removed}); res.Applied || !hasLines(res.Additions, "-        - you") || r.policyFile(t) != basePolicy {
+		t.Fatalf("%+v", res)
+	}
+	res := r.removeNow(map[string]string{"all.yaml": removed})
 	if !res.Applied || !hasLines(res.Removals, "-    grants:", "-      github:", "-        - you") || hasPlus(res.Removals) {
 		t.Fatalf("%+v", res)
 	}
@@ -543,7 +556,7 @@ func TestStageAppliesARemovalAtOnce(t *testing.T) {
 	}
 }
 
-func TestStageHoldsBackEachAdditionAndAppliesTheRemovalsAmongThem(t *testing.T) {
+func TestStageHoldsBackEachAdditionAndRemovalsNowAppliesTheRemovalsAmongThem(t *testing.T) {
 	additions := map[string]string{
 		"a grant":     strings.Replace(basePolicy, "grants: {github: agent}", "grants: {github: [agent, you]}", 1),
 		"a host":      strings.Replace(basePolicy, "hosts: [api.github.com]", "hosts: [api.github.com, uploads.github.com]", 1),
@@ -569,7 +582,7 @@ func TestStageHoldsBackEachAdditionAndAppliesTheRemovalsAmongThem(t *testing.T) 
 		r := newRig(t, defaultFiles())
 		next := strings.Replace(basePolicy, "grants: {github: you}", "grants: {}", 1)
 		next = strings.Replace(next, "grants: {github: agent}", "grants: {github: [agent, you]}", 1)
-		res := r.stage(map[string]string{"all.yaml": next})
+		res := r.removeNow(map[string]string{"all.yaml": next})
 		if res.Applied || !hasLines(res.Removals, "-        - you") || hasPlus(res.Removals) || !hasLines(res.Additions, "+        - you") {
 			t.Fatalf("%+v", res)
 		}
@@ -666,26 +679,6 @@ func TestApproveWithNothingStagedIsRefused(t *testing.T) {
 	r := newRig(t, defaultFiles())
 	if got := r.open(r.owner, "policy.approve", nil).errorText(); !strings.Contains(got, "no policy change") {
 		t.Fatalf("%q", got)
-	}
-}
-
-func TestAChangeToTheProofsIsApprovedWithTheOldProofs(t *testing.T) {
-	r := macRig(t)
-	r.attach(t, r.enrollMac(t))
-	r.stage(map[string]string{"all.yaml": basePolicy}) // narrows the proofs to the passkey
-	s := r.open(r.owner, "policy.approve", nil)
-	ch := s.challenge()
-	if len(ch.Accepts) != 2 || !strings.Contains(ch.Text, "-gateway:\n-  proofs:\n-    - passkey\n-    - touch_id") {
-		t.Fatalf("the change is not approved with the old proofs: %+v", ch)
-	}
-	if err := r.srv.Prove(ch.Nonce, r.assertion(ch.Nonce)); err != nil {
-		t.Fatal(err)
-	}
-	result[StageResult](t, s)
-	// From now on the new proofs hold.
-	t2 := r.open(r.owner, "token.issue", IssueArgs{As: "gleb"})
-	if ch := t2.challenge(); len(ch.Accepts) != 1 || ch.Accepts[0] != policy.Passkey {
-		t.Fatalf("%+v", ch)
 	}
 }
 
@@ -1055,10 +1048,10 @@ func TestAnAdapterIsStagedShownApprovedAndKeptOnDisk(t *testing.T) {
 		t.Fatal("a changed script ran with no proof")
 	}
 
-	// Dropping an adapter that no tool names applies at once, and its file goes.
+	// Dropping an adapter that no tool names is a removal, and its file goes.
 	delete(files, "adapters/spare.star")
 	files["adapters/sig.star"] = adapterScript
-	res = r.stage(files)
+	res = r.removeNow(files)
 	if !res.Applied || !strings.Contains(strings.Join(res.Removals, "\n"), "--- a/adapters/spare.star\n+++ /dev/null") {
 		t.Fatalf("%+v", res)
 	}

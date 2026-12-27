@@ -143,14 +143,6 @@ _Avoid_: phone (for the address), trusted device
 The rpId of the approval page: the name that a passkey is made for. By default it is the page name. With `--approve-rp-id` it is a suffix of the page name, for example `tail7b22fc.ts.net`, and then one passkey signs on every gateway of the tailnet. The origin stays the page name.
 _Avoid_: domain, RP (for the address itself)
 
-**Prompt program**:
-The Swift program `vakhter-prompt` that holds the Touch ID key and shows its dialog. Root owns its binary and its LaunchAgent plist. It runs in the owner's session and keeps a connection to the tool gateway. The gateway takes it only when its code hash is the one that `sudo vakhter setup` pinned. The gateway sends it the text and the nonce of an operation, and no other source gives it text.
-_Avoid_: helper, agent (an agent is a caller), daemon
-
-**Touch ID proof**:
-A proof of the kind `touch_id`: a signature by the key of the Mac, made after a fingerprint, over the nonce and the gateway's text of the operation. It is asked at the same time as the passkey, and the first proof that is valid wins. It counts only when a key is enrolled and the prompt program is connected.
-_Avoid_: fingerprint (for the proof), biometric
-
 **Notice**:
 A message that the tool gateway sends to the owner's devices when an operation waits, ends, or needs them. It goes to the approval page as a Web Push message, encrypted for the phone, with the nonce and the first line of the gateway's text. It goes to a vakhter app through Apple, which can read it, so there it holds only its kind, the names of gateways, numbers and the nonce (ADR 0075). A tap opens the page of the operation, or the app. A notice is not a proof.
 _Avoid_: alert, push (for the message itself), approval
@@ -187,22 +179,30 @@ The folder of files that lists the tools, the callers and their grants, and the 
 _Avoid_: config, ACL, allowlist
 
 **Staging**:
-`vakhter policy stage`: you send a policy folder to the tool gateway over the control socket. It needs no proof. The tool gateway applies each removal at once, and keeps each addition until a person approves it. A stage whose files a kept signed policy covers applies them. chezmoi runs it when the policy source changes.
+`vakhter policy stage`: you send a policy folder to the tool gateway over the control socket. It needs no proof and applies nothing: the whole change waits until a person approves it (ADR 0079). `--removals-now` also applies the removals on this gateway. chezmoi runs a stage when the policy source changes.
 _Avoid_: apply, push, deploy (for sending the policy folder)
 
 **Addition**:
 A policy change that gives rights: a new grant or caller, a new host for a tool that has a secret, a changed reference or header, a wider operation rule, or a change to the accepted proofs. It waits until `vakhter policy approve` and a proof.
 
 **Removal**:
-A policy change that only takes rights away. It applies at once when it is staged.
+A policy change that only takes rights away. It waits with the rest of the staged policy. `vakhter policy stage --removals-now` applies it at once on one gateway, with no proof.
 
-**Signed policy**:
-A passkey signature over the hash of the staged policy files and the next policy version, from one `vakhter policy approve`. The gateway where the owner taps sends it to each gateway of its `gateways:` block, and each one sends it on. Each gateway checks the signature against its own passkeys and applies it only when its own staged files have that hash. Until then it keeps the signature, and a later stage of the same files applies it with no new tap.
-_Avoid_: signed config, policy bundle, approval (for the signature)
+**Local change**:
+What runs on one gateway and is not in the newest shared version: a change that a passkey approved there, or the removals of `--removals-now`. The next shared version replaces it.
+_Avoid_: drift, override
+
+**Shared version**:
+One policy that an app signed for every gateway: a number, the hash of the version before it, and the hash of its files. Each gateway checks it by itself, keeps the chain of all versions, and brings it to the others with the files of the newest one (ADR 0078).
+_Avoid_: signed config, policy bundle, signed policy
 
 **Policy version**:
-The number of the newest signed policy that a gateway applied, kept in `state/policy-version.json`, not in the policy files. Only a passkey signature moves it. A gateway refuses a signed policy whose version is not higher than its own, so an old signature cannot take back a removal. Touch ID approves on one gateway and do not move it. `vakhter status`, `vakhter policy show` and doctor show it.
+The number of the policy that runs on a gateway: the one of the newest shared version, or, before there is one, the number that a passkey reached. It is not in the policy files. `vakhter status`, `vakhter policy show` and doctor show it.
 _Avoid_: revision, serial, generation
+
+**Waiting CA**:
+A gateway CA for new hosts that a Mac does not trust yet. It lies beside the one that signs, and `vakhter ca trust` starts to use it (ADR 0080).
+_Avoid_: next CA, pending CA
 
 **Control socket**:
 The Unix socket of the tool gateway. The CLI asks it to stage the policy, issue a gateway token, renew the gateway CA and the like. It answers only its owner and root.
@@ -232,11 +232,11 @@ The P-256 key of an approver that needs no face or finger. It only proves which 
 _Avoid_: session key, app token
 
 **Roster**:
-The signed list of the approvers and the gateways of one owner, with their public keys. It holds no secret. Each version names the version before it, and a `phone` approver of that version signs it. Every gateway keeps a full copy and checks each version by itself (ADR 0072). The key of a gateway in the roster wins over its key in the policy.
+The signed list of the approvers and the gateways of one owner, with their public keys. It also names the newest policy that its signer knew, which says that this policy is good. It holds no secret. Each version names the version before it, and a `phone` approver of that version signs it. Every gateway keeps a full copy and checks each version by itself (ADR 0072). The key of a gateway in the roster wins over its key in the policy.
 _Avoid_: device list, trust store, member list
 
 **Split**:
-Two different versions of the roster that both name the same version before them, because two phones signed at the same time. The next version names both, and repairs it.
+Two different versions of the roster, or of the policy, that both name the same version before them, because two devices signed at the same time. The next version names both, and repairs it.
 _Avoid_: fork, conflict, split brain
 
 **Pairing**:

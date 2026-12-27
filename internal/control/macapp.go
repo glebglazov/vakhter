@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"github.com/glebglazov/vakhter/internal/approval"
 	"github.com/glebglazov/vakhter/internal/roster"
@@ -65,29 +64,4 @@ func (s *Server) takeMacWelcome(from roster.Approver, body json.RawMessage) erro
 		s.apps.mu.Unlock()
 	}
 	return err
-}
-
-// macPull notes that the Mac app of this computer listens. The caller calls
-// done at the end of the pull; answered: the app got its answer and pulls again.
-func (a *appCalls) macPull() (done func(now time.Time, answered bool)) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.macPulls++
-	return func(now time.Time, answered bool) {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		a.macPulls--
-		a.macUntil = time.Time{}
-		if answered {
-			a.macUntil = now.Add(macGap)
-		}
-	}
-}
-
-// macListens says whether the Mac app of this computer shows a new request. The
-// Touch ID program then stays quiet, so one request does not ask twice.
-func (a *appCalls) macListens(now time.Time) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.macPulls > 0 || now.Before(a.macUntil)
 }

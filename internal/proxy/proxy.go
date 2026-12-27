@@ -222,7 +222,13 @@ func hijack(w http.ResponseWriter) (net.Conn, io.Reader, error) {
 // intercept answers the TLS of a tool host with a leaf from the gateway CA and
 // serves the plain HTTP/1.1 requests inside it.
 func (g *Gateway) intercept(w http.ResponseWriter, authority, host string) {
-	leaf, err := g.State().CA.Leaf(host)
+	ca := g.State().CA
+	if len(ca.Uncovered([]string{host})) > 0 {
+		// A policy brought the host, and the CA that covers it waits.
+		http.Error(w, "vakhter: the gateway CA does not cover "+host+" yet: run vakhter ca trust", http.StatusServiceUnavailable)
+		return
+	}
+	leaf, err := ca.Leaf(host)
 	if err != nil {
 		http.Error(w, "vakhter: no certificate", http.StatusInternalServerError)
 		return

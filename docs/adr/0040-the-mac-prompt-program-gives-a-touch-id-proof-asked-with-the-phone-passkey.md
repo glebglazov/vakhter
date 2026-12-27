@@ -1,4 +1,9 @@
+---
+status: superseded by ADR-0082
+---
 # The Mac prompt program gives a Touch ID proof, asked at the same time as the phone passkey
+
+> **Superseded by [ADR 0082](0082-the-touch-id-program-goes-away.md):** the Mac app approves, and the prompt program is gone.
 
 This builds [ADR 0028](0028-a-root-owned-prompt-program-shows-the-gateways-text.md). It changes [ADR 0032](0032-a-passkey-on-the-phone-is-the-proof-on-every-machine.md): the passkey on the phone stays a proof on every machine, and `touch_id` is a second proof where a Mac has a sensor.
 

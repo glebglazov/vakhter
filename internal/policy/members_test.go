@@ -43,7 +43,7 @@ func memberPairs(t *testing.T) []pair {
 			adds: true},
 		{name: "one notice hub for every gateway taken away", old: "gateway: {notices_to: hetzner-workbench}\n" + withMembers, next: withMembers,
 			removes: true},
-		{name: "proofs of one gateway given", old: withMembers, next: edit(t, withMembers, "macbook-tds-1: {key: "+key1+"}", "macbook-tds-1: {key: "+key1+", proofs: [passkey, touch_id]}"), adds: true},
+		{name: "proofs of one gateway given", old: withMembers, next: edit(t, withMembers, "macbook-tds-1: {key: "+key1+"}", "macbook-tds-1: {key: "+key1+", proofs: [passkey]}"), adds: true},
 		{name: "the source of secrets leaves the gateways", old: withMembers,
 			next:    edit(t, withMembers, "  macbook-tds-1: {key: "+key1+"}\n", "  zavod: {key: "+key1+"}\n", "secrets_from: macbook-tds-1", "secrets_from: zavod"),
 			removes: true,
@@ -179,28 +179,19 @@ func TestAGatewayHoldsTheOwnerSecretsOfTheGatewaysThatItSendsTo(t *testing.T) {
 	}
 }
 
-func TestAGatewayTakesItsProofsFromItsOwnEntryAndNoOtherGatewaySeesThem(t *testing.T) {
-	doc := "gateway: {proofs: [passkey]}\n" + edit(t, withMembers, "macbook-tds-1: {key: "+key1+"}", "macbook-tds-1: {key: "+key1+", proofs: [passkey, touch_id]}")
-	p := parse(t, doc)
-	mac := p.Holds("macbook-tds-1")
-	if !slices.Equal(mac.Gateway.Proofs, []ProofKind{Passkey, TouchID}) {
+func TestTheWordTouchIDStillLoadsAndTheOwnerHearsToRemoveIt(t *testing.T) {
+	doc := "gateway: {proofs: [passkey, touch_id]}\n" + edit(t, withMembers, "macbook-tds-1: {key: "+key1+"}", "macbook-tds-1: {key: "+key1+", proofs: [touch_id]}")
+	mac := parse(t, doc).Holds("macbook-tds-1")
+	if !slices.Equal(mac.Gateway.Proofs, []ProofKind{Passkey}) {
 		t.Fatalf("the Mac runs with %v", mac.Gateway.Proofs)
 	}
-	if hz := p.Holds("hetzner-workbench"); !slices.Equal(hz.Gateway.Proofs, []ProofKind{Passkey}) {
-		t.Fatalf("hetzner-workbench runs with %v", hz.Gateway.Proofs)
+	got := strings.Join(Deprecations(map[string][]byte{"p.yaml": []byte(doc)}), "\n")
+	for _, want := range []string{"policy p.yaml: gateway: proofs: touch_id", "policy p.yaml: gateways: macbook-tds-1: proofs: touch_id"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no warning %q in:\n%s", want, got)
+		}
 	}
-	other := parse(t, edit(t, doc, "secrets_from: macbook-tds-1}", "secrets_from: macbook-tds-1, proofs: [touch_id]}"))
-	if d := changes(t, mac, other.Holds("macbook-tds-1")); len(d) != 0 {
-		t.Fatalf("the proofs of another gateway change the Mac:\n%s", strings.Join(d, "\n"))
-	}
-	files, err := Files(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if back, err := LoadFiles(files); err != nil || !Equal(back, p) {
-		t.Fatalf("the proofs of an entry do not read back: %v\n%+v", err, back.Members)
-	}
-	_, err = LoadFiles(map[string][]byte{"p.yaml": []byte(edit(t, doc, "touch_id]", "face_id]"))})
+	_, err := LoadFiles(map[string][]byte{"p.yaml": []byte(edit(t, doc, "proofs: [touch_id]", "proofs: [face_id]"))})
 	if err == nil || !strings.Contains(err.Error(), "gateways: macbook-tds-1: proof must be") {
 		t.Fatalf("err = %v", err)
 	}

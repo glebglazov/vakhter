@@ -349,26 +349,6 @@ func TestACallOfAnAppWorksOnceOnOneGatewayAndRoute(t *testing.T) {
 	}
 }
 
-func TestAnAppCannotApproveAPolicyYet(t *testing.T) {
-	p, r, url, a := pairedMac(t, func(c *Config) { c.ProofWait = 3 * time.Second })
-	r.stage(map[string]string{"all.yaml": p.next})
-	s := r.open(r.owner, "policy.approve", nil)
-	ch := s.challenge()
-	for _, k := range ch.Accepts {
-		if k == policy.App {
-			t.Error("the text of a policy accepts an app")
-		}
-	}
-	if got := a.pull(url, p.macKey.Public(), approve.PullRequest{}); len(got.Requests) != 0 {
-		t.Errorf("the app shows it: %+v", got.Requests)
-	}
-	ans, _ := a.call(url, p.macKey.Public(), approve.AppApprove,
-		a.approve.Sign(approval.KindRequest, approval.Request{Gateway: p.macKey.Public(), Nonce: ch.Nonce, Text: ch.Text}))
-	if ans.Error == "" {
-		t.Error("an app approved a policy")
-	}
-}
-
 func TestTheRosterReachesTheOtherGatewayAndARemovalCutsIt(t *testing.T) {
 	p, mac, macURL, a := pairedMac(t)
 	hz, hzURL := p.startWithApps("hetzner-workbench")

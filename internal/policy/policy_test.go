@@ -326,7 +326,8 @@ func TestGatewayProofs(t *testing.T) {
 	}{
 		{"absent", "", []ProofKind{Passkey}, false},
 		{"passkey", "gateway: {proofs: [passkey]}\n", []ProofKind{Passkey}, true},
-		{"passkey and Touch ID", "gateway: {proofs: [touch_id, passkey]}\n", []ProofKind{Passkey, TouchID}, true},
+		{"passkey and the old word touch_id", "gateway: {proofs: [touch_id, passkey]}\n", []ProofKind{Passkey}, true},
+		{"only the old word touch_id", "gateway: {proofs: [touch_id]}\n", []ProofKind{Passkey}, true},
 		{"only a notice hub", "gateway: {notices_to: hetzner-workbench}\n", []ProofKind{Passkey}, true},
 	}
 	for _, c := range cases {
@@ -365,7 +366,7 @@ func TestTheSudoPasswordIsNotAProof(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := LoadFiles(map[string][]byte{"g.yaml": []byte(gateway + github)})
-			if err == nil || !strings.Contains(err.Error(), "proof must be passkey or touch_id, got \"sudo_password\"") {
+			if err == nil || !strings.Contains(err.Error(), "proof must be passkey, got \"sudo_password\"") {
 				t.Fatalf("err = %v", err)
 			}
 		})
