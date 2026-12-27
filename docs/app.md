@@ -146,6 +146,22 @@ removal and an addition of all its lines.
 A gateway with passkeys has an approval page, and `vakhter policy approve` prints
 its link. A tap there changes the policy of that gateway only.
 
+## See what was approved
+
+Open **History** in the app on an iPhone, an iPad or a Mac. It shows each request
+of every computer on the list: what was asked, when, how it ended, and which device
+approved. It also has the changes of the policy and of the list.
+
+| It says | What it means |
+| --- | --- |
+| Approved by a device | Somebody approved it there. If the command then failed, the history does not say so |
+| Nobody approved in time | The request ended with no answer |
+| Cancelled | The command stopped before an approval, or the gateway stopped |
+
+Each gateway keeps its last 500 entries, from the first start of a vakhter that has
+this. The app keeps none, so a computer that is off is missing, and the app names
+it. `sudo vakhter audit` on that computer has more.
+
 ## Notices
 
 One gateway that is always on sends the notices of all of them, through Apple.

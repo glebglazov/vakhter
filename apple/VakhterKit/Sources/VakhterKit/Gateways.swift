@@ -142,12 +142,23 @@ public struct GatewayClient: Sendable {
         let _: Empty? = try await call("/app/push", address)
     }
 
+    /// What the owner was asked there, the newest first.
+    public func history() async throws -> [Past] {
+        struct Answer: Decodable { let past: [Past] }
+        do {
+            let answer: Answer? = try await call("/app/history", Empty())
+            return answer?.past ?? []
+        } catch let f as Failure where f.text.hasPrefix("no route") { // through the control socket
+            throw Failure("This computer has an old vakhter. Update it first.")
+        }
+    }
+
     /// Gives the gateway of a Mac the roster that adds the app there.
     public func welcome(_ welcome: MacWelcome) async throws {
         let _: Empty? = try await call("/app/welcome", welcome)
     }
 
-    private struct Empty: Decodable {}
+    private struct Empty: Codable {}
 
     struct SignedCall: Codable {
         let payload: Data

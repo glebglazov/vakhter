@@ -289,7 +289,7 @@ API.
 - **A server was taken over:** take it off the tailnet. Remove it in the iPhone
   app and from the policy. Replace each secret that it could load, that it held
   for another gateway, or that its secret zero could read, and the secret zero.
-  Do not trust its audit log.
+  Do not trust its audit log, or its part of the history in the app.
 - **A Mac with the Mac app was taken over:** do the same, and remove its Mac app
   too. Revoke your Apple certificate in your Apple account. Then read the
   whole policy before you approve the next version.
@@ -338,7 +338,8 @@ Each command works only on the gateway where you run it.
 - **`vakhter status` finds a gateway that you forgot to update, and not one that
   somebody took over.** Each gateway says itself what it runs, and signs that. A
   gateway in the hands of somebody else can say that it is up to date.
-- **The audit log is on the same machine.** Root there can change it.
+- **The audit log and the history of approvals are on the same machine.** Root there
+  can change them.
 - **Root on a Mac can show you false words.** The key does not leave the Secure
   Enclave, but another program can draw over the panel or take its place.
 
