@@ -105,21 +105,9 @@ with words of its own. A touch on a Mac counts for every gateway, so this can
 change the policy of all of them. Touch the sensor only when you expect a
 question, and when the panel of vakhter shows it.
 
-If you do not accept this, choose one:
-
-- **Let macOS ask before each use of the certificate.** Open **Keychain
-  Access** and find the private key of your "Apple Development" certificate.
-  On **Access Control**, choose **Confirm before allowing access** and **Ask
-  for Keychain password**. An exception for one app is not enough, because any
-  program can start `codesign`. Sign out of your Apple account in Xcode too, or
-  a program could make a new certificate. Then test it. This must ask for your
-  password, and it must fail when you press **Deny**:
-
-  ```sh
-  cp /bin/echo /tmp/sign-test && codesign --force --sign "Apple Development" /tmp/sign-test; rm /tmp/sign-test
-  ```
-
-- **Do not install the app on that Mac.** Approve on the iPhone.
+[Security](../SECURITY.md#the-apple-certificate-on-a-mac-with-agents) has two ways
+to close this gap: let macOS ask before each use of the certificate, or do not
+install the app on that Mac.
 
 ## Approve a policy
 

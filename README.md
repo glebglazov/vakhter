@@ -3,7 +3,7 @@
 vakhter is a tool gateway. It keeps the secrets of your tools in memory, and
 it adds them to the API calls of callers that hold only a gateway token: you
 in your shell, and your agents. A change that adds rights waits for your
-approval with a passkey on your phone.
+approval in the vakhter app, or with a passkey on your phone.
 
 To start, read [Getting started](docs/getting-started.md). It takes you from
 nothing to a call through the gateway, and a test runs every step of it.
@@ -21,6 +21,8 @@ vakhter doctor
 - [The vakhter app](docs/app.md): approve on an iPhone, iPad or Mac.
 - [Secrets](docs/secrets.md): how a secret gets to a gateway, and what each
   way protects against.
+- [Security](SECURITY.md): who can approve what, how to choose a safe setup, and
+  what to do when a machine or a key is lost.
 - [The sandbox](docs/sandbox.md): try a change of vakhter apart from the
   installed one.
 - [Decisions](docs/adr/): why vakhter works as it does, one record for each

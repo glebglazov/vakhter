@@ -1,0 +1,328 @@
+# Security of vakhter
+
+This page helps you choose how to set up vakhter. It tells what vakhter
+protects, what it does not protect, and what to do when a machine or a key is
+lost. The first part, "Who can approve what", tells how each approval works.
+[Secrets](docs/secrets.md) has the details of how a secret value gets to
+a gateway, and the [glossary](GLOSSARY.md) has the words.
+
+## In short
+
+- **An agent can use a secret, but it cannot read it.** It holds a gateway
+  token, and the gateway adds the secret to the call.
+- **An agent cannot give itself more rights.** Each addition to the policy
+  waits for your face or finger in a [vakhter app](docs/app.md), or for your
+  passkey.
+- **You approve, and gateways only check.** No gateway approves for you.
+- **Root on a machine gets every secret that its gateway has loaded.** No
+  approval stops this. With `read_by: gateway`, root also gets the secret zero,
+  and so everything that this token can read in the source. The most useful
+  thing that you can do is to give each gateway only the secrets that it needs.
+
+## Who can approve what
+
+An approval always has the same steps:
+
+1. A program asks its gateway for something that needs an approval.
+2. The gateway shows the request in the vakhter app on your devices, and on its
+   approval page.
+3. You read it, and approve with a face, a finger or a passkey.
+4. The gateway checks the approval, and then does the work. For an app, the
+   signer must be on its [roster](GLOSSARY.md), the signed list of your devices
+   and gateways.
+
+| Operation | iPhone or iPad app | Mac app | Passkey on the approval page |
+|---|---|---|---|
+| A call that a grant asks about | yes | yes | yes |
+| Load the secrets that you read yourself (`read_by: owner`), or send them to another gateway | yes | yes | yes |
+| A gateway token for you | yes | yes | yes |
+| A new gateway CA with `vakhter ca renew` | yes | yes | yes |
+| Add or remove a passkey or an approver device | yes | yes | yes |
+| Change the policy | on every gateway | on every gateway | on that gateway only |
+| Add or remove a gateway, or a device with the app | yes | **no** | **no** |
+
+- **Most requests belong to one gateway.** The app signs the key of that gateway,
+  a random number and the exact words that you saw. The approval does not work
+  on another gateway, and it works once.
+- **A change of the policy or the roster is for every gateway.** The app signs it
+  as a new version, with its number and the versions before it. For the policy,
+  it signs the hash of the files too.
+- **One approval of a call can cover later calls of the same token:** those of the
+  same command, those with the same reason, or all. Your policy sets which, and
+  for how long. With no time, it holds until the token ends.
+- **A Mac cannot change the roster, because agents run on Macs.** An agent that
+  gets a touch from you by a trick can still not add a device with the app. But
+  such a touch can add a passkey and an approver device on the gateway of that
+  computer, and they can then approve there without you. So approve a new
+  passkey only when you started it.
+- **A passkey changes the policy of one gateway only,** because that gateway
+  writes the words on the page. A bad gateway could show you false words, and
+  they must not count on the others. The passkey signs a random number of that
+  gateway, and not the words. The change lasts until the next version from an
+  app. A passkey cannot approve files that run on that gateway already.
+- **A passkey works only from an approver device,** which is a tailnet address
+  that you added.
+
+### What needs sudo
+
+`sudo` is for what starts the trust, or starts it again: `vakhter setup`,
+`vakhter pair` and `vakhter pair --replace`, `vakhter proof reset`,
+`vakhter source set` and `vakhter notices key`. While no app and no passkey can
+approve on a gateway, the first passkey or approver device needs it too. For
+`pair`, you also approve on the iPhone or iPad and type the 6 digits that it
+shows.
+
+When `setup` restarts the gateway, root gives the loaded secrets to the new
+process with no approval, so that you do not load them again.
+
+### What needs no approval
+
+| Operation | Why |
+|---|---|
+| `vakhter policy stage` | The files only wait |
+| Take rights away: `vakhter token revoke`, `vakhter policy stage --removals-now` | Nobody gets a new right. An agent can do this too, so it can stop your work. |
+| A gateway token for an agent | It has only the grants that you approved in the policy. But each program that runs as you can take a token of **any** agent caller. |
+| Load the secrets with `read_by: gateway` | You approved the policy that names them, and the gateway has its own secret zero |
+| Read the status, the policy, the lists and the audit log | They show no secret and no token |
+| `vakhter ca trust` | The new CA covers only the hosts of policies that you approved. macOS asks you too. |
+
+### What gateways do with each other
+
+A gateway never approves for you, because it cannot know what you want, and root
+on it could use such a right. Gateways only bring things to each other:
+
+| What a gateway does | Why it needs no approval |
+|---|---|
+| It sends the signed policy and the signed roster to the others | Each one checks your signature, so the sender cannot change them |
+| It asks another gateway for its secrets | It signs the ask with its gateway key, and the secrets go only after you approve |
+| It sends notices | A notice approves nothing |
+
+## What vakhter does not do
+
+- **It does not stop the misuse of a right that you gave.** An agent with a
+  grant to write in GitHub can write bad code in GitHub. Use narrow secrets,
+  deny rules and approvals on use.
+- **It does not separate the programs that run as you.** Each of them can read
+  your token file, and so it can use the grants of your human caller, also
+  when it is an agent. It can also take the token of an agent caller that has
+  more grants. Put an approval on use on every strong grant, or run agents in a
+  sandbox or as another user.
+- **It does not protect what is outside it.** A token in an env file, an SSH
+  key in `~/.ssh` or an open 1Password is not behind the gateway.
+- **An AWS tool gives keys to the caller.** They are STS keys that end after
+  the `duration` of the secret. They work from any machine, and
+  `vakhter token revoke` does not stop them. Keep the duration short for
+  agents, and give the secret a session policy.
+
+## What you trust
+
+| You trust | Because | Make it stronger |
+|---|---|---|
+| Root on each gateway | It can read the memory of the gateway, and change its program. | Keep `gateways:` lists short. Do not give agents `sudo`. |
+| Each iPhone and iPad on the roster | It approves requests and the policy on every gateway, and it changes the roster. | Have two, so that you can remove a lost one. |
+| Each Mac app on the roster | It approves requests and the policy on every gateway. It cannot change the roster. | Read [the Apple certificate](#the-apple-certificate-on-a-mac-with-agents). |
+| Your Apple signing certificate | A program with your signature can pass for the vakhter app. | See the same section. |
+| The place of your passkey | Who has it, and one of your approver devices, can approve on each gateway where it is enrolled, one by one. | Use a hardware security key, or a store that is not open on your gateways. |
+| Your tailnet | It gives each gateway its name and its address. | Use strong sign-in. Limit with access rules what a server can reach. |
+| Your secret source | It has all the secret values. | Use one vault for vakhter, apart from your private one. |
+
+## Choose your setup
+
+### One Mac
+
+This is the simplest setup, and the safest one.
+
+- Pair it with your iPhone, and add the Mac app if you want to use Touch ID.
+- Use `read_by: owner`, so that nothing stays on the disk.
+
+### Two or more Macs of your own
+
+- Run `sudo vakhter pair` on each Mac, in a terminal that no agent controls.
+  An agent that can type there could pair a phone of its own.
+- Read the six digits on the iPhone and type them yourself.
+- Remember what one approval does: it changes the policy on every gateway.
+
+### Macs and a server
+
+A server is always on, other people or programs can often reach it, and nobody
+looks at its screen. So give it less:
+
+- **It has no app, so it approves nothing for the others.** A tap on its web
+  page counts for itself only.
+- **Give it only the secrets that its agents need.** With more than one gateway
+  in the `gateways:` key of your policy, each secret must say which of them load
+  it, and `vakhter policy stage` refuses one that does not. Without that key, a
+  secret with no list loads on every gateway:
+
+  ```yaml
+  gateways: [mac-1, mac-2]
+  ```
+
+- **Use narrow secrets there,** for example a GitHub token for some
+  repositories. An approval on use does not protect a secret from root.
+- **Let it get its secrets by the relay,** with `secrets_from` and
+  `owner_load: refused`. Then nobody types the 1Password password on it.
+- **Limit it on the tailnet.** It needs TCP 7843 on the other gateways, and
+  nothing else of your devices.
+- **It can be the notice hub.** For the notices of the approval page, it sees
+  the first line of each request. It can hide or fake a notice. It cannot
+  approve.
+
+### Secrets that must never mix
+
+When the loss of one group of secrets must not open the other, for example
+work and personal, use a gateway for each group on its own machine or VM. One
+gateway is one trust domain.
+
+## The Apple certificate on a Mac with agents
+
+The approval key of a Mac app is in the Secure Enclave. macOS lets only a
+program with your Apple signature and the app ID use it. But the certificate
+that makes this signature is in your login keychain, and by default
+`codesign` can use it **with no question**. Any program that runs as you can
+start `codesign`.
+
+So an agent on that Mac can sign a program of its own, and ask for your finger
+with false words. One touch can then sign many approvals, because the limit
+"one touch, one approval" is in the vakhter app and not in the chip. A program
+that has the read key can also read the requests that wait, with no touch.
+
+Choose one:
+
+| Option | What you do | What it costs, and what stays open |
+|---|---|---|
+| **a. Protect the certificate.** Best when agents run on the Mac. | In Keychain Access, open the private key of your certificate. On **Access Control**, choose **Confirm before allowing access** and **Ask for Keychain password**. Sign out of your Apple account in Xcode and in the browser, or an agent could make a new certificate. | You type the password for each build that you sign, and a build with nobody at the Mac waits. **Always Allow** opens the gap again. |
+| **b. Approve on the phone only.** No setting to keep. | Do not pair the Mac app. Remove it on the iPhone if it is on the roster. | No Touch ID. A false iPhone app, signed with the same certificate and installed on your phone, is still possible. |
+| **c. Accept the risk.** | Nothing. [Turn on notices](docs/app.md#notices), so that your other devices show each new policy version. | One touch in a false program can change the policy on every gateway, or add a passkey on the gateway of that Mac. A notice tells you of a new policy after it happened, and nothing tells you of a new passkey. |
+
+Test option a, because a setting that was not saved looks the same. This must
+ask for your password. Press **Deny**, and it must fail:
+
+```sh
+cp /bin/echo /tmp/sign-test && codesign --force --sign "Apple Development" /tmp/sign-test; rm /tmp/sign-test
+```
+
+An exception for one app on **Access Control** is not enough. macOS checks
+that `codesign` asks for the key, and not who started `codesign`.
+
+## When two approvals meet (a split)
+
+You can approve two different changes at almost the same time, on two devices
+that did not hear of each other. Both then have the same number, for example
+version 42. This is a split. It has no leader and no vote: each gateway keeps
+the version that it took first, and refuses the other.
+
+- **A split gives nobody a right that you did not approve.** Both sides have
+  the signature of an approver on the roster.
+- **The danger is a removal that is not everywhere.** If you took a right away
+  in one version 42, the gateways with the other version 42 still give it.
+  The same is true for a device that you took off the roster.
+- **Your next approval of a policy in an app that sees both sides repairs it.**
+  The app shows the split and proposes one version that names both sides, so
+  every gateway takes it. Read its text as you read any other change. A passkey
+  repairs nothing.
+- **For the roster, removals win.** The proposed version has what either side
+  added, and not what either side took off. This is an approval of its own, and
+  only an iPhone or iPad can sign it.
+- **For the policy, you choose the files.** vakhter does not mix two policies.
+  The files that you approve next replace both.
+
+If you removed a lost or stolen device, open the app after that and check that
+every gateway has the new version. If a gateway is off, it keeps the old one
+until it is on again. `vakhter doctor` shows the versions of a gateway.
+
+A thief who can still unlock a removed iPhone can use this on purpose. A
+gateway that has not heard of the removal still accepts that iPhone, also for
+a new version of the roster. So make sure that each gateway hears of the
+removal, or run `sudo vakhter pair --replace` on the one that did not.
+
+## Checklist
+
+The first items help most.
+
+1. Each strong secret has a `gateways:` list. No admin token is on a server.
+2. Agents have their own caller, with narrow secrets. Strong grants have an
+   approval on use, also for the human caller.
+3. Dangerous calls have a deny rule, for example the transfer of a repository.
+4. Your passkey is not in a store that is open on a gateway.
+5. You chose an option for the Apple certificate on each Mac with agents.
+6. Servers use the relay with `owner_load: refused`.
+7. Your tailnet and your secret source use strong sign-in.
+8. The disks of the gateways are encrypted. This matters most with
+   `read_by: gateway`, which keeps a secret zero on the disk.
+
+## Before you approve
+
+The text on the page comes from the gateway that asks. If that machine was
+taken over, the text can be false.
+
+- Approve only what you started, or what you can explain. If you do not know
+  why a request came, refuse it and read `vakhter audit`.
+- Read each new host and each changed reference in a policy diff. They decide
+  where a secret goes.
+- The reason of an agent is a claim. Read the call and not only the reason.
+- For a change of the policy or the roster, the app writes the text itself, so
+  a bad gateway cannot choose the words.
+- Never touch the sensor for a panel that you did not expect.
+
+## If something is broken into
+
+| What | The attacker can | The attacker cannot |
+|---|---|---|
+| An agent, or a program that runs as you | Use your grants on that machine. Stage a policy. With an Apple certificate that has no protection, ask for your finger with false words. With such a touch, add a passkey on that gateway, and then approve there without you. | Read a secret from the gateway. Approve before you gave a touch. |
+| A gateway token | Use the grants of its caller on that machine, until you revoke the token or it ends. The token of an agent session does not end while it is in use. | Use it from another machine, because the proxy listens on loopback only. AWS keys that it got do work there, until their `duration` ends. |
+| Root on a server | Read its loaded secrets, those that it holds for another gateway, and its secret zero. Change what its own gateway does. Show you false words for a request. | Change the roster, or the policy of another gateway |
+| Root on a Mac with the Mac app | The same. With one touch that it tricks from you, change the policy of **every** gateway. | Do that with no touch. Change the roster. |
+| Your iPhone or iPad, locked | Nothing more than any lost phone | Approve: the key needs your face or finger |
+| **Your iPhone or iPad, with your face or finger** | **Everything, on every gateway** | |
+| Your passkey | With one of your approver devices, approve on each gateway where it is enrolled | Approve from another device. Change the roster. |
+| One of your approver devices, without your passkey | Read what waits on the approval page | Approve |
+| Another device on your tailnet | While an invite is open, ask for the public key of that gateway | Join, approve, or read what waits |
+
+## What to do then
+
+**First change the secrets at their source.** Each removal in vakhter stops
+new use, but a secret that somebody copied works until you replace it at the
+API.
+
+- **A gateway token leaked:** `vakhter token revoke`, then issue a new one. If
+  its caller had an AWS grant, end the AWS sessions in AWS too.
+- **An iPhone or iPad is lost:** take it off the tailnet. Remove it in the app on
+  your other iPhone or iPad. The approver devices and passkeys are separate
+  lists, so also run `vakhter proof device remove` and `vakhter proof remove` on
+  each gateway that has it. If it was the only one, run
+  `sudo vakhter pair --replace` on each gateway, and pair again.
+- **A server was taken over:** take it off the tailnet. Remove it in the iPhone
+  app and from the policy. Replace each secret that it could load, that it held
+  for another gateway, or that its secret zero could read, and the secret zero.
+  Do not trust its audit log.
+- **A Mac with the Mac app was taken over:** do the same, and remove its Mac app
+  too. Revoke your Apple certificate in your Apple account. Then read the
+  whole policy before you approve the next version. On each other gateway, look
+  at `vakhter proof list` and `vakhter proof device list` for an entry that you
+  do not know.
+- **Your passkey was copied:** run `sudo vakhter proof reset` on each gateway,
+  and make a new passkey.
+
+## Known limits
+
+- **A gateway that is off keeps old rights.** It learns about a removed device
+  or gateway when it is on again and another gateway or an app reaches it.
+- **A gateway that you removed may never hear of it.** It keeps its policy, its
+  loaded secrets and its tokens. The removal protects the other gateways. To
+  end it there, run `sudo vakhter uninstall --purge` on it, and replace its
+  secrets.
+- **A split keeps old rights on one side** until you repair it.
+- **A device that can sign many times can fill the store of policy versions**
+  over time. After that, the gateways take no new version.
+- **An attacker who controls the network of a gateway can keep it on an old
+  policy.** A gateway that has a version never goes back to an older one, but
+  nothing stops a delay.
+- **The audit log is on the same machine.** Root there can change it.
+- **Root on a Mac can show you false words.** The key does not leave the Secure
+  Enclave, but another program can draw over the panel or take its place.
+
+## Report a problem
+
+Do not open a public issue for a security problem. Use **Report a
+vulnerability** on the Security tab of the repository.
