@@ -533,6 +533,29 @@ func TestRunSendsTheReasonAndPutsTheIntentInEachToken(t *testing.T) {
 	}
 }
 
+func TestRunGivesTheSSHAgentTheIntentOfItsOwnCommand(t *testing.T) {
+	home, public := t.TempDir(), t.TempDir()
+	os.WriteFile(filepath.Join(public, "ca.pem"), []byte("CA\n"), 0o600)
+	t.Setenv("SSL_CERT_FILE", os.DevNull)
+	t.Setenv("VAKHTER_TOKEN", "vkt_abc")
+	t.Setenv("VAKHTER_INTENT", "outer")
+	execCommand = func(string, []string, []string) error { return nil }
+	t.Cleanup(func() { execCommand = syscall.Exec })
+	fakeIntents(t, "i12ab", nil)
+	fakeSSHAgent(t, "") // puts the real one back at the end
+	var env []string
+	startSSHAgent = func(_ context.Context, _ string, e []string) (string, error) { env = e; return "", nil }
+	for reason, want := range map[string]string{"read the logs": "i12ab", "": ""} {
+		t.Setenv("VAKHTER_REASON", reason)
+		if _, _, err := run0(t, "run", "--home", home, "--public", public, "--", "ssh", "host"); err != nil {
+			t.Fatal(err)
+		}
+		if got := envValue(env, "VAKHTER_INTENT"); got != want || envToken(env) != "vkt_abc" {
+			t.Errorf("reason %q: the SSH agent got the intent %q, want %q", reason, got, want)
+		}
+	}
+}
+
 func TestRunGoesOnWhenTheIntentCannotBeRegistered(t *testing.T) {
 	t.Setenv("VAKHTER_REASON", "count the errors")
 	fakeIntents(t, "", errors.New("no socket"))
