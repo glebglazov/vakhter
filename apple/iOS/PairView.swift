@@ -42,17 +42,19 @@ struct AddView: View {
             if model.book == nil {
                 Section {
                     Text("On the computer, run this and scan the code that it shows:")
-                    Text("sudo vakhter pair").font(.body.monospaced()).textSelection(.enabled)
+                    Text("sudo vakhter setup").font(.body.monospaced()).textSelection(.enabled)
+                } footer: {
+                    Text("If it has passkeys already, run “sudo vakhter reset” there.")
                 }
             } else {
                 Section {
-                    LabeledContent("A computer") { Text("sudo vakhter pair").font(.footnote.monospaced()).textSelection(.enabled) }
+                    LabeledContent("A computer") { Text("sudo vakhter setup").font(.footnote.monospaced()).textSelection(.enabled) }
                     LabeledContent("An iPhone or iPad", value: "“Join your other device”")
                     LabeledContent("A Mac app", value: "The window of the app")
                 } header: {
                     Text("Scan the code of what you add")
                 } footer: {
-                    Text("Look at the screen of that device itself, and not at a shared screen.")
+                    Text("Look at the screen of that device itself, and not at a shared screen. If a computer has passkeys already, run “sudo vakhter reset” there.")
                 }
             }
             ScanSection(take: take)
@@ -95,7 +97,7 @@ private struct TypedCodeSection: View {
                 (busy, error) = (true, nil)
                 Task {
                     do { take(try await Invite(host: Host(host), typed: typed)) } catch is Refused {
-                        error = "The computer shows no code now. Run “sudo vakhter pair” there."
+                        error = "The computer shows no code now. Run “sudo vakhter setup” there."
                     } catch { self.error = error.localizedDescription }
                     busy = false
                 }

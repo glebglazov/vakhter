@@ -341,37 +341,45 @@ func TestAPolicyVersionThatDoesNotFitChangesNothing(t *testing.T) {
 }
 
 func TestATapOnTheApprovalPageCountsOnItsOwnGatewayOnly(t *testing.T) {
-	p := newPairedPair(t)
-	one := p.mustApprove(1, p.first())
+	p := newRunningPair(t)
 	p.mac.stage(map[string]string{"all.yaml": p.next})
-	if res := p.tapOnMac(); !res.Applied || res.Version != 0 {
+	if res := p.tapOnMac(); !res.Applied || res.Version != 0 || !hasCaller(p.mac, "coding") {
 		t.Fatalf("Mac: %+v", res)
-	}
-	v := p.mac.show().Version
-	if !hasCaller(p.mac, "coding") || v.Runs != 1 || !strings.Contains(strings.Join(v.Local, "\n"), "+  coding:") {
-		t.Fatalf("Mac: %+v", v)
 	}
 	time.Sleep(100 * time.Millisecond)
 	if hasCaller(p.hz, "coding") {
 		t.Fatal("the tap counted on the other gateway")
 	}
+}
+
+func TestTheNextVersionReplacesWhatRunsOnOneGatewayOnly(t *testing.T) {
+	p := newPairedPair(t)
+	one := p.mustApprove(1, p.next)
+	remove := StageArgs{Files: files(p.before), RemovalsNow: true}
+	if res := result[StageResult](t, p.mac.open(p.mac.owner, "policy.stage", remove)); len(res.Removals) == 0 {
+		t.Fatalf("Mac: %+v", res)
+	}
+	v := p.mac.show().Version
+	if hasCaller(p.mac, "coding") || v.Runs != 1 || !strings.Contains(strings.Join(v.Local, "\n"), "-  coding:") {
+		t.Fatalf("Mac: %+v", v)
+	}
+	if !hasCaller(p.hz, "coding") {
+		t.Fatal("the removal counted on the other gateway")
+	}
 
 	// The same files, staged again, wait for the app: they reach the others.
-	res := p.mac.stage(map[string]string{"all.yaml": p.next})
-	if res.Applied || !strings.Contains(strings.Join(res.Additions, "\n"), "+  coding:") {
+	if res := p.mac.stage(map[string]string{"all.yaml": p.before}); res.Applied {
 		t.Fatalf("staged again: %+v", res)
 	}
 	s := p.mac.open(p.mac.owner, "policy.approve", nil)
-	if ch := s.challenge(); slices.Contains(ch.Accepts, policy.Passkey) {
-		t.Error("the page asks for a tap that changes nothing")
+	if ch := s.challenge(); !slices.Equal(ch.Accepts, []policy.ProofKind{policy.App}) {
+		t.Errorf("a paired gateway accepts %v", ch.Accepts)
 	}
 	s.conn.Close()
 	waitFor(t, func() bool { return len(p.mac.srv.appRequests()) == 0 })
 
-	// The next version replaces what only the Mac had.
-	third := strings.Replace(p.before, "duration: 1h", "duration: 2h", 1)
-	p.mustApprove(2, third, one)
-	if v := p.mac.show().Version; hasCaller(p.mac, "coding") || len(v.Local) != 0 {
+	p.mustApprove(2, strings.Replace(p.next, "duration: 1h", "duration: 2h", 1), one)
+	if v := p.mac.show().Version; !hasCaller(p.mac, "coding") || len(v.Local) != 0 {
 		t.Fatalf("Mac: %+v", v)
 	}
 }
@@ -490,13 +498,17 @@ func TestAVersionOfARemovedAppCountsOnlyWhenTheRosterNamesIt(t *testing.T) {
 	}
 }
 
-// T6: the owner lost each phone, and pairs a new one in place of the old roster.
-func TestThePolicyRunsOnAfterPairReplaceAndANewAppTakesItOver(t *testing.T) {
+// T6: the owner lost each phone, resets the gateway, and pairs a new one.
+func TestThePolicyRunsOnAfterAResetAndANewAppTakesItOver(t *testing.T) {
 	p := newPairedPair(t)
 	one := p.mustApprove(1, p.next)
 	phone := newApp(p.signedPair)
 	phone.sign(p.listed("macbook-tds-1"))
-	pair, err := p.mac.srv.startPairing(true)
+	result[ResetResult](t, p.mac.open(0, "reset", nil))
+	if v := p.mac.show().Version; v.Runs != 1 || !hasCaller(p.mac, "coding") {
+		t.Fatalf("the policy did not outlive the reset: %+v", v)
+	}
+	pair, err := p.mac.srv.startPairing()
 	if err != nil {
 		t.Fatal(err)
 	}

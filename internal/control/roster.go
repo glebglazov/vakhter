@@ -96,6 +96,10 @@ func (s *Server) rosterNow() roster.Roster {
 	return roster.Roster{}
 }
 
+// paired says whether this gateway has a roster. Then it approves with the
+// vakhter app and takes no passkey, until reset takes the roster away.
+func (s *Server) paired() bool { return s.rosters.held.Load() != nil }
+
 // appsReady says whether an app can approve here. A gateway that the owner took
 // off the roster hears of no later change, so no app counts there any more.
 func (s *Server) appsReady() bool {

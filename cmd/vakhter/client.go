@@ -476,8 +476,7 @@ func (c *cli) enrollPasskey(ctx context.Context, f socketFlags, name string) err
 // names do not tell one device from another, the address does.
 func (c *cli) confirmAddress(ctx context.Context, f socketFlags, res control.EnrollResult, question, refused string) (control.ConfirmResult, error) {
 	fmt.Fprintf(c.errOut, question, res.From)
-	answer, _ := bufio.NewReader(c.in).ReadString('\n')
-	if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+	if !c.saysYes() {
 		fmt.Fprintln(c.out, refused)
 		return control.ConfirmResult{}, errors.New("the address was not confirmed")
 	}
@@ -644,42 +643,6 @@ func (c *cli) importProofs(ctx context.Context, args []string) error {
 	for _, n := range res.Already {
 		fmt.Fprintf(c.out, "the passkey %s is here already\n", n)
 	}
-	return nil
-}
-
-// resetProofs removes every passkey and every approver device, for a lost phone. Root only, and the
-// person confirms the count first: the phone cannot prove this, so root is
-// the proof, and the audit log keeps the names.
-func (c *cli) resetProofs(ctx context.Context, args []string) error {
-	fs, f := newFlags("proof reset")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if !isRoot() {
-		return errors.New("proof reset needs root: run sudo vakhter proof reset")
-	}
-	keys, err := ask[[]control.PasskeyInfo](ctx, c, f, "proof.list", nil)
-	if err != nil {
-		return err
-	}
-	if len(keys) == 0 {
-		fmt.Fprintln(c.out, "no passkey is enrolled; enroll one with sudo vakhter setup")
-		return nil
-	}
-	fmt.Fprintf(c.errOut, "Remove all %d passkeys? [y/N] ", len(keys))
-	answer, _ := bufio.NewReader(c.in).ReadString('\n')
-	if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
-		return errors.New("not removed: the passkeys stay")
-	}
-	res, err := ask[control.ResetResult](ctx, c, f, "proof.reset", nil)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(c.out, "removed %d passkeys: %s\n", res.Removed, strings.Join(res.Names, ", "))
-	if len(res.Devices) > 0 {
-		fmt.Fprintf(c.out, "removed the approver devices: %s\n", strings.Join(res.Devices, ", "))
-	}
-	fmt.Fprintln(c.out, "Next: run sudo vakhter setup to enroll the new phone")
 	return nil
 }
 

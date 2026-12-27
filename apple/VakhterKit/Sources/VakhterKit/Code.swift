@@ -1,7 +1,7 @@
 /// Any QR code of vakhter. Its first word says what it adds, so the owner scans
 /// it and does not choose the kind first.
 public enum Code: Equatable, Sendable {
-    case computer(Invite) // of `sudo vakhter pair`
+    case computer(Invite) // of `sudo vakhter setup`
     case device(AppInvite) // of a new iPhone or iPad
     case mac(MacInvite) // of a new Mac app
     case back(ScanBack) // for a new iPhone or iPad, from the first one

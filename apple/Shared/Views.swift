@@ -104,7 +104,7 @@ struct PolicyVersionText: View {
 }
 
 /// Signs a policy version that no computer asks for: the repair after a split,
-/// or after pair --replace.
+/// or after a reset.
 struct RepairPolicyView: View {
     @Environment(Model.self) private var model
     let other: SharedPolicy

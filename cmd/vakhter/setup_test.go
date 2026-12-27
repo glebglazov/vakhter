@@ -48,6 +48,7 @@ func useOwner(t *testing.T) account {
 type gatewayState struct {
 	mu        sync.Mutex
 	passkeys  int
+	roster    *control.RosterStatus
 	tokens    []control.TokenInfo
 	humans    []string
 	approvePg bool
@@ -61,7 +62,12 @@ func (g *gatewayState) answer(req control.Request) []control.Reply {
 	defer g.mu.Unlock()
 	switch req.Op {
 	case "status":
-		return []control.Reply{result(control.Status{ApprovePage: g.approvePg, Passkeys: g.passkeys, Devices: g.passkeys, NotLoadedSources: g.notLoaded, OwnerSources: g.owner})}
+		return []control.Reply{result(control.Status{ApprovePage: g.approvePg, Roster: g.roster, Passkeys: g.passkeys, Devices: g.passkeys, NotLoadedSources: g.notLoaded, OwnerSources: g.owner})}
+	case "pair.start":
+		return pairAnswers(req.Op)
+	case "pair.confirm":
+		g.roster = newRoster("iPhone")
+		return pairAnswers(req.Op)
 	case "secrets.needs":
 		return []control.Reply{result(g.needs)}
 	case "proof.enroll":
@@ -108,7 +114,7 @@ func TestSetupDoesEveryStepOnABareMacAndPrintsHowToLoadTheToken(t *testing.T) {
 	state := &gatewayState{approvePg: true, humans: []string{"gleb"}}
 	g := startFakeGateway(t, state.answer)
 
-	out, errOut, err := runSetup(t, g, "y\n")
+	out, errOut, err := runSetup(t, g, "2\ny\n")
 	if err != nil {
 		t.Fatalf("%v\n%s\n%s", err, out, errOut)
 	}
@@ -165,7 +171,7 @@ func TestARerunSaysEveryStepIsDoneAndAsksNothingOfThePhone(t *testing.T) {
 	useOwner(t)
 	state := &gatewayState{approvePg: true, humans: []string{"gleb"}}
 	g := startFakeGateway(t, state.answer)
-	if _, _, err := runSetup(t, g, "y\n"); err != nil {
+	if _, _, err := runSetup(t, g, "2\ny\n"); err != nil {
 		t.Fatal(err)
 	}
 	before := len(g.requests())
@@ -188,6 +194,33 @@ func TestARerunSaysEveryStepIsDoneAndAsksNothingOfThePhone(t *testing.T) {
 	}
 	if strings.Contains(errOut, "scan") {
 		t.Errorf("a rerun showed a link: %s", errOut)
+	}
+}
+
+func TestSetupPairsWithTheAppAndARerunKeepsIt(t *testing.T) {
+	useMac(t)
+	useOwner(t)
+	state := &gatewayState{approvePg: true, humans: []string{"gleb"}}
+	g := startFakeGateway(t, state.answer)
+	out, errOut, err := runSetup(t, g, "1\n012345\n")
+	if err != nil || !strings.Contains(out, "+ paired with the vakhter app") || !strings.Contains(out, "Setup is done") {
+		t.Fatalf("%v\n%s\n%s", err, out, errOut)
+	}
+	out, _, err = runSetup(t, g, "")
+	if err != nil || !strings.Contains(out, "✓ the vakhter app can approve: iPhone") {
+		t.Errorf("a rerun: %v\n%s", err, out)
+	}
+	for _, op := range g.requests() {
+		if strings.HasPrefix(op, "proof.") {
+			t.Errorf("setup with the app asked %s", op)
+		}
+	}
+	if _, _, err := runSetup(t, g, "", "--with", "passkey"); err == nil || !strings.Contains(err.Error(), "sudo vakhter reset --with passkey") {
+		t.Errorf("a passkey on a paired gateway: %v", err)
+	}
+	state.roster.Listed = false
+	if _, _, err := runSetup(t, g, ""); err == nil || !strings.Contains(err.Error(), "sudo vakhter reset") {
+		t.Errorf("a gateway that is off the roster: %v", err)
 	}
 }
 
@@ -267,7 +300,7 @@ func TestSetupRefusesWhenThePasskeyIsNotConfirmed(t *testing.T) {
 	useOwner(t)
 	state := &gatewayState{approvePg: true, humans: []string{"gleb"}}
 	g := startFakeGateway(t, state.answer)
-	out, _, err := runSetup(t, g, "n\n")
+	out, _, err := runSetup(t, g, "2\nn\n")
 	if err == nil || state.passkeys != 0 || strings.Contains(out, "Setup is done") {
 		t.Fatalf("%v passkeys=%d\n%s", err, state.passkeys, out)
 	}
@@ -289,7 +322,7 @@ func TestSetupLoadsTheSecretsOfASourceTheOwnerReadsAsTheOwnerAsItsLastStep(t *te
 	}
 	state := &gatewayState{approvePg: true, humans: []string{"gleb"}, needs: personalNeeds}
 	g := startFakeGateway(t, state.answer)
-	out, errOut, err := runSetup(t, g, "y\n")
+	out, errOut, err := runSetup(t, g, "2\ny\n")
 	if err != nil {
 		t.Fatalf("%v\n%s\n%s", err, out, errOut)
 	}
@@ -312,7 +345,7 @@ func TestSetupWithPasswordSignInLoadsWithTheOpPasswordAndNotTheApp(t *testing.T)
 	}
 	state := &gatewayState{approvePg: true, humans: []string{"gleb"}, needs: personalNeeds}
 	g := startFakeGateway(t, state.answer)
-	if out, errOut, err := runSetup(t, g, "y\n", "--password-signin"); err != nil {
+	if out, errOut, err := runSetup(t, g, "2\ny\n", "--password-signin"); err != nil {
 		t.Fatalf("%v\n%s\n%s", err, out, errOut)
 	}
 	if !ranPassword {
@@ -352,7 +385,7 @@ func TestSetupWhoseLoadFailsStillFinishesAndNamesTheCommandThatLoads(t *testing.
 	state := &gatewayState{approvePg: true, humans: []string{"gleb"}, needs: personalNeeds,
 		notLoaded: map[string][]string{"personal": {"github/you (op://Private/gh/token in personal): read by the owner"}, "work": {"x"}}, owner: []string{"personal"}}
 	g := startFakeGateway(t, state.answer)
-	out, errOut, err := runSetup(t, g, "y\n")
+	out, errOut, err := runSetup(t, g, "2\ny\n")
 	if err != nil {
 		t.Fatalf("%v\n%s\n%s", err, out, errOut)
 	}
@@ -375,7 +408,7 @@ func TestSetupRemovesTheTouchIDProgramOfAnOlderVakhter(t *testing.T) {
 	}
 	g := startFakeGateway(t, (&gatewayState{approvePg: true, humans: []string{"gleb"}}).answer)
 	for i, said := range []bool{true, false} {
-		out, errOut, err := runSetup(t, g, "y\n")
+		out, errOut, err := runSetup(t, g, "2\ny\n")
 		if err != nil || strings.Contains(out, "+ Touch ID program of an older vakhter removed") != said {
 			t.Fatalf("run %d: %v\n%s\n%s", i, err, out, errOut)
 		}
@@ -394,7 +427,7 @@ func TestSetupOnLinuxStartsSystemdUnits(t *testing.T) {
 	state := &gatewayState{approvePg: true, humans: []string{"gleb"}}
 	g := startFakeGateway(t, state.answer)
 
-	out, errOut, err := runSetup(t, g, "y\n")
+	out, errOut, err := runSetup(t, g, "2\ny\n")
 	if err != nil {
 		t.Fatalf("%v\n%s\n%s", err, out, errOut)
 	}
@@ -435,7 +468,7 @@ func TestSetupRemovesTheOwnersCAKeysAfterTheCopyAndSaysToRenewTheCA(t *testing.T
 	state := &gatewayState{approvePg: true, humans: []string{"gleb"}}
 	g := startFakeGateway(t, state.answer)
 
-	out, errOut, err := runSetup(t, g, "y\n")
+	out, errOut, err := runSetup(t, g, "2\ny\n")
 	if err != nil {
 		t.Fatalf("%v\n%s\n%s", err, out, errOut)
 	}
@@ -488,7 +521,7 @@ func TestSetupWhoseKeyRemovalFailsStillFinishes(t *testing.T) {
 	state := &gatewayState{approvePg: true, humans: []string{"gleb"}}
 	g := startFakeGateway(t, state.answer)
 
-	out, errOut, err := runSetup(t, g, "y\n")
+	out, errOut, err := runSetup(t, g, "2\ny\n")
 	if err != nil {
 		t.Fatalf("%v\n%s\n%s", err, out, errOut)
 	}
@@ -505,10 +538,10 @@ func TestSetupWritesTheSharedPasskeyAddressAndARerunWithoutTheFlagKeepsIt(t *tes
 	useOwner(t)
 	state := &gatewayState{approvePg: true, humans: []string{"gleb"}}
 	g := startFakeGateway(t, state.answer)
-	if _, _, err := runSetup(t, g, "y\n", "--approve-rp-id", "other.ts.net"); err == nil || !strings.Contains(err.Error(), "passkey address") {
+	if _, _, err := runSetup(t, g, "2\ny\n", "--approve-rp-id", "other.ts.net"); err == nil || !strings.Contains(err.Error(), "passkey address") {
 		t.Fatalf("a passkey address that does not fit the name: %v", err)
 	}
-	out, errOut, err := runSetup(t, g, "y\n", "--approve-rp-id", "tail1234.ts.net")
+	out, errOut, err := runSetup(t, g, "2\ny\n", "--approve-rp-id", "tail1234.ts.net")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, errOut)
 	}
@@ -541,7 +574,7 @@ func TestSetupKeepsTheShimsTheOwnerHasAndPrintsTheTrustCommandWhenTheTrustFails(
 		os.Symlink("/old/place/vakhter", filepath.Join(shims, n))
 	}
 	g := startFakeGateway(t, (&gatewayState{approvePg: true, humans: []string{"gleb"}}).answer)
-	out, errOut, err := runSetup(t, g, "y\n")
+	out, errOut, err := runSetup(t, g, "2\ny\n")
 	if err != nil || !strings.Contains(out, "Setup is done") {
 		t.Fatalf("%v\n%s\n%s", err, out, errOut)
 	}

@@ -396,7 +396,7 @@ func TestSetupLoadsTheOwnerSSHAgentAndUninstallRemovesIt(t *testing.T) {
 	owner := useOwner(t)
 	state := &gatewayState{approvePg: true, humans: []string{"gleb"}}
 	g := startFakeGateway(t, state.answer)
-	out, errOut, err := runSetup(t, g, "y\n")
+	out, errOut, err := runSetup(t, g, "2\ny\n")
 	if err != nil {
 		t.Fatalf("%v\n%s\n%s", err, out, errOut)
 	}

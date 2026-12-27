@@ -37,7 +37,7 @@ An approval always has the same steps:
 | Load the secrets that you read yourself (`read_by: owner`), or send them to another gateway | yes | yes | yes |
 | A gateway token for you | yes | yes | yes |
 | A new gateway CA with `vakhter ca renew` | yes | yes | yes |
-| Add or remove a passkey or an approver device | yes | yes | yes |
+| Add or remove a passkey or an approver device | **no** | **no** | on that gateway only |
 | Change the policy | on every gateway | on every gateway | on that gateway only |
 | Add or remove a gateway, or a device with the app | yes | **no** | **no** |
 
@@ -50,11 +50,11 @@ An approval always has the same steps:
 - **One approval of a call can cover later calls of the same token:** those of the
   same command, those with the same reason, or all. Your policy sets which, and
   for how long. With no time, it holds until the token ends.
+- **A gateway approves with the vakhter app or with passkeys, never with both.**
+  Pairing removes the passkeys of that gateway, and a paired gateway takes no new
+  one. So there is one list of who can approve, and it is in the app.
 - **A Mac cannot change the roster, because agents run on Macs.** An agent that
-  gets a touch from you by a trick can still not add a device with the app. But
-  such a touch can add a passkey and an approver device on the gateway of that
-  computer, and they can then approve there without you. So approve a new
-  passkey only when you started it.
+  gets a touch from you by a trick can still not add a device.
 - **A passkey changes the policy of one gateway only,** because that gateway
   writes the words on the page. A bad gateway could show you false words, and
   they must not count on the others. The passkey signs a random number of that
@@ -66,11 +66,8 @@ An approval always has the same steps:
 ### What needs sudo
 
 `sudo` is for what starts the trust, or starts it again: `vakhter setup`,
-`vakhter pair` and `vakhter pair --replace`, `vakhter proof reset`,
-`vakhter source set` and `vakhter notices key`. While no app and no passkey can
-approve on a gateway, the first passkey or approver device needs it too. For
-`pair`, you also approve on the iPhone or iPad and type the 6 digits that it
-shows.
+`vakhter reset`, `vakhter source set` and `vakhter notices key`. To pair, you
+also approve on the iPhone or iPad and type the 6 digits that it shows.
 
 When `setup` restarts the gateway, root gives the loaded secrets to the new
 process with no approval, so that you do not load them again.
@@ -137,7 +134,7 @@ This is the simplest setup, and the safest one.
 
 ### Two or more Macs of your own
 
-- Run `sudo vakhter pair` on each Mac, in a terminal that no agent controls.
+- Run `sudo vakhter setup` on each Mac, in a terminal that no agent controls.
   An agent that can type there could pair a phone of its own.
 - Read the six digits on the iPhone and type them yourself.
 - Remember what one approval does: it changes the policy on every gateway.
@@ -147,8 +144,7 @@ This is the simplest setup, and the safest one.
 A server is always on, other people or programs can often reach it, and nobody
 looks at its screen. So give it less:
 
-- **It has no app, so it approves nothing for the others.** A tap on its web
-  page counts for itself only.
+- **It has no app, so it approves nothing for the others.**
 - **Give it only the secrets that its agents need.** With more than one gateway
   in the `gateways:` key of your policy, each secret must say which of them load
   it, and `vakhter policy stage` refuses one that does not. Without that key, a
@@ -193,7 +189,7 @@ Choose one:
 |---|---|---|
 | **a. Protect the certificate.** Best when agents run on the Mac. | In Keychain Access, open the private key of your certificate. On **Access Control**, choose **Confirm before allowing access** and **Ask for Keychain password**. Sign out of your Apple account in Xcode and in the browser, or an agent could make a new certificate. | You type the password for each build that you sign, and a build with nobody at the Mac waits. **Always Allow** opens the gap again. |
 | **b. Approve on the phone only.** No setting to keep. | Do not pair the Mac app. Remove it on the iPhone if it is on the roster. | No Touch ID. A false iPhone app, signed with the same certificate and installed on your phone, is still possible. |
-| **c. Accept the risk.** | Nothing. [Turn on notices](docs/app.md#notices), so that your other devices show each new policy version. | One touch in a false program can change the policy on every gateway, or add a passkey on the gateway of that Mac. A notice tells you of a new policy after it happened, and nothing tells you of a new passkey. |
+| **c. Accept the risk.** | Nothing. [Turn on notices](docs/app.md#notices), so that your other devices show each new policy version. | One touch in a false program can change the policy on every gateway. A notice tells you of a new policy after it happened. |
 
 Test option a, because a setting that was not saved looks the same. This must
 ask for your password. Press **Deny**, and it must fail:
@@ -234,7 +230,7 @@ until it is on again. `vakhter doctor` shows the versions of a gateway.
 A thief who can still unlock a removed iPhone can use this on purpose. A
 gateway that has not heard of the removal still accepts that iPhone, also for
 a new version of the roster. So make sure that each gateway hears of the
-removal, or run `sudo vakhter pair --replace` on the one that did not.
+removal, or run `sudo vakhter reset` on the one that did not.
 
 ## Checklist
 
@@ -269,7 +265,7 @@ taken over, the text can be false.
 
 | What | The attacker can | The attacker cannot |
 |---|---|---|
-| An agent, or a program that runs as you | Use your grants on that machine. Stage a policy. With an Apple certificate that has no protection, ask for your finger with false words. With such a touch, add a passkey on that gateway, and then approve there without you. | Read a secret from the gateway. Approve before you gave a touch. |
+| An agent, or a program that runs as you | Use your grants on that machine. Stage a policy. With an Apple certificate that has no protection, ask for your finger with false words. With such a touch, approve what it asked for. | Read a secret from the gateway. Approve before you gave a touch. |
 | A gateway token | Use the grants of its caller on that machine, until you revoke the token or it ends. The token of an agent session does not end while it is in use. | Use it from another machine, because the proxy listens on loopback only. AWS keys that it got do work there, until their `duration` ends. |
 | Root on a server | Read its loaded secrets, those that it holds for another gateway, and its secret zero. Change what its own gateway does. Show you false words for a request. | Change the roster, or the policy of another gateway |
 | Root on a Mac with the Mac app | The same. With one touch that it tricks from you, change the policy of **every** gateway. | Do that with no touch. Change the roster. |
@@ -288,47 +284,42 @@ API.
 - **A gateway token leaked:** `vakhter token revoke`, then issue a new one. If
   its caller had an AWS grant, end the AWS sessions in AWS too.
 - **An iPhone or iPad is lost:** take it off the tailnet. Remove it in the app on
-  your other iPhone or iPad. The approver devices and passkeys are separate
-  lists, so also run `vakhter proof device remove` and `vakhter proof remove` on
-  each gateway that has it. If it was the only one, run
-  `sudo vakhter pair --replace` on each gateway, and pair again.
+  your other iPhone or iPad. If it was the only one, run `sudo vakhter reset` on
+  each gateway, and pair a new one.
 - **A server was taken over:** take it off the tailnet. Remove it in the iPhone
   app and from the policy. Replace each secret that it could load, that it held
   for another gateway, or that its secret zero could read, and the secret zero.
   Do not trust its audit log.
 - **A Mac with the Mac app was taken over:** do the same, and remove its Mac app
   too. Revoke your Apple certificate in your Apple account. Then read the
-  whole policy before you approve the next version. On each other gateway, look
-  at `vakhter proof list` and `vakhter proof device list` for an entry that you
-  do not know.
-- **Your passkey was copied:** run `sudo vakhter proof reset` on each gateway,
-  and make a new passkey.
+  whole policy before you approve the next version.
+- **Your passkey was copied:** run `sudo vakhter reset` on each gateway that uses
+  it, and make a new passkey or pair with the app.
 
 ### Cut a gateway off, or start again
 
-These commands sound alike, but each one does a different thing. Each command
-works only on the gateway where you run it.
+Each command works only on the gateway where you run it.
 
 | You want to | Do this | What stays |
 |---|---|---|
-| Stop all passkeys on a gateway | `sudo vakhter proof reset` | The vakhter apps still approve there. The gateway stays connected to the others. |
-| Stop all the old apps on a gateway | `sudo vakhter pair --replace`, and scan the code with an iPhone or iPad | The policy and the loaded secrets. The passkeys stay too, so run `proof reset` also. |
+| Start again with who can approve on a gateway | `sudo vakhter reset`. It removes every app and passkey there, and then pairs with an iPhone or iPad, or makes a passkey. | The policy, the loaded secrets and the gateway tokens |
 | Stop the other gateways from trusting a gateway | Remove it in the app on an iPhone or iPad. Then take it out of the `gateways:` key and lists in the policy, and approve the policy. | The gateway itself: it keeps what it has |
 | End vakhter on a machine | `sudo vakhter uninstall --purge` | The other gateways still list it, so remove it there too |
 
-- **You lost every iPhone and iPad:** run `proof reset` and then `pair --replace`
-  on each gateway, with a new iPhone or iPad. Then approve the policy once in
-  the new app, and scan each Mac app again, because the new list does not have
-  it. Before you do this, a Mac app that you still have can approve requests.
+- **You lost every iPhone and iPad:** run `reset` on each gateway, with a new iPhone
+  or iPad. Then approve the policy once in the new app, and scan each Mac app
+  again, because the new list does not have it. Until the reset, a Mac app that
+  you still have can approve requests.
+- **Between the reset and the pairing, nobody can approve on that gateway.** The
+  old policy runs on. If you stop there, run `reset` or `setup` again.
+- **A reset does not cut a gateway off.** When you pair it with an iPhone that is
+  on the list already, it gets the same list back.
 - **You think that somebody controls a gateway:** no command on that machine
   helps, because root there can undo it. Take it off the tailnet, remove it on
   the others, and change its secrets at their source.
 - **Keep a way back that needs none of your devices:** the recovery codes of
   your secret source, your Apple account and your tailnet, and a login to each
   server, for example the console of the hosting provider.
-
-There is no command that only takes the apps off a gateway. `pair --replace`
-changes nothing until a new iPhone or iPad answers and you type its digits.
 
 ## Known limits
 

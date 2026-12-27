@@ -72,6 +72,13 @@ func newUseApprovals() *useApprovals {
 	return &useApprovals{given: map[useKey]time.Time{}, asking: map[useKey]*useAsk{}}
 }
 
+// forget ends each approval that the owner gave.
+func (u *useApprovals) forget() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	clear(u.given)
+}
+
 // Require implements proxy.Approver. It holds the call for UseWait. The
 // request outlives that wait, for the pending proof's own time, so an approval
 // that comes late still serves the retry.
@@ -132,7 +139,7 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest, in intent) (*useAsk, err
 	case !slices.Contains(kinds, policy.Passkey):
 		return nil, fmt.Errorf("%w: the policy accepts no passkey or the approval page does not run", proxy.ErrCannotAsk)
 	case !s.passkeyReady():
-		return nil, fmt.Errorf("%w: no passkey is enrolled (vakhter proof enroll)", proxy.ErrCannotAsk)
+		return nil, fmt.Errorf("%w: nobody can approve here yet (sudo vakhter setup)", proxy.ErrCannotAsk)
 	}
 	p, err := s.newPending(useText(r, in), kinds, s.cfg.ProofWait)
 	if err != nil {

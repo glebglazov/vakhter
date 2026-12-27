@@ -168,7 +168,7 @@ public struct Chain: Equatable, Sendable {
             return .took
         }
         guard other.versions[0].hash == versions[0].hash
-        else { throw Failure("This computer has the list of another owner, or a new one after --replace.") }
+        else { throw Failure("This computer has the list of another owner, or a new one after a reset.") }
         return .split(other)
     }
 

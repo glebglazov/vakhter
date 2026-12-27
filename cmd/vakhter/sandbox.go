@@ -64,7 +64,7 @@ callers:
 
 // sandboxCommands are the commands that stay inside the sandbox. The others
 // look at this computer: its services, keychain, Tailscale or 1Password.
-var sandboxCommands = []string{"status", "token", "policy", "ca", "pair", "audit", "run", "help"}
+var sandboxCommands = []string{"status", "token", "policy", "ca", "reset", "audit", "run", "help"}
 
 // sandboxGateway is one of the two. Its layout is the installed one under a
 // root folder of its own, so each default path of a command is in there too.
@@ -171,7 +171,7 @@ The sandbox runs in %[1]s. Ctrl-C stops it and deletes everything.
 Use another terminal. %[1]s/one and %[1]s/two are the vakhter of each gateway.
 
 Pair a gateway with the app. A simulator has no camera, so type the code:
-  %[1]s/one sudo pair
+  %[1]s/one sudo reset --with app
 
 Make a call that waits for your approval in the app:
   VAKHTER_REASON='Try the sandbox' DEMO=vakhter://demo %[1]s/one run -- sh -c 'curl -s -H "Authorization: Bearer $DEMO" https://%[2]s/hello'
@@ -297,7 +297,7 @@ func (p *sandboxPages) serve(ctx context.Context, _, certFile, _ string, h http.
 func useSandboxSeams(page string, pages *sandboxPages, ca *sandboxCA) {
 	upstream = roundTripper(sandboxAnswer)
 	serveApprove = pages.serve
-	// `one sudo pair` is root for the gateway, with no real sudo. The kernel
+	// `one sudo reset` is root for the gateway, with no real sudo. The kernel
 	// still says who the process is, so another user gets nothing.
 	socketPeer = func(conn *net.UnixConn) (control.Peer, error) {
 		peer, err := control.ReadPeer(conn)
@@ -364,6 +364,7 @@ func sandboxDo(ctx context.Context, dir, name string, args []string, c *cli) err
 	}
 	if args[0] == "sudo" {
 		args = args[1:]
+		isRoot = func() bool { return true }
 	}
 	if len(args) > 0 && args[0] == "vakhter" {
 		args = args[1:]

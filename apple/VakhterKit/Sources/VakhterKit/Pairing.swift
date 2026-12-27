@@ -29,7 +29,7 @@ public struct Host: Hashable, Sendable, Codable, CustomStringConvertible {
     private static func label(_ s: String) -> String { String(s.prefix { $0 != "." && $0 != ":" }) }
 }
 
-/// The QR code that `sudo vakhter pair` shows.
+/// The QR code that `sudo vakhter setup` shows.
 public struct Invite: Equatable, Sendable {
     public let host: Host
     public let key: GatewayKey
@@ -40,7 +40,7 @@ public struct Invite: Equatable, Sendable {
     public init(code: String) throws {
         let parts = code.split(separator: " ").map(String.init)
         guard parts.count == 4, parts[0] == "VAKHTER-GATEWAY/1"
-        else { throw Failure("This is not a code of “sudo vakhter pair”.") }
+        else { throw Failure("This is not a code of “sudo vakhter setup”.") }
         self.init(host: try Host(parts[1]), key: try GatewayKey(parts[2]), secret: try Self.secret(typed: parts[3]))
     }
 

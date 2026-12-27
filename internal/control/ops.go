@@ -35,8 +35,6 @@ type op struct {
 // prove first, and the text is what the person sees at the prompt.
 type prepared struct {
 	text string // empty: no proof needed
-	// without are proofs that may not approve this operation.
-	without []policy.ProofKind
 	// offer is set for a policy change. An app then signs a policy version with
 	// its files, and not the text.
 	offer *approve.PolicyOffer
@@ -74,7 +72,8 @@ type prepared struct {
 //	vault.handoff, vault.receive   root, no proof: the root process that
 //	             restarts the daemon carries the owner's loaded secrets from
 //	             the old daemon to the new one, through its own memory
-//	proof.reset  root (sudo is its proof): removes every passkey, for a lost phone
+//	reset        root (sudo is its proof): removes everybody who can approve
+//	             here, for a lost phone (reset.go)
 var ops = map[string]op{
 	"status":          {prepare: prepareStatus},
 	"token.list":      {prepare: prepareTokenList},
@@ -92,7 +91,7 @@ var ops = map[string]op{
 	"proof.list":      {prepare: prepareProofList},
 	"proof.export":    {prepare: prepareProofExport},
 	"proof.import":    {prepare: prepareProofImport},
-	"proof.reset":     {prepare: prepareProofReset, rootOnly: true},
+	"reset":           {prepare: prepareReset, rootOnly: true},
 	"device.add":      {prepare: prepareDeviceAdd},
 	"device.remove":   {prepare: prepareDeviceRemove},
 	"device.list":     {prepare: prepareDeviceList},
@@ -366,15 +365,11 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 		here = append(here, fileDiff(caFile, caOld, caText(madeAfterTheTap, caHosts))...)
 	}
 	lines := slices.Concat([]string{approvalHeader(s.cfg.Name, policy.HashFiles(captured).Short())}, v.waiting(), here)
-	var without []policy.ProofKind
-	if v.runsStaged() {
-		if !s.appsReady() {
-			return prepared{}, errors.New("these files run here already, and only the vakhter app approves them for the other gateways: pair it with sudo vakhter pair")
-		}
-		without = append(without, policy.Passkey)
+	if v.runsStaged() && !s.appsReady() {
+		return prepared{}, errors.New("these files run here already, and only the vakhter app approves them for the other gateways: sudo vakhter reset changes this gateway to the app")
 	}
 	offer := &approve.PolicyOffer{Files: captured, Here: here}
-	return prepared{text: strings.Join(lines, "\n"), offer: offer, without: without, run: func(c *call) (any, error) {
+	return prepared{text: strings.Join(lines, "\n"), offer: offer, run: func(c *call) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		now := s.view.Load()
@@ -504,6 +499,9 @@ func prepareProofEnroll(s *Server, p Peer, args json.RawMessage) (prepared, erro
 	if !passkeyRef.MatchString(a.Name) {
 		return prepared{}, errors.New("a passkey name is 1 to 40 letters, digits, spaces, dots, dashes or underscores")
 	}
+	if s.paired() {
+		return prepared{}, errPaired
+	}
 	if s.cfg.Party.Origin == "" {
 		return prepared{}, errors.New("the approval page does not run: start serve with --approve-name and --approve-addr")
 	}
@@ -594,31 +592,6 @@ func prepareProofRemove(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 	}}, nil
 }
 
-// proof.reset is the way back from a lost phone, where no passkey can prove.
-// Root is its proof, and the audit entry names each passkey that went. The
-// next root proof.enroll needs no proof, because no passkey can approve.
-func prepareProofReset(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
-	return immediate(func(c *call) (any, error) {
-		removed, err := s.keys.RemoveAll()
-		if err != nil {
-			return nil, err
-		}
-		devices, err := s.approvers.RemoveAll()
-		if err != nil {
-			return nil, err
-		}
-		res := ResetResult{Removed: len(removed)}
-		for _, k := range removed {
-			res.Names = append(res.Names, k.Name)
-		}
-		for _, d := range devices {
-			res.Devices = append(res.Devices, d.Name)
-		}
-		c.entry.Reason = fmt.Sprintf("removed %d passkey(s): %s; approver devices: %s", res.Removed, strings.Join(res.Names, ", "), strings.Join(res.Devices, ", "))
-		return res, nil
-	})
-}
-
 func prepareProofList(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 	return immediate(func(*call) (any, error) {
 		keys, err := s.keys.Load()
@@ -680,6 +653,9 @@ func prepareProofImport(s *Server, p Peer, args json.RawMessage) (prepared, erro
 	if s.cfg.Party.Origin == "" {
 		return prepared{}, errors.New("the approval page does not run: start serve with --approve-name and --approve-addr")
 	}
+	if s.paired() {
+		return prepared{}, errPaired
+	}
 	have, err := s.keys.Load()
 	if err != nil {
 		return prepared{}, err
@@ -714,6 +690,11 @@ func prepareProofImport(s *Server, p Peer, args json.RawMessage) (prepared, erro
 		lines = append(lines, fmt.Sprintf("%s, ID %.12s...", e.Name, e.ID))
 	}
 	out := prepared{run: func(c *call) (any, error) {
+		s.pmu.Lock() // a pairing takes the passkeys away under it
+		defer s.pmu.Unlock()
+		if s.paired() {
+			return nil, errPaired
+		}
 		res := ImportResult{Already: already}
 		for _, k := range add {
 			if err := s.keys.Add(k); err != nil {
@@ -745,6 +726,9 @@ func prepareDeviceAdd(s *Server, p Peer, args json.RawMessage) (prepared, error)
 	}
 	if s.cfg.Party.Origin == "" {
 		return prepared{}, errors.New("the approval page does not run: start serve with --approve-name and --approve-addr")
+	}
+	if s.paired() {
+		return prepared{}, errPaired
 	}
 	keys, err := s.usableKeys()
 	if err != nil {

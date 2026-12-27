@@ -229,6 +229,19 @@ func New(cfg Config) (*Server, error) {
 			Reason: "removed the passkey " + k.Name + ", which had no address and could not approve",
 		})
 	}
+	// A gateway of an older vakhter can have an app and passkeys.
+	if s.paired() {
+		gone, err := s.dropPasskeys()
+		if err != nil {
+			return nil, fmt.Errorf("remove the passkeys of a paired gateway: %w", err)
+		}
+		if !gone.empty() {
+			cfg.Audit.Write(audit.Entry{
+				Time: cfg.Now(), Op: "proof.migrate", Outcome: audit.Done,
+				Reason: "this gateway approves with the vakhter app, so it removed " + gone.String(),
+			})
+		}
+	}
 	cfg.Gateway.Approver = s
 	return s, nil
 }
@@ -453,32 +466,35 @@ var (
 )
 
 // accepts are the proofs that the approved policy accepts and that can happen
-// now: a passkey needs the approval page. An app needs no word in the policy,
-// only a roster. The approved policy decides, never
-// the staged one, so a change of the proofs is approved with the old proofs.
-func (s *Server) accepts(without ...policy.ProofKind) []policy.ProofKind {
+// now. A paired gateway takes an app and nothing else, and an app needs no word
+// in the policy. A passkey needs the approval page. The approved policy
+// decides, never the staged one, so a change of the proofs is approved with the
+// old proofs.
+func (s *Server) accepts() []policy.ProofKind {
+	if s.paired() {
+		if s.appsReady() {
+			return []policy.ProofKind{policy.App}
+		}
+		return nil
+	}
 	var out []policy.ProofKind
 	for _, k := range s.view.Load().approved.Gateway.Proofs {
-		if slices.Contains(without, k) {
-			continue
-		}
 		if k == policy.Passkey && s.cfg.Party.Origin == "" {
 			continue
 		}
 		out = append(out, k)
 	}
-	if s.appsReady() && !slices.Contains(without, policy.App) {
-		out = append(out, policy.App)
-	}
 	return out
 }
 
 // noProofReason says why none of the policy's proofs can happen now.
-func (s *Server) noProofReason(without []policy.ProofKind) string {
+func (s *Server) noProofReason() string {
+	if s.paired() {
+		return "this gateway is not on its roster any more, so no app can approve here: sudo vakhter reset starts again"
+	}
 	var why []string
 	for _, k := range s.view.Load().approved.Gateway.Proofs {
 		switch {
-		case slices.Contains(without, k):
 		case k == policy.Passkey:
 			why = append(why, "the policy accepts a passkey and the approval page does not run")
 		}
@@ -495,9 +511,9 @@ func (s *Server) noProofReason(without []policy.ProofKind) string {
 // by names who asked; the person sees it after the text.
 func (s *Server) awaitProof(ctx context.Context, prep prepared, by string, gone <-chan struct{}, send func(Reply)) (given, error) {
 	text := prep.text + "\n\n" + by
-	accepts := s.accepts(prep.without...)
+	accepts := s.accepts()
 	if len(accepts) == 0 {
-		return given{}, errors.New("no proof can be given: " + s.noProofReason(prep.without))
+		return given{}, errors.New("no proof can be given: " + s.noProofReason())
 	}
 	var offer *approve.PolicyOffer
 	wait := s.cfg.ProofWait
@@ -901,6 +917,9 @@ func (s *Server) confirm(token string, p Peer) (registration, error) {
 	}
 	if p.UID != w.uid && p.UID != 0 {
 		return registration{}, errors.New("the user that started the enrollment must confirm it")
+	}
+	if s.paired() {
+		return registration{}, errPaired
 	}
 	devices, err := s.approvers.Load()
 	if err != nil {

@@ -100,7 +100,7 @@ class Model {
     }
 
     var keysGone: String {
-        "Its keys are gone. This happens when you change \(Self.biometry) or restore a backup. Take this device off the list on another iPhone or iPad, and add it again. If you have no other one, run “sudo vakhter pair --replace” on each computer."
+        "Its keys are gone. This happens when you change \(Self.biometry) or restore a backup. Take this device off the list on another iPhone or iPad, and add it again. If you have no other one, run “sudo vakhter reset” on each computer."
     }
 
     var waiting: [Waiting] {

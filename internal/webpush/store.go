@@ -80,6 +80,16 @@ func (s *Subscriptions) Remove(endpoint string) error {
 	return s.write(keep)
 }
 
+// RemoveAll forgets every subscription.
+func (s *Subscriptions) RemoveAll() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if subs, err := s.load(); err != nil || len(subs) == 0 {
+		return err
+	}
+	return s.write([]Subscription{})
+}
+
 func (s *Subscriptions) write(subs []Subscription) error {
 	data, err := json.MarshalIndent(subs, "", "  ")
 	if err != nil {

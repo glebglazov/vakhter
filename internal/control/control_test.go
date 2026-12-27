@@ -936,16 +936,16 @@ func TestStatusSaysWhichProgramFileTheDaemonStartedFrom(t *testing.T) {
 	}
 }
 
-func TestOnlyRootResetsTheProofsAndTheAuditLogNamesWhatWent(t *testing.T) {
+func TestOnlyRootResetsAndTheAuditLogNamesWhatWent(t *testing.T) {
 	r := newRig(t, defaultFiles())
-	if got := r.open(r.owner, "proof.reset", nil).errorText(); !strings.Contains(got, "root") {
-		t.Fatalf("the owner reset the proofs: %q", got)
+	if got := r.open(r.owner, "reset", nil).errorText(); !strings.Contains(got, "root") {
+		t.Fatalf("the owner reset the gateway: %q", got)
 	}
 	if list := result[[]PasskeyInfo](t, r.open(r.owner, "proof.list", nil)); len(list) != 1 {
 		t.Fatalf("a refused reset removed a passkey: %+v", list)
 	}
-	res := result[ResetResult](t, r.open(0, "proof.reset", nil))
-	if res.Removed != 1 || len(res.Names) != 1 || res.Names[0] != "phone" {
+	res := result[ResetResult](t, r.open(0, "reset", nil))
+	if len(res.Passkeys) != 1 || res.Passkeys[0] != "phone" {
 		t.Fatalf("%+v", res)
 	}
 	if list := result[[]PasskeyInfo](t, r.open(r.owner, "proof.list", nil)); len(list) != 0 {
@@ -958,11 +958,11 @@ func TestOnlyRootResetsTheProofsAndTheAuditLogNamesWhatWent(t *testing.T) {
 	lines := auditLines(t, r.state)
 	var reset map[string]any
 	for _, l := range lines {
-		if l["op"] == "proof.reset" && l["outcome"] == "done" {
+		if l["op"] == "reset" && l["outcome"] == "done" {
 			reset = l
 		}
 	}
-	if reset == nil || reset["reason"] != "removed 1 passkey(s): phone; approver devices: phone" || reset["peer"].(map[string]any)["uid"] != float64(0) {
+	if reset == nil || reset["reason"] != "removed passkeys phone; approver devices phone" || reset["peer"].(map[string]any)["uid"] != float64(0) {
 		t.Fatalf("audit lines: %v", lines)
 	}
 }

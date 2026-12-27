@@ -220,7 +220,7 @@ extension Invite {
         do {
             data = try await post(host, "/app/pair", welcome(chain.signed), transport)
         } catch is Refused {
-            throw Failure("Not paired. The code is old, or somebody else used it first. Run “sudo vakhter pair” again.")
+            throw Failure("Not paired. The code is old, or somebody else used it first. Run “sudo vakhter setup” again.")
         }
         struct Empty: Decodable {}
         let _: Empty? = try openAnswer(data, from: key, nonce: chain.newest.hash.description)

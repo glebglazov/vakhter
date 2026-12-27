@@ -150,7 +150,7 @@ func welcome(i approval.Invite, versions []approval.Signed) approval.Welcome {
 // pairWith pairs the gateway r with the newest roster of a.
 func (a *app) pairWith(r *rig, url string) {
 	a.t.Helper()
-	p, err := r.srv.startPairing(false)
+	p, err := r.srv.startPairing()
 	if err != nil {
 		a.t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestAPairingKeepsTheRosterOnlyAfterItsDigits(t *testing.T) {
 	}
 
 	// An agent that read the terminal answers first.
-	pr, err := r.srv.startPairing(false)
+	pr, err := r.srv.startPairing()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestAPairingKeepsTheRosterOnlyAfterItsDigits(t *testing.T) {
 	// A roster for another gateway.
 	b := newApp(p)
 	b.sign(p.listed("hetzner-workbench"))
-	pr, _ = r.srv.startPairing(false)
+	pr, _ = r.srv.startPairing()
 	if status, _ := b.post(url+"/app/pair", welcome(pr.invite, b.versions)); status != http.StatusForbidden {
 		t.Errorf("a roster without this gateway: %d", status)
 	}
@@ -234,15 +234,8 @@ func TestAPairingKeepsTheRosterOnlyAfterItsDigits(t *testing.T) {
 	if r.srv.rosterNow().Hash() != a.now.Hash() {
 		t.Error("the gateway has another roster")
 	}
-	if _, err := r.srv.startPairing(false); err == nil {
+	if _, err := r.srv.startPairing(); err == nil {
 		t.Error("a paired gateway opened an invite")
-	}
-	if pr, err = r.srv.startPairing(true); err != nil {
-		t.Fatal(err)
-	}
-	thief.post(url+"/app/pair", welcome(pr.invite, thief.versions))
-	if r.srv.rosterNow().Hash() != a.now.Hash() {
-		t.Error("the old roster went away before the digits")
 	}
 }
 
@@ -254,7 +247,7 @@ func TestAnInviteEnds(t *testing.T) {
 	})
 	a := newApp(p)
 	a.sign(p.listed("macbook-tds-1"))
-	pr, _ := r.srv.startPairing(false)
+	pr, _ := r.srv.startPairing()
 	a.post(url+"/app/pair", welcome(pr.invite, a.versions))
 	late.Store(int64(3 * time.Second))
 	if _, err := r.srv.confirmPairing(pr, a.now.Hash().Digits()); err == nil || r.srv.rosterNow().Version != 0 {

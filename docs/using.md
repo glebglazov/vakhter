@@ -421,7 +421,7 @@ never holds a secret or a token.
 | 403 `vakhter: caller NAME may not use TOOL/SECRET for this call: deny rule RULE` | A deny rule of the grant refuses the call. | Do the work in another way, or as another caller. To allow the call, remove the rule, then stage and approve. |
 | 403 `vakhter: TOOL/SECRET needs your approval: it waits on your phone; try again after you approve` | Nobody approved in the 30 seconds that the gateway holds the call. | Approve on the phone, then run the command again in 60 seconds. |
 | 403 `vakhter: TOOL/SECRET needs your approval: the request ended with no answer; try again to send a new one` | The request ended with no approval. | Run the command again, and approve the new request. |
-| 403 `vakhter: TOOL/SECRET needs your approval: no approval can be asked: no passkey is enrolled (vakhter proof enroll)` | No passkey can approve a call on use. | `vakhter proof enroll` |
+| 403 `vakhter: TOOL/SECRET needs your approval: no approval can be asked: nobody can approve here yet (sudo vakhter setup)` | The gateway has no app and no passkey. | `sudo vakhter setup` |
 | 503 `vakhter: the secret of this grant is not loaded` | The gateway restarted, and the secrets of a `read_by: owner` source are not loaded. | `vakhter secrets load` |
 | 403 `vakhter: this host is no longer a host of a tool; connect again` | The policy changed while the program kept its connection. | Run the program again. |
 | The program reports a TLS or certificate error. | The program does not trust the gateway CA. It runs with no `vakhter run` and no shim, or `vakhter run` started it before a new CA. | Run it as `vakhter run -- CMD`. Restart it after each new CA. `vakhter doctor` checks that you trust the CA. |

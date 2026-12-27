@@ -1,8 +1,8 @@
 # The vakhter app
 
 With the app on an iPhone, iPad or Mac, you approve the requests of your agents
-and each change of the policy with one look or touch. No passkey is needed for
-this.
+and each change of the policy with one look or touch. A gateway that you pair
+with the app takes no passkey.
 
 The first device is an iPhone or iPad. Only these can change the list of your
 computers and devices, so a program that takes over a Mac cannot add itself.
@@ -33,11 +33,15 @@ new version keeps its keys.
 
 ## Pair a computer
 
-Run this on each gateway, over SSH for a server:
+Run this on each gateway, over SSH for a server. When it asks how you want to
+approve, type `1` for the app:
 
 ```sh
-sudo vakhter pair
+sudo vakhter setup
 ```
+
+If the gateway has passkeys, run `sudo vakhter reset` in place of it. It removes
+them and then pairs.
 
 1. In the app, choose **Pair a computer**, or **+** when it has a list already,
    and scan the code. With no camera, type the name of the computer and the
@@ -133,14 +137,14 @@ removal and an addition of all its lines.
 | --- | --- |
 | It runs policy version N, and not the newest one yet | Wait. The app and the other gateways bring it the new one. If it stays, its log says why |
 | It runs policy version N, which does not fit | Two devices approved at the same time. Press **Repair the policy**, or approve the next change. Both give every gateway the same files again |
-| It shows policy version N, which no device on your list signed | Somebody may have taken over that computer. Take it off the list and change its secrets. After `pair --replace` it can also be an old policy: then press **Repair the policy** |
-| It runs policy version N of an app that is not on your list | You used `pair --replace`. The old policy runs on. Press **Read the policy** and approve it |
-| Runs only here | Somebody approved it on the web page of that gateway, or used `--removals-now`. The next version from an app replaces it |
+| It shows policy version N, which no device on your list signed | Somebody may have taken over that computer. Take it off the list and change its secrets. After `sudo vakhter reset` it can also be an old policy: then press **Repair the policy** |
+| It runs policy version N of an app that is not on your list | You used `sudo vakhter reset`. The old policy runs on. Press **Read the policy** and approve it |
+| Runs only here | Somebody approved it with a passkey before the pairing, or used `--removals-now`. The next version from an app replaces it |
 
 ### With no app
 
-The link of `vakhter policy approve` opens the approval page. A tap there with a
-passkey changes the policy of that gateway only.
+A gateway with passkeys has an approval page, and `vakhter policy approve` prints
+its link. A tap there changes the policy of that gateway only.
 
 ## Notices
 
@@ -203,15 +207,14 @@ With another iPhone or iPad on the list, take the lost one off there. If you
 lost all of them, run this on each gateway, and pair the new one:
 
 ```sh
-sudo vakhter pair --replace
+sudo vakhter reset
 ```
 
 The policy runs on. The new app shows all of its files, and you approve them
 once.
 
-If you used passkeys, run `sudo vakhter proof reset` there too: they are on a
-list of their own. [Cut a gateway off, or start again](../SECURITY.md#cut-a-gateway-off-or-start-again)
-tells what each command does, and what it leaves.
+[Cut a gateway off, or start again](../SECURITY.md#cut-a-gateway-off-or-start-again)
+tells what the reset removes, and what it leaves.
 
 A new face or finger on the device ends its approve key, so nobody can add
 their own and approve. Then the app says that this device cannot approve. It
@@ -226,13 +229,15 @@ runs on.
 
 To go back to a version that has no policy in the app:
 
-1. Take `notices_to` out of `gateway:`, and put back each line that you took out
+1. Run `sudo vakhter reset` on each gateway and choose a passkey, because the old
+   version cannot approve a policy in the app.
+2. Take `notices_to` out of `gateway:`, and put back each line that you took out
    for the new version, such as `key`. Approve this on the web page of each
    gateway: the old version reads the files of its own gateway.
-2. If `vakhter status` says that a new CA waits, run `vakhter ca trust`. With a CA
+3. If `vakhter status` says that a new CA waits, run `vakhter ca trust`. With a CA
    that does not cover the policy, the old version does not start.
-3. Install the old version.
-4. For Touch ID on the Mac, run `vakhter proof enroll --touch-id` again.
+4. Install the old version.
+5. For Touch ID on the Mac, run `vakhter proof enroll --touch-id` again.
 
 ## Test the app
 

@@ -221,7 +221,7 @@ func TestDoctorPassesEveryCheckOnAHealthyMacAndPrintsNoToken(t *testing.T) {
 	}
 	has(t, out,
 		"✓ state, public and socket folders", "✓ daemon loaded: "+install.Label, "✓ daemon running: 127.0.0.1:7841 is in use",
-		"✓ socket answers this user", "✓ daemon binary is this CLI: SHA-256 ", "✓ secrets loaded", "✓ a passkey can approve: 1 passkey(s)",
+		"✓ socket answers this user", "✓ daemon binary is this CLI: SHA-256 ", "✓ secrets loaded", "✓ you can approve: 1 passkey(s)",
 		"✓ tailnet: mac.tail1234.ts.net, 100.64.0.1", "✓ approval page answers: TLS to 100.64.0.1:7843",
 		"✓ approval certificate name: mac.tail1234.ts.net", "✓ approval certificate days left: 8", // 89 days or 90
 		"✓ approver device phone (100.64.0.31): iphone is online", "✓ notice hub: none: this gateway sends its own notices", "✓ policy version: 0 (no app has signed a policy here yet)", "✓ gateway CA trusted by this user", "✓ VAKHTER_TOKEN is set",
@@ -517,7 +517,7 @@ func TestDoctorFailsWithNoPasskeyThatMayApproveAndSkipsThePhones(t *testing.T) {
 	if err == nil {
 		t.Fatal("no error")
 	}
-	has(t, out, "✗ a passkey can approve: no passkey can approve", "– approver devices (skipped: a passkey can approve failed)", "sudo vakhter setup")
+	has(t, out, "✗ you can approve: no app and no passkey can approve", "– approver devices (skipped: you can approve failed)", "sudo vakhter setup")
 }
 
 func TestDoctorFailsWhenTheUsersKeychainDoesNotTrustTheGatewayCA(t *testing.T) {
