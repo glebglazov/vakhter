@@ -304,6 +304,32 @@ API.
 - **Your passkey was copied:** run `sudo vakhter proof reset` on each gateway,
   and make a new passkey.
 
+### Cut a gateway off, or start again
+
+These commands sound alike, but each one does a different thing. Each command
+works only on the gateway where you run it.
+
+| You want to | Do this | What stays |
+|---|---|---|
+| Stop all passkeys on a gateway | `sudo vakhter proof reset` | The vakhter apps still approve there. The gateway stays connected to the others. |
+| Stop all the old apps on a gateway | `sudo vakhter pair --replace`, and scan the code with an iPhone or iPad | The policy and the loaded secrets. The passkeys stay too, so run `proof reset` also. |
+| Stop the other gateways from trusting a gateway | Remove it in the app on an iPhone or iPad. Then take it out of the `gateways:` key and lists in the policy, and approve the policy. | The gateway itself: it keeps what it has |
+| End vakhter on a machine | `sudo vakhter uninstall --purge` | The other gateways still list it, so remove it there too |
+
+- **You lost every iPhone and iPad:** run `proof reset` and then `pair --replace`
+  on each gateway, with a new iPhone or iPad. Then approve the policy once in
+  the new app, and scan each Mac app again, because the new list does not have
+  it. Before you do this, a Mac app that you still have can approve requests.
+- **You think that somebody controls a gateway:** no command on that machine
+  helps, because root there can undo it. Take it off the tailnet, remove it on
+  the others, and change its secrets at their source.
+- **Keep a way back that needs none of your devices:** the recovery codes of
+  your secret source, your Apple account and your tailnet, and a login to each
+  server, for example the console of the hosting provider.
+
+There is no command that only takes the apps off a gateway. `pair --replace`
+changes nothing until a new iPhone or iPad answers and you type its digits.
+
 ## Known limits
 
 - **A gateway that is off keeps old rights.** It learns about a removed device

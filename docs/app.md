@@ -209,6 +209,10 @@ sudo vakhter pair --replace
 The policy runs on. The new app shows all of its files, and you approve them
 once.
 
+If you used passkeys, run `sudo vakhter proof reset` there too: they are on a
+list of their own. [Cut a gateway off, or start again](../SECURITY.md#cut-a-gateway-off-or-start-again)
+tells what each command does, and what it leaves.
+
 A new face or finger on the device ends its approve key, so nobody can add
 their own and approve. Then the app says that this device cannot approve. It
 is the same as a lost device. On a Mac, choose **Start again** and scan the new
