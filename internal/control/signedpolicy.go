@@ -120,11 +120,16 @@ func writeJSON(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".new"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	f, err := os.OpenFile(path+".new", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	_, err = f.Write(data)
+	// Without Sync, a power loss after the rename can leave an empty file.
+	if err := errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 // keepShared writes p, whose files run now, and wakes who waits for it: the
@@ -168,7 +173,18 @@ func (s *Server) checkVersions(versions []approval.Signed, files map[string][]by
 	if n := next.newest(); policy.HashFiles(files) != n.Files {
 		return nil, false, fmt.Errorf("the files are not those of policy version %d", n.Version)
 	}
+	s.tellVersion(next.newest())
 	return next, true, nil
+}
+
+// tellVersion tells the owner's apps once of a signed version that is new here,
+// when this gateway has the push key of Apple. It says so before the version
+// runs and with no look at notices_to, so neither the files of a version nor
+// the gateway that brought it can keep the notice back.
+func (s *Server) tellVersion(v sharedpolicy.Version) {
+	if old := s.told.Swap(&v.Hash); old == nil || *old != v.Hash {
+		s.apple.send(s.rosterNow(), s.cfg.Name, "", appNotice{Kind: policyVersion, Version: v.Version}, policyNoticeTTL)
+	}
 }
 
 // takeShared runs a policy version that somebody brought and then keeps it. Its

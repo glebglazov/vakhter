@@ -111,7 +111,12 @@ public enum PolicyText {
 
     private static func isShown(_ c: Unicode.Scalar) -> Bool {
         if c == " " || c == "\t" { return true }
-        if c == "\u{FFFD}" { return false }
+        // The last ones count as print and show as nothing. Go has the same in internal/textdiff.
+        switch c.value {
+        case 0xFFFD, 0x034F, 0x115F...0x1160, 0x17B4...0x17B5, 0x180B...0x180F, 0x2800, 0x3164, 0xFE00...0xFE0F, 0xFFA0,
+             0xE0100...0xE01EF: return false
+        default: break
+        }
         return switch c.properties.generalCategory {
         case .control, .format, .surrogate, .privateUse, .unassigned, .lineSeparator, .paragraphSeparator, .spaceSeparator: false
         default: true

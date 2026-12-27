@@ -183,15 +183,15 @@
       "all.yaml": "a: 1\n"
     },
     "new": {
-      "all.yaml": "a: 1 ‮​\t# é 日本   \u0007🔑\r\n"
+      "all.yaml": "a: 1 ‮​ㅤ͏️󠄁\t# é 日本   \u0007🔑\r\n"
     },
-    "hash": "00139802dc61f0b40dce2e472ac831889fdd5da1f4bf5e002392795bfaf745bc",
+    "hash": "08a7b5e7cd3a95abf6632f71d53a16e9b2223bc0870ab8fa269d872ae72e7a0e",
     "lines": [
       "--- a/all.yaml",
       "+++ b/all.yaml",
       "@@ -1,1 +1,1 @@",
       "-a: 1",
-      "+a: 1 \\u{202e}\\u{200b}\t# é 日本 \\u{a0} \\u{7}🔑\\u{d}"
+      "+a: 1 \\u{202e}\\u{200b}\\u{3164}\\u{34f}\\u{fe0f}\\u{e0101}\t# é 日本 \\u{a0} \\u{7}🔑\\u{d}"
     ]
   },
   {

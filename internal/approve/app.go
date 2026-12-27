@@ -112,14 +112,18 @@ type AppBackend interface {
 func (s *server) appRoutes(mux *http.ServeMux) {
 	b := s.b
 	for _, route := range []string{AppPull, AppApprove, AppPush, AppWelcome} {
-		mux.HandleFunc("POST "+route, s.gate(onTailnet, answer(func(ctx context.Context, c approval.SignedCall) (gatewaykey.Signed, error) {
+		limit := int64(maxRelayBody)
+		if route == AppApprove {
+			limit = maxPolicyBody
+		}
+		mux.HandleFunc("POST "+route, s.gate(onTailnet, answer(limit, func(ctx context.Context, c approval.SignedCall) (gatewaykey.Signed, error) {
 			return b.AppCall(ctx, route, c)
 		})))
 	}
-	mux.HandleFunc("POST /app/invite", s.gate(onTailnet, answer(func(_ context.Context, _ struct{}) (approval.KeyOffer, error) {
+	mux.HandleFunc("POST /app/invite", s.gate(onTailnet, answer(maxRelayBody, func(_ context.Context, _ struct{}) (approval.KeyOffer, error) {
 		return b.OfferKey()
 	})))
-	mux.HandleFunc("POST /app/pair", s.gate(onTailnet, answer(func(_ context.Context, w approval.Welcome) (gatewaykey.Signed, error) {
+	mux.HandleFunc("POST /app/pair", s.gate(onTailnet, answer(maxRelayBody, func(_ context.Context, w approval.Welcome) (gatewaykey.Signed, error) {
 		return b.Welcome(w)
 	})))
 	mux.HandleFunc("POST /relay/roster", s.gate(onTailnet, func(w http.ResponseWriter, r *http.Request) {
@@ -137,9 +141,9 @@ func (s *server) appRoutes(mux *http.ServeMux) {
 }
 
 // answer passes the body to take, and sends back what it gives.
-func answer[T, R any](take func(context.Context, T) (R, error)) http.HandlerFunc {
+func answer[T, R any](limit int64, take func(context.Context, T) (R, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		in, err := readBodyUpTo[T](w, r, maxRelayBody)
+		in, err := readBodyUpTo[T](w, r, limit)
 		if err != nil {
 			reply(w, http.StatusBadRequest, err.Error())
 			return

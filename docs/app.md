@@ -145,6 +145,7 @@ removal and an addition of all its lines.
 | --- | --- |
 | It runs policy version N, and not the newest one yet | Wait. The app and the other gateways bring it the new one. If it stays, its log says why |
 | It runs policy version N, which does not fit | Two devices approved at the same time. Press **Repair the policy**, or approve the next change. Both give every gateway the same files again |
+| It shows policy version N, which no device on your list signed | Somebody may have taken over that computer. Take it off the list and change its secrets. After `pair --replace` it can also be an old policy: then press **Repair the policy** |
 | It runs policy version N of an app that is not on your list | You used `pair --replace`. The old policy runs on. Press **Read the policy** and approve it |
 | Runs only here | Somebody approved it on the web page of that gateway, or used `--removals-now`. The next version from an app replaces it |
 
@@ -190,7 +191,7 @@ Apple said last.
 | --- | --- |
 | A request waits | the name of the gateway |
 | The request is closed | takes the place of the one above |
-| A policy version runs | the version, and where you approved it |
+| A policy version is approved | the version. The hub sends it when it first gets a version with the signature of your device. If you did not approve it, see "You lost a device" |
 | Secrets are not loaded | how many |
 | A secret source does not answer | its name |
 

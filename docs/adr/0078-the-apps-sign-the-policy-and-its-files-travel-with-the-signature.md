@@ -8,6 +8,10 @@ A passkey signature covered the hash of the files, and each gateway waited until
 
 **A shared version is a signed link in a chain.** An app signs `{version, prev, files}`: the number, the hash of the version before, and the hash of the files. A gateway takes a version only when `prev` names the version that it has. When it missed some, it needs them too, but only the files of the newest one. Every gateway keeps the whole chain and brings it to the others, and an app brings it to a gateway that is behind.
 
+**The number is one more than the highest number of the versions that it names, and all of them must be there.** A first version has a number of at most a billion. So neither a gateway that was taken over nor a lost device can use up the numbers, which would end all later changes. The app repairs a version that no device of the list signed only after a press on a button that says so.
+
+**A signed message has one form.** Go refuses a message with a field twice, in another case or null, because Swift reads it in another way or not at all. Else one device could make every gateway run a version that no app can read.
+
 **The files come with the signature.** No gateway needs a stage of the same files. When the files do not load on a gateway, it keeps its old policy and does not take the version, and the sender tries again.
 
 **Only the newest version needs a signer that counts.** It names the ones before it by their hashes. It counts when an approver on the roster signed it, or when the roster names it.
@@ -20,6 +24,8 @@ A passkey signature covered the hash of the files, and each gateway waited until
 
 **Two devices can sign the same number.** That is a split, as for the roster. A gateway keeps the version that it took first. The next approval names both versions, and each gateway takes it. The app shows a split and can repair it at once.
 
+**The notice hub tells the owner of each version.** It does so when it first gets a version with a good signature, from whom ever, and before it loads the files. It does not read `notices_to`, so a version that takes the hub away is told too. A version that a gateway got from a passkey is not shared, and gets no notice.
+
 **A Mac app signs for every gateway.** The owner accepts that a program on the Mac can sign itself with the Apple certificate and ask for a finger with words of its own.
 
 ## Consequences
@@ -28,7 +34,7 @@ A passkey signature covered the hash of the files, and each gateway waited until
 - After `pair --replace`, the policy that runs goes on. The new app shows it as one that does not fit, with all of its files. One approval makes it the policy of the new app.
 - An app that shows a policy keeps its files. The files name secrets and never hold one.
 - Old and new versions of vakhter do not read each other's signed policy. The old policy runs on until every gateway is updated.
-- The chain is never cut. One version takes less than a kilobyte.
+- The chain is never cut. One version takes less than a kilobyte, and one message brings at most 500 new ones. A device that can sign many times could still fill the 8 MiB of a message over time.
 
 ## Considered Options
 

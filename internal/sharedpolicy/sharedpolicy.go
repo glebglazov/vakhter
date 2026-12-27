@@ -31,6 +31,15 @@ type Version struct {
 	Hash   approval.Hash
 }
 
+// Nobody can use up the numbers: a first version starts below maxFirst, and each
+// later one is one higher than those that it names, which must be there.
+// maxNew keeps one message from filling the chain, which nobody shortens.
+const (
+	maxFirst = 1_000_000_000
+	maxSig   = 80 // bytes: a P-256 signature in DER has 72 at most
+	maxNew   = 500
+)
+
 // Read opens the body of a policy approval.
 func Read(s approval.Signed) (Version, error) {
 	v := Version{Signed: s, Hash: s.Hash()}
@@ -40,6 +49,10 @@ func Read(s approval.Signed) (Version, error) {
 	switch {
 	case v.Version == 0:
 		return Version{}, errors.New("policy versions start at 1")
+	case len(v.Prev) == 0 && v.Version > maxFirst:
+		return Version{}, fmt.Errorf("the number %d is too high for a first policy version", v.Version)
+	case len(s.Sig) > maxSig:
+		return Version{}, fmt.Errorf("the signature of policy version %d is too long", v.Version)
 	case len(v.Prev) > 2:
 		return Version{}, fmt.Errorf("policy version %d names more than two versions before it", v.Version)
 	case len(v.Prev) == 2 && v.Prev[0] == v.Prev[1]:
@@ -49,7 +62,7 @@ func Read(s approval.Signed) (Version, error) {
 }
 
 // Chain is the newest version, which is the last one, and the versions that led
-// to it, each one after those that it names.
+// to it, each one after those that it names. All that a version names is there.
 type Chain []Version
 
 // Open reads a chain that was taken before, for example from disk.
@@ -82,10 +95,8 @@ func (c Chain) Signed() []approval.Signed {
 	return out
 }
 
-// knows says whether h is in the chain, or is the other side of a split that
-// the chain repaired. Both are old news.
 func (c Chain) knows(h approval.Hash) bool {
-	return slices.ContainsFunc(c, func(v Version) bool { return v.Hash == h || slices.Contains(v.Prev, h) })
+	return slices.ContainsFunc(c, func(v Version) bool { return v.Hash == h })
 }
 
 // ErrSplit is a newest version that does not come after the one that is here.
@@ -128,7 +139,7 @@ func (c Chain) Take(offered []approval.Signed, r roster.Roster) (next Chain, too
 	// With no version here, a chain counts from its first version on, and it
 	// must hold the version that the roster names: an older one could come from
 	// somebody who hides the newest.
-	comesAfter, named := false, have || r.Policy == (approval.Hash{})
+	comesAfter, named, whole := false, have || r.Policy == (approval.Hash{}), true
 	next = slices.Clone(c)
 	seen := map[approval.Hash]bool{newest.Hash: true}
 	for walk := []Version{newest}; len(walk) > 0; walk = walk[1:] {
@@ -138,30 +149,33 @@ func (c Chain) Take(offered []approval.Signed, r roster.Roster) (next Chain, too
 		if len(v.Prev) == 0 && !have {
 			comesAfter = true
 		}
+		highest := uint64(0)
 		for _, p := range v.Prev {
-			named = named || p == r.Policy
 			before, ok := byHash[p]
 			if !ok {
-				continue // the other side of a split
+				whole = false
+				continue
 			}
-			// After a split, the other side can be further on, so a gap is right there.
-			if v.Version <= before.Version || len(v.Prev) == 1 && v.Version != before.Version+1 {
-				return nil, false, fmt.Errorf("policy version %d has the wrong number after version %d", v.Version, before.Version)
-			}
+			highest = max(highest, before.Version)
 			if have && p == here.Hash {
 				comesAfter = true
 			}
-			if !seen[p] && !slices.ContainsFunc(c, func(o Version) bool { return o.Hash == p }) {
+			if !seen[p] && !c.knows(p) {
 				seen[p] = true
 				walk = append(walk, before)
 			}
+		}
+		if whole && len(v.Prev) > 0 && v.Version != highest+1 {
+			return nil, false, fmt.Errorf("policy version %d has the wrong number after version %d", v.Version, highest)
 		}
 	}
 	switch {
 	case !comesAfter && have:
 		return nil, false, fmt.Errorf("policy version %d, and version %d is here: %w", newest.Version, here.Version, ErrSplit)
-	case !comesAfter:
+	case !comesAfter || !whole:
 		return nil, false, fmt.Errorf("policy version %d came without the versions before it", newest.Version)
+	case have && len(next)-len(c) > maxNew:
+		return nil, false, fmt.Errorf("policy version %d came with more than %d new versions", newest.Version, maxNew)
 	case !named:
 		return nil, false, fmt.Errorf("policy version %d came without the version that the roster names", newest.Version)
 	}

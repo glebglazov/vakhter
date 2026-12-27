@@ -127,15 +127,45 @@ func TestAPolicyChangeAndItsEndReachTheApps(t *testing.T) {
 	for len(kinds) < 3 {
 		got := open(t, h.apple.Next(t))
 		kinds = append(kinds, got.Kind)
-		if got.Kind == policyRuns && got.APS.Alert.Body != "Policy version 1 runs, approved on macbook-tds-1." {
+		if got.Kind == policyVersion && (got.APS.Alert.Body != "Policy version 1 is approved." || got.Gateway != "hetzner-workbench") {
 			t.Errorf("%+v", got)
 		}
 	}
 	slices.Sort(kinds)
-	want := []appKind{policyRuns, requestClosed, requestWaits}
+	want := []appKind{policyVersion, requestClosed, requestWaits}
 	slices.Sort(want)
 	if !slices.Equal(kinds, want) {
 		t.Errorf("notices %q, want %q", kinds, want)
+	}
+	h.apple.None(t)
+}
+
+// A program that can sign needs no request, and its version can take the
+// notices away. The hub still tells the owner, also when it cannot run the
+// version.
+func TestTheOwnerLearnsOfAVersionThatNobodyAskedFor(t *testing.T) {
+	h := newAppleHub(t)
+	bring := func(n uint64, all string, prev ...approval.Signed) (approval.Signed, approval.Answer) {
+		v := h.app.version(n, files(all), prev...)
+		ans, _ := h.app.call(h.macURL, h.macKey.Public(), approve.AppApprove, approve.Approval{Signed: v, Before: prev, Files: files(all)})
+		return v, ans
+	}
+	quiet := strings.Replace(h.next, "gateway: {notices_to: hetzner-workbench}\n", "", 1)
+	one, ans := bring(1, quiet)
+	if ans.Error != "" {
+		t.Fatal(ans.Error)
+	}
+	if got := open(t, h.apple.Next(t)); got.Kind != policyVersion || got.APS.Alert.Body != "Policy version 1 is approved." {
+		t.Fatalf("%+v", got)
+	}
+	two := h.app.version(2, files("tools: 7\n"), one)
+	for range 2 { // the sender tries again
+		if ans, _ := h.app.call(h.hubURL, h.hzKey.Public(), approve.AppApprove, approve.Approval{Signed: two, Before: []approval.Signed{one}, Files: files("tools: 7\n")}); ans.Error == "" {
+			t.Fatal("a policy that does not load was taken")
+		}
+	}
+	if got := open(t, h.apple.Next(t)); got.APS.Alert.Body != "Policy version 2 is approved." {
+		t.Fatalf("%+v", got)
 	}
 	h.apple.None(t)
 }
@@ -193,7 +223,7 @@ func TestOnlyAnAppOnTheRosterGetsNotices(t *testing.T) {
 
 	// The app was deleted from the phone.
 	h.apple.Answer = func(apnstest.Sent) (int, string) { return 410, `{"reason":"Unregistered"}` }
-	hub.show("hetzner-workbench", notice{NoPage: true, TTL: 60, App: &appNotice{Kind: policyRuns, Version: 1}}, "")
+	hub.show("hetzner-workbench", notice{NoPage: true, TTL: 60, App: &appNotice{Kind: policyVersion, Version: 1}}, "")
 	h.apple.Next(t)
 	eventually(t, "the app is forgotten", func() bool { return len(hub.apple.apps(hub.rosterNow())) == 0 })
 }

@@ -76,7 +76,9 @@ struct PolicyNote: View {
         case .stray(let p):
             note(model.book?.policy == nil
                 ? "It runs policy version \(p.newest.number) of an app that is not on your list. Read it and approve it here."
-                : "It runs policy version \(p.newest.number), which does not fit the policy of this device. Your next approval replaces it.")
+                : model.isOurs(p)
+                ? "It runs policy version \(p.newest.number), which does not fit the policy of this device. Your next approval replaces it."
+                : "It shows policy version \(p.newest.number), which no device on your list signed. Somebody may have taken over this computer. Repair it only if you know the reason.")
             Button(model.book?.policy == nil ? "Read the policy" : "Repair the policy") { repair(p) }
         }
         if !model.local(gateway).isEmpty {

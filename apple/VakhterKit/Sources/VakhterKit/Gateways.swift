@@ -50,7 +50,9 @@ public struct GatewayPolicy: Decodable, Sendable {
     /// The version from an app that it runs; nil: none.
     public func shared() throws -> SharedPolicy? {
         guard let versions, !versions.isEmpty else { return nil }
-        return try SharedPolicy(PolicyChain(versions), files ?? [:])
+        let chain = try PolicyChain(versions)
+        try chain.checkWhole()
+        return try SharedPolicy(chain, files ?? [:])
     }
 }
 

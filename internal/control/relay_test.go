@@ -283,6 +283,25 @@ func TestTheMacRefusesAnAskThatIsNotSignedByTheAsker(t *testing.T) {
 	}
 }
 
+func TestAStrangerWritesOnlyAShortNameInTheLog(t *testing.T) {
+	p := newPairedPair(t)
+	key, err := gatewaykey.LoadOrCreate(filepath.Join(t.TempDir(), "key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	long, err := json.Marshal(map[string]string{"kind": signedPolicyKind, "from": strings.Repeat("x", 1<<20)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.mac.srv.SignedPolicy(key.Sign(long)) == nil {
+		t.Fatal("the message of a stranger was taken")
+	}
+	lines := auditLines(t, p.mac.state)
+	if why, _ := lines[len(lines)-1]["reason"].(string); why == "" || len(why) > 300 {
+		t.Errorf("the reason has %d bytes", len(why))
+	}
+}
+
 func TestOwnerLoadRefusedKeepsTheOwnersValuesOut(t *testing.T) {
 	p := newPair(t, "refused")
 	s := p.hz.open(p.hz.owner, "secrets.load", LoadArgs{Values: ownerValues})

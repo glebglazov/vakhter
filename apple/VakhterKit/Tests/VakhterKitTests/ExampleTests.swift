@@ -52,12 +52,13 @@ struct Envelope: Decodable {
 @Test func policies() throws {
     struct Example: Decodable { let name: String, roster: Roster, have: [Signed]?, offered: [Signed]?, known: Bool?, refused: String? }
     let all: [Example] = try examples("policies.json")
-    #expect(all.count == 27)
+    #expect(all.count == 39)
     for e in all {
         var c = try PolicyChain(e.have ?? [])
         let took = try? c.take(e.offered ?? [], e.roster)
         #expect(took == ((e.refused ?? "").isEmpty ? !(e.known ?? false) : nil), "\(e.name)")
         #expect(c.newest?.signed == (took == true ? e.offered : e.have)?.last, "\(e.name)")
+        #expect(throws: Never.self, "\(e.name)") { try c.checkWhole() }
         for (i, v) in c.versions.enumerated() { // a later take must be able to walk it
             #expect(!v.prev.contains { p in c.versions[i...].contains { $0.hash == p } }, "\(e.name)")
         }

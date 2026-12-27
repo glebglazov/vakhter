@@ -49,6 +49,27 @@ import Testing
         for side in [a, b] { #expect(try await take(change, by: phone, on: side, r).newest.number == 3) }
     }
 
+    /// A computer that was taken over sends what it likes. Nothing of it may stop
+    /// the next versions.
+    @Test func aComputerCannotUseUpTheNumbers() async throws {
+        let r = try roster(), f = files("a: 1\n")
+        let first = try PolicyChange(f, after: nil, runs: .max, renames: [])
+        #expect(first.body.version == 1)
+        let one = try await take(first, by: phone, r)
+
+        func signed(_ version: UInt64, _ prev: [Hash]?) async throws -> Signed {
+            try await Signed.make(.policy, PolicyBody(version: version, prev: prev, files: SharedPolicy.hash(f)), key: gone.approve, reason: "")
+        }
+        await #expect(throws: Failure.self) { try PolicyChain([try await signed(1 << 62, nil)]) }
+        let jump = try await signed(1 << 62, [one.newest.hash])
+        #expect(throws: Failure.self) { try PolicyChain(one.chain.signed + [jump]).checkWhole() }
+        #expect(throws: Failure.self) { try PolicyChain([jump]).checkWhole() }
+        try one.chain.checkWhole()
+
+        let theirs = try await PolicyChain([signed(5, nil)])
+        #expect(!theirs.newest!.isSigned(by: phone.approver("iPhone")) && one.newest.isSigned(by: phone.approver("iPhone")))
+    }
+
     /// After `pair --replace`, the policy is from an app that is on no roster.
     @Test func aNewAppTakesThePolicyOver() async throws {
         var old = try roster()

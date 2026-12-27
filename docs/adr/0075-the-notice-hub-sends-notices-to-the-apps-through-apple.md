@@ -8,7 +8,7 @@ ADR 0034 sends notices as Web Push messages from the approval page, and ADR 0049
 
 **`notices_to` under `gateway:` names the hub for all gateways.** The line in the `gateways:` block stays for a hub of one gateway. A policy has one of the two forms, so nobody must know which wins.
 
-**There are five kinds of notice for an app.** A request waits, a request is closed, a policy version runs, secrets are not loaded, and a secret source does not answer.
+**There are five kinds of notice for an app.** A request waits, a request is closed, a policy version is approved, secrets are not loaded, and a secret source does not answer.
 
 **A notice for an app holds its kind, names of gateways, numbers and the nonce.** Apple can read it, while a Web Push message is encrypted for the phone. The hub refuses an unknown kind and a name that has not the form of a gateway name. The app gets the text of a request only from the gateway itself.
 

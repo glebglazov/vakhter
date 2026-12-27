@@ -196,11 +196,18 @@ class Model {
     /// What runs only on this gateway, as lines of a diff.
     func local(_ g: Roster.Gateway) -> [String] { policies[g.name]?.local ?? [] }
 
+    /// A device that is or was on the list signed the policy. A computer that was
+    /// taken over can show a version that it made itself.
+    func isOurs(_ p: SharedPolicy) -> Bool {
+        book?.chain.versions.contains { v in v.roster.approvers.contains { p.newest.isSigned(by: $0) } } ?? false
+    }
+
     /// The gateways whose policy the next version repairs, with the policy that
-    /// they run. A version names two at most, so more take more repairs.
+    /// they run. A version names two at most, so more take more repairs. A version
+    /// of a stranger is repaired only by the button that says so.
     private func stray(first: Roster.Gateway? = nil) -> SharedPolicy? {
         let all = (first.map { [$0] } ?? []) + (book?.roster.gateways ?? [])
-        for g in all { if case .stray(let p) = policy(of: g) { return p } }
+        for g in all { if case .stray(let p) = policy(of: g), book?.policy == nil || isOurs(p) { return p } }
         return nil
     }
 
@@ -257,7 +264,9 @@ class Model {
         switch policy(of: g) {
         case .behind, .unsigned:
             brought[g.name] = mine.newest.hash
-            try? await client.bring(mine) // when it refuses, the list still shows it behind
+            do { try await client.bring(mine) } catch is URLError { brought[g.name] = nil } catch {
+                // It refuses, so the list still shows it behind.
+            }
         default: break
         }
     }

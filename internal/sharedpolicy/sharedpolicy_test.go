@@ -3,6 +3,7 @@ package sharedpolicy_test
 import (
 	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -77,7 +78,7 @@ func makeChainExamples(t *testing.T) []chainExample {
 	badSig.Sig = one.Sig
 
 	type list = []approval.Signed
-	var out []chainExample
+	var out, strange []chainExample
 	add := func(name, refused string, r roster.Roster, have, offered list) {
 		out = append(out, chainExample{Name: name, Roster: r, Have: append(list{}, have...), Offered: offered, Refused: refused})
 	}
@@ -92,8 +93,29 @@ func makeChainExamples(t *testing.T) []chainExample {
 	add("a number that goes back", "has the wrong number after version 2", now, list{one, two}, list{version(phone, 1, "one", two)})
 	add("a second first version", "it does not come after the version here", now, list{one, two}, list{version(phone, 3, "x")})
 	add("the other side of a split", "it does not come after the version here", now, list{one, two, three}, list{one, two, other3})
-	add("one version repairs a split, on one side", "", now, list{one, two, three}, list{repair})
+	add("one version repairs a split, on one side", "", now, list{one, two, three}, list{other3, other4, repair})
 	add("one version repairs a split, on the other side", "", now, list{one, two, other3, other4}, list{three, repair})
+	add("a repair with a side that nobody sent", "came without the versions before it", now, list{one, two, three}, list{repair})
+	add("a repair with a number that jumps", "has the wrong number after version 4", now, list{one, two, three}, list{other3, other4, version(phone, 6, "three", three, other4)})
+	huge := version(lost, 1<<62, "x")
+	add("a repair that uses up the numbers", "too high for a first policy version", now, list{one}, list{huge, version(phone, 1<<62+1, "two", one, huge)})
+	add("a gap that only looks like a repair", "came without the versions before it", now, list{one}, list{version(phone, 1<<62+1, "two", one, huge)})
+	add("a first version with too high a number", "too high for a first policy version", now, nil, list{version(phone, 1_000_000_001, "one")})
+	// Each of these reads in one way in Go and in another way in Swift.
+	h, f := one.Hash().String(), filesOf("two")
+	for name, body := range map[string]string{
+		"a field in another case":   fmt.Sprintf(`{"Version":2,"prev":[%q],"files":%q}`, h, f),
+		"a field with nothing":      fmt.Sprintf(`{"version":1,"prev":null,"files":%q}`, f),
+		"a hash in capitals":        fmt.Sprintf(`{"version":2,"prev":[%q],"files":%q}`, strings.ToUpper(h), f),
+		"the number twice":          fmt.Sprintf(`{"version":7,"version":2,"prev":[%q],"files":%q}`, h, f),
+		"the same number twice":     fmt.Sprintf(`{"version":2,"version":2,"prev":[%q],"files":%q}`, h, f),
+		"the files twice":           fmt.Sprintf(`{"version":2,"prev":[%q],"files":%q,"files":%q}`, h, filesOf("one"), f),
+		"a field that nobody knows": fmt.Sprintf(`{"version":2,"prev":[%q],"files":%q,"more":1}`, h, f),
+	} {
+		strange = append(strange, chainExample{Name: name, Roster: now, Have: list{one}, Offered: list{phone.SignBytes(approval.KindPolicy, []byte(body))}, Refused: "the body of a policy approval"})
+	}
+	slices.SortFunc(strange, func(a, b chainExample) int { return strings.Compare(a.Name, b.Name) })
+	out = append(out, strange...)
 	add("a stranger", "its signer is not an approver on the roster", now, list{one}, list{version(lost, 2, "two", one)})
 	add("a signature under another name", "its signer is not an approver on the roster", now, list{one, two}, list{forged})
 	add("the signature of another version", "version 3", now, list{one, two}, list{badSig})
@@ -110,7 +132,7 @@ func makeChainExamples(t *testing.T) []chainExample {
 	}
 	known("an older version", list{one, two}, list{one})
 	known("the same version", list{one, two}, list{one, two})
-	known("the side of a split that was repaired", list{one, two, three, repair}, list{other4})
+	known("the side of a split that was repaired", list{one, two, three, other3, other4, repair}, list{other4})
 	return out
 }
 
@@ -242,7 +264,7 @@ callers:
 		{Name: "only the new line at the end", Old: one("a: 1"), New: one("a: 1\n")},
 		{Name: "an empty file added", Old: one("a: 1\n"), New: map[string]string{"all.yaml": "a: 1\n", "b.yaml": ""}},
 		{Name: "an empty file", Old: map[string]string{"a.yaml": ""}, New: map[string]string{"a.yaml": "a: 1\n"}},
-		{Name: "signs that hide are shown", Old: one("a: 1\n"), New: one("a: 1 \u202e\u200b\t# é 日本 \u00a0 \a🔑\r\n")},
+		{Name: "signs that hide are shown", Old: one("a: 1\n"), New: one("a: 1 \u202e\u200b\u3164\u034f\ufe0f\U000e0101\t# é 日本 \u00a0 \a🔑\r\n")},
 		{Name: "one letter written in two ways", Old: one("a: \u00e9\n"), New: one("a: e\u0301\n")},
 		{Name: "a computer with a new name", Old: one(old), New: one(renamed), Renames: r},
 		{Name: "a new name and one more change", Old: one(old), New: one(strings.Replace(renamed, "session_ttl: 12h", "session_ttl: 24h", 1)), Renames: r},

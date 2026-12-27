@@ -16,6 +16,10 @@ public struct PolicyVersion: Equatable, Sendable {
     public let body: PolicyBody
     public let hash: Hash
 
+    /// Nobody can use up the numbers: a first version starts below this, and each
+    /// later one is one higher than those that it names, which must be there.
+    static let maxFirst: UInt64 = 1_000_000_000
+
     public var number: UInt64 { body.version }
     var prev: [Hash] { body.prev ?? [] }
 
@@ -25,13 +29,23 @@ public struct PolicyVersion: Equatable, Sendable {
         body = try decodeStrictly(PolicyBody.self, signed.body)
         let prev = body.prev ?? []
         guard body.version > 0 else { throw Failure("Policy versions start at 1.") }
+        guard !prev.isEmpty || body.version <= Self.maxFirst
+        else { throw Failure("The number \(body.version) is too high for a first policy version.") }
+        guard signed.sig.count <= 80 else { throw Failure("The signature of policy version \(body.version) is too long.") }
         guard prev.count <= 2, Set(prev).count == prev.count
         else { throw Failure("Policy version \(body.version) names wrong versions before it.") }
+    }
+
+    public func isSigned(by a: Roster.Approver) -> Bool { (try? signed.check(a.approve)) != nil }
+
+    func checkNumber(after numbers: [UInt64]) throws {
+        guard let highest = numbers.max(), number != highest + 1 else { return }
+        throw Failure("Policy version \(number) has the wrong number after version \(highest).")
     }
 }
 
 /// The newest policy version, which is the last one, and the versions that led to
-/// it, each one after those that it names. Go has the same in internal/sharedpolicy.
+/// it, each one after those that it names. All that a version names is there. Go has the same in internal/sharedpolicy.
 public struct PolicyChain: Equatable, Sendable {
     public private(set) var versions: [PolicyVersion]
 
@@ -43,9 +57,21 @@ public struct PolicyChain: Equatable, Sendable {
     public var newest: PolicyVersion? { versions.last }
     public var signed: [Signed] { versions.map(\.signed) }
 
-    /// `hash` is in the chain, or it is the other side of a split that the chain
-    /// repaired. Both are old news.
-    public func knows(_ hash: Hash) -> Bool { versions.contains { $0.hash == hash || $0.prev.contains(hash) } }
+    public func knows(_ hash: Hash) -> Bool { versions.contains { $0.hash == hash } }
+
+    /// Refuses a chain that no gateway would take from a next version: one that
+    /// lacks a version, or has a wrong number.
+    public func checkWhole() throws {
+        var numbers: [Hash: UInt64] = [:]
+        for v in versions {
+            let before = try v.prev.map { p in
+                guard let n = numbers[p] else { throw Failure("Policy version \(v.number) came without the versions before it.") }
+                return n
+            }
+            try v.checkNumber(after: before)
+            numbers[v.hash] = v.number
+        }
+    }
 
     /// Makes the last of `offered` the newest version. False: it is known already.
     ///
@@ -66,7 +92,7 @@ public struct PolicyChain: Equatable, Sendable {
         let here = newest
         // With no version here, a chain counts from its first version on, and it must
         // hold the version that the roster names: somebody could hide the newest.
-        var comesAfter = false, named = here != nil || roster.policy == nil
+        var comesAfter = false, named = here != nil || roster.policy == nil, whole = true
         var added: [PolicyVersion] = [], walk = [new], seen: Set = [new.hash]
         while !walk.isEmpty {
             let v = walk.removeFirst()
@@ -74,19 +100,18 @@ public struct PolicyChain: Equatable, Sendable {
             if v.hash == roster.policy { named = true }
             if v.prev.isEmpty, here == nil { comesAfter = true }
             for p in v.prev {
-                if p == roster.policy { named = true }
-                guard let before = byHash[p] else { continue } // the other side of a split
-                // After a split, the other side can be further on, so a gap is right there.
-                guard v.number > before.number, v.prev.count == 2 || v.number - before.number == 1
-                else { throw Failure("Policy version \(v.number) has the wrong number after version \(before.number).") }
+                guard let before = byHash[p] else { whole = false; continue }
                 if p == here?.hash { comesAfter = true }
-                if !versions.contains(where: { $0.hash == p }), seen.insert(p).inserted { walk.append(before) }
+                if !knows(p), seen.insert(p).inserted { walk.append(before) }
             }
+            if whole { try v.checkNumber(after: v.prev.compactMap { byHash[$0]?.number }) }
         }
         guard comesAfter else {
             throw Failure(here.map { "Policy version \(new.number) does not come after version \($0.number), which is here." }
                 ?? "Policy version \(new.number) came without the versions before it.")
         }
+        guard whole else { throw Failure("Policy version \(new.number) came without the versions before it.") }
+        guard here == nil || added.count <= 500 else { throw Failure("Policy version \(new.number) came with too many new versions.") }
         guard named else { throw Failure("Policy version \(new.number) came without the version that your list names.") }
         // A version has a higher number than those that it names.
         versions += added.dropFirst().sorted { $0.number < $1.number } + [new]
@@ -148,7 +173,8 @@ public struct PolicyChange: Hashable, Sendable {
 
     /// The version after `mine`. When a gateway runs `stray`, which does not fit
     /// `mine`, the version comes after both, so it repairs that too. `runs` is the
-    /// highest number that a passkey gave a policy before there was an app.
+    /// highest number that a passkey gave a policy before there was an app; a number
+    /// that is too high to be true does not count.
     public init(_ files: PolicyFiles, after mine: SharedPolicy?, and stray: SharedPolicy? = nil, runs: UInt64, renames: [Rename]) throws {
         try self.init(files, mine, stray, runs, since: mine, renames)
     }
@@ -163,8 +189,7 @@ public struct PolicyChange: Hashable, Sendable {
     private init(_ files: PolicyFiles, _ mine: SharedPolicy?, _ stray: SharedPolicy?, _ runs: UInt64, since: SharedPolicy?, _ renames: [Rename]) throws {
         try SharedPolicy.check(files)
         let prev = [mine, stray].compactMap(\.?.newest)
-        let last = prev.map(\.number).max() ?? runs
-        guard last < UInt64(Int64.max) else { throw Failure("The number of the policy version is wrong.") }
+        let last = prev.map(\.number).max() ?? (runs < PolicyVersion.maxFirst ? runs : 0)
         body = PolicyBody(version: last + 1, prev: prev.isEmpty ? nil : prev.map(\.hash), files: SharedPolicy.hash(files))
         (self.files, self.since) = (files, since?.newest.number)
         lines = PolicyText.lines(from: since?.files, to: files, renames: renames)

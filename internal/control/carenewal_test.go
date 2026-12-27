@@ -142,6 +142,46 @@ func TestANewCAWaitsBesideTheOldOneUntilTheOwnerTrustsIt(t *testing.T) {
 	}
 }
 
+// A stop between two writes leaves a part of the CA that waits.
+func TestAPartOfACAThatWaitsStopsNothing(t *testing.T) {
+	for _, broken := range []string{"no key", "no certificate", "an empty certificate"} {
+		t.Run(broken, func(t *testing.T) {
+			r := newRig(t, defaultFiles(), func(c *Config) { c.CAWaits = true })
+			r.stage(map[string]string{"all.yaml": newHostPolicy})
+			first, _ := r.approve(t, ApproveArgs{})
+			key, cert := filepath.Join(r.state, "next-ca", "ca-key.pem"), filepath.Join(r.public, "next-ca", "ca.pem")
+			breakIt := func() {
+				t.Helper()
+				var err error
+				switch broken {
+				case "no key":
+					err = os.Remove(key)
+				case "no certificate":
+					err = os.Remove(cert)
+				default:
+					err = os.WriteFile(cert, nil, 0o644)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			breakIt()
+			if err := r.srv.Load(context.Background()); err != nil {
+				t.Fatalf("the gateway does not start: %v", err)
+			}
+			n := result[Status](t, r.open(r.owner, "status", nil)).NextCA
+			if n == nil || n.SHA1 == first.CA.NewSHA1 {
+				t.Fatalf("no new CA waits: %+v", n)
+			}
+			breakIt()
+			r.stage(map[string]string{"all.yaml": strings.Replace(newHostPolicy, "uploads.github.com", "uploads.github.com, gist.github.com", 1)})
+			if res, _ := r.approve(t, ApproveArgs{}); res.CA == nil || !res.CA.Waits {
+				t.Fatalf("%+v", res)
+			}
+		})
+	}
+}
+
 func TestASignedPolicyWithANewHostRenewsTheCAOfEachGateway(t *testing.T) {
 	p := newPairedPair(t)
 	next := strings.Replace(p.next, "tools:\n", "tools:\n  github:\n    hosts: [api.github.com]\n    header: Authorization\n    secrets:\n      agent: {reference: op://TDS/github/token, gateways: [macbook-tds-1, hetzner-workbench]}\n", 1)

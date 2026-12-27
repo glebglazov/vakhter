@@ -12,7 +12,7 @@ A new host needs a new CA, and a Mac trusts it only when its owner answers the k
 
 **On Linux the new CA works at once.** `vakhter run` makes the bundle of each program, so nobody has to trust anything.
 
-**A newer policy can replace a CA that waits.** The new one covers the hosts of the policy that runs.
+**A newer policy can replace a CA that waits.** The new one covers the hosts of the policy that runs. Nobody trusts a CA that waits, so a start removes one that is not whole and makes a new one.
 
 ## Considered Options
 

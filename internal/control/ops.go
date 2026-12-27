@@ -423,7 +423,6 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 			}
 			res.Version = next.newest().Version
 			c.entry.Reason = fmt.Sprintf("policy version %d", res.Version)
-			go s.noticePolicy(res.Version)
 		}
 		if len(covered) > 0 {
 			res.Loaded = countBySource(covered)

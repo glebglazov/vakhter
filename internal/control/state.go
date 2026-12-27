@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -181,8 +180,12 @@ func (s *Server) nextCADirs() (keyDir, certDir string) {
 func (s *Server) loadNextCA(p policy.Policy) error {
 	keyDir, certDir := s.nextCADirs()
 	next, err := gatewayca.Open(keyDir, certDir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("the gateway CA that waits: %w", err)
+	if err != nil {
+		// None waits, or a stop left a part of it. Nobody trusts it yet, so it
+		// must not stop the start.
+		if err := s.dropNextCA(); err != nil {
+			return err
+		}
 	}
 	hosts := p.OnGateway(s.cfg.Name).Hosts()
 	cur, err := gatewayca.Open(s.cfg.State, s.cfg.Public)
@@ -194,7 +197,7 @@ func (s *Server) loadNextCA(p policy.Policy) error {
 		if next, err = gatewayca.New(keyDir, certDir, hosts); err != nil {
 			return err
 		}
-		if _, err := next.Keep(); err != nil {
+		if err := s.keepNextCA(next); err != nil {
 			return err
 		}
 	}
@@ -202,6 +205,22 @@ func (s *Server) loadNextCA(p policy.Policy) error {
 		s.nextCA = next
 	}
 	return nil
+}
+
+// keepNextCA puts next in place of the CA that waits. Nobody trusts the old one,
+// so it goes, and a stop between the writes only leaves one that
+// loadNextCA drops.
+func (s *Server) keepNextCA(next *gatewayca.CA) error {
+	if err := s.dropNextCA(); err != nil {
+		return err
+	}
+	_, err := next.Keep()
+	return err
+}
+
+func (s *Server) dropNextCA() error {
+	keyDir, certDir := s.nextCADirs()
+	return errors.Join(os.RemoveAll(keyDir), os.RemoveAll(certDir))
 }
 
 // caRenewal says whether p, as the approved policy, needs a new gateway CA:
@@ -462,7 +481,7 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles, sharedF
 		}
 	}
 	if l.nextCA != nil {
-		if _, err := l.nextCA.Keep(); err != nil {
+		if err := s.keepNextCA(l.nextCA); err != nil {
 			return nil, nil, fmt.Errorf("write the gateway CA for the new hosts: %w", err)
 		}
 		s.nextCA = l.nextCA
@@ -481,8 +500,7 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles, sharedF
 	if s.nextCA != nil && len(state.CA.Uncovered(v.approved.OnGateway(s.cfg.Name).Hosts())) == 0 {
 		// The CA that runs covers all hosts, so nothing waits for the other.
 		s.nextCA = nil
-		keyDir, certDir := s.nextCADirs()
-		if err := errors.Join(os.RemoveAll(keyDir), os.RemoveAll(certDir)); err != nil {
+		if err := s.dropNextCA(); err != nil {
 			s.logf("remove the gateway CA that waited: %v", err)
 		}
 	}

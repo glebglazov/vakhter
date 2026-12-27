@@ -116,20 +116,28 @@ type relayState struct {
 // signed with that gateway's key. The reason of a refusal goes to the log, and
 // the sender sees only 403.
 func (s *Server) openRelay(signed gatewaykey.Signed, kind string, allowed func(from, me policy.Member) bool) (relayMessage, error) {
-	var claim relayMessage
-	if err := json.Unmarshal(signed.Payload, &claim); err != nil {
+	// Anybody on the tailnet can send a message. Before the signature is good,
+	// only the name of the sender is read, and it is short in the log.
+	var sender struct {
+		From string `json:"from"`
+	}
+	if err := json.Unmarshal(signed.Payload, &sender); err != nil {
 		return relayMessage{}, errors.New("a relay message that is not JSON")
 	}
 	me, ok := s.self()
 	if !ok {
 		return relayMessage{}, fmt.Errorf("this gateway %q is not in the gateways of the policy", s.cfg.Name)
 	}
-	from, ok := s.gateway(claim.From)
+	from, ok := s.gateway(sender.From)
 	if !ok {
-		return relayMessage{}, fmt.Errorf("a relay message from %q, which is not in the gateways of the policy", claim.From)
+		return relayMessage{}, fmt.Errorf("a relay message from %.64q, which is not in the gateways of the policy", sender.From)
 	}
 	if _, err := signed.Open(from.Key); err != nil {
 		return relayMessage{}, fmt.Errorf("a relay message from %s: %w", from.Name, err)
+	}
+	var claim relayMessage
+	if err := json.Unmarshal(signed.Payload, &claim); err != nil || claim.From != from.Name {
+		return relayMessage{}, fmt.Errorf("a relay message from %s that this vakhter cannot read", from.Name)
 	}
 	now := s.cfg.Now()
 	switch {
