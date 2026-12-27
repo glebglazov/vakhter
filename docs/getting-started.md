@@ -154,15 +154,17 @@ sudo vakhter source set personal
 Setup installs the gateway as a system service and starts it. Then it asks
 the phone three times:
 
-1. Register a passkey. Open the link on the phone, or scan the code. Then
-   setup asks if the address is your phone: type `y`.
+1. Say how you want to approve. Type `1` for the vakhter app, which you must
+   have on an iPhone or iPad ([The vakhter app](app.md)). This guide types `2`,
+   for a passkey. Open the link on the phone, or scan the code. Then setup asks
+   if the address is your phone: type `y`.
 2. Issue a gateway token for you.
 3. Load your secrets.
 
 Setup also trusts the gateway CA in your login keychain, and makes the
 shims.
 
-<!-- journey: taps 3, type y -->
+<!-- journey: taps 3, type 2, type y -->
 ```sh
 sudo vakhter setup
 ```
@@ -171,6 +173,10 @@ sudo vakhter setup
 ✓ tailnet name mac.tail1234.ts.net, address 100.64.0.1
 ...
 + gateway running
+...
+How do you want to approve on this gateway?
+  1  with the vakhter app on your iPhone or iPad
+  2  with a passkey, on a web page
 ...
 Open this link on the phone, or scan the code:
 https://mac.tail1234.ts.net:7843/enroll/{{id}}

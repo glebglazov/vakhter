@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -13,16 +12,8 @@ import (
 // pair puts this gateway on the roster of the owner. The app shows the digits,
 // and this command never does: an agent that reads the terminal would then
 // have them too.
-func (c *cli) pair(ctx context.Context, args []string) error {
-	fs, f := newFlags("pair")
-	replace := fs.Bool("replace", false, "throw away the roster of this gateway: for when every iPhone and iPad on it is lost")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if len(fs.Args()) > 0 {
-		return errors.New("vakhter pair takes no names")
-	}
-	_, err := control.Call[control.PairOffer](ctx, *f.socket, "pair.start", control.PairArgs{Replace: *replace}, func(ch control.Challenge) error {
+func (c *cli) pair(ctx context.Context, f socketFlags) error {
+	_, err := control.Call[control.PairOffer](ctx, *f.socket, "pair.start", nil, func(ch control.Challenge) error {
 		if ch.Invite == nil {
 			return errors.New("the gateway sent no invite")
 		}
@@ -38,13 +29,12 @@ func (c *cli) pair(ctx context.Context, args []string) error {
 		return err
 	}
 	fmt.Fprint(c.errOut, "Type the 6 digits that the app shows. If it shows none, press Return: somebody else answered.\n> ")
-	line, _ := bufio.NewReader(c.in).ReadString('\n')
 	digits := strings.Map(func(r rune) rune {
 		if r == ' ' || r == '-' {
 			return -1
 		}
 		return r
-	}, strings.TrimSpace(line))
+	}, c.readLine())
 	r, err := control.Call[control.RosterStatus](ctx, *f.socket, "pair.confirm", control.PairConfirmArgs{Digits: digits}, nil)
 	if err != nil {
 		return err
@@ -68,11 +58,7 @@ func inGroups(s string) string {
 // rosterLine is the roster on one line, for pair, status and doctor.
 func rosterLine(r *control.RosterStatus) string {
 	if r == nil {
-		return "none: no vakhter app can approve here (sudo vakhter pair adds one)"
+		return "none: no vakhter app can approve here"
 	}
-	var names []string
-	for _, a := range r.Approvers {
-		names = append(names, a.Name)
-	}
-	return fmt.Sprintf("version %d (%s), approvers: %s, gateways: %s", r.Version, r.Hash, strings.Join(names, ", "), strings.Join(r.Gateways, ", "))
+	return fmt.Sprintf("version %d (%s), approvers: %s, gateways: %s", r.Version, r.Hash, strings.Join(appNames(r), ", "), strings.Join(r.Gateways, ", "))
 }

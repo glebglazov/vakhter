@@ -45,16 +45,17 @@ const usage = `usage:
   vakhter token issue --as NAME [--ttl 12h] | token list | token revoke (--as NAME | ID...)
   vakhter policy show [--as CALLER] | policy stage [--removals-now] [DIR] | policy approve   (nothing applies before the approval; --removals-now applies what the files take away on this gateway at once)
   vakhter ca renew | ca trust   (trust starts to use the gateway CA that a policy with new hosts made)
-  vakhter proof enroll [--name NAME] | proof remove REF | proof list | proof reset   (root; removes every passkey and approver device, for a lost phone)
+  vakhter proof enroll [--name NAME] | proof remove REF | proof list   (only for a gateway that approves with passkeys and not with the app)
   vakhter proof device add --name NAME | proof device remove NAME | proof device list   (the addresses that a passkey may approve from)
   vakhter proof export [--name NAME] | proof import [FILE]   (export prints the public half of each passkey; import on another gateway of the same passkey address reads it)
-  vakhter pair [--replace]   (root: sudo vakhter pair; shows a code that the vakhter app on an iPhone or iPad scans, and asks for the 6 digits that the app shows. --replace throws the roster of this gateway away, for lost phones)
   vakhter notices key --team TEAM-ID --key-id KEY-ID   (root; reads the .p8 file of an Apple push key from stdin, so that this gateway sends notices to the vakhter apps)
   vakhter secrets load [SOURCE...] [--refresh]   (reads the secrets of the sources that you read, with your own session, and sends them with one proof)
   vakhter audit [-n N]
   vakhter cert renew                 (root; the daily job runs it)
   vakhter source set NAME            (root; reads the secret zero from stdin)
-  vakhter setup [--as CALLER] [--name PASSKEY] [--approve-rp-id PASSKEY-ADDRESS]   (root: sudo vakhter setup) | uninstall [--purge]   (root)
+  vakhter setup [--as CALLER] [--with app|passkey] [--name PASSKEY] [--approve-rp-id PASSKEY-ADDRESS]   (root: sudo vakhter setup; installs or updates the gateway, and pairs it with the vakhter app or enrolls a passkey. Run it again when it stopped half way)
+  vakhter reset [--with app|passkey] [--name PASSKEY]   (root: sudo vakhter reset; for lost phones, or to change between the app and passkeys: removes everybody who can approve on this gateway, then adds one as setup does. The policy and the secrets stay)
+  vakhter uninstall [--purge]   (root)
   vakhter doctor [--socket PATH] [--json]   (leads you from nothing to a working gateway: lists the checks, then ends with the next step and who does it: agent, sudo, phone or person. --json prints {"checks":[{"name","verdict":"pass|fail|warn|skip","detail","fix","who"}],"next":{same fields}|null}; next is the first check that needs a fix, null when none does. An agent loops: run it, do the agent steps, hand the others to the person)
   vakhter run [--public DIR] [--proxy ADDR] [--socket PATH] -- CMD [ARGS...]
   vakhter aws credentials [--gateway ADDR] [--socket PATH] TOOL[/SECRET]   (the credential_process of an AWS profile: prints STS keys as JSON; with TOOL only, the gateway gives the one secret of TOOL that the caller has a grant for)
@@ -112,8 +113,6 @@ func run(ctx context.Context, args []string, c *cli) error {
 		return c.enrollProof(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "proof" && args[1] == "remove":
 		return c.removeProof(ctx, args[2:])
-	case len(args) >= 2 && args[0] == "proof" && args[1] == "reset":
-		return c.resetProofs(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "proof" && args[1] == "list":
 		return c.listProofs(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "proof" && args[1] == "export":
@@ -126,8 +125,8 @@ func run(ctx context.Context, args []string, c *cli) error {
 		return c.removeDevice(ctx, args[3:])
 	case len(args) >= 3 && args[0] == "proof" && args[1] == "device" && args[2] == "list":
 		return c.listDevices(ctx, args[3:])
-	case len(args) >= 1 && args[0] == "pair":
-		return c.pair(ctx, args[1:])
+	case len(args) >= 1 && args[0] == "reset":
+		return c.reset(ctx, args[1:])
 	case len(args) >= 2 && args[0] == "notices" && args[1] == "key":
 		return c.setNoticesKey(ctx, args[2:])
 	case len(args) >= 1 && args[0] == "audit":

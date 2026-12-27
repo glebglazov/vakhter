@@ -34,7 +34,7 @@ the Mac app that you installed. Use **Copy the code** in its window and
 When it is ready, it prints the commands to use. They have the folder of this
 run in them. `one` and `two` are the vakhter of each gateway:
 
-- `one sudo pair` pairs a gateway. There is no real sudo.
+- `one sudo reset --with app` pairs a gateway. There is no real sudo.
 - `one run -- CMD` runs a command through the gateway. Each call of the demo
   tool waits for your approval in the app.
 - `one policy stage DIR` and `one policy approve` change the policy of both

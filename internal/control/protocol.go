@@ -35,7 +35,7 @@ type Challenge struct {
 	Invite *InviteText `json:"invite,omitempty"`
 }
 
-// InviteText is what sudo vakhter pair shows: the QR code, or the host and the
+// InviteText is what a pairing shows: the QR code, or the host and the
 // secret for a person who types them.
 type InviteText struct {
 	Code   string `json:"code"`
@@ -48,12 +48,6 @@ type InviteText struct {
 type AppCallArgs struct {
 	Route string              `json:"route"`
 	Call  approval.SignedCall `json:"call"`
-}
-
-// PairArgs opens a pairing. Replace throws away the roster of the gateway when
-// the pairing ends well.
-type PairArgs struct {
-	Replace bool `json:"replace,omitempty"`
 }
 
 // PairOffer says that a phone answered. It does not give the digits: the owner
@@ -355,11 +349,11 @@ type ApproverStatus struct {
 	Ends time.Time `json:"ends,omitzero"`
 }
 
-// ResetResult says which passkeys and approver devices proof.reset removed.
+// ResetResult says who could approve before the reset, and cannot now.
 type ResetResult struct {
-	Removed int      `json:"removed"`
-	Names   []string `json:"names,omitempty"`
-	Devices []string `json:"devices,omitempty"` // the approver devices that went
+	Apps     []string `json:"apps,omitempty"`     // the devices of the roster that went
+	Passkeys []string `json:"passkeys,omitempty"` // by name
+	Devices  []string `json:"devices,omitempty"`  // the approver devices of the passkeys
 }
 
 // NeedsArgs asks which granted secrets the gateway wants a value for. No

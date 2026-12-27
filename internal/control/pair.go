@@ -24,32 +24,31 @@ import (
 type pairing struct {
 	invite  approval.Invite
 	expires time.Time
-	replace bool
 	offer   *heldRoster   // the answer that came
 	offered chan struct{} // closed when offer is set
 }
 
 var errNoPairing = errors.New("no pairing waits: it is unknown, done or expired")
 
-// startPairing opens an invite in place of an open one. replace lets the answer
-// throw away the roster that the gateway has, for an owner who lost every phone
-// on it. The caller makes sure that root asks.
-func (s *Server) startPairing(replace bool) (*pairing, error) {
+// startPairing opens an invite in place of an open one. A gateway with a roster
+// opens none: reset takes the old one away first. The caller makes sure that
+// root asks.
+func (s *Server) startPairing() (*pairing, error) {
 	page, err := url.Parse(s.cfg.Party.Origin)
 	if err != nil || page.Host == "" || s.cfg.Name == "" {
 		return nil, errors.New("this gateway has no approval page, so no phone can reach it")
 	}
 	p := &pairing{
 		invite:  approval.Invite{Host: page.Host, Key: s.key.Public()},
-		expires: s.cfg.Now().Add(s.cfg.EnrollWait), replace: replace, offered: make(chan struct{}),
+		expires: s.cfg.Now().Add(s.cfg.EnrollWait), offered: make(chan struct{}),
 	}
 	if _, err := rand.Read(p.invite.Secret[:]); err != nil {
 		return nil, err
 	}
 	s.rosters.mu.Lock()
 	defer s.rosters.mu.Unlock()
-	if s.rosters.held.Load() != nil && !replace {
-		return nil, errors.New("this gateway is paired already")
+	if s.paired() {
+		return nil, errors.New("this gateway is paired already: sudo vakhter reset starts again")
 	}
 	s.rosters.pair = p
 	return p, nil
@@ -87,13 +86,9 @@ func (s *Server) OfferKey() (approval.KeyOffer, error) {
 
 // preparePairStart opens an invite, shows it, and waits for the answer of a
 // phone. Root is the proof: the first roster decides who may approve.
-func preparePairStart(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
-	a, err := decode[PairArgs](args)
-	if err != nil {
-		return prepared{}, err
-	}
+func preparePairStart(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 	return immediate(func(c *call) (any, error) {
-		p, err := s.startPairing(a.Replace)
+		p, err := s.startPairing()
 		if err != nil {
 			return nil, err
 		}
@@ -189,6 +184,16 @@ func (s *Server) confirmPairing(p *pairing, digits string) (roster.Roster, error
 		entry.Outcome, entry.Reason = audit.Refused, err.Error()
 	} else {
 		entry.Outcome, entry.Reason = audit.Done, describeRoster(r)
+		// The app is now the one way to approve here. A passkey that stays on
+		// the disk after an error counts for nothing, and the next start
+		// removes it.
+		gone, err := s.dropPasskeys()
+		if err != nil {
+			s.logf("pair: remove the passkeys: %v", err)
+		}
+		if !gone.empty() {
+			entry.Reason += "; removed " + gone.String()
+		}
 	}
 	s.cfg.Audit.Write(entry)
 	return r, err

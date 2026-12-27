@@ -1,5 +1,7 @@
 # A phone pairs a gateway with a code and six digits
 
+> **Changed by [ADR 0083](0083-a-gateway-approves-with-the-app-or-with-passkeys-never-both.md):** a pairing removes the passkeys of the gateway.
+
 ADR 0072 defines the signed roster, and says that the signature of its first version proves nothing about the owner. This ADR says how a gateway gets that first version, and how the vakhter apps talk to a gateway after that.
 
 ## What is decided

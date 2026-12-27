@@ -70,7 +70,7 @@ import Testing
         #expect(!theirs.newest!.isSigned(by: phone.approver("iPhone")) && one.newest.isSigned(by: phone.approver("iPhone")))
     }
 
-    /// After `pair --replace`, the policy is from an app that is on no roster.
+    /// After a reset, the policy is from an app that is on no roster.
     @Test func aNewAppTakesThePolicyOver() async throws {
         var old = try roster()
         old.approvers.append(gone.approver("old"))

@@ -80,7 +80,7 @@ struct HomeView: View {
                     }
                     switch reach(g) {
                     case .refused:
-                        note("It does not know this device. Run “sudo vakhter pair” there and scan the code again. If each computer says this, another device took this one off.")
+                        note("It does not know this device. Run “sudo vakhter reset” there and scan the code again. If each computer says this, another device took this one off.")
                     case .failed(let why):
                         note(why)
                     case .split(let other):

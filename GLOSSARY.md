@@ -132,7 +132,7 @@ What a person shows one time to approve an operation that adds rights, for examp
 _Avoid_: credentials, authentication (for the proof itself)
 
 **Passkey**:
-The key on the owner's phone, or in 1Password, that signs a proof. It signs only from an approver device. A passkey counts only after the person at the CLI confirms the IP of the device that registered it. A passkey signs only for the passkey address that it was made for. `vakhter proof export` and `vakhter proof import` give it to another gateway with the same address.
+The key on the owner's phone, or in 1Password, that signs a proof. It signs only from an approver device. A passkey counts only after the person at the CLI confirms the IP of the device that registered it. A passkey signs only for the passkey address that it was made for. A gateway with a roster takes none (ADR 0083). `vakhter proof export` and `vakhter proof import` give it to another gateway with the same address.
 _Avoid_: credential, device key
 
 **Approver device**:
@@ -159,8 +159,9 @@ _Avoid_: APNs certificate, signing key
 Where Apple delivers the notices of one vakhter app on one device: a value that Apple gives the app, the app ID, and if Xcode installed the app. The app gives it to each gateway that has an Apple push key.
 _Avoid_: device token (a token is what a caller holds), subscription (that is for the approval page)
 
-**Proof reset**:
-`sudo vakhter proof reset`: root removes every passkey and every approver device, for a lost phone, and the audit log names each one. The phone cannot prove its own replacement, so root is the proof. `sudo vakhter setup` then enrolls the new phone.
+**Reset**:
+`sudo vakhter reset`: root removes everybody who can approve on this gateway, the roster or the passkeys with their approver devices, and the audit log names each one. Then it pairs or enrolls again. The policy, the loaded secrets and the gateway tokens stay. It is for lost phones, and to change between the app and passkeys (ADR 0083).
+_Avoid_: re-pairing, proof reset, factory reset
 
 **Doctor**:
 `vakhter doctor`: it checks the parts of the tool gateway in the order of their dependencies. The first failed check of a chain is the root cause, and the checks after it do not run. `sudo vakhter doctor --fix` also fixes the faults that root alone can fix and that need no proof.
@@ -240,11 +241,11 @@ Two different versions of the roster, or of the policy, that both name the same 
 _Avoid_: fork, conflict, split brain
 
 **Pairing**:
-How a gateway gets its first roster. The gateway shows an invite, a phone answers it with the roster, and the owner types the 6 digits that the phone shows. Until then the gateway keeps nothing (ADR 0073).
+How a gateway gets its first roster. The gateway shows an invite, a phone answers it with the roster, and the owner types the 6 digits that the phone shows. Until then the gateway keeps nothing (ADR 0073). A pairing removes the passkeys of the gateway.
 _Avoid_: enrollment (that is for a passkey), registration, onboarding
 
 **Invite**:
-The QR code of a gateway that waits for its pairing: its address, its gateway key and a one-time secret. It takes one answer, for 5 minutes. `sudo vakhter pair` shows it.
+The QR code of a gateway that waits for its pairing: its address, its gateway key and a one-time secret. It takes one answer, for 5 minutes. `sudo vakhter setup` and `sudo vakhter reset` show it.
 _Avoid_: pairing code (the 6 digits are another thing), token
 
 **Mac invite**:

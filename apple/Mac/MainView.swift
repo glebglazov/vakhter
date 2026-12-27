@@ -28,7 +28,7 @@ struct JoinView: View {
             case .unpaired:
                 Section("First pair this Mac") {
                     Text("Your iPhone does not have this Mac on its list yet. Run this in a terminal, and scan the code there with the vakhter app on your iPhone:")
-                    Text("sudo vakhter pair").font(.body.monospaced()).textSelection(.enabled)
+                    Text("sudo vakhter setup").font(.body.monospaced()).textSelection(.enabled)
                 }
             case .code(let invite):
                 Section {

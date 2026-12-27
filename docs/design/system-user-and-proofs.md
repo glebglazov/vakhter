@@ -3,7 +3,8 @@
 > **Changed since:** the Touch ID prompt program is gone, and the vakhter app took
 > its place (ADR 0082). A staged policy waits whole, and
 > `policy stage --removals-now` applies the removals (ADR 0079). An app signs a
-> policy for every gateway (ADR 0078). The parts below on `touch_id`, the prompt
+> policy for every gateway (ADR 0078). `sudo vakhter reset` took the place of
+> `proof reset`, and a paired gateway takes no passkey (ADR 0083). The parts below on `touch_id`, the prompt
 > program and removals at the stage tell how it was.
 
 Goal: a process that runs as you cannot write the policy, issue a token,

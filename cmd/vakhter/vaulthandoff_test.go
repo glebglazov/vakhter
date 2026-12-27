@@ -160,7 +160,7 @@ func TestSetupThatReplacesTheProgramKeepsTheOwnersSecrets(t *testing.T) {
 		}
 		return state.answer(req)
 	})
-	if _, _, err := runSetup(t, g2, "y\n"); err != nil {
+	if _, _, err := runSetup(t, g2, "2\ny\n"); err != nil {
 		t.Fatal(err)
 	}
 	f.calls = nil

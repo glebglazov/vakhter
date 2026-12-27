@@ -31,11 +31,12 @@ var (
 // setup puts the gateway on this machine, from nothing to the owner's token, with
 // one command. Each step looks first and does only what is missing, so a rerun
 // repairs a half-done install and says "✓" for what was right already. The steps
-// that need the owner's phone come last: the passkey, then the proof for the
-// token.
+// that need the owner's phone come last: the app or the passkey, then the proof
+// for the token.
 func (c *cli) setup(ctx context.Context, args []string) error {
 	fs, f := newFlags("setup")
 	as := fs.String("as", "", "the human caller of the policy that gets your token; needed when the policy has more than one")
+	with := fs.String("with", "", withUsage)
 	passkey := fs.String("name", "phone", "a name for the passkey")
 	passwordSignIn := fs.Bool("password-signin", false, "load the secrets that you read with the op CLI and your 1Password account password, typed on this terminal, not with the 1Password app and Touch ID; for a terminal away from the Mac")
 	rpID := fs.String("approve-rp-id", "", "the passkey address: the tailnet name of this machine or a suffix of it, such as the tailnet, which every gateway can share; default: what the installed gateway has, else the machine's own name")
@@ -44,6 +45,9 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 	}
 	if !isRoot() {
 		return errors.New("setup needs root: run sudo vakhter setup")
+	}
+	if err := checkWith(*with); err != nil {
+		return err
 	}
 	opts, owner, tn, err := installOptions(*rpID)
 	if err != nil {
@@ -90,24 +94,13 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 		return err
 	}
 	if !st.ApprovePage {
-		return errors.New("the gateway runs without its approval page: a passkey cannot prove")
+		return errors.New("the gateway runs without its approval page: no app and no passkey can approve")
 	}
 	if st.OtherAddress > 0 {
 		fmt.Fprintf(c.out, "%d passkey(s) were made for another passkey address and cannot sign here; remove them with vakhter proof remove.\n", st.OtherAddress)
 	}
-	if st.Passkeys > 0 {
-		c.done(true, fmt.Sprintf("%d passkey(s) enrolled", st.Passkeys))
-		if st.Devices == 0 {
-			fmt.Fprintln(c.out, "No approver device yet, so no passkey can approve: run vakhter proof device add --name NAME on each device that approves.")
-		}
-	} else {
-		if st.PasskeyAddress != st.Name {
-			fmt.Fprintf(c.out, "No passkey can sign here. If another gateway of %s has one, stop here and run vakhter proof export there and sudo vakhter proof import here: then one passkey signs on both.\n", st.PasskeyAddress)
-		}
-		if err := c.enrollPasskey(ctx, f, *passkey); err != nil {
-			return err
-		}
-		c.done(false, "passkey enrolled")
+	if err := c.needApprover(ctx, f, st, *with, *passkey); err != nil {
+		return err
 	}
 
 	token, err := c.ensureToken(ctx, f, *as, owner)

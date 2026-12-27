@@ -26,7 +26,7 @@ func setUpForRelay(j *Journey, name string) {
 			t.Fatal(err)
 		}
 	}
-	p := j.Start("sudo vakhter setup --approve-rp-id "+journeyTailnet, "y\n")
+	p := j.Start("sudo vakhter setup --approve-rp-id "+journeyTailnet, "2\ny\n")
 	for range 3 {
 		j.Tap()
 	}

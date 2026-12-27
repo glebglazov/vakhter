@@ -56,8 +56,8 @@ func TestTheSandboxPairsAndApproves(t *testing.T) {
 		cmd.Env, cmd.Stdin, cmd.Stderr = append(env, extra), stdin, stderr
 		return cmd
 	}
-	if out, err := command(nil, nil, "", "pair").CombinedOutput(); err == nil {
-		t.Errorf("pair without sudo: %s", out)
+	if out, err := command(nil, nil, "", "reset").CombinedOutput(); err == nil {
+		t.Errorf("reset without sudo: %s", out)
 	}
 	for _, args := range [][]string{{"sudo", "setup"}, {"doctor"}, {"secrets", "load"}} {
 		if err := command(nil, nil, "", args...).Run(); err == nil {
@@ -96,7 +96,7 @@ func TestTheSandboxPairsAndApproves(t *testing.T) {
 		var shown syncBuf
 		digits, typed := io.Pipe()
 		defer typed.Close()
-		cmd := command("sudo", "pair")
+		cmd := command("sudo", "reset", "--with", "app")
 		cmd.Stdin, cmd.Stderr = digits, &shown
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)

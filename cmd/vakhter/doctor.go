@@ -324,7 +324,7 @@ func (d *doctor) checks() []check {
 		{"daemon binary is this CLI", []string{"socket answers this user"}, (*doctor).checkBinary},
 		{"secrets loaded", []string{"socket answers this user"}, (*doctor).checkSecrets},
 		{"owner source accounts added to op", []string{"socket answers this user"}, (*doctor).checkOwnerAccounts},
-		{"a passkey can approve", []string{"socket answers this user"}, (*doctor).checkPasskeys},
+		{"you can approve", []string{"socket answers this user"}, (*doctor).checkApprovers},
 		{"notice hub", []string{"socket answers this user"}, (*doctor).checkNoticeHub},
 		{"roster", []string{"socket answers this user"}, (*doctor).checkRoster},
 		{"policy version", []string{"socket answers this user"}, (*doctor).checkPolicyVersion},
@@ -332,7 +332,7 @@ func (d *doctor) checks() []check {
 		{"approval page answers", []string{"tailnet", "socket answers this user"}, (*doctor).checkPage},
 		{"approval certificate name", []string{"approval page answers"}, (*doctor).checkCertName},
 		{"approval certificate days left", []string{"approval certificate name"}, (*doctor).checkCertDays},
-		{"approver devices", []string{"a passkey can approve", "tailnet"}, (*doctor).checkDevices},
+		{"approver devices", []string{"you can approve", "tailnet"}, (*doctor).checkDevices},
 		{"gateway CA trusted by this user", []string{"socket answers this user"}, (*doctor).checkCA},
 		{"VAKHTER_TOKEN is set", []string{installed}, (*doctor).checkTokenSet},
 		{"token known to the gateway", []string{"VAKHTER_TOKEN is set", "socket answers this user"}, (*doctor).checkTokenKnown},
@@ -579,13 +579,20 @@ func notLoadedSummary(lines []string) string {
 	return fmt.Sprintf("%d not loaded: %s", len(lines), strings.Join(reasons, "; "))
 }
 
-func (d *doctor) checkPasskeys() []finding {
+// checkApprovers looks if the app or a passkey can approve here.
+func (d *doctor) checkApprovers() []finding {
+	if r := d.status.Roster; r != nil {
+		if !r.Listed {
+			return bad("this gateway is not on its own roster, so no app can approve here", "sudo vakhter reset")
+		}
+		return ok("with the vakhter app: " + strings.Join(appNames(r), ", "))
+	}
 	var unusable []string
 	if d.status.OtherAddress > 0 {
 		unusable = append(unusable, fmt.Sprintf("%d passkey(s) are for another passkey address than %s", d.status.OtherAddress, d.status.PasskeyAddress))
 	}
 	if d.status.Passkeys == 0 {
-		msg := "no passkey can approve"
+		msg := "no app and no passkey can approve"
 		if len(unusable) > 0 {
 			msg += " (" + strings.Join(unusable, "; ") + ")"
 		}
@@ -652,9 +659,6 @@ func (d *doctor) checkNoticeHub() []finding {
 // gateway works with no roster, so none is no fault.
 func (d *doctor) checkRoster() []finding {
 	r := d.status.Roster
-	if r != nil && !r.Listed {
-		return []finding{{verdict: warn, detail: "this gateway is not on its own roster, so no app can approve here", fix: "sudo vakhter pair --replace"}}
-	}
 	out := ok(rosterLine(r))
 	if r == nil {
 		return out
@@ -722,6 +726,9 @@ func (d *doctor) checkCertDays() []finding {
 // this tailnet. An offline device is a warning: it fixes itself when the
 // device comes back.
 func (d *doctor) checkDevices() []finding {
+	if d.status.Roster != nil {
+		return ok("none: this gateway approves with the vakhter app")
+	}
 	devices, err := ask[[]control.DeviceInfo](d.ctx, d.c, d.f, "device.list", nil)
 	if err != nil {
 		return bad(err.Error(), "vakhter proof device list")
