@@ -167,6 +167,16 @@ func TestTheOwnerLearnsOfAVersionThatNobodyAskedFor(t *testing.T) {
 	if got := open(t, h.apple.Next(t)); got.APS.Alert.Body != "Policy version 2 is approved." {
 		t.Fatalf("%+v", got)
 	}
+	// It cannot take the other side of a split, and another gateway could.
+	split := h.app.version(1, files(h.next))
+	for range 2 {
+		for _, v := range []approval.Signed{split, two} {
+			h.app.call(h.hubURL, h.hzKey.Public(), approve.AppApprove, approve.Approval{Signed: v, Files: files(h.next)})
+		}
+	}
+	if got := open(t, h.apple.Next(t)); got.APS.Alert.Body != "Policy version 1 is approved." {
+		t.Fatalf("%+v", got)
+	}
 	h.apple.None(t)
 }
 

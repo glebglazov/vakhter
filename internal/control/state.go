@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -180,9 +181,13 @@ func (s *Server) nextCADirs() (keyDir, certDir string) {
 func (s *Server) loadNextCA(p policy.Policy) error {
 	keyDir, certDir := s.nextCADirs()
 	next, err := gatewayca.Open(keyDir, certDir)
-	if err != nil {
-		// None waits, or a stop left a part of it. Nobody trusts it yet, so it
-		// must not stop the start.
+	var file *fs.PathError
+	switch {
+	case err == nil:
+	case errors.As(err, &file) && !errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("the gateway CA that waits: %w", err)
+	default:
+		// None waits, or a stop left a part of it, which must not stop the start.
 		if err := s.dropNextCA(); err != nil {
 			return err
 		}

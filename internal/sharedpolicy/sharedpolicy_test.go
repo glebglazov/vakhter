@@ -110,6 +110,13 @@ func makeChainExamples(t *testing.T) []chainExample {
 		"the number twice":          fmt.Sprintf(`{"version":7,"version":2,"prev":[%q],"files":%q}`, h, f),
 		"the same number twice":     fmt.Sprintf(`{"version":2,"version":2,"prev":[%q],"files":%q}`, h, f),
 		"the files twice":           fmt.Sprintf(`{"version":2,"prev":[%q],"files":%q,"files":%q}`, h, filesOf("one"), f),
+		"a number with a point":     fmt.Sprintf(`{"version":2.0,"prev":[%q],"files":%q}`, h, f),
+		"a number with an exponent": fmt.Sprintf(`{"version":2e0,"prev":[%q],"files":%q}`, h, f),
+		"a comma too many":          fmt.Sprintf(`{"version":2,"prev":[%q],"files":%q,}`, h, f),
+		"a space":                   fmt.Sprintf(`{"version":2, "prev":[%q],"files":%q}`, h, f),
+		"an escape":                 fmt.Sprintf(`{"\\u0076ersion":2,"prev":[%q],"files":%q}`, h, f),
+		"a byte order mark":         fmt.Sprintf("\ufeff"+`{"version":2,"prev":[%q],"files":%q}`, h, f),
+		"an empty list":             fmt.Sprintf(`{"version":1,"prev":[],"files":%q}`, f),
 		"a field that nobody knows": fmt.Sprintf(`{"version":2,"prev":[%q],"files":%q,"more":1}`, h, f),
 	} {
 		strange = append(strange, chainExample{Name: name, Roster: now, Have: list{one}, Offered: list{phone.SignBytes(approval.KindPolicy, []byte(body))}, Refused: "the body of a policy approval"})
@@ -195,6 +202,22 @@ func TestChainExamples(t *testing.T) {
 				t.Errorf("an empty gateway does not take the chain: %v", err)
 			}
 		})
+	}
+}
+
+func TestAGatewayThatWasOffForLongTakesAllVersions(t *testing.T) {
+	key := approvaltest.NewKey(t)
+	now := roster.Roster{Version: 1, Approvers: []roster.Approver{{Name: "iPhone", Kind: roster.Phone, Approve: key.Public(), Read: approvaltest.NewKey(t).Public()}}}
+	all := []approval.Signed{version(key, 1, "one")}
+	for n := uint64(2); n <= 1200; n++ {
+		all = append(all, version(key, n, fmt.Sprint(n), all[len(all)-1]))
+	}
+	have, _, err := sharedpolicy.Chain(nil).Take(all[:1], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next, took, err := have.Take(all, now); err != nil || !took || len(next) != len(all) {
+		t.Fatalf("%d %v %v", len(next), took, err)
 	}
 }
 

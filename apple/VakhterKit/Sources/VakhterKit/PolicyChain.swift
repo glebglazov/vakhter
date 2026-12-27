@@ -27,6 +27,10 @@ public struct PolicyVersion: Equatable, Sendable {
         guard signed.kind == .policy else { throw Failure("This is not a policy.") }
         (self.signed, hash) = (signed, signed.hash)
         body = try decodeStrictly(PolicyBody.self, signed.body)
+        // It has only a number and hashes, so an app writes it in one way but for the
+        // order of the fields. Go refuses all others, so this app must too.
+        guard body.prev != [], signed.body.sorted() == (try JSONEncoder().encode(body)).sorted()
+        else { throw Failure("Policy version \(body.version) is not in the form that an app writes.") }
         let prev = body.prev ?? []
         guard body.version > 0 else { throw Failure("Policy versions start at 1.") }
         guard !prev.isEmpty || body.version <= Self.maxFirst
@@ -39,7 +43,7 @@ public struct PolicyVersion: Equatable, Sendable {
     public func isSigned(by a: Roster.Approver) -> Bool { (try? signed.check(a.approve)) != nil }
 
     func checkNumber(after numbers: [UInt64]) throws {
-        guard let highest = numbers.max(), number != highest + 1 else { return }
+        guard let highest = numbers.max(), number - 1 != highest else { return }
         throw Failure("Policy version \(number) has the wrong number after version \(highest).")
     }
 }
@@ -111,7 +115,6 @@ public struct PolicyChain: Equatable, Sendable {
                 ?? "Policy version \(new.number) came without the versions before it.")
         }
         guard whole else { throw Failure("Policy version \(new.number) came without the versions before it.") }
-        guard here == nil || added.count <= 500 else { throw Failure("Policy version \(new.number) came with too many new versions.") }
         guard named else { throw Failure("Policy version \(new.number) came without the version that your list names.") }
         // A version has a higher number than those that it names.
         versions += added.dropFirst().sorted { $0.number < $1.number } + [new]

@@ -162,6 +162,7 @@ func (s *Server) checkVersions(versions []approval.Signed, files map[string][]by
 	if !s.appsReady() {
 		return nil, false, errors.New("this gateway is not on a roster, so it takes no policy from an app")
 	}
+	s.tellVersion(versions)
 	chain, took, err := s.shared.Load().chain.Take(versions, s.rosterNow())
 	if err != nil || !took {
 		return nil, false, err
@@ -173,16 +174,32 @@ func (s *Server) checkVersions(versions []approval.Signed, files map[string][]by
 	if n := next.newest(); policy.HashFiles(files) != n.Files {
 		return nil, false, fmt.Errorf("the files are not those of policy version %d", n.Version)
 	}
-	s.tellVersion(next.newest())
 	return next, true, nil
 }
 
-// tellVersion tells the owner's apps once of a signed version that is new here,
-// when this gateway has the push key of Apple. It says so before the version
-// runs and with no look at notices_to, so neither the files of a version nor
-// the gateway that brought it can keep the notice back.
-func (s *Server) tellVersion(v sharedpolicy.Version) {
-	if old := s.told.Swap(&v.Hash); old == nil || *old != v.Hash {
+// maxTold is how many versions a gateway remembers that it told of.
+const maxTold = 1000
+
+// tellVersion tells the owner's apps once of a well signed version that is new
+// here, when this gateway has the push key of Apple. It does so also for a
+// version that this gateway then refuses, for another one may run it, and with
+// no look at notices_to. So neither the version nor the gateway that brought it
+// can keep the notice back.
+func (s *Server) tellVersion(versions []approval.Signed) {
+	if len(versions) == 0 {
+		return
+	}
+	v, err := sharedpolicy.Read(versions[len(versions)-1])
+	if err != nil || v.Counts(s.rosterNow()) != nil || s.shared.Load().chain.Knows(v.Hash) {
+		return
+	}
+	s.told.mu.Lock()
+	defer s.told.mu.Unlock()
+	if !s.told.versions[v.Hash] {
+		if len(s.told.versions) >= maxTold || s.told.versions == nil {
+			s.told.versions = map[approval.Hash]bool{}
+		}
+		s.told.versions[v.Hash] = true
 		s.apple.send(s.rosterNow(), s.cfg.Name, "", appNotice{Kind: policyVersion, Version: v.Version}, policyNoticeTTL)
 	}
 }

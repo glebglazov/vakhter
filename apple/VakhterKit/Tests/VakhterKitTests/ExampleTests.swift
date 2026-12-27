@@ -52,7 +52,7 @@ struct Envelope: Decodable {
 @Test func policies() throws {
     struct Example: Decodable { let name: String, roster: Roster, have: [Signed]?, offered: [Signed]?, known: Bool?, refused: String? }
     let all: [Example] = try examples("policies.json")
-    #expect(all.count == 39)
+    #expect(all.count == 46)
     for e in all {
         var c = try PolicyChain(e.have ?? [])
         let took = try? c.take(e.offered ?? [], e.roster)

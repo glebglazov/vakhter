@@ -102,7 +102,10 @@ type Config struct {
 // Server owns the policy on disk, the state of the gateway, the pending
 // proofs and the socket. It is also what the approval page talks to.
 type Server struct {
-	told atomic.Pointer[approval.Hash] // the policy version of the last notice
+	told struct {
+		mu       sync.Mutex
+		versions map[approval.Hash]bool // the policy versions with a notice
+	}
 
 	cfg   Config
 	owner int

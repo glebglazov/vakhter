@@ -4,6 +4,7 @@
 package sharedpolicy
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -33,11 +34,9 @@ type Version struct {
 
 // Nobody can use up the numbers: a first version starts below maxFirst, and each
 // later one is one higher than those that it names, which must be there.
-// maxNew keeps one message from filling the chain, which nobody shortens.
 const (
 	maxFirst = 1_000_000_000
 	maxSig   = 80 // bytes: a P-256 signature in DER has 72 at most
-	maxNew   = 500
 )
 
 // Read opens the body of a policy approval.
@@ -45,6 +44,16 @@ func Read(s approval.Signed) (Version, error) {
 	v := Version{Signed: s, Hash: s.Hash()}
 	if err := s.Read(approval.KindPolicy, &v.Body); err != nil {
 		return Version{}, err
+	}
+	// A body has only a number and hashes, so an app writes it in one way but
+	// for the order of the fields. Go and Swift both refuse all others, for
+	// what one of them takes and the other refuses would stop each later version.
+	again, err := json.Marshal(v.Body)
+	if err != nil {
+		return Version{}, err
+	}
+	if !sameBytes(s.Body, again) {
+		return Version{}, errors.New("the body of a policy approval is not in the form that the app writes")
 	}
 	switch {
 	case v.Version == 0:
@@ -59,6 +68,26 @@ func Read(s approval.Signed) (Version, error) {
 		return Version{}, fmt.Errorf("policy version %d names the same version before it twice", v.Version)
 	}
 	return v, nil
+}
+
+func sameBytes(a, b []byte) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
+}
+
+// Counts says whether the signature of v is one that a gateway with r trusts:
+// an approver on r made it, or r names v.
+func (v Version) Counts(r roster.Roster) error {
+	if v.Hash == r.Policy {
+		return nil
+	}
+	who, ok := r.Approver(v.Signed.By)
+	if !ok {
+		return fmt.Errorf("policy version %d: its signer is not an approver on the roster", v.Version)
+	}
+	if err := v.Signed.Check(who.Approve); err != nil {
+		return fmt.Errorf("policy version %d: %w", v.Version, err)
+	}
+	return nil
 }
 
 // Chain is the newest version, which is the last one, and the versions that led
@@ -95,7 +124,8 @@ func (c Chain) Signed() []approval.Signed {
 	return out
 }
 
-func (c Chain) knows(h approval.Hash) bool {
+// Knows says whether the chain has the version h.
+func (c Chain) Knows(h approval.Hash) bool {
 	return slices.ContainsFunc(c, func(v Version) bool { return v.Hash == h })
 }
 
@@ -118,17 +148,11 @@ func (c Chain) Take(offered []approval.Signed, r roster.Roster) (next Chain, too
 		return nil, false, err
 	}
 	newest := all[len(all)-1]
-	if c.knows(newest.Hash) {
+	if c.Knows(newest.Hash) {
 		return c, false, nil
 	}
-	if newest.Hash != r.Policy {
-		who, ok := r.Approver(newest.Signed.By)
-		if !ok {
-			return nil, false, fmt.Errorf("policy version %d: its signer is not an approver on the roster", newest.Version)
-		}
-		if err := newest.Signed.Check(who.Approve); err != nil {
-			return nil, false, fmt.Errorf("policy version %d: %w", newest.Version, err)
-		}
+	if err := newest.Counts(r); err != nil {
+		return nil, false, err
 	}
 
 	byHash := map[approval.Hash]Version{}
@@ -160,7 +184,7 @@ func (c Chain) Take(offered []approval.Signed, r roster.Roster) (next Chain, too
 			if have && p == here.Hash {
 				comesAfter = true
 			}
-			if !seen[p] && !c.knows(p) {
+			if !seen[p] && !c.Knows(p) {
 				seen[p] = true
 				walk = append(walk, before)
 			}
@@ -174,8 +198,6 @@ func (c Chain) Take(offered []approval.Signed, r roster.Roster) (next Chain, too
 		return nil, false, fmt.Errorf("policy version %d, and version %d is here: %w", newest.Version, here.Version, ErrSplit)
 	case !comesAfter || !whole:
 		return nil, false, fmt.Errorf("policy version %d came without the versions before it", newest.Version)
-	case have && len(next)-len(c) > maxNew:
-		return nil, false, fmt.Errorf("policy version %d came with more than %d new versions", newest.Version, maxNew)
 	case !named:
 		return nil, false, fmt.Errorf("policy version %d came without the version that the roster names", newest.Version)
 	}

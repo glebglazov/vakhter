@@ -61,7 +61,7 @@ func (s Signed) Check(key PublicKey) error {
 	switch s.Kind {
 	case KindRoster, KindPolicy, KindRequest:
 	default:
-		return fmt.Errorf("an approval of the unknown kind %q", s.Kind)
+		return fmt.Errorf("an approval of the unknown kind %.32q", s.Kind)
 	}
 	if s.By != key.ID() || !key.verify(s.Hash(), s.Sig) {
 		return ErrSignature
@@ -74,7 +74,7 @@ func (s Signed) Check(key PublicKey) error {
 // It does not check the signature.
 func (s Signed) Read(kind Kind, v any) error {
 	if s.Kind != kind {
-		return fmt.Errorf("an approval of kind %q where %q goes", s.Kind, kind)
+		return fmt.Errorf("an approval of kind %.32q where %q goes", s.Kind, kind)
 	}
 	err := Decode(s.Body, v)
 	if err == nil {
