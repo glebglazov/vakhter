@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 import VakhterKit
 
-/// The panel with the requests that wait. It comes to the front without the
-/// keyboard, so what the owner types goes on to where they type it. A click
-/// anywhere in it gives it the keyboard.
+/// The panel with the requests that wait. It takes the keyboard when it opens,
+/// because macOS turns the sensor off in a window without it. The app in front
+/// stays in front, and gets the keyboard back when the panel closes.
 @MainActor
 final class RequestPanel: NSObject, NSWindowDelegate {
     private let window: NSPanel
@@ -44,6 +44,7 @@ final class RequestPanel: NSObject, NSWindowDelegate {
             window.setFrameTopLeftPoint(NSPoint(x: screen.maxX - window.frame.width - 16, y: screen.maxY - 16))
         }
         window.orderFrontRegardless()
+        window.makeKey()
     }
 
     func windowWillClose(_: Notification) { state.isOpen = false }

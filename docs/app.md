@@ -122,15 +122,17 @@ It builds the app, puts it in `/Applications` and opens it.
 
 Scan the code on the screen of the Mac itself, and not on a shared screen.
 
-When a request waits, on any of your computers, a panel opens at the top right.
-It does not take the keyboard. Read it and touch the sensor. This is the one way
-to approve on a Mac, so there is no button to press first. The panel shows one
-request at a time, and the arrows go to the others. A long text must be scrolled
-to its end before the sensor listens. After a wrong finger or an error, press
-**Listen again**. To refuse, close the panel. The sensor then stops, and the request
-ends by itself. When you approve on another device, the panel closes. When you
-close it, it stays closed until the next request, and the menu bar shows
-how many wait.
+When a request waits, on any of your computers, a panel opens at the top
+right. It takes the keyboard, because macOS turns the sensor off in a window
+without it. What you type then goes nowhere until the panel closes. Read it
+and touch the sensor. If you click another window, click the panel again
+before you touch. This is the one way to approve on a Mac, so there is no
+button to press first. The panel shows one request at a time, and the arrows
+go to the others. A long text must be scrolled to its end before the sensor
+listens. After a wrong finger or an error, press **Listen again**. To refuse,
+close the panel. The sensor then stops, and the request ends by itself. When
+you approve on another device, the panel closes. When you close it, it stays
+closed until the next request, and the menu bar shows how many wait.
 
 To try the panel or a phone, ask for an approval that changes nothing:
 
