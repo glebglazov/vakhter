@@ -1,5 +1,7 @@
 # The notice hub sends notices to the apps through Apple
 
+> **Changed by [ADR 0078](0078-the-apps-sign-the-policy-and-its-files-travel-with-the-signature.md):** the hub tells of each policy version, and not the gateway where the owner approved it.
+
 ADR 0034 sends notices as Web Push messages from the approval page, and ADR 0049 makes one gateway the notice hub. The iPhone app (ADR 0074) got no notice, because an app gets its notices only from Apple.
 
 ## What is decided

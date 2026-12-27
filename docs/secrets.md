@@ -353,6 +353,9 @@ From now on, after each restart of `server`, the phone asks you to send.
 
 ## What an attacker gets
 
+This is about secret values. [Security](../SECURITY.md) has the rest: the policy,
+the approvals and a lost device.
+
 | If this is broken into | The attacker gets | The attacker does not get |
 |---|---|---|
 | A process that runs as you, for example an agent | Your gateway token, so calls with your grants on that machine. It can stage a policy. | A secret value. An approval, a load or a relay, which need a proof on the phone. |
