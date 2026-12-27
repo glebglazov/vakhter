@@ -5,7 +5,8 @@ import SwiftUI
 import VakhterKit
 
 /// The panel with the requests that wait. It comes to the front without the
-/// keyboard, so what the owner types goes on to where they type it.
+/// keyboard, so what the owner types goes on to where they type it. A click
+/// anywhere in it gives it the keyboard.
 @MainActor
 final class RequestPanel: NSObject, NSWindowDelegate {
     private let window: NSPanel
@@ -17,7 +18,7 @@ final class RequestPanel: NSObject, NSWindowDelegate {
         window.title = "vakhter"
         window.level = .floating
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        (window.hidesOnDeactivate, window.isReleasedWhenClosed, window.becomesKeyOnlyIfNeeded) = (false, false, true)
+        (window.hidesOnDeactivate, window.isReleasedWhenClosed) = (false, false)
         let content = NSHostingController(rootView: RequestsView(state: state).environment(model).environment(model as Model))
         content.sizingOptions = .preferredContentSize
         window.contentViewController = content
