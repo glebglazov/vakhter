@@ -144,8 +144,12 @@ The rpId of the approval page: the name that a passkey is made for. By default i
 _Avoid_: domain, RP (for the address itself)
 
 **Notice**:
-A message that the tool gateway sends to the owner's devices when an operation waits, ends, or needs them. It goes to the approval page as a Web Push message, encrypted for the phone, with the nonce and the first line of the gateway's text. It goes to a vakhter app through Apple, which can read it, so there it holds only its kind, the names of gateways, numbers and the nonce (ADR 0075). A tap opens the page of the operation, or the app. A notice is not a proof.
+A message that the tool gateway sends to the owner's devices when an operation waits, ends, or needs them. It goes to the approval page as a Web Push message, encrypted for the phone, with the nonce and the first line of the gateway's text. It goes to a vakhter app through Apple, which can read it, so there Apple reads only its kind, the names of gateways, numbers and the nonce (ADR 0075). The notice of a request also carries whose work asks and for which access, encrypted with the notice key of the app (ADR 0093). A tap opens the page of the operation, or the app. A notice is not a proof.
 _Avoid_: alert, push (for the message itself), approval
+
+**Notice key**:
+The key of one vakhter app on an iPhone or iPad that opens the encrypted words of its notices, and does nothing else. The app gives the public half to each gateway whose notices reach the apps. An app that gave none gets a notice with no such words.
+_Avoid_: push key (that is the Apple push key), encryption key
 
 **Notice hub**:
 The gateway that sends the notices of other gateways, so that the owner needs one Home Screen app and one Apple push key. `notices_to` under `gateway:` names it for all gateways, and `notices_to` in the `gateways:` block names it for one, for example `macbook-tds-1: {notices_to: hetzner-workbench}`. A policy has one of the two forms. The gateway sends it a signed message with the nonce and the first line of the text, and the hub makes the link to the operation page of that gateway. A tap opens that page, which shows its own text and takes the proof. When the hub does not answer in 3 seconds, the gateway sends its own notice.
