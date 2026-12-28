@@ -71,6 +71,9 @@ func printPolicy(pol policy.Policy, stdout io.Writer) {
 				}
 				fmt.Fprintf(stdout, " (with %s)", strings.Join(parts, ", "))
 			}
+			if title, ok := t.Titles[name]; ok {
+				fmt.Fprintf(stdout, " (title %q)", title)
+			}
 			if gateways, ok := t.Gateways[name]; ok {
 				fmt.Fprintf(stdout, " (only on %s)", strings.Join(gateways, ", "))
 			}

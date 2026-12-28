@@ -22,6 +22,8 @@ type Ask struct {
 
 	Tool   string `json:"tool"`
 	Secret string `json:"secret"`
+	Kind   string `json:"kind"`  // of the tool: http, aws or ssh
+	Title  string `json:"title"` // what the secret opens, as the policy says it, or empty
 	Method string `json:"method"`
 	Host   string `json:"host"`
 	Path   string `json:"path"`
@@ -52,7 +54,11 @@ const (
 func (a Ask) Text() string {
 	secret := a.Tool + "/" + a.Secret
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s asks for %s\n\n", a.asker(), secret)
+	opens := secret
+	if a.Title != "" {
+		opens = a.Title + " (" + secret + ")"
+	}
+	fmt.Fprintf(&b, "%s asks for %s\n\n", a.asker(), opens)
 	if a.Command != "" {
 		source := "the vakhter client says"
 		if a.CommandSeen {

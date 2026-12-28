@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/glebglazov/vakhter/internal/secrets"
 	"gopkg.in/yaml.v3"
@@ -199,7 +201,10 @@ type Tool struct {
 	// refuses it when the policy lists more than one. OnGateway drops
 	// the others, so a gateway never holds a secret that is not for it.
 	Gateways map[string][]string
-	File     string
+	// Titles says, by secret name, what the secret opens, in the words of the
+	// owner. It gives no right: only a request for an approval on use shows it.
+	Titles map[string]string
+	File   string
 }
 
 type Caller struct {
@@ -263,6 +268,7 @@ type fileSecret struct {
 	SSHHosts   map[string][]string `yaml:"hosts,omitempty"` // host name -> host keys
 	Namespaces []string            `yaml:"namespaces,omitempty"`
 	Gateways   []string            `yaml:"gateways,omitempty"`
+	Title      string              `yaml:"title,omitempty"`
 	// With is for the secrets of an http tool: more named values.
 	With map[string]string `yaml:"with,omitempty"`
 }
@@ -791,8 +797,36 @@ func checkSecrets(t *Tool, ft fileTool, checkKind func(name string, fs fileSecre
 			}
 			t.Gateways[sname] = names
 		}
+		if fs.Title != "" {
+			if err := checkTitle(fs.Title); err != nil {
+				return fmt.Errorf("policy %s: tool %s: secret %s: title: %w", t.File, t.Name, sname, err)
+			}
+			if t.Titles == nil {
+				t.Titles = map[string]string{}
+			}
+			t.Titles[sname] = fs.Title
+		}
 		// The source has only its name here: placeSecrets finds it when all files are read.
 		t.Secrets[sname] = secrets.Location{Source: secrets.Source{Name: fs.Source}, Reference: secrets.Reference(fs.Reference)}
+	}
+	return nil
+}
+
+// maxTitle keeps a title on one or two lines of a phone.
+const maxTitle = 60
+
+// checkTitle takes one line that shows as it is written.
+func checkTitle(title string) error {
+	if utf8.RuneCountInString(title) > maxTitle {
+		return fmt.Errorf("must have at most %d characters", maxTitle)
+	}
+	if strings.TrimSpace(title) != title {
+		return errors.New("must not start or end with a space")
+	}
+	for _, c := range title {
+		if c == utf8.RuneError || !unicode.IsPrint(c) {
+			return errors.New("must be one line of printable characters")
+		}
 	}
 	return nil
 }

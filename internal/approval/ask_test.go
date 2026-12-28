@@ -19,3 +19,10 @@ func TestNoLineOfACommandPassesForALineOfTheGateway(t *testing.T) {
 		t.Errorf("text:\n%s", text)
 	}
 }
+
+func TestTheTitleOfASecretStandsNextToItsName(t *testing.T) {
+	a := approval.Ask{Caller: "coding", Tool: "ssh", Secret: "workbench", Title: "SSH to the workbench"}
+	if got := a.Text(); !strings.HasPrefix(got, "coding asks for SSH to the workbench (ssh/workbench)\n") {
+		t.Errorf("text:\n%s", got)
+	}
+}

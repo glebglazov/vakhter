@@ -693,6 +693,11 @@ func TestAMarkedGrantGoesOnWhenTheApproverSaysYes(t *testing.T) {
 	r := newRig(t, echoHandler)
 	ap := &fakeApprover{}
 	r.gw.Approver = ap
+	state := r.gw.State()
+	for i := range state.Policy.Tools {
+		state.Policy.Tools[i].Titles = map[string]string{"agent": "GitHub for agents"}
+	}
+	r.gw.Use(state)
 	token, err := r.tokens.Issue("metered", "s-9", "", time.Hour, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -705,6 +710,9 @@ func TestAMarkedGrantGoesOnWhenTheApproverSaysYes(t *testing.T) {
 		t.Fatalf("approver saw %+v", ap.seen)
 	}
 	got := ap.seen[0]
+	if got.Kind != policy.ToolHTTP || got.Title != "GitHub for agents" {
+		t.Errorf("the approver saw the kind %q and the title %q", got.Kind, got.Title)
+	}
 	if got.Caller != "metered" || got.Session != "s-9" || got.Secret != (policy.SecretID{Tool: "github", Name: "agent"}) ||
 		got.Method != "GET" || got.Path != "/issues" || got.Host != "api.github.com" || got.Approval != policy.ApprovalFor(15*time.Minute) ||
 		got.TokenID != callers.TokenID(token) || got.Token == token || got.Token == "" {

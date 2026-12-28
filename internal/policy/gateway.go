@@ -75,6 +75,7 @@ func (t Tool) keep(keep func(gateways []string, loc secrets.Location) bool) (Too
 	kept.SSH = maps.Clone(t.SSH)
 	kept.With = maps.Clone(t.With)
 	kept.Gateways = maps.Clone(t.Gateways)
+	kept.Titles = maps.Clone(t.Titles)
 	for sname, gateways := range t.Gateways {
 		if !keep(gateways, t.Secrets[sname]) {
 			delete(kept.Secrets, sname)
@@ -82,6 +83,7 @@ func (t Tool) keep(keep func(gateways []string, loc secrets.Location) bool) (Too
 			delete(kept.SSH, sname)
 			delete(kept.With, sname)
 			delete(kept.Gateways, sname)
+			delete(kept.Titles, sname)
 		}
 	}
 	if len(kept.Gateways) == 0 {

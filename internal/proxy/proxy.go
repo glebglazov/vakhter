@@ -519,7 +519,8 @@ func (g *Gateway) useGrant(ctx context.Context, state State, h holder, tool poli
 	ask := UseRequest{
 		Caller: who.Name, CallerKind: caller.Kind, Session: who.Session, Label: who.Label,
 		Token: who.Key, TokenID: h.tokenID, TokenEnds: who.Expires,
-		Secret: id, Method: call.Method, Host: call.Host, Path: call.Path, Intent: call.Intent,
+		Secret: id, Kind: tool.Kind, Title: tool.Titles[id.Name],
+		Method: call.Method, Host: call.Host, Path: call.Path, Intent: call.Intent,
 	}
 	if rules := caller.AskRules[id]; len(rules) > 0 && call.req != nil {
 		if rule, asked := askedBy(call.req, rules); asked {

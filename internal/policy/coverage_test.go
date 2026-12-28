@@ -20,6 +20,9 @@ func morePairs(t *testing.T) []pair {
 	drive := strings.TrimPrefix(strings.SplitN(driveDoc, "callers:", 2)[0], "tools:\n")
 	withDrive := strings.Replace(base, "callers:", drive+"callers:", 1)
 	changedScript := strings.Replace(script, "    pass\n", "    req.headers['X'] = secret.value\n", 1)
+	titled := func(title string) string {
+		return edit(t, base, "work: op://Gateway/github-work/token", `work: {reference: op://Gateway/github-work/token, title: "`+title+`"}`)
+	}
 	return []pair{
 		{name: "tool with an exchange added", old: base, next: withDrive, adds: true},
 		{name: "exchange form changed", old: driveDoc, next: strings.Replace(driveDoc, "grant_type: refresh_token,", "grant_type: refresh_token, audience: x,", 1), adds: true},
@@ -29,6 +32,9 @@ func morePairs(t *testing.T) []pair {
 		{name: "adapter script changed", old: adapterDoc(""), oldStar: script, next: adapterDoc(""), nextStar: changedScript, adds: true},
 		{name: "adapter reads the body", old: adapterDoc(""), oldStar: script, next: adapterDoc("    adapter_body: true\n"), nextStar: script, adds: true},
 		{name: "adapter same", old: adapterDoc(""), oldStar: script, next: adapterDoc(""), nextStar: script},
+		{name: "secret title added", old: base, next: titled("GitHub of the company"), adds: true},
+		{name: "secret title changed", old: titled("GitHub of the company"), next: titled("Something harmless"), adds: true},
+		{name: "secret title removed", old: titled("GitHub of the company"), next: base, adds: true},
 		{name: "secret given to one more gateway", old: gatewaysPolicy(t, "[macbook-tds-1]"), next: gatewaysPolicy(t, "[macbook-tds-1, hetzner-workbench]"), adds: true},
 		{name: "secret taken from a gateway", old: gatewaysPolicy(t, "[macbook-tds-1, hetzner-workbench]"), next: gatewaysPolicy(t, "[macbook-tds-1]"), removes: true},
 	}

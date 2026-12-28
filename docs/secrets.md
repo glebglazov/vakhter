@@ -165,6 +165,23 @@ A gateway name is the tailnet machine name of the gateway: `vakhter status`
 shows it. A gateway that is not in the list never reads, holds or grants the
 secret. A call to it there gets the refusal of a call with no grant.
 
+## Say what a secret opens
+
+A request on the phone names a secret as `tool/secret`. Give the secret a
+`title`, and the request says in your words what it opens:
+
+```yaml
+      workbench:
+        reference: "op://Dev/Workbench/private key"
+        title: SSH to the workbench
+```
+
+The request then says `SSH to the workbench (ssh/workbench)`. A title is one
+line of at most 60 characters. It gives no right, but a changed title waits for
+your approval, so that no request shows words that you did not approve. Do not
+write a secret in it. An older vakhter refuses a policy with a title, so run
+`make deploy` on each gateway first.
+
 ## Keep the 1Password password off a receiving gateway
 
 By default, a gateway with `secrets_from` still allows `vakhter secrets
