@@ -10,24 +10,24 @@ struct ReadAndTouch<Content: View>: View {
     let isOpen: Bool // the sensor listens only in a window that the owner sees
     @ViewBuilder let text: Content
     let approve: (any SigningKey) async throws -> Void
+    @State private var height: CGFloat = 460
     @State private var isRead = false
     @State private var stopped = false
     @State private var error: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // A long text scrolls, a short one has no empty space.
-            ViewThatFits(in: .vertical) {
-                lines.onAppear { isRead = true }
-                ScrollView {
-                    VStack(spacing: 0) {
-                        lines
-                        Color.clear.frame(height: 1).onScrollVisibilityChange { if $0 { isRead = true } }
-                    }
+            // As high as its text, up to a limit. Not a ViewThatFits: a part of a
+            // point made it change its choice without end, and macOS ended the app.
+            ScrollView {
+                VStack(spacing: 0) {
+                    lines
+                    Color.clear.frame(height: 1).onScrollVisibilityChange { if $0 { isRead = true } }
                 }
-                .onAppear { isRead = false }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { height = $0 }
             }
-            .frame(maxHeight: 460)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(height, 460))
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
             Group {
                 if !isRead {

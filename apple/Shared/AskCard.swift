@@ -5,11 +5,9 @@ import VakhterKit
 /// access, why, and which command. The command is whole, because the owner must
 /// see all of what they approve.
 struct AskCard: View {
-    @Environment(Model.self) private var model
     let ask: Ask
 
     var body: some View {
-        @Bindable var model = model
         Text(verbatim: ask.work).font(.headline)
         Label {
             VStack(alignment: .leading, spacing: 2) {
@@ -26,7 +24,7 @@ struct AskCard: View {
         }
         if !ask.command.isEmpty { command }
         Text(claims).font(.caption).foregroundStyle(.secondary)
-        DisclosureGroup("Details", isExpanded: $model.showsDetails) {
+        DisclosureGroup("Details") {
             VStack(alignment: .leading, spacing: 6) {
                 detail("Caller in the policy", ask.caller)
                 detail("Session", ask.session)
