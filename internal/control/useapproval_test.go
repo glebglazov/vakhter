@@ -357,8 +357,27 @@ func TestTheCommandLineNamesTheScriptAndNotItsInterpreter(t *testing.T) {
 		"/opt/homebrew/bin/kubectl get ns":     "/opt/homebrew/bin/kubectl get ns",
 		"python3":                              "python3",
 	} {
-		if got := commandLine(strings.Fields(argv)); got != want {
+		if got, _ := commandLine(strings.Fields(argv)); got != want {
 			t.Errorf("commandLine(%q) = %q, want %q", argv, got, want)
+		}
+	}
+}
+
+func TestTheCommandLineShowsAllThatAShellWouldTake(t *testing.T) {
+	for _, c := range []struct {
+		argv []string
+		want string
+		cut  int
+	}{
+		{[]string{"rm", "a b"}, "rm 'a b'", 0},
+		{[]string{"rm", "a", "b", ""}, "rm a b ''", 0},
+		{[]string{"echo", "it's", "$HOME"}, `echo 'it'\''s' '$HOME'`, 0},
+		{[]string{"python3", "-c", "import os\r\nprint(1)"}, "python3 -c 'import os\nprint(1)'", 0},
+		{[]string{"echo", "a\u202eb\x1b[2Jc"}, "echo 'a b [2Jc'", 0},
+		{[]string{strings.Repeat("é", commandLen+5)}, "'" + strings.Repeat("é", commandLen-1), 8 - 1},
+	} {
+		if got, cut := commandLine(c.argv); got != c.want || cut != c.cut {
+			t.Errorf("commandLine(%.40q) = %.60q, %d; want %.60q, %d", c.argv, got, cut, c.want, c.cut)
 		}
 	}
 }

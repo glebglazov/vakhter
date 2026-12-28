@@ -177,6 +177,10 @@ The agent says (not checked): read the open PRs of this repository
 Approve, and this session may use github/you for 15m.
 ```
 
+The command is there as a shell takes it: whole, with its quotes and its line
+breaks. Each further line of it starts with `|`. After 4,000 characters the
+request says how many are missing.
+
 The gateway holds the call for 30 seconds. When you approve in that time, the
 call goes through. When you do not, the call gets 403, and the request stays
 open on the phone for 60 seconds. A retry after you approve goes through

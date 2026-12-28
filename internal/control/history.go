@@ -18,10 +18,11 @@ import (
 // few approvals in it would take a read of all of it.
 
 const (
-	// maxHistory and maxHistoryText keep the file, and the answer to an app,
-	// below about 2 MB.
 	maxHistory     = 500
-	maxHistoryText = 4000
+	maxHistoryText = 4000 // of an entry with no ask, whose command has its own limit
+	// maxHistorySize keeps the answer to an app below about 2 MB. With many long
+	// commands the history then has fewer entries.
+	maxHistorySize = 2_000_000
 )
 
 type history struct {
@@ -56,12 +57,27 @@ func (s *Server) remember(p approve.Past) {
 		return
 	}
 	h.past = append(h.past, p)
-	if n := len(h.past) - maxHistory; n > 0 {
+	if n := tooOld(h.past); n > 0 {
 		h.past = slices.Clone(h.past[n:])
 	}
 	if err := writeJSON(s.historyPath(), h.past); err != nil {
 		s.logf("the history of approvals: %v", err)
 	}
+}
+
+// tooOld is how many of the oldest entries must go.
+func tooOld(past []approve.Past) int {
+	size := 0
+	for i, p := range slices.Backward(past) {
+		size += len(p.Text)
+		if p.Ask != nil {
+			size += 2 * len(p.Ask.Text()) // the answer has the facts and the words
+		}
+		if len(past)-i > maxHistory || size > maxHistorySize {
+			return i + 1
+		}
+	}
+	return 0
 }
 
 // pastAnswer is the whole history, the newest first.
@@ -70,6 +86,11 @@ func (s *Server) pastAnswer() approve.HistoryAnswer {
 	defer s.history.mu.Unlock()
 	out := approve.HistoryAnswer{Past: append([]approve.Past{}, s.history.past...)}
 	slices.Reverse(out.Past)
+	for i, p := range out.Past {
+		if p.Ask != nil {
+			out.Past[i].Text = p.Ask.Text()
+		}
+	}
 	return out
 }
 
@@ -77,6 +98,9 @@ func (s *Server) pastAnswer() approve.HistoryAnswer {
 // the ID of its version, which the other gateways also keep.
 func (s *Server) rememberPending(p *pendingOp, given given, proven bool) {
 	past := approve.Past{ID: p.nonce, Kind: approve.PastRequest, Text: p.text, Asked: p.asked.Unix()}
+	if p.ask != nil {
+		past.Ask, past.Text = p.ask, "" // pastAnswer writes the words again
+	}
 	if p.offer != nil {
 		past.Kind = approve.PastPolicy
 	}

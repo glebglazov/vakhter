@@ -449,6 +449,7 @@ type pendingOp struct {
 	nonce     string
 	challenge []byte
 	text      string
+	ask       *approval.Ask // for an approval on use; text says the same
 	asked     time.Time
 	expires   time.Time
 	accepts   []policy.ProofKind
@@ -532,7 +533,7 @@ func (s *Server) awaitProof(ctx context.Context, prep prepared, by string, gone 
 		wait = s.cfg.PolicyWait
 		offer = &approve.PolicyOffer{Files: prep.offer.Files, Here: append(slices.Clone(prep.offer.Here), by)}
 	}
-	p, err := s.newPendingOffer(text, accepts, wait, offer)
+	p, err := s.addPending(&pendingOp{text: text, accepts: accepts, offer: offer}, wait)
 	if err != nil {
 		return given{}, err
 	}
@@ -567,19 +568,18 @@ func (s *Server) awaitProof(ctx context.Context, prep prepared, by string, gone 
 // newPending makes an operation that waits for a proof of one of accepts for
 // ttl, and lists it where the approval page and the apps find it.
 func (s *Server) newPending(text string, accepts []policy.ProofKind, ttl time.Duration) (*pendingOp, error) {
-	return s.newPendingOffer(text, accepts, ttl, nil)
+	return s.addPending(&pendingOp{text: text, accepts: accepts}, ttl)
 }
 
-func (s *Server) newPendingOffer(text string, accepts []policy.ProofKind, ttl time.Duration, offer *approve.PolicyOffer) (*pendingOp, error) {
+// addPending gives p its nonce and its end, and shows it to the approvers.
+func (s *Server) addPending(p *pendingOp, ttl time.Duration) (*pendingOp, error) {
 	challenge := make([]byte, 32)
 	if _, err := rand.Read(challenge); err != nil {
 		return nil, err
 	}
-	now := s.cfg.Now()
-	p := &pendingOp{
-		nonce: base64.RawURLEncoding.EncodeToString(challenge), challenge: challenge, text: text, accepts: accepts, offer: offer,
-		asked: now, expires: now.Add(ttl), proven: make(chan struct{}),
-	}
+	p.nonce, p.challenge = base64.RawURLEncoding.EncodeToString(challenge), challenge
+	p.asked = s.cfg.Now()
+	p.expires, p.proven = p.asked.Add(ttl), make(chan struct{})
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
 	s.pending[p.nonce] = p

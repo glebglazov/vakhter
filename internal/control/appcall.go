@@ -224,7 +224,7 @@ func (s *Server) appRequests() []approve.AppRequest {
 	out := []approve.AppRequest{}
 	for _, p := range s.pending {
 		if !p.isProven && now.Before(p.expires) && slices.Contains(p.accepts, policy.App) {
-			out = append(out, approve.AppRequest{Nonce: p.nonce, Text: p.text, Expires: p.expires.Unix(), Policy: p.offer})
+			out = append(out, approve.AppRequest{Nonce: p.nonce, Text: p.text, Expires: p.expires.Unix(), Policy: p.offer, Ask: p.ask})
 		}
 	}
 	slices.SortFunc(out, func(a, b approve.AppRequest) int {
@@ -266,9 +266,9 @@ func (s *Server) takeApproval(from roster.Approver, body json.RawMessage) error 
 	return err
 }
 
-// approveRequest is the proof of an app for one pending operation. The words
-// that the approver signed must be the words of the operation, so an app that
-// showed something else approves nothing.
+// approveRequest is the proof of an app for one pending operation. What the
+// approver signed must be the facts or the words of the operation, so an app
+// that showed something else approves nothing.
 func (s *Server) approveRequest(signed approval.Signed) (string, error) {
 	who, ok := s.rosterNow().Approver(signed.By)
 	if !ok {
@@ -288,7 +288,14 @@ func (s *Server) approveRequest(signed approval.Signed) (string, error) {
 		if p.offer != nil {
 			return errors.New("this vakhter app cannot approve a policy change: install its new version")
 		}
-		if r.Text != p.text {
+		switch {
+		case r.Ask == nil:
+		case r.Text != "":
+			return errors.New("the app signed both the facts and the words")
+		case p.ask == nil || *r.Ask != *p.ask:
+			return errors.New("the app signed other facts than the facts of this operation")
+		}
+		if r.Ask == nil && r.Text != p.text {
 			return errors.New("the app signed other words than the words of this operation")
 		}
 		if !s.appsReady() {

@@ -142,7 +142,8 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest, in intent) (*useAsk, err
 	case !s.passkeyReady():
 		return nil, fmt.Errorf("%w: nobody can approve here yet (sudo vakhter setup)", proxy.ErrCannotAsk)
 	}
-	p, err := s.newPending(askOf(r, in).Text(), kinds, s.cfg.ProofWait)
+	facts := askOf(r, in)
+	p, err := s.addPending(&pendingOp{text: facts.Text(), ask: &facts, accepts: kinds}, s.cfg.ProofWait)
 	if err != nil {
 		return nil, err
 	}
@@ -201,8 +202,8 @@ func (s *Server) auditUse(outcome audit.Outcome, r proxy.UseRequest, in intent, 
 func askOf(r proxy.UseRequest, in intent) approval.Ask {
 	a := approval.Ask{
 		Harness: harness(r.Session), Caller: r.Caller, Label: r.Label, Session: r.Session,
-		Tool: r.Secret.Tool, Secret: r.Secret.Name, Method: r.Method, Host: r.Host, Path: printable(r.Path, 60), Rule: r.Rule,
-		Command: in.command, CommandSeen: in.seen, Folder: in.folder, Reason: in.reason,
+		Tool: r.Secret.Tool, Secret: r.Secret.Name, Method: r.Method, Host: r.Host, Path: printable(r.Path, pathLen), Rule: r.Rule,
+		Command: in.command, CommandCut: in.cut, CommandSeen: in.seen, Folder: in.folder, Reason: in.reason,
 		Scope: approval.AskSession, Hold: int64(r.Approval.Hold() / time.Second),
 	}
 	if a.Harness == "" {

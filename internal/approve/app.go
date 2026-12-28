@@ -83,12 +83,16 @@ type Approval struct {
 }
 
 // AppRequest is an operation that waits for an app. The app signs its nonce and
-// its text in an approval.Request. With a Policy it signs a policy version with
+// its Ask in an approval.Request, or its Text when it has no Ask or the app does
+// not know a field of it. With a Policy it signs a policy version with
 // those files.
 type AppRequest struct {
 	Nonce   string `json:"nonce"`
 	Text    string `json:"text"`
 	Expires int64  `json:"expires"` // Unix seconds
+
+	// Ask is the call of a command that waits. Text says the same.
+	Ask *approval.Ask `json:"ask,omitempty"`
 
 	Policy *PolicyOffer `json:"policy,omitempty"`
 }
@@ -111,13 +115,15 @@ const (
 // approved, and not that the operation then worked.
 type Past struct {
 	// ID is the same on each gateway for a signed policy or roster version.
-	ID      string `json:"id"`
-	Kind    string `json:"kind"`
-	Text    string `json:"text"`
-	Asked   int64  `json:"asked,omitempty"` // Unix seconds; zero: the approval came here ready
-	Ended   int64  `json:"ended"`
-	Outcome string `json:"outcome"`
-	By      string `json:"by,omitempty"` // the device or passkey that approved
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	Text string `json:"text"`
+	// Ask is what the Text says, for the call of a command.
+	Ask     *approval.Ask `json:"ask,omitempty"`
+	Asked   int64         `json:"asked,omitempty"` // Unix seconds; zero: the approval came here ready
+	Ended   int64         `json:"ended"`
+	Outcome string        `json:"outcome"`
+	By      string        `json:"by,omitempty"` // the device or passkey that approved
 }
 
 // HistoryAnswer is the newest first.

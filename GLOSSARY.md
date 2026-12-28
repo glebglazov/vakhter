@@ -319,6 +319,10 @@ _Avoid_: elevation, step-up, unlock
 What one command tells the tool gateway about itself before it calls a tool: its command line, its folder, its reason and its session label. `vakhter run` and `vakhter aws credentials` register it when `VAKHTER_REASON` is set, and the gateway gives an ID. Each call of the command carries the ID after a `~` in its gateway token (`vkt_…~i7f3a#work`), or in the header `Vakhter-Intent` for the gateway's own AWS and SSH endpoints. A request for an approval on use shows the intent. An intent is kept in memory for 8 hours, and only the token that registered it can use it.
 _Avoid_: context, justification
 
+**Ask**:
+The facts of one approval on use: who asks, for which secret, the command, the folder, the call, the reason, and what an approval gives. The gateway makes them safe to show and sends them to the apps next to the words that it writes from them. An approver signs the ask, or the words (ADR 0090).
+_Avoid_: payload, request details
+
 **Reason**:
 Why a command runs, in the words of the agent: the value of `VAKHTER_REASON`. It is a claim, and the request for an approval on use shows it under "The agent says (not checked)". A call of an agent that uses a marked grant with no reason gets 403 at once, and no request goes to the phone. A human caller with no reason gets the request with "No reason given."
 _Avoid_: justification, purpose
@@ -332,7 +336,7 @@ The record of each API call through the tool gateway: who called, which tool, wh
 _Avoid_: access log, journal
 
 **History**:
-How each request to the owner ended on one gateway: approved, expired or cancelled, when, and by which device. It has the signed versions of the policy and the roster too. The vakhter apps join the histories of all gateways. It holds the last 500 entries; the audit log is the full record.
+How each request to the owner ended on one gateway: approved, expired or cancelled, when, and by which device. It has the signed versions of the policy and the roster too. The vakhter apps join the histories of all gateways. It holds the last 500 entries, or fewer when many commands were long; the audit log is the full record.
 _Avoid_: approval log, activity
 
 **Gateway CA**:
