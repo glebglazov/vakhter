@@ -137,6 +137,7 @@ type Server struct {
 	intents *intents      // what the commands that call tools said about themselves
 
 	rmu   sync.Mutex // the relay: sends that wait for a proof, and open asks
+	askMu sync.Mutex // held while an ask goes out, so that both gateways agree which is the newest
 	relay relayState
 
 	hub hubLast // the last answer of the notice hub
@@ -469,6 +470,8 @@ type given struct {
 	// versions are what an app gave for a policy change: the version that it
 	// signed, after those that this gateway may have missed.
 	versions []approval.Signed
+	// signed is what an app signed for any other operation.
+	signed *approval.Signed
 }
 
 var (
@@ -575,6 +578,12 @@ func (s *Server) newPendingOffer(text string, accepts []policy.ProofKind, ttl ti
 	if _, err := rand.Read(challenge); err != nil {
 		return nil, err
 	}
+	return s.addPending(challenge, text, accepts, ttl, offer), nil
+}
+
+// addPending makes an operation wait for the proof over challenge, which no
+// other operation may have.
+func (s *Server) addPending(challenge []byte, text string, accepts []policy.ProofKind, ttl time.Duration, offer *approve.PolicyOffer) *pendingOp {
 	now := s.cfg.Now()
 	p := &pendingOp{
 		nonce: base64.RawURLEncoding.EncodeToString(challenge), challenge: challenge, text: text, accepts: accepts, offer: offer,
@@ -584,7 +593,7 @@ func (s *Server) newPendingOffer(text string, accepts []policy.ProofKind, ttl ti
 	defer s.pmu.Unlock()
 	s.pending[p.nonce] = p
 	s.apps.wake()
-	return p, nil
+	return p
 }
 
 // dropPending ends a pending operation, and takes its notice back from each
