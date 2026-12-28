@@ -66,6 +66,8 @@ type prepared struct {
 //	             one-use token of the link: the person has seen the address
 //	secrets.needs no proof: it lists references, which are pointers
 //	secrets.load a proof: it takes the values of the secrets that the owner reads
+//	secrets.sync no proof: it only makes other gateways ask, and each send
+//	             still needs a proof
 //	source.set   root (sudo is its proof)
 //	notices.key  root (sudo is its proof): keeps the Apple push key
 //	app.call     no proof of its own: a call of the Mac app, with its signature
@@ -103,6 +105,7 @@ var ops = map[string]op{
 	"audit.read":      {prepare: prepareAuditRead},
 	"secrets.needs":   {prepare: prepareSecretsNeeds},
 	"secrets.load":    {prepare: prepareSecretsLoad},
+	"secrets.sync":    {prepare: prepareSecretsSync},
 	"pair.start":      {prepare: preparePairStart, rootOnly: true},
 	"pair.confirm":    {prepare: preparePairConfirm, rootOnly: true},
 	"vault.handoff":   {prepare: prepareVaultHandoff, rootOnly: true},
