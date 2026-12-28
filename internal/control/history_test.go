@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -79,7 +80,7 @@ func TestTheHistoryTellsWhoApprovedAndWhatEnded(t *testing.T) {
 		t.Errorf("no answer: %+v", g)
 	}
 	if g := got[1]; g.ID != req.Nonce || g.Kind != approve.PastRequest || g.Outcome != approve.PastApproved || g.By != "iphone" ||
-		g.Text != req.Text || g.Asked == 0 || g.Ended < g.Asked {
+		g.Text != req.Text || g.Ask == nil || *g.Ask != *req.Ask || g.Asked == 0 || g.Ended < g.Asked {
 		t.Errorf("approved: %+v", g)
 	}
 
@@ -135,6 +136,26 @@ func TestAPolicyVersionHasOneIDInTheHistoryOfEachGateway(t *testing.T) {
 		got := p.phone.history(p.macURL, p.macKey.Public())
 		return got[0].Outcome == approve.PastCancelled && got[0].Kind == approve.PastPolicy
 	})
+}
+
+func TestLongCommandsLeaveTheHistoryWithFewerEntries(t *testing.T) {
+	_, r, _, _ := pairedMac(t)
+	long := &approval.Ask{Command: strings.Repeat("é", commandLen)}
+	for i := range maxHistory {
+		r.srv.history.past = append(r.srv.history.past, approve.Past{ID: fmt.Sprint(i), Ask: long})
+	}
+	r.srv.remember(approve.Past{ID: "new", Ask: long})
+	past := r.srv.pastAnswer()
+	answer, err := json.Marshal(past)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(past.Past); n < 50 || past.Past[0].ID != "new" || len(answer) > maxHistorySize*11/10 {
+		t.Errorf("%d entries in %d bytes", n, len(answer))
+	}
+	if !strings.Contains(past.Past[0].Text, long.Command) {
+		t.Error("the history does not have the whole command")
+	}
 }
 
 func TestTheHistoryHasALimit(t *testing.T) {

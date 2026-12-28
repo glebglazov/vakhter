@@ -210,7 +210,7 @@ approved. It also has the changes of the policy and of the list.
 | Nobody approved in time | The request ended with no answer |
 | Cancelled | The command stopped before an approval, or the gateway stopped |
 
-Each gateway keeps its last 500 entries, from the first start of a vakhter that has
+Each gateway keeps its last 500 entries, or fewer when many commands were long, from the first start of a vakhter that has
 this. The app keeps none, so a computer that is off is missing, and the app names
 it. `sudo vakhter audit` on that computer has more.
 

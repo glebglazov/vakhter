@@ -246,7 +246,7 @@ func (s *Server) RelayAsk(signed gatewaykey.Signed) error {
 		s.dropPending(old.p)
 	}
 	rs := &relaySend{
-		p:     s.addPending(sendChallenge(msg.Nonce, to), sendText(values, msg.From), accepts, relayWait, nil),
+		p:     s.openPending(&pendingOp{challenge: sendChallenge(msg.Nonce, to), text: sendText(values, msg.From), accepts: accepts}, relayWait),
 		nonce: msg.Nonce, to: to, replaced: make(chan struct{}),
 	}
 	s.relay.sends[msg.From] = rs

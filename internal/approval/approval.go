@@ -35,11 +35,13 @@ type Signed struct {
 	Sig  []byte `json:"sig"`  // ECDSA with SHA-256, in DER
 }
 
-// Request is the body of KindRequest: one operation on one gateway.
+// Request is the body of KindRequest: one operation on one gateway. It has the
+// Ask or the Text, whichever the app showed.
 type Request struct {
-	Gateway gatewaykey.PublicKey `json:"gateway"` // so it fits no other gateway
-	Nonce   string               `json:"nonce"`   // one use
-	Text    string               `json:"text"`    // the exact words that the app showed
+	Gateway gatewaykey.PublicKey `json:"gateway"`        // so it fits no other gateway
+	Nonce   string               `json:"nonce"`          // one use
+	Text    string               `json:"text,omitempty"` // the exact words of the gateway
+	Ask     *Ask                 `json:"ask,omitempty"`
 }
 
 // Message is what the approve key signs: a fixed first line, the kind on a

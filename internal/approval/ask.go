@@ -11,27 +11,30 @@ import (
 // Ask is the facts of one call that waits for an approval on use: who asks,
 // for which secret, with which command, and what an approval gives. The
 // command, the folder, the reason and the label are claims of the caller,
-// which the gateway made safe to show.
+// which the gateway made safe to show. An app writes its words from an Ask, and
+// signs the Ask. So its JSON always has each field, also an empty one: Go and
+// Swift then write the same fields.
 type Ask struct {
-	Harness string // the agent program, such as claude; empty: not known
-	Caller  string
-	Label   string // the name that the agent session gave itself, or empty
-	Session string
+	Harness string `json:"harness"` // the agent program, such as claude; empty: not known
+	Caller  string `json:"caller"`
+	Label   string `json:"label"` // the name that the agent session gave itself, or empty
+	Session string `json:"session"`
 
-	Tool   string
-	Secret string
-	Method string
-	Host   string
-	Path   string
-	Rule   string // the ask rule that the call matched, or empty
+	Tool   string `json:"tool"`
+	Secret string `json:"secret"`
+	Method string `json:"method"`
+	Host   string `json:"host"`
+	Path   string `json:"path"`
+	Rule   string `json:"rule"` // the ask rule that the call matched, or empty
 
-	Command     string
-	CommandSeen bool // the gateway read the command from the kernel
-	Folder      string
-	Reason      string
+	Command     string `json:"command"`      // as a shell takes it, with its line breaks
+	CommandCut  int    `json:"command_cut"`  // how many characters of its end are missing
+	CommandSeen bool   `json:"command_seen"` // the gateway read the command from the kernel
+	Folder      string `json:"folder"`
+	Reason      string `json:"reason"`
 
-	Scope AskScope
-	Hold  int64 // seconds; 0: until the command or the token ends
+	Scope AskScope `json:"scope"`
+	Hold  int64    `json:"hold"` // seconds; 0: until the command or the token ends
 }
 
 // AskScope is what the approval of an Ask covers.
@@ -55,7 +58,13 @@ func (a Ask) Text() string {
 		if a.CommandSeen {
 			source = "seen by the gateway"
 		}
-		fmt.Fprintf(&b, "Command (%s): %s\n", source, a.Command)
+		// A mark on each further line, so that no line of a command passes for
+		// one of the gateway.
+		fmt.Fprintf(&b, "Command (%s): %s", source, strings.ReplaceAll(a.Command, "\n", "\n  | "))
+		if a.CommandCut > 0 {
+			fmt.Fprintf(&b, "…\n(%d more characters are missing here)", a.CommandCut)
+		}
+		b.WriteString("\n")
 	}
 	if a.Folder != "" {
 		fmt.Fprintf(&b, "Folder: %s\n", a.Folder)

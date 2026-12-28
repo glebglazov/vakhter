@@ -24,8 +24,9 @@ import (
 // the gateway read from the kernel itself.
 type intent struct {
 	token   string // callers.Identity.Key of the token that registered it
-	command string
-	seen    bool // the gateway read the command from the kernel
+	command string // as shellLine gives it
+	cut     int    // how many characters of its end are missing
+	seen    bool   // the gateway read the command from the kernel
 	folder  string
 	reason  string
 	label   string // empty: the label of the token counts
@@ -39,8 +40,10 @@ const (
 	intentLife = 8 * time.Hour
 	// maxIntents keeps a caller that registers in a loop from filling memory.
 	maxIntents = 10000
-	// The longest reason, command, folder and label that an approval shows.
-	reasonLen, commandLen, folderLen, labelLen = 140, 200, 120, 120
+	// The longest reason, folder, label and path that an approval shows.
+	reasonLen, folderLen, labelLen, pathLen = 140, 120, 120, 200
+	// commandLen is long, for the owner must see all of what they approve.
+	commandLen = 4000
 )
 
 type intents struct {
@@ -103,13 +106,16 @@ func prepareIntentRegister(s *Server, peer Peer, args json.RawMessage) (prepared
 		if err != nil {
 			return nil, errors.New("the gateway token is not valid")
 		}
-		in := intent{token: who.Key, command: commandLine(a.Command), folder: clean(a.Folder, folderLen), reason: clean(a.Reason, reasonLen), label: clean(a.Label, labelLen)}
+		in := intent{token: who.Key, folder: clean(a.Folder, folderLen), reason: clean(a.Reason, reasonLen), label: clean(a.Label, labelLen)}
 		if harnessName.MatchString(a.Harness) {
 			in.harness = a.Harness
 		}
-		if argv, ok := peerArgs(peer.PID, a.Parent); ok {
-			in.command, in.seen = commandLine(argv), true
+		argv, seen := peerArgs(peer.PID, a.Parent)
+		if !seen {
+			argv = a.Command
 		}
+		in.command, in.cut = commandLine(argv)
+		in.seen = seen
 		id, err := s.intents.add(in, now)
 		if err != nil {
 			return nil, err
@@ -141,13 +147,39 @@ func peerArgs(pid int, parent bool) ([]string, bool) {
 // interpreter with the script's path after it, so the kernel gives
 // ".../Python /opt/homebrew/bin/aws eks get-token"; the owner typed "aws eks
 // get-token". The interpreter is dropped and the script is named by its file
-// name, so the cut at commandLen keeps the arguments.
-func commandLine(argv []string) string {
+// name. It also gives how many characters are missing after commandLen.
+func commandLine(argv []string) (line string, cut int) {
 	if len(argv) > 1 && interpreter.MatchString(filepath.Base(argv[0])) && !strings.HasPrefix(argv[1], "-") {
 		argv = append([]string{filepath.Base(argv[1])}, argv[2:]...)
 	}
-	return clean(strings.Join(argv, " "), commandLen)
+	line = strings.TrimSpace(strings.Map(func(c rune) rune {
+		if c != '\n' && (c == utf8.RuneError || !unicode.IsPrint(c)) {
+			return ' '
+		}
+		return c
+	}, strings.ReplaceAll(shellLine(argv), "\r\n", "\n")))
+	if r := []rune(line); len(r) > commandLen {
+		return string(r[:commandLen]), len(r) - commandLen
+	}
+	return line, 0
 }
+
+// shellLine is argv as a person types it in a shell, with quotes around each
+// argument that needs them. Without the quotes, two different commands could
+// show as the same line.
+func shellLine(argv []string) string {
+	out := make([]string, len(argv))
+	for i, a := range argv {
+		if !plainWord.MatchString(a) {
+			a = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		}
+		out[i] = a
+	}
+	return strings.Join(out, " ")
+}
+
+// plainWord is an argument that a shell takes as it is.
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
 
 // interpreter matches the programs that run a script named by their first
 // argument, with or without a version: python3.14, node, ruby, bash.

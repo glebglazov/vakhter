@@ -280,16 +280,25 @@ func TestAnAppApprovesACallWithNoPasskey(t *testing.T) {
 	}
 	req := got.Requests[0]
 
+	if req.Ask == nil || req.Ask.Text() != req.Text {
+		t.Fatalf("the facts do not say what the text says: %+v", req)
+	}
+	otherFacts := *req.Ask
+	otherFacts.Hold++
+
 	stranger := approvaltest.NewKey(t)
-	good := approval.Request{Gateway: mac, Nonce: req.Nonce, Text: req.Text}
+	good := approval.Request{Gateway: mac, Nonce: req.Nonce, Ask: req.Ask}
 	other, words := good, good
-	other.Gateway, words.Text = p.hzKey.Public(), "coding asks for nothing"
+	other.Gateway, words.Ask, words.Text = p.hzKey.Public(), nil, "coding asks for nothing"
 	for name, s := range map[string]approval.Signed{
 		"the read key":     a.read.Sign(approval.KindRequest, good),
 		"a stranger":       stranger.Sign(approval.KindRequest, good),
 		"another gateway":  a.approve.Sign(approval.KindRequest, other),
 		"other words":      a.approve.Sign(approval.KindRequest, words),
 		"a policy":         a.approve.Sign(approval.KindPolicy, good),
+		"other facts":      a.approve.Sign(approval.KindRequest, approval.Request{Gateway: mac, Nonce: req.Nonce, Ask: &otherFacts}),
+		"facts and words":  a.approve.Sign(approval.KindRequest, approval.Request{Gateway: mac, Nonce: req.Nonce, Ask: req.Ask, Text: req.Text}),
+		"nothing":          a.approve.Sign(approval.KindRequest, approval.Request{Gateway: mac, Nonce: req.Nonce}),
 		"an unknown nonce": a.approve.Sign(approval.KindRequest, approval.Request{Gateway: mac, Nonce: "x", Text: req.Text}),
 	} {
 		if ans, status := a.call(url, mac, approve.AppApprove, s); status != 200 || ans.Error == "" {
