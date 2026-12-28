@@ -19,6 +19,8 @@ vakhter doctor
 - [Getting started](docs/getting-started.md): the first run, step by step.
 - [Using vakhter](docs/using.md): daily use, and what to do on each error.
 - [The vakhter app](docs/app.md): approve on an iPhone, iPad or Mac.
+- [How vakhter works between your devices](docs/how-it-works.md): what travels
+  between your computers and devices, and who checks it.
 - [Secrets](docs/secrets.md): how a secret gets to a gateway, and what each
   way protects against.
 - [Security](SECURITY.md): who can approve what, how to choose a safe setup, and

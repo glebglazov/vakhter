@@ -267,8 +267,9 @@ twice. You can turn off its notices there.
 ## Rename a device
 
 Swipe an iPhone or iPad to the left in the list of devices and press
-**Rename**. It keeps its keys, so you pair nothing again. A Mac app has the
-name of its computer, so you cannot rename it.
+**Rename**. It keeps its keys, so you pair nothing again. The new name
+[goes to your other devices](how-it-works.md) through the gateways. A Mac app
+has the name of its computer, so you cannot rename it.
 
 ## Take something off
 
