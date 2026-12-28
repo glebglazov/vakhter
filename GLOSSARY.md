@@ -268,8 +268,12 @@ Two tool gateways that `make sandbox` starts apart from the installed one, with 
 _Avoid_: test mode, dev gateway, demo
 
 **Relay**:
-The send of the owner secrets of one tool gateway by another. `secrets_from` in the `gateways:` block names the sending gateway, for example `hetzner-workbench: {secrets_from: macbook-tds-1}`. The receiving gateway asks the sending one when it has owner secrets that are not loaded. The sending gateway shows a notice, and after one proof it sends the values, sealed to the ask key. The receiving gateway takes a value only for a secret that its policy grants from the same source and reference. The sending gateway loads and holds these secrets, but it never serves them.
-_Avoid_: sync, replication, mirror
+The send of the owner secrets of one tool gateway by another. `secrets_from` in the `gateways:` block names the sending gateway, for example `hetzner-workbench: {secrets_from: macbook-tds-1}`. The receiving gateway asks the sending one when it has owner secrets that are not loaded. The sending gateway shows a notice, and after one proof it sends the values, sealed to the ask key. The receiving gateway takes a value only for a secret that its policy grants from the same source and reference. A loaded secret gets a new value only when the receiving gateway itself finds the approval of the vakhter app good. The sending gateway loads and holds these secrets, but it never serves them.
+_Avoid_: replication, mirror, and sync for the relay itself
+
+**Secrets sync**:
+The order of the owner, `vakhter secrets sync` on the sending gateway, that makes each receiving gateway start a relay now, also when it misses no secret. It carries no secret. Each send still needs its own approval, and an agent cannot run the command.
+_Avoid_: push, refresh (a refresh reads the source again)
 
 **Ask key**:
 The X25519 key pair that a receiving gateway makes for one relay ask. The ask carries its public half, signed with the gateway key. The sending gateway seals the values to it, so only the process that made the ask can open them. The private half stays only in memory, and goes when the ask closes or the gateway restarts.

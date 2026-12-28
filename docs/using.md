@@ -346,6 +346,13 @@ This needs no restart:
 vakhter secrets load --refresh
 ```
 
+When other gateways get their secrets from this one, send them the new values
+too. You approve each send in the app:
+
+```sh
+vakhter secrets sync
+```
+
 `sudo vakhter setup` and `sudo vakhter doctor --fix` hand the loaded secrets
 to the new gateway (the handoff), so they need no load. [Secrets](secrets.md)
 tells how secrets get to a gateway, and how one gateway sends them to

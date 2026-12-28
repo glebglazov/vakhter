@@ -116,6 +116,28 @@ the traffic and a later theft of a gateway key give no value
 When the sending gateway does not answer, the receiving gateway asks again
 after 30 seconds, then after double the wait each time, up to 10 minutes.
 
+### Send rotated secrets to the other gateways
+
+A gateway asks only when a secret is missing. After you rotate a secret, load
+it on the sending gateway and start the relay from there:
+
+<!-- journey: skip it needs the vakhter app, and these gateways use passkeys -->
+```sh
+vakhter secrets load --refresh
+vakhter secrets sync
+```
+
+Each gateway that names this one in `secrets_from` then asks at once, and the
+vakhter app shows one request for each. After your approval, the receiving
+gateway replaces its values and sends a notice with their count.
+
+The receiving gateway checks your approval itself before it replaces a loaded
+secret. When it cannot, it takes only the secrets that it misses. This is so
+when a gateway approves with passkeys, or runs an older vakhter
+([ADR 0090](adr/0090-the-source-can-start-a-relay-and-the-asker-checks-the-approval-itself.md)).
+
+An agent cannot run `vakhter secrets sync`.
+
 ## Keep a secret on some gateways only
 
 The gateway with the least protection decides how safe a secret is. Give a
@@ -363,7 +385,7 @@ the approvals and a lost device.
 | Root on a gateway whose source is `read_by: gateway` | The secret zero, so each secret of the Gateway vault, also the ones that no policy grants. The loaded values in memory. | Your Private vault, which the service account cannot read. |
 | Root on a gateway whose source is `read_by: owner` | The values that are loaded in memory now. | A value after the next restart, until you load again. Your 1Password session outside a load. |
 | Root on the receiving gateway | The values that its policy grants it, in memory. | The secrets that `gateways` keeps on other gateways. Your 1Password session. The pages of what waits on `mac`, which answer only approver devices ([ADR 0053](adr/0053-only-an-approver-device-reads-the-pages-of-what-waits.md)). |
-| Root on the sending gateway | The values in its memory: its own secrets, and the owner secrets that it holds for the receiving gateway. | The secrets that no policy grants to either gateway. |
+| Root on the sending gateway | The values in its memory: its own secrets, and the owner secrets that it holds for the receiving gateway. It can put other values into a send that you approve, and into the secrets that the receiving gateway misses. | The secrets that no policy grants to either gateway. |
 | A backup of the disk | The secret zero of each `read_by: gateway` source. | Any owner value: it is never on a disk. |
 | A recording of the relay traffic, and later a gateway key | Nothing: the ask key is gone after the send. | |
 
