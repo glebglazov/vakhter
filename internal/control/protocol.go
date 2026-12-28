@@ -92,6 +92,12 @@ type IntentArgs struct {
 	// Parent: the command is the parent of the process that registers, as
 	// the AWS CLI is of vakhter aws credentials.
 	Parent bool `json:"parent,omitempty"`
+	// Label is the name of the work that the command is for. It can change
+	// while the agent session runs, so it wins over the label of the token.
+	Label string `json:"label,omitempty"`
+	// Harness is the agent program, such as claude, when the name of the
+	// session does not tell it.
+	Harness string `json:"harness,omitempty"`
 }
 
 // IntentResult gives the ID that the calls of the command carry.

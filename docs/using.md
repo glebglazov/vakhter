@@ -77,12 +77,18 @@ In the session, `vakhter run` and the shims get a token of the caller
 itself. Claude Code with no agent shim is also an agent session, because it
 sets `CLAUDECODE=1` and `CLAUDE_CODE_SESSION_ID`.
 
-Two variables tell the person about the agent's call:
+These variables tell the person about the agent's call:
 
 - `VAKHTER_REASON` tells why the command runs. The phone shows it under "The
   agent says (not checked)".
-- `VAKHTER_LABEL` names the session on the phone. Without it, the phone shows
-  the name of the tmux session of the harness.
+- `VAKHTER_LABEL` names the session on the phone.
+- `VAKHTER_LABEL_COMMAND` is a shell command that prints the name. vakhter runs
+  it for each command that gives a reason, so a name that changes in another
+  tool is always the newest one. It has 1 second, and only its first line
+  counts. Set it once in your shell settings, not in the agent.
+
+`VAKHTER_LABEL` wins over `VAKHTER_LABEL_COMMAND`. With neither, or when the
+command prints nothing, the phone shows the name of the tmux session.
 
 ```sh
 VAKHTER_REASON='read the open PRs of this repository' gh pr list

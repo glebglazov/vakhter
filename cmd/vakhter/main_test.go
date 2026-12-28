@@ -519,6 +519,52 @@ func runWithIntent(t *testing.T) (env []string, errOut string) {
 	return env, errOut
 }
 
+func TestTheLabelComesFromTheVariableThenTheCommandThenNothing(t *testing.T) {
+	for _, c := range []struct {
+		name, want string
+		environ    []string
+	}{
+		{"the variable wins", "mine", []string{"VAKHTER_LABEL=mine", "VAKHTER_LABEL_COMMAND=echo other"}},
+		{"the first line of the command", "Fix: the login", []string{"VAKHTER_LABEL_COMMAND=printf '\\n Fix: the login \\nmore\\n'"}},
+		{"a command that fails", "", []string{"VAKHTER_LABEL_COMMAND=echo half; exit 1"}},
+		{"no token and no reason for the command", "[]", []string{"VAKHTER_LABEL_COMMAND=echo \"[$VAKHTER_TOKEN$VAKHTER_REASON]\"", "VAKHTER_TOKEN=vkt_abc", "VAKHTER_REASON=why"}},
+		{"none", "", nil},
+	} {
+		if got := sessionLabel(context.Background(), c.environ); got != c.want {
+			t.Errorf("%s: label = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestASlowLabelCommandDoesNotHoldTheCommand(t *testing.T) {
+	start := time.Now()
+	if got := sessionLabel(context.Background(), []string{"VAKHTER_LABEL_COMMAND=sleep 20 | cat; echo late"}); got != "" {
+		t.Errorf("label = %q", got)
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("it took %v", took)
+	}
+}
+
+func TestRunSendsTheNewestLabelAndTheHarnessWithEachCommand(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "name")
+	t.Setenv("VAKHTER_REASON", "count the errors")
+	t.Setenv("VAKHTER_LABEL_COMMAND", "cat "+name)
+	got := fakeIntents(t, "i12ab", nil)
+	for _, label := range []string{"First title", "New title"} {
+		os.WriteFile(name, []byte(label+"\n"), 0o600)
+		runWithIntent(t)
+		if last := (*got)[len(*got)-1]; last.Label != label {
+			t.Errorf("label = %q, want %q", last.Label, label)
+		}
+	}
+	for environ, want := range map[string]string{"CLAUDECODE=1": "claude", "CLAUDECODE=1 VAKHTER_SESSION=codex-1f": "", "": ""} {
+		if h := sessionHarness(strings.Fields(environ)); h != want {
+			t.Errorf("%q: harness = %q, want %q", environ, h, want)
+		}
+	}
+}
+
 func TestRunSendsTheReasonAndPutsTheIntentInEachToken(t *testing.T) {
 	t.Setenv("VAKHTER_REASON", "count the errors")
 	got := fakeIntents(t, "i12ab", nil)

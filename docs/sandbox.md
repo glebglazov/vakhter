@@ -37,6 +37,7 @@ run in them. `one` and `two` are the vakhter of each gateway:
 - `one sudo reset --with app` pairs a gateway. There is no real sudo.
 - `one run -- CMD` runs a command through the gateway. Each call of the demo
   tool waits for your approval in the app.
+  `VAKHTER_REASON`, `VAKHTER_LABEL` and `VAKHTER_LABEL_COMMAND` count here too.
 - `one policy stage DIR` and `one policy approve` change the policy of both
   gateways, with your approval in the app. `one policy show` shows it.
 - `one ca trust` starts to use the CA for a new host. It never touches your

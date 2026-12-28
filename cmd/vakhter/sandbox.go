@@ -31,6 +31,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/control"
 	"github.com/glebglazov/vakhter/internal/install"
 	"github.com/glebglazov/vakhter/internal/proc"
+	"github.com/glebglazov/vakhter/internal/proxy"
 	"github.com/glebglazov/vakhter/internal/runenv"
 	"github.com/glebglazov/vakhter/internal/secrets"
 )
@@ -375,7 +376,7 @@ func sandboxDo(ctx context.Context, dir, name string, args []string, c *cli) err
 	for _, kv := range os.Environ() {
 		key, _, _ := strings.Cut(kv, "=")
 		upper := strings.ToUpper(key)
-		if (strings.HasPrefix(upper, "VAKHTER_") && upper != "VAKHTER_REASON") || strings.HasPrefix(upper, "XDG_") ||
+		if (strings.HasPrefix(upper, "VAKHTER_") && !slices.Contains(sandboxKeeps, upper)) || strings.HasPrefix(upper, "XDG_") ||
 			strings.HasSuffix(upper, "_PROXY") || upper == "SSL_CERT_FILE" || upper == "SSH_AUTH_SOCK" {
 			os.Unsetenv(key)
 		}
@@ -386,6 +387,9 @@ func sandboxDo(ctx context.Context, dir, name string, args []string, c *cli) err
 	userKeychain = runBundle{} // never the login keychain of this computer
 	return run(ctx, args, c)
 }
+
+// sandboxKeeps are the variables with which a command tells about itself.
+var sandboxKeeps = []string{proxy.ReasonVar, labelVar, labelCommandVar}
 
 func freeLoopback() (string, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

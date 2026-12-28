@@ -320,7 +320,7 @@ A mark on a grant or on an ask rule, written in the caller's `ask` (old name `ap
 _Avoid_: elevation, step-up, unlock
 
 **Intent**:
-What one command tells the tool gateway about itself before it calls a tool: its command line, its folder and its reason. `vakhter run` and `vakhter aws credentials` register it when `VAKHTER_REASON` is set, and the gateway gives an ID. Each call of the command carries the ID after a `~` in its gateway token (`vkt_…~i7f3a#work`), or in the header `Vakhter-Intent` for the gateway's own AWS and SSH endpoints. A request for an approval on use shows the intent. An intent is kept in memory for 8 hours, and only the token that registered it can use it.
+What one command tells the tool gateway about itself before it calls a tool: its command line, its folder, its reason and its session label. `vakhter run` and `vakhter aws credentials` register it when `VAKHTER_REASON` is set, and the gateway gives an ID. Each call of the command carries the ID after a `~` in its gateway token (`vkt_…~i7f3a#work`), or in the header `Vakhter-Intent` for the gateway's own AWS and SSH endpoints. A request for an approval on use shows the intent. An intent is kept in memory for 8 hours, and only the token that registered it can use it.
 _Avoid_: context, justification
 
 **Reason**:
@@ -328,7 +328,7 @@ Why a command runs, in the words of the agent: the value of `VAKHTER_REASON`. It
 _Avoid_: justification, purpose
 
 **Session label**:
-The name of an agent session that a request for an approval on use shows after its harness: `VAKHTER_LABEL`, or else the name of the tmux session of the harness's pane. `vakhter run` sends it when it gets the session's token, and the token store keeps it. It is a claim.
+The name of an agent session that a request for an approval on use shows after its harness: `VAKHTER_LABEL`, or else what the label command prints (`VAKHTER_LABEL_COMMAND`), or else the name of the tmux session of the harness's pane. Each intent carries it, so a new name counts at the next command. The token of the session also keeps the one of its issue, for a call with no intent. It is a claim.
 _Avoid_: title, topic (for the label)
 
 **Audit log**:

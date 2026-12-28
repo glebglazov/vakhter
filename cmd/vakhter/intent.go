@@ -37,9 +37,13 @@ func registerIntent(ctx context.Context, socket string, environ, command []strin
 		command, _ = proc.Args(os.Getppid())
 	}
 	folder, _ := os.Getwd()
+	label := sessionLabel(ctx, environ) // before the timeout below, which is for the gateway
 	ctx, cancel := context.WithTimeout(ctx, intentWait)
 	defer cancel()
-	res, err := newIntentGateway(socket)(ctx, control.IntentArgs{Token: token, Command: command, Folder: folder, Reason: reason, Parent: parent})
+	res, err := newIntentGateway(socket)(ctx, control.IntentArgs{
+		Token: token, Command: command, Folder: folder, Reason: reason, Parent: parent,
+		Label: label, Harness: sessionHarness(environ),
+	})
 	if err != nil {
 		fmt.Fprintf(warn, "vakhter: the gateway does not know why this command runs: %v\n", err)
 		return ""
