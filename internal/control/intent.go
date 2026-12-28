@@ -29,14 +29,19 @@ type intent struct {
 	seen    bool   // the gateway read the command from the kernel
 	folder  string
 	reason  string
-	label   string // empty: the label of the token counts
-	harness string // empty: the session tells it, or nothing does
+	label   string       // empty: the label of the token counts
+	harness string       // empty: the session tells it, or nothing does
+	process proc.Process // the command itself; not known when the kernel does not show it
 	ends    time.Time
 }
 
+// over says that the command of in ended, so an approval of it serves no more
+// calls. A command that the gateway cannot see ends with its intent.
+func (in intent) over() bool { return in.process.Known() && in.process.Ended() }
+
 const (
-	// intentLife is how long an intent serves the calls of its command. A
-	// restart forgets every intent.
+	// intentLife is how long an intent serves the calls of its command, when
+	// the command does not end before. A restart forgets every intent.
 	intentLife = 8 * time.Hour
 	// maxIntents keeps a caller that registers in a loop from filling memory.
 	maxIntents = 10000
@@ -110,7 +115,9 @@ func prepareIntentRegister(s *Server, peer Peer, args json.RawMessage) (prepared
 		if harnessName.MatchString(a.Harness) {
 			in.harness = a.Harness
 		}
-		argv, seen := peerArgs(peer.PID, a.Parent)
+		pid := commandPID(peer.PID, a.Parent)
+		in.process, _ = proc.Find(pid)
+		argv, seen := argsOf(pid)
 		if !seen {
 			argv = a.Command
 		}
@@ -127,17 +134,25 @@ func prepareIntentRegister(s *Server, peer Peer, args json.RawMessage) (prepared
 // harnessName is the form of a harness in a session name and in an intent.
 var harnessName = regexp.MustCompile(`^[a-z]{1,16}$`)
 
-// peerArgs reads the arguments of the peer, or of its parent when the peer is
-// a helper that the command started, such as vakhter aws credentials.
-func peerArgs(pid int, parent bool) ([]string, bool) {
-	if pid <= 0 {
-		return nil, false
+// commandPID is the pid of the command: the peer, which becomes the command
+// with an exec, or its parent when the peer is a helper that the command
+// started, such as vakhter aws credentials. It is 0 when the kernel does not
+// tell.
+func commandPID(peer int, parent bool) int {
+	if peer <= 0 || !parent {
+		return max(peer, 0)
 	}
-	if parent {
-		var err error
-		if pid, err = proc.Parent(pid); err != nil || pid <= 1 {
-			return nil, false
-		}
+	pid, err := proc.Parent(peer)
+	if err != nil || pid <= 1 {
+		return 0
+	}
+	return pid
+}
+
+// argsOf reads the arguments of a process, when the kernel gives them.
+func argsOf(pid int) ([]string, bool) {
+	if pid == 0 {
+		return nil, false
 	}
 	argv, err := proc.Args(pid)
 	return argv, err == nil && len(argv) > 0

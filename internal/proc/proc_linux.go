@@ -49,18 +49,39 @@ func UID(pid int) (int, error) {
 	return int(st.Uid), nil
 }
 
-// Parent reads the fourth field of /proc/<pid>/stat. The second field is the
-// program name in parentheses and can hold spaces, so the count starts after
-// the last ')'.
+// Parent gives the pid of the process that started pid.
 func Parent(pid int) (int, error) {
-	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	fields, err := stat(pid)
 	if err != nil {
 		return 0, err
 	}
+	return strconv.Atoi(fields[1])
+}
+
+// started gives the start time of pid in clock ticks since the boot.
+func started(pid int) (int64, error) {
+	fields, err := stat(pid)
+	if err != nil {
+		return 0, err
+	}
+	if fields[0] == "Z" || fields[0] == "X" {
+		return 0, errEnded
+	}
+	return strconv.ParseInt(fields[19], 10, 64)
+}
+
+// stat reads /proc/<pid>/stat from its third field, the state, to its 22nd,
+// the start time, and on. The second field is the program name in parentheses
+// and can hold spaces, so the count starts after the last ')'.
+func stat(pid int) ([]string, error) {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return nil, err
+	}
 	s := string(raw)
 	fields := strings.Fields(s[strings.LastIndexByte(s, ')')+1:])
-	if len(fields) < 2 {
-		return 0, errors.New("bad /proc stat")
+	if len(fields) < 20 {
+		return nil, errors.New("bad /proc stat")
 	}
-	return strconv.Atoi(fields[1])
+	return fields, nil
 }

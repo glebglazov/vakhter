@@ -88,7 +88,9 @@ func (s *Server) Require(ctx context.Context, r proxy.UseRequest) error {
 	in, ok := s.intents.get(r.Intent, r.Token, s.cfg.Now())
 	switch r.Approval.Scope() {
 	case policy.ScopeCommand:
-		if ok {
+		// A process that the command left behind is not the command. Its call
+		// asks each time, like a call that names no command.
+		if ok && !in.over() {
 			key.intent = r.Intent
 		}
 	case policy.ScopeReason:

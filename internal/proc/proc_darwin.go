@@ -82,3 +82,18 @@ func UID(pid int) (int, error) {
 	}
 	return int(k.Eproc.Ucred.Uid), nil
 }
+
+// zombie is SZOMB of sys/proc.h.
+const zombie = 5
+
+// started gives the start time of pid in microseconds.
+func started(pid int) (int64, error) {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return 0, err
+	}
+	if k.Proc.P_stat == zombie {
+		return 0, errEnded
+	}
+	return k.Proc.P_starttime.Nano() / 1000, nil
+}

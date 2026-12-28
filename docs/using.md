@@ -139,8 +139,9 @@ The marks are:
 - a duration, for example `15m`: after the approval, the token holds the
   grant for that time.
 - `session`: the token holds the grant until it ends.
-- `command`: only the calls of the same command hold the grant. Each other
-  command asks again. A call with no `VAKHTER_REASON` has no intent, so it
+- `command`: only the calls of the same command hold the grant, until the
+  command ends. Each other command asks again. A process that the command
+  leaves behind asks each time. A call with no `VAKHTER_REASON` has no intent, so it
   asks each time.
 - `reason`, or `reason` with a duration, for example `reason 30m`: the
   commands of the token that give the same reason hold the grant, until the
