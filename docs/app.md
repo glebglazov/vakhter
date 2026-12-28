@@ -264,6 +264,12 @@ turned them on there. The app still shows each request while it is open.
 If you also have the approval page on your Home Screen, you get each request
 twice. You can turn off its notices there.
 
+## Rename a device
+
+Swipe an iPhone or iPad to the left in the list of devices and press
+**Rename**. It keeps its keys, so you pair nothing again. A Mac app has the
+name of its computer, so you cannot rename it.
+
 ## Take something off
 
 Swipe a computer or a device to the left in the app. A computer that you take

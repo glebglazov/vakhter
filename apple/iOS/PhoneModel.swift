@@ -53,6 +53,12 @@ final class PhoneModel: Model {
         return Proposal(roster: r, lines: ChangeText.lines(from: chain.roster, to: r))
     }
 
+    func proposal(renaming a: Roster.Approver, to name: String) throws -> Proposal {
+        guard let chain = book?.chain else { throw Failure("This device has no list yet.") }
+        let r = try chain.next(knowing: book?.policy?.chain, renaming: a, to: name)
+        return Proposal(roster: r, lines: ChangeText.lines(from: chain.roster, to: r))
+    }
+
     func proposal(repairing other: Chain) throws -> Proposal {
         guard let chain = book?.chain else { throw Failure("This device has no list yet.") }
         let r = try chain.repair(with: other, knowing: book?.policy?.chain)

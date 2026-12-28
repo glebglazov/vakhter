@@ -18,7 +18,7 @@ ADR 0072 defines the roster and ADR 0073 the pairing. This ADR says what the app
 
 **A change counts when one gateway took it.** Else the app throws it away. The app then sends it to each gateway that it reaches, and the gateways send it to each other.
 
-**After a split, the app proposes one version that names both.** It has what either side added, and not what either side took off. The owner reads the difference and signs.
+**After a split, the app proposes one version that names both.** It has what either side added, and not what either side took off. A key says what is the same device or computer, so a new name on one side does not bring back what the other side took off. The owner reads the difference and signs.
 
 **The app refuses a code with the name of a listed gateway and another key.** A false computer can draw such a code. The owner must take the old one off first.
 
