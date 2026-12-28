@@ -1,12 +1,15 @@
 package control
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdh"
 	"crypto/hpke"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +18,7 @@ import (
 
 	"github.com/glebglazov/vakhter/internal/approval"
 	"github.com/glebglazov/vakhter/internal/approve"
+	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
 )
 
@@ -99,6 +103,50 @@ func TestOnlyTheAppCanReadWhatARequestIsAbout(t *testing.T) {
 	now.Approvers = nil
 	if sealed, _ := again.seal(now, approval.Ask{}, "mac", "n"); len(sealed) != 0 {
 		t.Error("an app off the roster gets the words")
+	}
+}
+
+// readAlong gives fn the message in each call to the hub.
+type readAlong struct {
+	http.RoundTripper
+	fn func(message string)
+}
+
+func (r readAlong) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Path == "/relay/notice" {
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		var signed gatewaykey.Signed
+		if err := json.Unmarshal(body, &signed); err != nil {
+			return nil, err
+		}
+		r.fn(string(signed.Payload))
+	}
+	return r.RoundTripper.RoundTrip(req)
+}
+
+func TestTheHubCannotReadARequestThatOnlyTheAppsApprove(t *testing.T) {
+	got := make(chan string, 4)
+	h := newAppleHub(t, noPasskey, func(c *Config) {
+		client := *c.RelayClient
+		client.Transport = readAlong{client.Transport, func(m string) { got <- m }}
+		c.RelayClient = &client
+	})
+	key, _ := noticeKeyOf(t)
+	h.app.call(h.macURL, h.macKey.Public(), approve.AppNoticeKey, key)
+	go h.mac.srv.Require(t.Context(), useRequest("tok-aaaa", policy.ApprovalFor(10*time.Minute)))
+	h.apple.Next(t)
+	message := <-got
+	if !strings.Contains(message, `"sealed"`) {
+		t.Errorf("no encrypted words: %s", message)
+	}
+	for _, word := range []string{"openai", "coding"} {
+		if strings.Contains(message, word) {
+			t.Errorf("the hub can read %q: %s", word, message)
+		}
 	}
 }
 

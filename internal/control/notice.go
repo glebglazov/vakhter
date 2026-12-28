@@ -64,7 +64,8 @@ type notices struct {
 // notice is what the phones show, or take away. A gateway with a notice hub
 // sends exactly this to the hub, so this is all that the hub gets: never the
 // full text of an operation, and never a value. Title and Body are for the
-// approval page, whose notices are encrypted for the phone.
+// approval page: the hub encrypts them for the phone, so it can read them. A
+// request that only the apps approve leaves them empty.
 type notice struct {
 	Op    string `json:"op,omitempty"` // the nonce of the operation; empty: the root of the page
 	Title string `json:"title,omitempty"`
@@ -186,8 +187,10 @@ func (s *Server) Notices() int {
 // it itself, so that the close goes the same way.
 func (s *Server) notify(p *pendingOp) <-chan string {
 	n := s.noticeFor(p, requestWaits)
-	n.Title = "Approve with your passkey"
-	n.Body = cut(firstLine(p.text), noticeBodyLimit)
+	if !n.NoPage { // the hub can read these two
+		n.Title = "Approve with your passkey"
+		n.Body = cut(firstLine(p.text), noticeBodyLimit)
+	}
 	n.TTL = ttlSeconds(p.expires.Sub(s.cfg.Now()))
 	if n.App != nil && p.ask != nil {
 		var err error
