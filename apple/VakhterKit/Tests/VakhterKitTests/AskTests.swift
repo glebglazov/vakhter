@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import VakhterKit
@@ -97,4 +98,18 @@ private func ask(_ change: [String: Any]) throws -> Ask {
     #expect(try access("reason", session: "s").left(at: now) == "until the session ends")
     #expect(try access("session").left(at: now) == "until its token ends")
     #expect(try [0, 1, 2].map { try access("command", uses: $0).calls } == ["no call yet", "1 call", "2 calls"])
+}
+
+private struct NoticeExample: Decodable { let key: Data, gateway: String, request: String, words: Data, ask: Ask }
+
+@Test func theWordsOfANoticeOpenOnlyForTheirRequest() throws {
+    let e: NoticeExample = try examples("notices.json")
+    let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: e.key)
+    let ask = try openWords(e.words, gateway: e.gateway, request: e.request, key: key)
+    #expect(ask == e.ask)
+    #expect(ask.notice(on: e.gateway) == "Claude Code asks for GitHub of the company on mac.")
+    #expect(throws: (any Error).self) { try openWords(e.words, gateway: e.gateway, request: "n-2", key: key) }
+    #expect(throws: (any Error).self) { try openWords(e.words, gateway: "server", request: e.request, key: key) }
+    #expect(throws: (any Error).self) { try openWords(e.words, gateway: e.gateway, request: e.request, key: P256.KeyAgreement.PrivateKey()) }
+    #expect(throws: (any Error).self) { try openWords(e.words.prefix(40), gateway: e.gateway, request: e.request, key: key) }
 }

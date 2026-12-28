@@ -75,7 +75,8 @@ func startSimulators(ctx context.Context, source, dir string, types []string, lo
 	fmt.Fprintln(log, "Building the app ...")
 	if _, err := tool(ctx, "xcodebuild", "-quiet", "-project", filepath.Join(apple, "Vakhter.xcodeproj"), "-scheme", "Vakhter",
 		"-destination", "generic/platform=iOS Simulator", "-derivedDataPath", products,
-		"PRODUCT_BUNDLE_IDENTIFIER="+sandboxAppID, "ONLY_ACTIVE_ARCH=YES", "ARCHS=arm64", "build"); err != nil {
+		"PRODUCT_BUNDLE_IDENTIFIER="+sandboxAppID+"$(APP_ID_SUFFIX)", // of the extension
+		"ONLY_ACTIVE_ARCH=YES", "ARCHS=arm64", "build"); err != nil {
 		return nil, err
 	}
 	var sims simulators

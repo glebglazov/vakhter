@@ -9,7 +9,33 @@
 /* Begin PBXBuildFile section */
 		5AFE00000000000000000001 /* VakhterKit in Frameworks */ = {isa = PBXBuildFile; productRef = 5AFE00000000000000000002 /* VakhterKit */; };
 		5AFE00000000000000000020 /* VakhterKit in Frameworks */ = {isa = PBXBuildFile; productRef = 5AFE00000000000000000021 /* VakhterKit */; };
+		5AFE00000000000000000030 /* VakhterKit in Frameworks */ = {isa = PBXBuildFile; productRef = 5AFE00000000000000000031 /* VakhterKit */; };
+		5AFE00000000000000000032 /* NoticeWords.appex in Embed Extensions */ = {isa = PBXBuildFile; fileRef = 5AFE00000000000000000033 /* NoticeWords.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		5AFE00000000000000000034 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 5AFE0000000000000000000D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5AFE00000000000000000035;
+			remoteInfo = NoticeWords;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		5AFE00000000000000000036 /* Embed Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				5AFE00000000000000000032 /* NoticeWords.appex in Embed Extensions */,
+			);
+			name = "Embed Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		5AFE00000000000000000003 /* Vakhter.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Vakhter.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -18,6 +44,9 @@
 		5AFE00000000000000000015 /* Vakhter.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Vakhter.entitlements; sourceTree = "<group>"; };
 		5AFE00000000000000000022 /* Vakhter.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Vakhter.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5AFE00000000000000000023 /* VakhterMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VakhterMac.entitlements; sourceTree = "<group>"; };
+		5AFE00000000000000000033 /* NoticeWords.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NoticeWords.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		5AFE00000000000000000037 /* NoticeWords.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NoticeWords.entitlements; sourceTree = "<group>"; };
+		5AFE00000000000000000038 /* NoticeWords.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = NoticeWords.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -34,6 +63,11 @@
 		5AFE00000000000000000024 /* Mac */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Mac;
+			sourceTree = "<group>";
+		};
+		5AFE00000000000000000039 /* NoticeWords */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = NoticeWords;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -55,6 +89,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5AFE0000000000000000003A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5AFE00000000000000000030 /* VakhterKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -63,6 +105,9 @@
 			children = (
 				5AFE00000000000000000004 /* Config.xcconfig */,
 				5AFE00000000000000000014 /* Info.plist */,
+				5AFE00000000000000000039 /* NoticeWords */,
+				5AFE00000000000000000037 /* NoticeWords.entitlements */,
+				5AFE00000000000000000038 /* NoticeWords.plist */,
 				5AFE00000000000000000015 /* Vakhter.entitlements */,
 				5AFE00000000000000000016 /* Shared */,
 				5AFE00000000000000000023 /* VakhterMac.entitlements */,
@@ -75,6 +120,7 @@
 		5AFE00000000000000000008 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				5AFE00000000000000000033 /* NoticeWords.appex */,
 				5AFE00000000000000000003 /* Vakhter.app */,
 				5AFE00000000000000000022 /* Vakhter.app */,
 			);
@@ -91,10 +137,12 @@
 				5AFE0000000000000000000B /* Sources */,
 				5AFE00000000000000000006 /* Frameworks */,
 				5AFE0000000000000000000C /* Resources */,
+				5AFE00000000000000000036 /* Embed Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				5AFE0000000000000000003B /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				5AFE00000000000000000016 /* Shared */,
@@ -132,6 +180,29 @@
 			productReference = 5AFE00000000000000000022 /* Vakhter.app */;
 			productType = "com.apple.product-type.application";
 		};
+		5AFE00000000000000000035 /* NoticeWords */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5AFE0000000000000000003C /* Build configuration list for PBXNativeTarget "NoticeWords" */;
+			buildPhases = (
+				5AFE0000000000000000003D /* Sources */,
+				5AFE0000000000000000003A /* Frameworks */,
+				5AFE0000000000000000003E /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				5AFE00000000000000000039 /* NoticeWords */,
+			);
+			name = NoticeWords;
+			packageProductDependencies = (
+				5AFE00000000000000000031 /* VakhterKit */,
+			);
+			productName = NoticeWords;
+			productReference = 5AFE00000000000000000033 /* NoticeWords.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -159,6 +230,7 @@
 			targets = (
 				5AFE00000000000000000009 /* Vakhter */,
 				5AFE00000000000000000026 /* VakhterMac */,
+				5AFE00000000000000000035 /* NoticeWords */,
 			);
 		};
 /* End PBXProject section */
@@ -172,6 +244,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		5AFE00000000000000000029 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5AFE0000000000000000003E /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -195,7 +274,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5AFE0000000000000000003D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		5AFE0000000000000000003B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 5AFE00000000000000000035 /* NoticeWords */;
+			targetProxy = 5AFE00000000000000000034 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		5AFE00000000000000000010 /* Debug */ = {
@@ -329,6 +423,52 @@
 			};
 			name = Release;
 		};
+		5AFE0000000000000000003F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5AFE00000000000000000004 /* Config.xcconfig */;
+			buildSettings = {
+				APP_ID_SUFFIX = .NoticeWords;
+				CODE_SIGN_ENTITLEMENTS = NoticeWords.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = NoticeWords.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = vakhter;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited)$(APP_ID_SUFFIX)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		5AFE00000000000000000040 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5AFE00000000000000000004 /* Config.xcconfig */;
+			buildSettings = {
+				APP_ID_SUFFIX = .NoticeWords;
+				CODE_SIGN_ENTITLEMENTS = NoticeWords.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = NoticeWords.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = vakhter;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited)$(APP_ID_SUFFIX)";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -359,6 +499,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		5AFE0000000000000000003C /* Build configuration list for PBXNativeTarget "NoticeWords" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5AFE0000000000000000003F /* Debug */,
+				5AFE00000000000000000040 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -374,6 +523,10 @@
 			productName = VakhterKit;
 		};
 		5AFE00000000000000000021 /* VakhterKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = VakhterKit;
+		};
+		5AFE00000000000000000031 /* VakhterKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = VakhterKit;
 		};

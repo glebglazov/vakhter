@@ -117,6 +117,8 @@ type Server struct {
 	approvers *proof.Approvers
 	notices   notices
 	apple     *apple
+	// noticeKeys is there on each gateway, and apple works only on the hub.
+	noticeKeys *noticeKeys
 	// key signs what this gateway sends to another gateway, and the policy of
 	// the other gateway lists its public half.
 	key gatewaykey.Key
@@ -218,6 +220,9 @@ func New(cfg Config) (*Server, error) {
 	s.shared.Store(&sharedPolicy{})
 	if s.apple, err = newApple(cfg, s.logf); err != nil {
 		return nil, fmt.Errorf("notices through Apple: %w", err)
+	}
+	if s.noticeKeys, err = openNoticeKeys(cfg.State); err != nil {
+		s.logf("notices: the keys of the apps: %v", err)
 	}
 	s.loadHistory()
 	if err := s.loadRoster(); err != nil {

@@ -17,10 +17,11 @@ final class PhoneModel: Model {
     private(set) var noNotices: String?
     /// The computers that have the push address of this device, since the start.
     @ObservationIgnored private var haveAddress: Set<String> = []
+    @ObservationIgnored private var haveNoticeKey: Set<String> = []
 
     override func startAgain() {
         super.startAgain()
-        (digits, haveAddress) = (nil, [])
+        (digits, haveAddress, haveNoticeKey) = (nil, [], [])
     }
 
     // MARK: Changes of the roster
@@ -160,6 +161,13 @@ final class PhoneModel: Model {
         let waits = Set(answer.requests.map(\.nonce))
         await Notices.remove { $0.gateway == g.name && $0.request.map { !waits.contains($0) } ?? false }
         if answer.notices ?? false { giveAddress(to: g, client) }
+        if answer.noticeKey ?? false, haveNoticeKey.insert(g.name).inserted {
+            do {
+                try await client.noticeKey(Notices.key().publicKey)
+            } catch {
+                haveNoticeKey.remove(g.name) // the next answer tries again
+            }
+        }
         if digits?.gateway == g.name { digits = nil } // it answers, so it is paired
     }
 

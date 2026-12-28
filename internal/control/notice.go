@@ -189,6 +189,12 @@ func (s *Server) notify(p *pendingOp) <-chan string {
 	n.Title = "Approve with your passkey"
 	n.Body = cut(firstLine(p.text), noticeBodyLimit)
 	n.TTL = ttlSeconds(p.expires.Sub(s.cfg.Now()))
+	if n.App != nil && p.ask != nil {
+		var err error
+		if n.App.Sealed, err = s.noticeKeys.seal(s.rosterNow(), *p.ask, s.cfg.Name, p.nonce); err != nil {
+			s.logf("notices: a notice goes without its words: %v", err)
+		}
+	}
 	via := make(chan string, 1)
 	go func() { via <- s.tell(n) }()
 	return via

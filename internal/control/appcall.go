@@ -109,6 +109,8 @@ func (s *Server) appCall(ctx context.Context, route string, signed approval.Sign
 		err = s.takeApproval(app, call.Body)
 	case approve.AppPush:
 		err = s.takePushAddress(app, signed.By, call.Body)
+	case approve.AppNoticeKey:
+		err = s.takeNoticeKey(app, signed.By, call.Body)
 	case approve.AppWelcome:
 		err = s.takeMacWelcome(app, call.Body)
 	case approve.AppHistory:
@@ -185,7 +187,7 @@ func (s *Server) pull(ctx context.Context, by approval.KeyID, body json.RawMessa
 		if _, ok := held.now.Reader(by); !ok { // removed while the pull was open
 			return approve.PullAnswer{}, errNotOnRoster
 		}
-		out := approve.PullAnswer{Roster: held.after(has.Roster), Requests: s.appRequests(), Notices: s.apple.ready(), Welcome: welcome}
+		out := approve.PullAnswer{Roster: held.after(has.Roster), Requests: s.appRequests(), Notices: s.apple.ready(), NoticeKey: s.wantsNoticeKey(), Welcome: welcome}
 		p, err := s.appPolicy()
 		if err != nil {
 			s.logf("app: the policy: %v", err)

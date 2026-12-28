@@ -22,8 +22,8 @@ import (
 
 // Notices to the vakhter apps go through Apple, and Apple can read them. So
 // this gateway writes their words itself, from a kind, names of gateways and
-// numbers. The words of a request stay out: the app gets those from the
-// gateway that asks, when a tap opens it.
+// numbers. What a request is about travels beside them, encrypted by the gateway
+// that asks for the one app that shows it.
 
 // appKind is what a notice tells an app.
 type appKind string
@@ -36,13 +36,16 @@ const (
 	sourceQuiet    appKind = "source"
 )
 
-// appNotice is all that Apple gets, with the name of the gateway that sends
-// it and the nonce of the request.
+// appNotice is all that the hub gets for the apps, with the name of the gateway
+// that sends it and the nonce of the request.
 type appNotice struct {
 	Kind    appKind `json:"kind"`
 	Count   int     `json:"count,omitempty"`   // of the secrets that are not loaded
 	Source  string  `json:"source,omitempty"`  // the gateway that must send the secrets
 	Version uint64  `json:"version,omitempty"` // of the policy
+	// Sealed are the words of a request, for each app by its read key. Neither
+	// the hub nor Apple can open them.
+	Sealed map[approval.KeyID][]byte `json:"sealed,omitempty"`
 }
 
 var gatewayName = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
@@ -56,6 +59,11 @@ func (a appNotice) check() error {
 	}
 	if a.Source != "" && !gatewayName.MatchString(a.Source) {
 		return errors.New("with a source that is not a gateway name")
+	}
+	for _, words := range a.Sealed {
+		if len(words) > approval.MaxNoticeWords {
+			return errors.New("with words that are too long for Apple")
+		}
 	}
 	return nil
 }
@@ -92,22 +100,29 @@ type applePayload struct {
 		Level  string `json:"interruption-level,omitempty"`
 		Thread string `json:"thread-id"`
 		Wake   int    `json:"content-available,omitempty"`
+		// Mutable makes iOS start the extension of the app, which puts the Words
+		// in place of the Alert.
+		Mutable int `json:"mutable-content,omitempty"`
 	} `json:"aps"`
 	Gateway string  `json:"gateway"`
 	Kind    appKind `json:"kind"`
 	Request string  `json:"request,omitempty"` // the nonce
+	Words   []byte  `json:"words,omitempty"`   // sealed for the app that gets it
 }
 
-// payload is the notice of the gateway from. The notice that a request is
+// payload is the notice of the gateway from for one app. The notice that a request is
 // closed takes the place of the one that it waits, with no sound and no light.
 // It also wakes the app, which then takes it away; iOS does not always let it.
-func (a appNotice) payload(from, op string) []byte {
+func (a appNotice) payload(from, op string, to approval.KeyID) []byte {
 	p := applePayload{Gateway: from, Kind: a.Kind, Request: op}
 	p.APS.Alert.Title, p.APS.Alert.Body, p.APS.Thread = from, a.words(from), from
 	if a.Kind == requestClosed {
 		p.APS.Level, p.APS.Wake = "passive", 1
 	} else {
 		p.APS.Sound = "default"
+	}
+	if p.Words = a.Sealed[to]; p.Words != nil {
+		p.APS.Mutable = 1
 	}
 	b, _ := json.Marshal(p)
 	return b
@@ -291,7 +306,7 @@ func (a *apple) send(now roster.Roster, from, op string, n appNotice, ttl time.D
 	if len(apps) == 0 {
 		return
 	}
-	push := apns.Push{Payload: n.payload(from, op), Collapse: op, Until: a.now().Add(ttl)}
+	until := a.now().Add(ttl)
 	a.mu.Lock()
 	sender, before, done := a.sender, a.turn[op], make(chan struct{})
 	if op != "" {
@@ -307,7 +322,7 @@ func (a *apple) send(now roster.Roster, from, op string, n appNotice, ttl time.D
 			all.Add(1)
 			go func() {
 				defer all.Done()
-				a.sendOne(sender, app, push)
+				a.sendOne(sender, app, apns.Push{Payload: n.payload(from, op, app.App), Collapse: op, Until: until})
 			}()
 		}
 		all.Wait()
