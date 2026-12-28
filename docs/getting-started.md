@@ -43,7 +43,7 @@ The heading names one of these:
 
 You need these before you start:
 
-- **Go** 1.24 or later, to build vakhter.
+- **Go** 1.26 or later, to build vakhter.
 - **Tailscale** on the Mac, with MagicDNS and HTTPS certificates on for your
   tailnet (in the admin console, on the DNS page). The approval page uses
   the tailnet name and its certificate.

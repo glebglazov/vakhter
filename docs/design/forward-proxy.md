@@ -72,7 +72,7 @@ tools:
 
 ## Packages and their one owner of state
 
-Module `github.com/glebglazov/vakhter`, Go 1.24. Only dependency outside the
+Module `github.com/glebglazov/vakhter`, Go 1.26. Only dependency outside the
 standard library: `gopkg.in/yaml.v3`.
 
 - `internal/policy` owns the tools, the callers and their grants. It reads

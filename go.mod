@@ -1,6 +1,6 @@
 module github.com/glebglazov/vakhter
 
-go 1.24.13
+go 1.26.12
 
 require gopkg.in/yaml.v3 v3.0.1
 
