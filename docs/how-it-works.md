@@ -41,7 +41,8 @@ cannot make one.
 | A request that waits for you | nobody: it only asks | the device reads it from the gateway that asks |
 | Your approval of a request | the device | only to the gateway that asked |
 | A notice | nobody: it approves nothing | from the notice hub, through Apple |
-| The history | nobody | the app reads it from each gateway |
+| The history, and the open accesses | nobody | the app reads them from each gateway |
+| "Close" of an open access | the device, with the key that it reads with | only to the gateway that has it |
 
 ## Follow one change: a new name for a device
 
@@ -122,6 +123,8 @@ off. You read it and approve it, as each other change.
   [your approval](secrets.md).
 - **An approval of a request.** The device signs the text, the gateway and a number
   for one use, so the approval is good nowhere else and only once.
+- **The open accesses.** The app reads them from each gateway, and closes one only
+  there.
 - **The history.** The app reads it from each gateway and joins it.
 
 ## Read more
@@ -132,3 +135,4 @@ off. You read it and approve it, as each other change.
 - The Mac app: [ADR 0076](adr/0076-the-mac-app-approves-and-never-changes-the-roster.md).
 - The policy: [ADR 0078](adr/0078-the-apps-sign-the-policy-and-its-files-travel-with-the-signature.md).
 - The history: [ADR 0085](adr/0085-each-gateway-keeps-a-history-of-approvals-for-the-apps.md).
+- The open accesses: [ADR 0092](adr/0092-the-apps-list-the-open-accesses-and-close-them.md).

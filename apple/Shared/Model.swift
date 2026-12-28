@@ -80,6 +80,7 @@ class Model {
     var showsDetails = false
     private var requests: [String: [AppRequest]] = [:] // by gateway name
     private var policies: [String: GatewayPolicy] = [:] // by gateway name
+    private var accesses: [String: Result<[Access], any Error>] = [:] // by gateway name
     /// By gateway: the newest version that this app brought there.
     @ObservationIgnored private var brought: [String: Hash] = [:]
     @ObservationIgnored private var changes: [String: PolicyChange] = [:] // see change(for:)
@@ -120,7 +121,7 @@ class Model {
     func startAgain() {
         BookStore.delete()
         (book, keys, problem, reach, requests) = (nil, nil, nil, [:], [:])
-        (policies, brought, changes) = ([:], [:], [:])
+        (policies, brought, changes, accesses) = ([:], [:], [:], [:])
     }
 
     /// The keys of this device. A device that is on no roster makes new ones, so
@@ -172,6 +173,52 @@ class Model {
         let signed = try await Signed.make(.request, r, key: key ?? keys.approve, reason: "Approve the request of \(w.gateway.name)")
         try await client(of: w.gateway).approve(signed)
         requests[w.gateway.name]?.removeAll { $0.nonce == w.request.nonce }
+    }
+
+    // MARK: Open accesses
+
+    struct Open: Identifiable {
+        let gateway: Roster.Gateway
+        let access: Access
+        var id: String { "\(gateway.key) \(access.id)" }
+    }
+
+    /// The approvals that still let calls through, the newest first.
+    var open: [Open] {
+        online.flatMap { g in ((try? accesses[g.name]?.get()) ?? []).map { Open(gateway: g, access: $0) } }
+            .sorted { ($0.access.since, $0.id) > ($1.access.since, $1.id) }
+    }
+
+    /// Why the list of a gateway that answers is missing.
+    var openProblems: [(gateway: String, why: String)] {
+        online.compactMap { g in
+            if case .failure(let e) = accesses[g.name] { (g.name, e.localizedDescription) } else { nil }
+        }
+    }
+
+    private var online: [Roster.Gateway] { (book?.roster.gateways ?? []).filter { reach[$0.name] == .online } }
+
+    /// Changes when the open accesses can be others than before.
+    var openTag: [String] { waiting.map(\.id) + online.map(\.name) }
+
+    /// Reads them again and again, for a command or a session can end at any time.
+    func watchOpen() async {
+        while !Task.isCancelled {
+            await withTaskGroup(of: Void.self) { group in
+                for g in online { group.addTask { await self.loadOpen(g) } }
+            }
+            try? await Task.sleep(for: .seconds(15))
+        }
+    }
+
+    private func loadOpen(_ g: Roster.Gateway) async {
+        let answer: Result<[Access], any Error>
+        do { answer = .success(try await client(of: g).openAccesses()) } catch { answer = .failure(error) }
+        if !Task.isCancelled { accesses[g.name] = answer }
+    }
+
+    func close(_ o: Open) async throws {
+        accesses[o.gateway.name] = .success(try await client(of: o.gateway).close(o.access))
     }
 
     // MARK: The policy

@@ -81,3 +81,20 @@ private func ask(_ change: [String: Any]) throws -> Ask {
     for s in ["", "login", "PR gh", "claude code", "ssh login", "iphone"] { #expect(p.fits(s), "\(s)") }
     for s in ["logout", "login zebra"] { #expect(!p.fits(s), "\(s)") }
 }
+
+@Test func anOpenAccessSaysHowLongItStaysOpen() throws {
+    func access(_ scope: String, session: String = "", ends: Int64? = nil, uses: Int = 1) throws -> Access {
+        let facts = try JSONEncoder().encode(ask(["scope": scope, "session": session]))
+        var all: [String: Any] = ["id": "x", "text": "words", "ask": try JSONSerialization.jsonObject(with: facts), "since": 1000, "uses": uses]
+        all["ends"] = ends
+        return try JSONDecoder().decode(Access.self, from: JSONSerialization.data(withJSONObject: all))
+    }
+    let now = Date(timeIntervalSince1970: 1000)
+    #expect(try access("session", ends: 1000 + 700).left(at: now) == "12 minutes left")
+    #expect(try access("session", ends: 1000 + 3600).left(at: now) == "1 hour left")
+    #expect(try access("session", ends: 1000 + 59).left(at: now) == "less than 1 minute left")
+    #expect(try access("command").left(at: now) == "until the command ends")
+    #expect(try access("reason", session: "s").left(at: now) == "until the session ends")
+    #expect(try access("session").left(at: now) == "until its token ends")
+    #expect(try [0, 1, 2].map { try access("command", uses: $0).calls } == ["no call yet", "1 call", "2 calls"])
+}

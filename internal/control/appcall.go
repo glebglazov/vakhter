@@ -113,6 +113,10 @@ func (s *Server) appCall(ctx context.Context, route string, signed approval.Sign
 		err = s.takeMacWelcome(app, call.Body)
 	case approve.AppHistory:
 		body = s.pastAnswer()
+	case approve.AppOpen:
+		body, err = s.openAccesses()
+	case approve.AppClose:
+		body, err = s.closeAccess(app, call.Body)
 	default:
 		err = fmt.Errorf("no route %s", route)
 	}

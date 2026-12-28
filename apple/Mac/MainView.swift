@@ -74,6 +74,7 @@ struct ListView: View {
                     }
                 }
             }
+            OpenSection()
             HistoryLink()
             Section("Computers") {
                 ForEach(model.book?.roster.gateways ?? [], id: \.name) { g in
@@ -111,6 +112,7 @@ struct ListView: View {
             #endif
         }
         .formStyle(.grouped)
+        .task(id: model.openTag) { await model.watchOpen() }
         .sheet(isPresented: Binding { repairs != nil } set: { if !$0 { repairs = nil } }) {
             if let repairs {
                 RepairPolicySheet(other: repairs) { self.repairs = nil }

@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -65,12 +66,12 @@ type useAsk struct {
 
 type useApprovals struct {
 	mu     sync.Mutex
-	given  map[useKey]time.Time // when the owner approved
+	given  map[useKey]*access
 	asking map[useKey]*useAsk
 }
 
 func newUseApprovals() *useApprovals {
-	return &useApprovals{given: map[useKey]time.Time{}, asking: map[useKey]*useAsk{}}
+	return &useApprovals{given: map[useKey]*access{}, asking: map[useKey]*useAsk{}}
 }
 
 // forget ends each approval that the owner gave.
@@ -105,6 +106,7 @@ func (s *Server) Require(ctx context.Context, r proxy.UseRequest) error {
 	select {
 	case <-ask.done:
 		if ask.approved {
+			s.uses.count(key)
 			return nil
 		}
 		return proxy.ErrExpired
@@ -124,8 +126,9 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest, in intent) (*useAsk, err
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	now := s.cfg.Now()
-	if at, ok := u.given[key]; ok {
-		if now.Before(r.Approval.Until(at, r.TokenEnds)) && (key.intent == "" || now.Before(in.ends)) {
+	if a, ok := u.given[key]; ok {
+		if now.Before(r.Approval.Until(a.at, r.TokenEnds)) && (key.intent == "" || now.Before(in.ends)) {
+			a.uses++
 			return nil, nil
 		}
 		delete(u.given, key)
@@ -172,7 +175,9 @@ func (s *Server) finishAsk(key useKey, r proxy.UseRequest, in intent, p *pending
 	u := s.uses
 	u.mu.Lock()
 	if approved && key.lasts(r.Approval) {
-		u.given[key] = s.cfg.Now()
+		now := s.cfg.Now()
+		maps.DeleteFunc(u.given, func(k useKey, a *access) bool { return k.intent != "" && a.commandOver(now) })
+		u.given[key] = &access{id: p.nonce, request: r, intent: in, ask: *p.ask, at: now}
 	}
 	delete(u.asking, key)
 	ask.approved = approved

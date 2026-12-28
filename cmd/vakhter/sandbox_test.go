@@ -166,6 +166,10 @@ func TestTheSandboxPairsAndApproves(t *testing.T) {
 	if err := json.Unmarshal(atOne.call(approve.AppHistory, struct{}{}), &past); err != nil || len(past.Past) < 2 || past.Past[0].Outcome != approve.PastApproved || past.Past[0].ID != r.Nonce {
 		t.Errorf("the history: %v %+v", err, past)
 	}
+	// The mark of the sandbox is command, and the command ended.
+	if got := string(atOne.call(approve.AppOpen, struct{}{})); got != `{"open":[]}` {
+		t.Errorf("open accesses: %s", got)
+	}
 
 	sandbox.Process.Signal(os.Interrupt)
 	stopped = true

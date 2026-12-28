@@ -22,6 +22,11 @@ const (
 	AppWelcome = "/app/welcome"
 	// AppHistory takes nothing, and gives a HistoryAnswer.
 	AppHistory = "/app/history"
+	// AppOpen takes nothing, and gives an OpenAnswer.
+	AppOpen = "/app/open"
+	// AppClose takes a CloseRequest, and gives an OpenAnswer: what is open after
+	// it.
+	AppClose = "/app/close"
 )
 
 // PullRequest is what an app has. The gateway holds the call open until it has
@@ -131,6 +136,29 @@ type HistoryAnswer struct {
 	Past []Past `json:"past"`
 }
 
+// Access is an approval on use that still lets calls through.
+type Access struct {
+	ID   string `json:"id"`   // the nonce of the request that the owner approved
+	Text string `json:"text"` // the request in words
+	// Ask is what the Text says.
+	Ask   approval.Ask `json:"ask"`
+	Since int64        `json:"since"` // Unix seconds, as Ends
+	// Ends is when it ends by itself; zero: with its command or its token.
+	Ends int64 `json:"ends,omitempty"`
+	Uses int   `json:"uses"` // the calls that it let through
+}
+
+// OpenAnswer is the newest first.
+type OpenAnswer struct {
+	Open []Access `json:"open"`
+}
+
+// CloseRequest names the Access that must end now. One that ended already is
+// no error, for the owner has what they asked for.
+type CloseRequest struct {
+	ID string `json:"id"`
+}
+
 // AppBackend is the gateway side of the app routes. The control server
 // implements it.
 type AppBackend interface {
@@ -151,7 +179,7 @@ type AppBackend interface {
 // itself by its signature. A refusal is a 403 with no detail.
 func (s *server) appRoutes(mux *http.ServeMux) {
 	b := s.b
-	for _, route := range []string{AppPull, AppApprove, AppPush, AppWelcome, AppHistory} {
+	for _, route := range []string{AppPull, AppApprove, AppPush, AppWelcome, AppHistory, AppOpen, AppClose} {
 		limit := int64(maxRelayBody)
 		if route == AppApprove {
 			limit = maxPolicyBody
