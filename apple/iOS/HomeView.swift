@@ -8,6 +8,7 @@ struct HomeView: View {
     enum Sheet: Identifiable {
         case add
         case remove(String, (inout Roster) -> Void)
+        case rename(Roster.Approver)
         case repair(Chain)
         case repairPolicy(SharedPolicy)
 
@@ -15,6 +16,7 @@ struct HomeView: View {
             switch self {
             case .add: "add"
             case .remove(let name, _): "remove " + name
+            case .rename(let a): "rename " + a.name
             case .repair: "repair"
             case .repairPolicy(let p): "policy \(p.newest.hash)"
             }
@@ -50,6 +52,7 @@ struct HomeView: View {
                     case .add: AddView()
                     case .remove(let name, let change):
                         ChangeView(title: "Take “\(name)” off") { try model.proposal(change) }
+                    case .rename(let a): RenameView(device: a)
                     case .repair(let other):
                         ChangeView(title: "Repair the list") { try model.proposal(repairing: other) }
                     case .repairPolicy(let other):
@@ -113,12 +116,15 @@ struct HomeView: View {
                         if a.name != model.book?.myName {
                             Button("Take off") { sheet = .remove(a.name) { $0.approvers.removeAll { $0 == a } } }.tint(.red)
                         }
+                        // A Mac app has the name of its computer.
+                        if a.kind == .phone { Button("Rename") { sheet = .rename(a) }.tint(.blue) }
                     }
             }
         } header: {
             Text("Devices that approve")
         } footer: {
             VStack(alignment: .leading) {
+                Text("Swipe a device to the left to rename it or take it off.")
                 if let v = model.book?.chain.newest { Text("List version \(v.roster.version) (\(v.hash.description.prefix(12)))") }
                 PolicyVersionText()
             }

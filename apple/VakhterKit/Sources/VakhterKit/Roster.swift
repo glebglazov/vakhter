@@ -190,20 +190,31 @@ public struct Chain: Equatable, Sendable {
         return r
     }
 
+    /// Gives an approver another name. It keeps its keys, so it needs no new pairing.
+    public func next(knowing policy: PolicyChain? = nil, renaming approver: Roster.Approver, to name: String) throws -> Roster {
+        try next(knowing: policy) { r in
+            r.approvers = r.approvers.map {
+                $0.approve == approver.approve ? .init(name: name, kind: $0.kind, approve: $0.approve, read: $0.read) : $0
+            }
+        }
+    }
+
     /// The version that repairs a split. It has what either side added, and not
     /// what either side took off.
     public func repair(with other: Chain, knowing policy: PolicyChain? = nil) throws -> Roster {
         let shared = zip(versions, other.versions).filter { $0.hash == $1.hash }.last?.0.roster
-        func merge<T: Hashable>(_ list: KeyPath<Roster, [T]>, same: (T, T) -> Bool) -> [T] {
-            let before = Set(shared?[keyPath: list] ?? []), theirs = other.roster[keyPath: list]
-            let ours = roster[keyPath: list].filter { !before.contains($0) || theirs.contains($0) }
-            let added = theirs.filter { t in !before.contains(t) && !ours.contains { same($0, t) } }
+        func merge<T: Hashable, Key: Hashable>(_ list: KeyPath<Roster, [T]>, key: (T) -> Key, same: (T, T) -> Bool) -> [T] {
+            let before = Set(shared?[keyPath: list] ?? []), theirs = other.roster[keyPath: list], mine = roster[keyPath: list]
+            // By key: one side can give a new name to what the other side took off.
+            let off = Set(before.map(key)).subtracting(Set(mine.map(key)).intersection(theirs.map(key)))
+            let ours = mine.filter { !off.contains(key($0)) && (!before.contains($0) || theirs.contains($0)) }
+            let added = theirs.filter { t in !off.contains(key(t)) && !before.contains(t) && !ours.contains { same($0, t) } }
             return ours + added
         }
         let r = Roster(
             version: max(roster.version, other.roster.version) + 1, prev: [newest.hash, other.newest.hash], policy: names(policy),
-            approvers: merge(\.approvers) { $0.name == $1.name || $0.approve == $1.approve },
-            gateways: merge(\.gateways) { $0.name == $1.name || $0.key == $1.key })
+            approvers: merge(\.approvers, key: \.approve) { $0.name == $1.name || $0.approve == $1.approve },
+            gateways: merge(\.gateways, key: \.key) { $0.name == $1.name || $0.key == $1.key })
         try r.check()
         return r
     }

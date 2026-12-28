@@ -64,6 +64,40 @@ func gateway(_ name: String) throws -> Roster.Gateway {
         #expect(b.newest == a.newest)
     }
 
+    @Test func aRenameKeepsTheDevice() async throws {
+        var c = try await start()
+        let r = try c.next(renaming: phone.approver("iPhone"), to: "iPhone 17")
+        #expect(r.approvers == [phone.approver("iPhone 17"), pad.approver("iPad")])
+        #expect(ChangeText.lines(from: c.roster, to: r) == ["“iPhone” is “iPhone 17” now. It is the same device."])
+        #expect(throws: Failure.self) { try c.next(renaming: phone.approver("iPhone"), to: "iPad") }
+        // A device may take the name of one that goes.
+        let both = try c.next { $0.approvers = [pad.approver("iPhone")] }
+        #expect(Set(ChangeText.lines(from: c.roster, to: both)) == [
+            "Take “iPhone” off. It can approve nothing after this.", "“iPad” is “iPhone” now. It is the same device.",
+        ])
+        // The renamed device still signs.
+        try c.append(try await phone.sign(r))
+        try c.append(try await phone.sign(c.next(renaming: phone.approver("iPhone 17"), to: "iPhone")))
+    }
+
+    @Test func aRenameDoesNotBringBackWhatTheOtherSideTookOff() async throws {
+        let base = try await start(), old = Phone()
+        var a = base
+        try a.append(try await phone.sign(a.next { $0.approvers.append(old.approver("old")) }))
+        var b = a
+        try a.append(try await phone.sign(a.next(renaming: old.approver("old"), to: "older")))
+        try b.append(try await pad.sign(b.next { $0.approvers.removeLast() }))
+        #expect(try a.repair(with: b).approvers.count == 2)
+        #expect(try b.repair(with: a).approvers.count == 2)
+
+        // A rename on one side only stays, from either side.
+        var c = base, d = base
+        try c.append(try await phone.sign(c.next(renaming: pad.approver("iPad"), to: "iPad Pro")))
+        try d.append(try await pad.sign(d.next { $0.gateways.append(try! gateway("server")) }))
+        #expect(try Set(c.repair(with: d).approvers.map(\.name)) == ["iPhone", "iPad Pro"])
+        #expect(try Set(d.repair(with: c).approvers.map(\.name)) == ["iPhone", "iPad Pro"])
+    }
+
     @Test func theListOfAnotherOwnerIsNoSplit() async throws {
         var c = try await start()
         let other = try await ChainTests().start()

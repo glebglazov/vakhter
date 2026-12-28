@@ -135,7 +135,8 @@ func (s *Server) signerName(by approval.KeyID) string {
 }
 
 // rosterChange tells what differs between two versions, a line for each device
-// and computer. One with a new key was taken off and added.
+// and computer. One with a new key was taken off and added; one with only a new
+// name was renamed.
 func rosterChange(before, after roster.Roster) string {
 	lines := []string{fmt.Sprintf("List version %d", after.Version), ""}
 	add := func(what string, names []string) {
@@ -143,9 +144,19 @@ func rosterChange(before, after roster.Roster) string {
 			lines = append(lines, what+" "+textdiff.Escape(n))
 		}
 	}
+	for _, d := range after.Approvers {
+		if o, ok := before.Approver(d.Approve.ID()); ok && o.Read == d.Read && o.Kind == d.Kind && o.Name != d.Name {
+			lines = append(lines, "Renamed the device "+textdiff.Escape(o.Name)+" to "+textdiff.Escape(d.Name))
+		}
+	}
+	sameDevice := func(d roster.Approver, list []roster.Approver) bool {
+		return slices.ContainsFunc(list, func(o roster.Approver) bool {
+			return o.Approve == d.Approve && o.Read == d.Read && o.Kind == d.Kind
+		})
+	}
 	devices := func(a, b roster.Roster) (out []string) {
 		for _, d := range a.Approvers {
-			if !slices.Contains(b.Approvers, d) {
+			if !sameDevice(d, b.Approvers) {
 				out = append(out, d.Name)
 			}
 		}

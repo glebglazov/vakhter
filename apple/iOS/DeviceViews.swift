@@ -32,6 +32,40 @@ struct AddDeviceView: View {
     }
 }
 
+/// Gives an iPhone or iPad on the roster another name.
+struct RenameView: View {
+    @Environment(PhoneModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let device: Roster.Approver
+    @State private var name: String
+
+    init(device: Roster.Approver) {
+        self.device = device
+        _name = State(initialValue: device.name)
+    }
+
+    var body: some View {
+        // The keyboard can add a space after a word.
+        let new = name.trimmingCharacters(in: .whitespaces)
+        Form {
+            Section("The new name") { TextField("Name", text: $name) }
+            if !new.isEmpty, new != device.name {
+                switch Result(catching: { try model.proposal(renaming: device, to: new) }) {
+                case .success(let p):
+                    ProposalView(proposal: p) {
+                        try await model.change(p)
+                        dismiss()
+                    }
+                case .failure(let e):
+                    Text(e.localizedDescription).foregroundStyle(.red)
+                }
+            }
+        }
+        .navigationTitle("Rename “\(device.name)”")
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+    }
+}
+
 /// Adds the vakhter app of a Mac. That app gets the list from its own computer,
 /// so there is no scan back.
 struct AddMacView: View {

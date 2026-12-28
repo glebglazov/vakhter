@@ -13,6 +13,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/roster"
 )
 
 func (a *app) history(url string, gw gatewaykey.PublicKey) []approve.Past {
@@ -23,6 +24,21 @@ func (a *app) history(url string, gw gatewaykey.PublicKey) []approve.Past {
 		a.t.Fatalf("history: %d %+v", status, ans)
 	}
 	return out.Past
+}
+
+func TestTheHistoryTellsARenameFromARemoval(t *testing.T) {
+	device := func(name string) roster.Approver {
+		return roster.Approver{Name: name, Kind: roster.Phone, Approve: approvaltest.NewKey(t).Public(), Read: approvaltest.NewKey(t).Public()}
+	}
+	phone, pad := device("iPhone"), device("iPhone 2")
+	renamed := pad
+	renamed.Name = "iPhone"
+	before := roster.Roster{Version: 2, Approvers: []roster.Approver{phone, pad}}
+	after := roster.Roster{Version: 3, Approvers: []roster.Approver{renamed}}
+	want := "List version 3\n\nRenamed the device iPhone 2 to iPhone\nTook off the device iPhone"
+	if got := rosterChange(before, after); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
 }
 
 func TestTheHistoryTellsWhoApprovedAndWhatEnded(t *testing.T) {
