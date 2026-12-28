@@ -75,9 +75,6 @@ class Model {
     var book: Book?
     private(set) var problem: String?
     var reach: [String: Reach] = [:]
-    /// The fold of the card. It is here and not in the card, because the Mac lays each
-    /// text out twice, with and without a scroll view, and shows one of the two.
-    var showsDetails = false
     private var requests: [String: [AppRequest]] = [:] // by gateway name
     private var policies: [String: GatewayPolicy] = [:] // by gateway name
     private var accesses: [String: Result<[Access], any Error>] = [:] // by gateway name
