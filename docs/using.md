@@ -352,6 +352,13 @@ This needs no restart:
 vakhter secrets load --refresh
 ```
 
+When other gateways get their secrets from this one, send them the new values
+too. You approve each send in the app:
+
+```sh
+vakhter secrets sync
+```
+
 `sudo vakhter setup` and `sudo vakhter doctor --fix` hand the loaded secrets
 to the new gateway (the handoff), so they need no load. [Secrets](secrets.md)
 tells how secrets get to a gateway, and how one gateway sends them to
@@ -391,9 +398,9 @@ make deploy DRY_RUN=1
 
 Setup loads the secrets that you read with 1Password. On a Mac, the
 1Password app asks for Touch ID in a window on the Mac screen. If you use the
-terminal from away from the Mac, for example from your phone, turn the app
-off for the deploy. Then op asks for your 1Password account password on the
-terminal:
+terminal from away from the Mac, for example from your phone, press Enter when
+the load waits for the app. Then op asks for your 1Password account password on
+the terminal. To never ask the app, turn it off for the deploy:
 
 ```sh
 OP_BIOMETRIC_UNLOCK_ENABLED=false make deploy

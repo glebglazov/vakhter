@@ -539,8 +539,10 @@ func (d *doctor) checkOwnerAccounts() []finding {
 	if isRoot() {
 		return []finding{{verdict: warn, detail: "not checked: sudo is not your op session", fix: "run vakhter doctor without sudo"}}
 	}
+	// The app can serve an account that the op CLI does not have, so a missing
+	// one fails only when the owner switched the app off.
 	missing := warn
-	if !secrets.AppIntegrationInUse() {
+	if secrets.AppIntegrationOff() {
 		missing = fail
 	}
 	accounts, err := opAccounts(d.ctx)
@@ -555,7 +557,7 @@ func (d *doctor) checkOwnerAccounts() []finding {
 		}
 		detail := src.Account + " is not added to the op CLI"
 		if missing == warn {
-			detail += ", and the 1Password app serves op here"
+			detail += ", so a load works only where the 1Password app can sign op in"
 		}
 		out = append(out, finding{name: "op account of source " + src.Name, verdict: missing, detail: detail, fix: "op account add --address " + src.Account})
 	}

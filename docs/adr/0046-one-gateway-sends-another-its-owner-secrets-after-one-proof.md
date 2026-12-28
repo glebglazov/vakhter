@@ -1,5 +1,7 @@
 # One gateway sends another its owner secrets after one proof
 
+> **Changed by [ADR 0090](0090-the-source-can-start-a-relay-and-the-asker-checks-the-approval-itself.md):** the source can start the ask, a new ask replaces the request that waits, and a loaded secret changes only with an approval of the vakhter app.
+
 This follows [ADR 0045](0045-a-secret-names-the-gateways-that-load-it.md). `hetzner-workbench` uses owner secrets, for example the owner's GitHub token for agents. Before this decision, the owner had to sign in to 1Password on Hetzner after each restart, over SSH and with the account password. The Mac already has the 1Password app and Touch ID. One tap on the phone must be enough.
 
 ## What is decided

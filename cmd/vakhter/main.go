@@ -51,6 +51,7 @@ const usage = `usage:
   vakhter proof export [--name NAME] | proof import [FILE]   (export prints the public half of each passkey; import on another gateway of the same passkey address reads it)
   vakhter notices key --team TEAM-ID --key-id KEY-ID   (root; reads the .p8 file of an Apple push key from stdin, so that this gateway sends notices to the vakhter apps)
   vakhter secrets load [SOURCE...] [--refresh]   (reads the secrets of the sources that you read, with your own session, and sends them with one proof)
+  vakhter secrets sync   (sends the loaded secrets to each gateway that gets them from this one; you approve each send in the vakhter app)
   vakhter audit [-n N]
   vakhter cert renew                 (root; the daily job runs it)
   vakhter source set NAME            (root; reads the secret zero from stdin)
@@ -136,6 +137,8 @@ func run(ctx context.Context, args []string, c *cli) error {
 		return c.readAudit(ctx, args[1:])
 	case len(args) >= 2 && args[0] == "secrets" && args[1] == "load":
 		return c.secretsLoad(ctx, args[2:])
+	case len(args) >= 2 && args[0] == "secrets" && args[1] == "sync":
+		return c.secretsSync(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "source" && args[1] == "set":
 		return c.setSource(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "cert" && args[1] == "renew":
