@@ -31,6 +31,8 @@ import (
 //     gateways of both, and it is absent when no gateway is in both. The list
 //     gives a right also on a gateway that is in it already: that one may hold
 //     the secret only to send it on, or send it to the others.
+//     The title of a secret is old's: the owner reads it in a request, so it
+//     must be one that they approved.
 //   - A caller in both keeps the grants of both that the meet can still serve,
 //     the shorter session_ttl, the proof "approval" when either asks for it,
 //     for each grant the stricter of the two approvals on use, and the deny
@@ -124,6 +126,12 @@ func meetTool(old, next Tool) (Tool, bool) {
 				t.Gateways = map[string][]string{}
 			}
 			t.Gateways[name] = gateways
+		}
+		if title := old.Titles[name]; title != "" {
+			if t.Titles == nil {
+				t.Titles = map[string]string{}
+			}
+			t.Titles[name] = title
 		}
 		if t.Kind == ToolAWS {
 			// A key ID, role or session policy that differs stays old's, so the equal case is old's too.
@@ -284,6 +292,9 @@ func meaning(p Policy) Policy {
 		p.Tools[i].Hosts = slices.Sorted(slices.Values(p.Tools[i].Hosts))
 		if len(p.Tools[i].Gateways) == 0 {
 			p.Tools[i].Gateways = nil
+		}
+		if len(p.Tools[i].Titles) == 0 {
+			p.Tools[i].Titles = nil
 		}
 	}
 	p.Callers = slices.Clone(p.Callers)

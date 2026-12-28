@@ -20,6 +20,8 @@ type UseRequest struct {
 	TokenID    string // callers.TokenID, for the audit log
 	TokenEnds  time.Time
 	Secret     policy.SecretID
+	Kind       policy.ToolKind // of the tool of the secret
+	Title      string          // of the secret in the policy, or empty
 	Approval   policy.Approval
 	Method     string
 	Host       string

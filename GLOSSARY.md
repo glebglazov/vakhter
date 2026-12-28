@@ -69,7 +69,7 @@ _Avoid_: key agent, SSH proxy
 _Avoid_: login agent, app agent
 
 **Secret**:
-The real token of a tool. A tool can have several secrets, each with a name, for example a narrow one for agents and a broad one for you. A secret exists only in the memory of the tool gateway.
+The real token of a tool. A tool can have several secrets, each with a name, for example a narrow one for agents and a broad one for you. A secret exists only in the memory of the tool gateway. It can have a `title` in the policy: what it opens, in the words of the owner. A request for an approval on use shows the title next to `tool/secret`.
 _Avoid_: credentials, key, real token (in code)
 
 **Secret source**:

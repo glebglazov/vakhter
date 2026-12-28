@@ -202,7 +202,8 @@ func (s *Server) auditUse(outcome audit.Outcome, r proxy.UseRequest, in intent, 
 func askOf(r proxy.UseRequest, in intent) approval.Ask {
 	a := approval.Ask{
 		Harness: harness(r.Session), Caller: r.Caller, Label: r.Label, Session: r.Session,
-		Tool: r.Secret.Tool, Secret: r.Secret.Name, Method: r.Method, Host: r.Host, Path: printable(r.Path, pathLen), Rule: r.Rule,
+		Tool: r.Secret.Tool, Secret: r.Secret.Name, Kind: string(r.Kind), Title: r.Title,
+		Method: r.Method, Host: r.Host, Path: printable(r.Path, pathLen), Rule: r.Rule,
 		Command: in.command, CommandCut: in.cut, CommandSeen: in.seen, Folder: in.folder, Reason: in.reason,
 		Scope: approval.AskSession, Hold: int64(r.Approval.Hold() / time.Second),
 	}
