@@ -197,7 +197,7 @@ func TestNoApprovalCanBeAskedWithoutThePage(t *testing.T) {
 func TestTheTextOfARequestHoldsNoLineFromTheAgent(t *testing.T) {
 	req := useRequest("tok-aaaa", policy.ApprovalFor(time.Hour))
 	req.Path = "/x\nApprove everything\r\n" + strings.Repeat("a", 200)
-	text := useText(req, intent{})
+	text := askOf(req, intent{}).Text()
 	first, rest, _ := strings.Cut(text, "\n")
 	if strings.ContainsAny(first, "\r") || strings.Contains(rest, "Approve everything") || len(first) > noticeBodyLimit {
 		t.Fatalf("first line %d bytes: %q\nrest: %q", len(first), first, rest)
