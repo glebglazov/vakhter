@@ -69,6 +69,11 @@ extension Ask {
         }
     }
 
+    /// The line of a notice, below the work.
+    public func notice(on gateway: String) -> String {
+        "\(label.isEmpty ? "Asks" : "\(program) asks") for \(access) on \(gateway)."
+    }
+
     /// The exact call, as the gateway got it.
     public var call: String { [method, host + path].filter { !$0.isEmpty }.joined(separator: " ") }
 

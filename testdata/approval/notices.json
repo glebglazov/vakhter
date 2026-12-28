@@ -1,0 +1,27 @@
+{
+  "key": "32/18mW06SzpiBbOm1EnMGnkqdCEoAKm0fzw0Pe8KzI=",
+  "gateway": "mac",
+  "request": "n-1",
+  "words": "BH4Yj4TsOOPyYkv2La+ML3bXMYvciWDiI6S1dyeNc8CEwAdEnJQQaTUkMKe542DLpfZELbq6TD/S72JbIFZel0XdNYik3LuJH8GYiWYa6h+B3c+4TRBcRPBnHMxhnIVUM08TWhWy4tzp0VnY7E6/XBsF/asL2sX/2bvxzwXX2v09sMF2XwuBqabZK2TUx56iEJ09Qv9kbfvtBiHQQBWA9gFvTn2MP3IclUuC9LVxUUQm4gs6SUJfaLN1vfHInd0ZWHf0tgQ6YGRSsaB5iyJ4/6Kl7N4D9wf/NqSGxJu5mhdE2QOAHRftC6k2l47u3+RXv6sUbKIkhEUDh6qP+lV6bLOb7KxSwnrJl9EiRwAnqRJ/Y8wmXSLnjW8BFx6xVwO3bxVaXROEaDwI/JqwwX2ZdqZHUVnUyCNNAVynVlFJM5fGZyR1I+rEqhBimogyvx8UxB5wjINbHS7L3mDUgimu8sJ2Gl5snPd8tQNYs7IPvJByGDxOmjPVYqSAgpwNrWMrTlISW6k8+gnvYgfFHAFRRmEcJ7VZkWs5KkGBsel8gccjMTsxZiYm7dJPsOzwPllBnHHKgFYsEc/bYcCzbD6eaw2wKw3hWMYIMK3rmj3q20YF9LxP+tGtn8bradQ5f8HK1Qb6nfhRoZrNFoYtMrtoNRpQSx72j+G3Ptvjirf4InjGZCynYcRI1uBe9Z7ZgjrWvVQdXs1jxgmtn+YmDYlxBF0RD3JZWmVb6adYtiVFXtskImtaKtlXrE0U4DzS4BxoWqObAR047GMnSazH9zcwMbR6c5Fy4hEBdYJOYsVlQhEEcXzKkDV2Ajm9kvH6BFCO1Nzx8QQZYUsf4fslYZGKePVIdCWoOO6gbhATzC34l2MEgCuVkv0ooaVe982rjBWk6b0NRkEDSjHXY/MEeeaJd9xqNUjdVPwiQqkv/rJN6G5gk1ex0E1aL34UXMrH2XHUTxUlNDaIY/CH4T6nuVPrPwXkKDyLhlRX93CKyn+UfZuXjkAqo0j1fcPgYmwM4BzsKMRXs9/7TU0kbnUf6pJG3Xu2uhO3lOr0WzmM3qEugGLQNZYBdVzU/FIlLpk//q5nICKWASwAlKtpo2tv0xVMrDZ3a8ztntvvkWP+ODpw7IhQsaT2pzxXFUkpmO7iH5RVXWHdK6Qhz67TOB6mhke5kFAzYS2NAsh9/Ee90AWABWvLJ71ByvD+xadABx402h/9BgomJPYp4HGzJ1HcqrcwhAeshvtLIg8fDJ4WOcWm4N6ggLiMeeHVLaP7n/UTYYvde2/uLlh/N1gW+Qrt1lmI0kkq70duFEMH36bertIlRsgsMrxFoe4rwmGp0550JqA7GPvetr3jJuYKcKgYxHsBLwEqkjPmB0LSu8W6XzhZGj7oaLPe17OZ06RCVlHefhY5dM78UZB0UE3o/e+5l/TZ6U20T2kRc1+1zRVSXLszUiwpO+gVrrf2lObAFpepCDGWDQ==",
+  "ask": {
+    "harness": "claude",
+    "caller": "coding",
+    "label": "Login: Fix the “redirect” \u0026 more",
+    "session": "",
+    "tool": "github",
+    "secret": "work",
+    "kind": "http",
+    "title": "GitHub of the company",
+    "method": "",
+    "host": "",
+    "path": "",
+    "rule": "",
+    "command": "",
+    "command_cut": 0,
+    "command_seen": false,
+    "folder": "",
+    "reason": "",
+    "scope": "reason",
+    "hold": 0
+  }
+}

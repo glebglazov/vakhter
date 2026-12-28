@@ -166,8 +166,8 @@ looks at its screen. So give it less:
 - **Limit it on the tailnet.** It needs TCP 7843 on the other gateways, and
   nothing else of your devices.
 - **It can be the notice hub.** For the notices of the approval page, it sees
-  the first line of each request. It can hide or fake a notice. It cannot
-  approve.
+  the first line of each request. It cannot read what a notice for an app says
+  about a request. It can hide or fake a notice. It cannot approve.
 
 ### Secrets that must never mix
 

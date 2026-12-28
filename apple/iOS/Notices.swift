@@ -76,6 +76,11 @@ enum Notices {
         #endif
     }
 
+    /// The key for the words of a notice.
+    static func key() throws -> NoticeKey {
+        try NoticeKey.make(in: Bundle.main.object(forInfoDictionaryKey: "NoticeGroup") as? String ?? "")
+    }
+
     /// Takes away the notices that iOS shows and that fit.
     nonisolated static func remove(_ fits: @Sendable (About) -> Bool) async {
         let center = UNUserNotificationCenter.current()

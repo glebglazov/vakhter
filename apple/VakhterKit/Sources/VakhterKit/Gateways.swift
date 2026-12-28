@@ -72,10 +72,14 @@ public struct PullAnswer: Decodable, Sendable {
     public let requests: [AppRequest]
     /// This computer sends notices through Apple, so it wants the PushAddress.
     public let notices: Bool?
+    /// The notices of this computer reach the apps, so it wants the NoticeKey.
+    public let noticeKey: Bool?
     /// For a Mac app that has no roster yet.
     public let welcome: MacWelcome?
     /// nil: the app has it already, or the gateway has an old vakhter.
     public let policy: GatewayPolicy?
+
+    enum CodingKeys: String, CodingKey { case roster, requests, notices, noticeKey = "notice_key", welcome, policy }
 }
 
 /// Where Apple delivers the notices of this app on this device.
@@ -151,6 +155,11 @@ public struct GatewayClient: Sendable {
     /// Tells the gateway where to send its notices.
     public func push(_ address: PushAddress) async throws {
         let _: Empty? = try await call("/app/push", address)
+    }
+
+    /// Gives the gateway the key that encrypts the words of its notices.
+    public func noticeKey(_ key: PublicKey) async throws {
+        let _: Empty? = try await call("/app/notice-key", ["key": key])
     }
 
     /// What the owner was asked there, the newest first.

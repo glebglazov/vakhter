@@ -17,6 +17,9 @@ const (
 	// AppPush takes the apns.Address of the app, from the gateway that says
 	// Notices in its PullAnswer.
 	AppPush = "/app/push"
+	// AppNoticeKey takes the NoticeKey of the app, from the gateway that says
+	// NoticeKey in its PullAnswer.
+	AppNoticeKey = "/app/notice-key"
 	// AppWelcome takes the approval.MacWelcome of a phone that adds a Mac app,
 	// at the gateway of that Mac.
 	AppWelcome = "/app/welcome"
@@ -49,10 +52,19 @@ type PullAnswer struct {
 	// Notices: this gateway sends notices through Apple, so it wants the push
 	// address of the app.
 	Notices bool `json:"notices,omitempty"`
+	// NoticeKey: the notices of this gateway reach the apps, so it wants the
+	// NoticeKey of the app.
+	NoticeKey bool `json:"notice_key,omitempty"`
 	// Welcome is for a Mac app that has no roster yet.
 	Welcome *approval.MacWelcome `json:"welcome,omitempty"`
 	// Policy is nil when the app has it already.
 	Policy *AppPolicy `json:"policy,omitempty"`
+}
+
+// NoticeKey is the public half of the key that opens the words of a notice. It
+// opens nothing else and signs nothing.
+type NoticeKey struct {
+	Key approval.PublicKey `json:"key"`
 }
 
 // AppPolicy is the policy of one gateway. The app checks the versions by
@@ -179,7 +191,7 @@ type AppBackend interface {
 // itself by its signature. A refusal is a 403 with no detail.
 func (s *server) appRoutes(mux *http.ServeMux) {
 	b := s.b
-	for _, route := range []string{AppPull, AppApprove, AppPush, AppWelcome, AppHistory, AppOpen, AppClose} {
+	for _, route := range []string{AppPull, AppApprove, AppPush, AppNoticeKey, AppWelcome, AppHistory, AppOpen, AppClose} {
 		limit := int64(maxRelayBody)
 		if route == AppApprove {
 			limit = maxPolicyBody

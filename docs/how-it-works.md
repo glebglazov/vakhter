@@ -40,7 +40,7 @@ cannot make one.
 | The policy, with its files | any device on the list | the same |
 | A request that waits for you | nobody: it only asks | the device reads it from the gateway that asks |
 | Your approval of a request | the device | only to the gateway that asked |
-| A notice | nobody: it approves nothing | from the notice hub, through Apple |
+| A notice | nobody: it approves nothing | from the notice hub, through Apple. Neither can read what a request is about |
 | The history, and the open accesses | nobody | the app reads them from each gateway |
 | "Close" of an open access | the device, with the key that it reads with | only to the gateway that has it |
 
