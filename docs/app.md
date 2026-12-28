@@ -281,7 +281,7 @@ Apple said last.
 
 | Notice | What it says |
 | --- | --- |
-| A request waits | whose work asks, for which access, and on which gateway |
+| A request waits | whose work asks, for which access, and on which gateway. For a new policy or a send of secrets, only the gateway |
 | The request is closed | takes the place of the one above |
 | A policy version is approved | the version. The hub sends it when it first gets a version with the signature of your device. If you did not approve it, see "You lost a device" |
 | Secrets are not loaded | how many |
@@ -294,9 +294,10 @@ hub can read them. The command and the reason are never in a notice.
 The words can show on the lock screen. To hide them there, choose **Settings**,
 **Notifications**, **Show Previews**, **When Unlocked** on the device.
 
-When a notice says only "A request waits for you", the device could not open the
-words. This happens after a restart of the device, until you unlock it once, and
-until the app reached that gateway once.
+When a notice about a use of a secret says only "A request waits for you", the
+device had no words that it could open. This happens after a restart of the
+device, until you unlock it once. It also happens until the app reaches that
+gateway, and after you set up a gateway again, until you start the app again.
 
 When the hub is off, a gateway sends its own notices to the web page, if you
 turned them on there. The app still shows each request while it is open.

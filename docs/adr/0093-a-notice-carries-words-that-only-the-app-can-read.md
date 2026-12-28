@@ -8,7 +8,7 @@ A notice for an app said only "A request waits for you" and the name of the gate
 
 **Each app has a notice key, and it does nothing else.** It opens words and signs nothing. The private half is in the Secure Enclave of the device. The app and its extension share it, and the extension gets no other key. It works after the first unlock since a start of the device, because a notice comes to a locked device too.
 
-**A gateway asks for the key only when its notices reach the apps**, through a hub or by itself. The app gives the public half with a call that its read key signs. The gateway drops the keys of apps that are off the roster.
+**A gateway asks for the key only when its notices reach the apps**, through a hub or by itself. The app gives the public half with a call that its read key signs. The gateway encrypts nothing for an app that is off the roster, and deletes its key when it next takes a new one.
 
 **The words are HPKE** (RFC 9180, with P-256, HKDF-SHA256 and AES-256-GCM), from the standard library of Go and from CryptoKit. They open only for the gateway and the request that they were written for, so nobody can move them to another notice.
 
@@ -26,7 +26,8 @@ A notice for an app said only "A request waits for you" and the name of the gate
 - Whoever has the public half of a notice key can write false words. A notice proves nothing, as before, and the app shows the request from the gateway itself.
 - The words are on the lock screen, unless the owner hides previews in the settings of iOS.
 - The app has a second program with an app ID of its own, which Apple must know before a signed build.
-- A gateway that also accepts a passkey still sends the first line to the hub, for the approval page.
+- A gateway that is not paired with the app uses the approval page, so it still sends the first line of each request to the hub.
+- Only a request to use a secret has such words. A policy version or a send of secrets that waits shows the clear words.
 
 ## Considered Options
 

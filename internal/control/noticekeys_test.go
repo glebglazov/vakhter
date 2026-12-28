@@ -150,6 +150,22 @@ func TestTheHubCannotReadARequestThatOnlyTheAppsApprove(t *testing.T) {
 	}
 }
 
+func TestABrokenFileOfNoticeKeysOnlyLosesTheKeys(t *testing.T) {
+	h := newAppleHub(t)
+	key, _ := noticeKeyOf(t)
+	now := h.mac.srv.rosterNow()
+	for _, content := range []string{"null", "{", `{"x": 1}`} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "notice-keys.json"), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		k, _ := openNoticeKeys(dir)
+		if changed, err := k.take(now, approval.KeyID{}, key.Key); err != nil || !changed {
+			t.Errorf("%s: %v %v", content, changed, err)
+		}
+	}
+}
+
 func TestAGatewayTakesANoticeKeyOnlyFromAnAppOnTheRoster(t *testing.T) {
 	h := newAppleHub(t)
 	key, _ := noticeKeyOf(t)

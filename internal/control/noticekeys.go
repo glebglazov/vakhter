@@ -35,7 +35,7 @@ func openNoticeKeys(state string) (*noticeKeys, error) {
 	if err == nil {
 		err = json.Unmarshal(data, &k.keys)
 	}
-	if err != nil {
+	if err != nil || k.keys == nil { // JSON null gives nil
 		k.keys = map[approval.KeyID]approval.PublicKey{}
 	}
 	return k, err
