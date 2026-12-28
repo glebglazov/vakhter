@@ -81,6 +81,7 @@ process with no approval, so that you do not load them again.
 | A gateway token for an agent | It has only the grants that you approved in the policy. But each program that runs as you can take a token of **any** agent caller. |
 | Load the secrets with `read_by: gateway` | You approved the policy that names them, and the gateway has its own secret zero |
 | Read the status, the policy, the lists and the audit log | They show no secret and no token |
+| `vakhter secrets sync` | It only makes the other gateways ask for their secrets, and you approve each send. The command refuses an agent. A program that speaks to the socket directly can still make a request appear in the app. |
 | `vakhter ca trust` | The new CA covers only the hosts of policies that you approved. macOS asks you too. |
 
 ### What gateways do with each other
@@ -91,7 +92,8 @@ on it could use such a right. Gateways only bring things to each other:
 | What a gateway does | Why it needs no approval |
 |---|---|
 | It sends the signed policy and the signed roster to the others | Each one checks your signature, so the sender cannot change them |
-| It asks another gateway for its secrets | It signs the ask with its gateway key, and the secrets go only after you approve |
+| It asks another gateway for its secrets | It signs the ask with its gateway key, and the secrets go only after you approve. Before a loaded secret gets a new value, the gateway that asks checks the signature of your app itself. |
+| It tells another gateway to ask now (`vakhter secrets sync`) | It signs the message, only the gateway in `secrets_from` can send it, and it carries no secret |
 | It sends notices | A notice approves nothing |
 
 ## What vakhter does not do
@@ -138,6 +140,9 @@ This is the simplest setup, and the safest one.
   An agent that can type there could pair a phone of its own.
 - Read the six digits on the iPhone and type them yourself.
 - Remember what one approval does: it changes the policy on every gateway.
+- When one Mac sends secrets to the others with `secrets_from`, use only one
+  Mac for this, the one that you protect best. Root on it can choose what the
+  others get.
 
 ### Macs and a server
 
@@ -284,6 +289,7 @@ taken over, the text can be false.
 | An agent, or a program that runs as you | Use your grants on that machine. Stage a policy. With an Apple certificate that has no protection, ask for your finger with false words. With such a touch, approve what it asked for. | Read a secret from the gateway. Approve before you gave a touch. |
 | A gateway token | Use the grants of its caller on that machine, until you revoke the token or it ends. The token of an agent session does not end while it is in use. | Use it from another machine, because the proxy listens on loopback only. AWS keys that it got do work there, until their `duration` ends. |
 | Root on a server | Read its loaded secrets, those that it holds for another gateway, and its secret zero. Change what its own gateway does. Show you false words for a request. | Change the roster, or the policy of another gateway |
+| Root on a gateway that sends secrets to others | All that root on that machine can. Put false values into a send that you approve. Fill a secret that another gateway misses, with no approval. | Replace a loaded secret on another gateway with no approval. Send a secret that the policy does not grant there. |
 | Root on a Mac with the Mac app | The same. With one touch that it tricks from you, change the policy of **every** gateway. | Do that with no touch. Change the roster. |
 | Your iPhone or iPad, locked | Nothing more than any lost phone | Approve: the key needs your face or finger |
 | **Your iPhone or iPad, with your face or finger** | **Everything, on every gateway** | |
@@ -354,6 +360,12 @@ Each command works only on the gateway where you run it.
 - **`vakhter status` finds a gateway that you forgot to update, and not one that
   somebody took over.** Each gateway says itself what it runs, and signs that. A
   gateway in the hands of somebody else can say that it is up to date.
+- **You approve a send of secrets by its count, not by its values.** The gateway
+  that asks checks who approved, for which ask, and how many secrets of each
+  source came. It cannot know if a value is the right one.
+- **With passkeys, the gateway that asks cannot check your approval.** It then
+  only fills the secrets that it misses, and replaces none
+  ([ADR 0090](docs/adr/0090-the-source-can-start-a-relay-and-the-asker-checks-the-approval-itself.md)).
 - **The audit log and the history of approvals are on the same machine.** Root there
   can change them.
 - **Root on a Mac can show you false words.** The key does not leave the Secure

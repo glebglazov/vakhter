@@ -656,20 +656,20 @@ func TestDoctorPassesAnOwnerSourceWhoseAccountIsAddedToOp(t *testing.T) {
 	has(t, out, "✓ op account of source work: work.1password.com")
 }
 
-func TestDoctorWarnsOnlyWhenTheAppServesOpAndTheAccountIsNotAddedToIt(t *testing.T) {
-	w := newWorld(t, worldOptions{policy: ownerWork + testPolicy})
-	useOpAccounts(t, nil)
-	t.Setenv("SSH_CONNECTION", "")
-	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "")
-	out, _ := w.doctor(t)
-	has(t, out, "! op account of source work: work.1password.com is not added to the op CLI, and the 1Password app serves op here",
-		"! op account of source work: op account add --address work.1password.com")
-}
-
-func TestDoctorFailsAnOwnerAccountNotAddedToOpOverSSH(t *testing.T) {
+func TestDoctorWarnsOfAnOwnerAccountNotAddedToOpAlsoOverSSH(t *testing.T) {
 	w := newWorld(t, worldOptions{policy: ownerWork + testPolicy})
 	useOpAccounts(t, nil)
 	t.Setenv("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "")
+	out, _ := w.doctor(t)
+	has(t, out, "! op account of source work: work.1password.com is not added to the op CLI, so a load works only where the 1Password app can sign op in",
+		"! op account of source work: op account add --address work.1password.com")
+}
+
+func TestDoctorFailsAnOwnerAccountNotAddedToOpWithTheAppOff(t *testing.T) {
+	w := newWorld(t, worldOptions{policy: ownerWork + testPolicy})
+	useOpAccounts(t, nil)
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "false")
 	out, err := w.doctor(t)
 	if err == nil {
 		t.Fatal("no error")
@@ -727,7 +727,7 @@ func TestDoctorNamesTheGatewayThatSendsTheOwnerSecrets(t *testing.T) {
 func TestDoctorDoesNotOfferALoadThatThePolicyRefuses(t *testing.T) {
 	w := newWorld(t, worldOptions{policy: relayedWork(", owner_load: refused")})
 	useOpAccounts(t, nil)
-	t.Setenv("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "false")
 	out, _ := w.doctor(t)
 	has(t, out, "✗ secrets of source work: start big and tap its notice: the policy refuses a load here",
 		"✓ owner source accounts added to op: not needed: the owner secrets come only from big")

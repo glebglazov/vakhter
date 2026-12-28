@@ -230,7 +230,7 @@ func TestRemovalsNowGivesARelayedSecretToNoOtherGateway(t *testing.T) {
 	if _, ok := r.srv.cfg.Gateway.State().Vault[secrets.ID{Tool: "github", Name: "you"}]; ok {
 		t.Error("the Mac serves github/you, and nobody approved it")
 	}
-	if values, _ := r.srv.relayValues("hetzner-workbench"); len(values) != 1 {
+	if values := r.srv.relayValues("hetzner-workbench"); len(values) != 1 {
 		t.Errorf("the Mac would send %d secrets to hetzner-workbench, want 1", len(values))
 	}
 }

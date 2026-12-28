@@ -2,10 +2,12 @@ package secrets
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeOpAccount is an op with one account added. It signs in with a made-up
@@ -40,9 +42,9 @@ const oneAccount = `[{"url":"https://my.1password.com","shorthand":"me","account
 
 var personal = Source{Name: "personal", Kind: "1password", Account: "my.1password.com"}
 
-func TestOwnerReadOverSSHSignsInOnceAndKeepsTheSessionInMemory(t *testing.T) {
+func TestOwnerReadWithTheAppOffSignsInOnceAndKeepsTheSessionInMemory(t *testing.T) {
 	calls := fakeOpAccount(t, oneAccount)
-	t.Setenv("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "false")
 	o := &onePassword{}
 	for _, ref := range []Reference{"op://V/a/f", "op://V/b/f"} {
 		got, err := o.ReadAsOwner(context.Background(), personal, ref)
@@ -77,16 +79,18 @@ signin) printf 'made-up-session' ;;
 read) echo "failed with $OP_SESSION_UU1" >&2; exit 1 ;;
 esac
 `)
-	t.Setenv("SSH_CONNECTION", "x")
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "false")
 	_, err := (&onePassword{}).ReadAsOwner(context.Background(), personal, "op://V/a/f")
 	if err == nil || strings.Contains(err.Error(), "made-up-session") || !strings.Contains(err.Error(), "failed with [session]") {
 		t.Fatalf("err = %v", err)
 	}
 }
 
-func TestOwnerReadWithTheAppNeedsNoSignin(t *testing.T) {
+// A tmux pane keeps SSH_CONNECTION of the client that made its session, also
+// when the owner sits at the Mac. The app decides, not the variable.
+func TestOwnerReadUsesTheAppAlsoWithSSHConnectionSet(t *testing.T) {
 	calls := fakeOpAccount(t, oneAccount)
-	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")
 	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "")
 	got, err := (&onePassword{}).ReadAsOwner(context.Background(), personal, "op://V/a/f")
 	if err != nil || got != "the-value" || strings.Join(calls(), " ") != "read biometric=[]" {
@@ -106,7 +110,6 @@ signin) printf 'made-up-session' ;;
 read) [ "$OP_SESSION_UU1" = made-up-session ] || { echo "[ERROR] not currently signed in" >&2; exit 1; }; printf 'the-value' ;;
 esac
 `)
-	t.Setenv("SSH_CONNECTION", "")
 	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "")
 	got, err := (&onePassword{}).ReadAsOwner(context.Background(), personal, "op://V/a/f")
 	b, _ := os.ReadFile(log)
@@ -117,7 +120,7 @@ esac
 
 func TestOwnerReadUsesASessionThatOpAlreadyHas(t *testing.T) {
 	calls := fakeOpAccount(t, oneAccount)
-	t.Setenv("SSH_CONNECTION", "x")
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "false")
 	t.Setenv("OP_SESSION_UU1", "made-up-session")
 	got, err := (&onePassword{}).ReadAsOwner(context.Background(), personal, "op://V/a/f")
 	if err != nil || got != "the-value" || has(calls(), "signin") {
@@ -136,7 +139,7 @@ func has(list []string, s string) bool {
 
 func TestOwnerReadNamesTheCommandThatAddsAnAccountToOp(t *testing.T) {
 	fakeOpAccount(t, `[]`)
-	t.Setenv("SSH_CONNECTION", "x")
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "false")
 	_, err := (&onePassword{}).ReadAsOwner(context.Background(), personal, "op://V/a/f")
 	if err == nil || !strings.Contains(err.Error(), "op account add --address my.1password.com") {
 		t.Fatalf("err = %v", err)
@@ -145,7 +148,7 @@ func TestOwnerReadNamesTheCommandThatAddsAnAccountToOp(t *testing.T) {
 
 func TestTheSessionThatALoadOpenedEndsWithTheLoad(t *testing.T) {
 	calls := fakeOpAccount(t, oneAccount)
-	t.Setenv("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "false")
 	o := &onePassword{}
 	if _, err := o.ReadAsOwner(context.Background(), personal, "op://V/a/f"); err != nil {
 		t.Fatal(err)
@@ -162,7 +165,7 @@ func TestTheSessionThatALoadOpenedEndsWithTheLoad(t *testing.T) {
 
 func TestASessionThatTheOwnerHadBeforeStays(t *testing.T) {
 	calls := fakeOpAccount(t, oneAccount)
-	t.Setenv("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "false")
 	t.Setenv("OP_SESSION_UU1", "made-up-session")
 	o := &onePassword{}
 	if _, err := o.ReadAsOwner(context.Background(), personal, "op://V/a/f"); err != nil {
@@ -178,7 +181,6 @@ func TestASessionThatTheOwnerHadBeforeStays(t *testing.T) {
 // ask for Touch ID, but the integration is off, so op asks for the password.
 func TestOwnerReadWithTheIntegrationOffSignsInOnTheTerminalWithNoSSH(t *testing.T) {
 	calls := fakeOpAccount(t, oneAccount)
-	t.Setenv("SSH_CONNECTION", "")
 	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "false")
 	var prompt strings.Builder
 	o := &onePassword{ownerSession{stdin: strings.NewReader("password\n"), stderr: &prompt}}
@@ -191,5 +193,81 @@ func TestOwnerReadWithTheIntegrationOffSignsInOnTheTerminalWithNoSSH(t *testing.
 	}
 	if !strings.Contains(prompt.String(), "password:") {
 		t.Errorf("the password prompt did not reach the terminal: %q", prompt.String())
+	}
+}
+
+// fakeOpWaitingForTouchID is an op whose app read waits for a finger that
+// never comes, and which reads after a sign-in with the password.
+func fakeOpWaitingForTouchID(t *testing.T) {
+	t.Helper()
+	fakeOp(t, `
+case "$1" in
+account) echo '`+oneAccount+`' ;;
+whoami) exit 1 ;;
+signin) echo "password:" >&2; printf 'made-up-session' ;;
+read) [ "$OP_BIOMETRIC_UNLOCK_ENABLED" = false ] || exec sleep 60; printf 'the-value' ;;
+esac
+`)
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "")
+}
+
+func TestEnterChangesFromTouchIDToThePasswordForTheWholeLoad(t *testing.T) {
+	fakeOpWaitingForTouchID(t)
+	var terminal strings.Builder
+	presses := 0
+	o := &onePassword{ownerSession{
+		stdin: strings.NewReader("password\n"), stderr: &terminal, noticeAfter: time.Millisecond,
+		enter: func(context.Context) bool { presses++; return true },
+	}}
+	for _, ref := range []Reference{"op://V/a/f", "op://V/b/f"} {
+		got, err := o.ReadAsOwner(context.Background(), personal, ref)
+		if err != nil || got != "the-value" {
+			t.Fatalf("%q, %v", got, err)
+		}
+	}
+	if presses != 1 {
+		t.Errorf("the owner pressed Enter %d times", presses)
+	}
+	if out := terminal.String(); !strings.Contains(out, "press Enter") || strings.Count(out, "password:") != 1 {
+		t.Errorf("terminal: %q", out)
+	}
+}
+
+func TestAnAnswerOfTheAppEndsTheWaitForEnter(t *testing.T) {
+	fakeOp(t, `sleep 0.3; printf 'the-value'`)
+	t.Setenv("OP_BIOMETRIC_UNLOCK_ENABLED", "")
+	ended := false
+	o := &onePassword{ownerSession{
+		stderr: io.Discard, noticeAfter: time.Millisecond,
+		enter: func(ctx context.Context) bool { <-ctx.Done(); ended = true; return false },
+	}}
+	got, err := o.ReadAsOwner(context.Background(), personal, "op://V/a/f")
+	if err != nil || got != "the-value" || !ended {
+		t.Fatalf("%q, %v, the wait ended: %v", got, err, ended)
+	}
+}
+
+func TestWaitEnterLeavesLaterInputForThePasswordPrompt(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan bool)
+	go func() { done <- waitEnter(ctx, r) }()
+	cancel()
+	if <-done {
+		t.Fatal("Enter with no input")
+	}
+	w.WriteString("password\n")
+	buf := make([]byte, 32)
+	if n, _ := r.Read(buf); string(buf[:n]) != "password\n" {
+		t.Fatalf("the next reader got %q", buf[:n])
+	}
+	w.WriteString("\n")
+	if !waitEnter(context.Background(), r) {
+		t.Fatal("Enter was not seen")
 	}
 }
