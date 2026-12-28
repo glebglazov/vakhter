@@ -118,14 +118,17 @@ public struct Signed: Codable, Hashable, Sendable {
     }
 }
 
-/// One operation on one gateway: the body of a request approval.
+/// One operation on one gateway: the body of a request approval. It has what the
+/// app showed: the ask, or the text of the gateway.
 public struct Request: Codable, Equatable, Sendable {
     public let gateway: GatewayKey
     public let nonce: String
-    public let text: String
+    public let text: String?
+    public let ask: Ask?
 
-    public init(gateway: GatewayKey, nonce: String, text: String) {
-        (self.gateway, self.nonce, self.text) = (gateway, nonce, text)
+    public init(gateway: GatewayKey, _ r: AppRequest) {
+        (self.gateway, nonce, ask) = (gateway, r.nonce, r.ask)
+        text = r.ask == nil ? r.text : nil
     }
 }
 

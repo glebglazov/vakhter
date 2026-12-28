@@ -6,6 +6,8 @@ public struct Past: Decodable, Hashable, Sendable {
     public let id: String
     public let kind: String
     public let text: String
+    /// What the text says, for the call of a command.
+    public let ask: Ask?
     /// nil: the approval came to this gateway from another device or computer.
     public let asked: Int64?
     public let ended: Int64
@@ -26,7 +28,26 @@ public struct Past: Decodable, Hashable, Sendable {
 
     public var isPolicy: Bool { kind == "policy" }
     public var date: Date { Date(timeIntervalSince1970: TimeInterval(ended)) }
+    /// Whether each word of the search is somewhere in the entry.
+    public func fits(_ search: String) -> Bool {
+        let all = [text, ask?.access ?? "", ask?.program ?? "", by ?? ""].joined(separator: "\n")
+        return search.split(whereSeparator: \.isWhitespace).allSatisfy { all.localizedStandardContains($0) }
+    }
+
     public var title: String { text.split(separator: "\n").first.map(String.init) ?? "" }
+}
+
+extension Past {
+    enum CodingKeys: CodingKey { case id, kind, text, ask, asked, ended, outcome, by }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try c.decode(String.self, forKey: .id), kind: try c.decode(String.self, forKey: .kind),
+            text: try c.decode(String.self, forKey: .text), ask: Ask.known(in: c, .ask),
+            asked: try c.decodeIfPresent(Int64.self, forKey: .asked), ended: try c.decode(Int64.self, forKey: .ended),
+            outcome: try c.decode(String.self, forKey: .outcome), by: try c.decodeIfPresent(String.self, forKey: .by))
+    }
 }
 
 /// An entry of the history of all gateways.

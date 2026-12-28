@@ -13,6 +13,7 @@ struct HistoryLink: View {
 /// computer that does not answer is missing, and the view says so.
 struct HistoryView: View {
     @Environment(Model.self) private var model
+    @State private var search = ""
     @State private var answers: [String: Result<[Past], any Error>] = [:] // by gateway name
 
     private var gateways: [Roster.Gateway] { model.book?.roster.gateways ?? [] }
@@ -35,11 +36,14 @@ struct HistoryView: View {
             }
             if answers.count < gateways.count {
                 ProgressView().frame(maxWidth: .infinity)
+            } else if days.isEmpty, !search.isEmpty {
+                ContentUnavailableView.search(text: search)
             } else if days.isEmpty {
                 Text("No approval yet. The history starts when a computer gets its new vakhter.").foregroundStyle(.secondary)
             }
         }
         .navigationTitle("History")
+        .searchable(text: $search, prompt: "Work, access or command")
         .refreshable { await load() }
         // A request that ends changes the history.
         .task(id: model.waiting.map(\.id)) { await load() }
@@ -49,7 +53,7 @@ struct HistoryView: View {
     }
 
     private var days: [(day: Date, entries: [PastEntry])] {
-        let all = PastEntry.join(answers.compactMapValues { try? $0.get() })
+        let all = PastEntry.join(answers.compactMapValues { try? $0.get() }).filter { $0.past.fits(search) }
         return Dictionary(grouping: all) { Calendar.current.startOfDay(for: $0.past.date) }
             .map { (day: $0.key, entries: $0.value) }
             .sorted { $0.day > $1.day }
@@ -79,7 +83,15 @@ private struct PastRow: View {
         HStack(alignment: .firstTextBaseline) {
             Image(systemName: entry.past.icon).foregroundStyle(entry.past.color)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: entry.past.title).lineLimit(2)
+                if let ask = entry.past.ask {
+                    Text(verbatim: ask.access).lineLimit(2)
+                    Text(verbatim: ask.work).font(.subheadline).lineLimit(2)
+                    if !ask.command.isEmpty {
+                        Text(verbatim: ask.commandLine).font(.footnote.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                } else {
+                    Text(verbatim: entry.past.title).lineLimit(2)
+                }
                 Text("\(entry.past.ending) · \(entry.gateways[0])").font(.footnote).foregroundStyle(.secondary)
             }
             Spacer()
@@ -102,8 +114,10 @@ private struct PastView: View {
                 LabeledContent("Ended", value: time(entry.past.date))
                 LabeledContent(entry.gateways.count == 1 ? "Computer" : "Computers", value: entry.gateways.joined(separator: ", "))
             }
-            Section("\(entry.gateways[0]) says") {
-                if entry.past.isPolicy {
+            Section(entry.past.ask == nil ? "\(entry.gateways[0]) says" : "What \(entry.past.ask!.program) asked") {
+                if let ask = entry.past.ask {
+                    VStack(alignment: .leading, spacing: 10) { AskCard(ask: ask) }
+                } else if entry.past.isPolicy {
                     DiffText(lines: entry.past.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init))
                 } else {
                     Text(verbatim: entry.past.text)

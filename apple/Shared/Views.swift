@@ -127,9 +127,13 @@ struct RequestText: View {
     let change: PolicyChange?
 
     var body: some View {
-        HStack {
-            // The words come from the computer, and not from this app.
-            Text(change == nil ? "\(waiting.gateway.name) says:" : "\(waiting.gateway.name) asks for:").font(.subheadline.bold())
+        HStack(alignment: .firstTextBaseline) {
+            if let ask = waiting.request.ask {
+                Text(verbatim: "\(ask.program) · \(waiting.gateway.name)").font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                // The words come from the computer, and not from this app.
+                Text(change == nil ? "\(waiting.gateway.name) says:" : "\(waiting.gateway.name) asks for:").font(.subheadline.bold())
+            }
             Spacer()
             Text(timerInterval: .now...max(.now, waiting.request.ends))
                 .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
@@ -146,6 +150,9 @@ struct RequestText: View {
                     .font(.footnote).foregroundStyle(.orange)
                 DiffText(lines: model.local(g))
             }
+        } else if let ask = waiting.request.ask {
+            AskCard(ask: ask)
+            Text(ask.gives).font(.footnote)
         } else if waiting.request.policy == nil {
             Text(verbatim: waiting.request.text).textSelection(.enabled)
         }

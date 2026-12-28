@@ -75,6 +75,9 @@ class Model {
     var book: Book?
     private(set) var problem: String?
     var reach: [String: Reach] = [:]
+    /// The fold of the card. It is here and not in the card, because the Mac lays each
+    /// text out twice, with and without a scroll view, and shows one of the two.
+    var showsDetails = false
     private var requests: [String: [AppRequest]] = [:] // by gateway name
     private var policies: [String: GatewayPolicy] = [:] // by gateway name
     /// By gateway: the newest version that this app brought there.
@@ -165,7 +168,7 @@ class Model {
             requests[w.gateway.name]?.removeAll { $0.nonce == w.request.nonce }
             return
         }
-        let r = Request(gateway: w.gateway.key, nonce: w.request.nonce, text: w.request.text)
+        let r = Request(gateway: w.gateway.key, w.request)
         let signed = try await Signed.make(.request, r, key: key ?? keys.approve, reason: "Approve the request of \(w.gateway.name)")
         try await client(of: w.gateway).approve(signed)
         requests[w.gateway.name]?.removeAll { $0.nonce == w.request.nonce }
