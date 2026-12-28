@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/glebglazov/vakhter/internal/approval"
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/proxy"
@@ -141,7 +142,7 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest, in intent) (*useAsk, err
 	case !s.passkeyReady():
 		return nil, fmt.Errorf("%w: nobody can approve here yet (sudo vakhter setup)", proxy.ErrCannotAsk)
 	}
-	p, err := s.newPending(useText(r, in), kinds, s.cfg.ProofWait)
+	p, err := s.newPending(askOf(r, in).Text(), kinds, s.cfg.ProofWait)
 	if err != nil {
 		return nil, err
 	}
@@ -196,68 +197,31 @@ func (s *Server) auditUse(outcome audit.Outcome, r proxy.UseRequest, in intent, 
 	})
 }
 
-// useText is what the phone and the vakhter apps show. Its first line goes
-// into the notice, so it names who asks and for which secret, and holds no
-// text that the caller chose freely. Then come the facts of the call, and last
-// the reason, under a heading that says nobody checked it.
-func useText(r proxy.UseRequest, in intent) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s asks for %s\n\n", asker(r), r.Secret)
-	if in.command != "" {
-		source := "the vakhter client says"
-		if in.seen {
-			source = "seen by the gateway"
-		}
-		fmt.Fprintf(&b, "Command (%s): %s\n", source, in.command)
-	}
-	if in.folder != "" {
-		fmt.Fprintf(&b, "Folder: %s\n", in.folder)
-	}
-	if r.Session != "" {
-		fmt.Fprintf(&b, "Session: %s\n", r.Session)
-	}
-	fmt.Fprintf(&b, "Call: %s %s%s\n", r.Method, r.Host, printable(r.Path, 60))
-	if r.Rule != "" {
-		fmt.Fprintf(&b, "Ask rule: %s\n", r.Rule)
-	}
-	if in.reason != "" {
-		fmt.Fprintf(&b, "\nThe agent says (not checked): %s\n", in.reason)
-	} else if r.CallerKind != policy.Agent {
-		b.WriteString("\nNo reason given.\n")
-	}
-	who, hold := "this token", "until it ends"
-	if r.Session != "" {
-		who = "this session"
-	}
-	if r.Approval.Hold() > 0 {
-		hold = "for " + r.Approval.HoldText()
+// askOf puts the facts of a call and of its command in one value.
+func askOf(r proxy.UseRequest, in intent) approval.Ask {
+	a := approval.Ask{
+		Harness: harness(r.Session), Caller: r.Caller, Label: r.Label, Session: r.Session,
+		Tool: r.Secret.Tool, Secret: r.Secret.Name, Method: r.Method, Host: r.Host, Path: printable(r.Path, 60), Rule: r.Rule,
+		Command: in.command, CommandSeen: in.seen, Folder: in.folder, Reason: in.reason,
+		Scope: approval.AskSession, Hold: int64(r.Approval.Hold() / time.Second),
 	}
 	switch r.Approval.Scope() {
 	case policy.ScopeCommand:
-		who, hold = "this command", "until it ends"
+		a.Scope = approval.AskCommand
 	case policy.ScopeReason:
-		who = "each command of " + who + " that gives this reason"
+		a.Scope = approval.AskReason
 	}
-	what := r.Secret.String()
-	if r.Rule != "" {
-		what += " for the calls of this rule"
-	}
-	fmt.Fprintf(&b, "\nApprove, and %s may use %s %s.", who, what, hold)
-	return b.String()
+	return a
 }
 
-// asker names who asks: the harness of an agent session and the label that
-// the session gave itself, or the caller. A launcher names a session
-// <harness>-<uuid>, such as claude-1f0c…; a bare UUID names no harness.
-func asker(r proxy.UseRequest) string {
-	who := r.Caller
-	if h, _, ok := strings.Cut(r.Session, "-"); ok && h != "" && strings.Trim(h, "abcdefghijklmnopqrstuvwxyz") == "" {
-		who = h
+// harness is the agent program of a session, or empty. A launcher names a
+// session <harness>-<uuid>, such as claude-1f0c…; a bare UUID names none.
+func harness(session string) string {
+	h, _, ok := strings.Cut(session, "-")
+	if !ok || strings.Trim(h, "abcdefghijklmnopqrstuvwxyz") != "" {
+		return ""
 	}
-	if r.Label != "" {
-		who += " · " + r.Label
-	}
-	return who
+	return h
 }
 
 // printable keeps the visible ASCII of s and cuts it to n bytes. A path comes
