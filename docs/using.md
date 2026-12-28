@@ -385,9 +385,9 @@ make deploy DRY_RUN=1
 
 Setup loads the secrets that you read with 1Password. On a Mac, the
 1Password app asks for Touch ID in a window on the Mac screen. If you use the
-terminal from away from the Mac, for example from your phone, turn the app
-off for the deploy. Then op asks for your 1Password account password on the
-terminal:
+terminal from away from the Mac, for example from your phone, press Enter when
+the load waits for the app. Then op asks for your 1Password account password on
+the terminal. To never ask the app, turn it off for the deploy:
 
 ```sh
 OP_BIOMETRIC_UNLOCK_ENABLED=false make deploy

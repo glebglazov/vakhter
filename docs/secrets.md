@@ -64,9 +64,12 @@ over. 30 seconds after a start, the phone gets a start notice with the count
 of the secrets that are not loaded. Until you load them, a call that needs
 one gets 503.
 
-Without the 1Password app, for example over SSH, `vakhter secrets load` signs
-in to the op CLI with the account password. It keeps the session only in its
-own memory, and it signs out at its end.
+The load asks the 1Password app first. When Touch ID waits on a screen that
+you cannot touch, for example because you use the terminal from your phone,
+press Enter and type the account password. When op cannot reach the app, as
+in a plain SSH session, the load asks for the password at once. It keeps the
+session only in its own memory, and it signs out at its end
+([ADR 0089](adr/0089-a-load-asks-the-1password-app-first-and-enter-changes-to-the-password.md)).
 
 ### Root hands over
 
