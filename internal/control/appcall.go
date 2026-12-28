@@ -294,7 +294,7 @@ func (s *Server) approveRequest(signed approval.Signed) (string, error) {
 		if !s.appsReady() {
 			return errors.New("this gateway is not on the roster any more")
 		}
-		p.given.by = who.Name
+		p.given.by, p.given.signed = who.Name, &signed
 		return nil
 	})
 }

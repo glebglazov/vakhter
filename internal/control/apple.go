@@ -34,14 +34,15 @@ const (
 	policyVersion  appKind = "policy"
 	secretsMissing appKind = "secrets"
 	sourceQuiet    appKind = "source"
+	secretsChanged appKind = "changed"
 )
 
 // appNotice is all that Apple gets, with the name of the gateway that sends
 // it and the nonce of the request.
 type appNotice struct {
 	Kind    appKind `json:"kind"`
-	Count   int     `json:"count,omitempty"`   // of the secrets that are not loaded
-	Source  string  `json:"source,omitempty"`  // the gateway that must send the secrets
+	Count   int     `json:"count,omitempty"`   // of the secrets that are not loaded, or that were replaced
+	Source  string  `json:"source,omitempty"`  // the gateway that sends the secrets
 	Version uint64  `json:"version,omitempty"` // of the policy
 }
 
@@ -50,7 +51,7 @@ var gatewayName = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
 // check refuses a notice of another gateway that could carry other words.
 func (a appNotice) check() error {
 	switch a.Kind {
-	case requestWaits, requestClosed, policyVersion, secretsMissing, sourceQuiet:
+	case requestWaits, requestClosed, policyVersion, secretsMissing, sourceQuiet, secretsChanged:
 	default:
 		return errors.New("of a kind that this gateway does not know")
 	}
@@ -70,6 +71,8 @@ func (a appNotice) words(from string) string {
 		return fmt.Sprintf("Policy version %d is approved.", a.Version)
 	case sourceQuiet:
 		return fmt.Sprintf("It waits for its secrets, and %s does not answer.", a.Source)
+	case secretsChanged:
+		return replacedWords(a.Count, a.Source) + "."
 	}
 	words := fmt.Sprintf("%d secrets are not loaded.", a.Count)
 	if a.Count == 1 {

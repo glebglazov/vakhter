@@ -436,3 +436,10 @@ type LoadResult struct {
 	Loaded map[string]int `json:"loaded"`
 	Failed []string       `json:"failed,omitempty"`
 }
+
+// SyncResult names the gateways whose send waits for a proof now, and says for
+// each other one why not.
+type SyncResult struct {
+	Waiting []string `json:"waiting,omitempty"`
+	Failed  []string `json:"failed,omitempty"`
+}
