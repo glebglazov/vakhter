@@ -2,6 +2,8 @@
 
 > **Amended by [ADR 0068](0068-an-approval-on-use-may-hold-for-one-reason.md):** a fourth mark, `reason`, holds for the commands that give the same reason.
 
+> **Amended by [ADR 0091](0091-the-approval-of-a-command-ends-with-the-command.md):** the approval ends when the command ends, and not after 8 hours.
+
 An approval with the mark `session` lets every later command of the agent session use the grant. The owner approves one command, with its reason, and the next commands use the grant with no new request and no reason. For a wide grant, such as AWS keys with the owner's own rights (ADR 0058), that is too much.
 
 ## What is decided

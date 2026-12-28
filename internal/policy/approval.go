@@ -24,7 +24,7 @@ const (
 	// ScopeNone: the grant needs no approval.
 	ScopeNone Scope = iota
 	// ScopeCommand: the calls of the one command that asked, as its intent
-	// names it, until the intent ends.
+	// names it, until the command ends.
 	ScopeCommand
 	// ScopeReason: the calls of every command of the token that gives the
 	// same reason as the command that asked.
@@ -59,7 +59,7 @@ const (
 func (a Approval) Needed() bool { return a.scope != ScopeNone }
 
 // Hold is how long the approval holds after the owner gives it. 0 is until
-// the token ends, or for a command approval, until the command's intent ends.
+// the token ends, or for a command approval, until the command ends.
 func (a Approval) Hold() time.Duration { return a.hold }
 
 // HoldText is the hold as the policy files write it, such as 30m.

@@ -3,6 +3,8 @@ package control
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/proc"
 	"github.com/glebglazov/vakhter/internal/proof"
 	"github.com/glebglazov/vakhter/internal/proxy"
 )
@@ -408,6 +411,60 @@ func TestACommandApprovalLetsOnlyThatCommandThrough(t *testing.T) {
 	go func() { done <- r.srv.Require(context.Background(), req) }()
 	if p := r.onePending(); !strings.Contains(p.Text, "clean up") {
 		t.Fatalf("text: %q", p.Text)
+	}
+}
+
+func TestACommandApprovalEndsWithTheCommand(t *testing.T) {
+	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	process, err := proc.Find(cmd.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := agentRequest("tok-aaaa")
+	req.Approval = policy.ApprovalCommand
+	req.Intent, _ = r.srv.intents.add(intent{token: "tok-aaaa", command: "deploy", reason: "ship it", process: process}, time.Now())
+
+	done := make(chan error, 1)
+	ask := func() { done <- r.srv.Require(context.Background(), req) }
+	go ask()
+	r.approveOnPhone(r.onePending())
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := r.srv.Require(context.Background(), req); err != nil {
+		t.Fatalf("a second call while the command runs: %v", err)
+	}
+	cmd.Process.Kill()
+	cmd.Wait()
+	// What the command left behind asks each time, and shows the command.
+	for range 2 {
+		go ask()
+		p := r.onePending()
+		if !strings.Contains(p.Text, "ship it") {
+			t.Fatalf("text: %q", p.Text)
+		}
+		r.approveOnPhone(p)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestTheIntentKnowsTheProcessOfItsCommand(t *testing.T) {
+	self, parent := os.Getpid(), os.Getppid()
+	for _, c := range []struct {
+		peer   int
+		parent bool
+		want   int
+	}{{self, false, self}, {self, true, parent}, {0, false, 0}, {0, true, 0}, {-1, false, 0}} {
+		if got := commandPID(c.peer, c.parent); got != c.want {
+			t.Errorf("commandPID(%d, %v) = %d, want %d", c.peer, c.parent, got, c.want)
+		}
 	}
 }
 
