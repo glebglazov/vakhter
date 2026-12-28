@@ -84,7 +84,7 @@ _Avoid_: path, secret ID
 The secret that the tool gateway keeps at rest to read one secret source, for example the token of a service account. A tool gateway has one secret zero for each secret source with `read_by: gateway`. A secret source with `read_by: owner` has none.
 
 **Owner reads**:
-A secret source with `read_by: owner`. The owner reads its store with their own session, for example 1Password with Touch ID, and `vakhter secrets load` sends the values to the tool gateway. Without the 1Password app, for example over SSH, `vakhter secrets load` signs in to the op CLI with the account password, and keeps the session only in its own memory. The tool gateway never reads such a source by itself, so its secrets are not loaded after each restart until the owner loads them. A source with `read_by: gateway` is the other mode: the tool gateway reads it with a secret zero. The approved policy of an older version has no `read_by`, and it reads as `gateway`.
+A secret source with `read_by: owner`. The owner reads its store with their own session, for example 1Password with Touch ID, and `vakhter secrets load` sends the values to the tool gateway. When op cannot reach the 1Password app, or when the owner presses Enter, `vakhter secrets load` signs in to the op CLI with the account password, and keeps the session only in its own memory. The tool gateway never reads such a source by itself, so its secrets are not loaded after each restart until the owner loads them. A source with `read_by: gateway` is the other mode: the tool gateway reads it with a secret zero. The approved policy of an older version has no `read_by`, and it reads as `gateway`.
 _Avoid_: unlock, session source
 
 **Load**:
