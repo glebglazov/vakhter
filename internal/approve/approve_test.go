@@ -85,6 +85,10 @@ func (f *fake) RelayValues(m gatewaykey.Signed) error {
 	f.relayed = append(f.relayed, "values "+string(m.Payload))
 	return f.relayErr
 }
+func (f *fake) RelaySync(m gatewaykey.Signed) error {
+	f.relayed = append(f.relayed, "sync "+string(m.Payload))
+	return f.relayErr
+}
 func (f *fake) Notice(m gatewaykey.Signed) error {
 	f.relayed = append(f.relayed, "notice "+string(m.Payload))
 	return f.relayErr

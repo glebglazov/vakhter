@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 const (
@@ -22,12 +23,16 @@ const (
 	NoAppIntegrationEnv = biometricEnv + "=false"
 )
 
-// AppIntegrationInUse says whether op can reach the owner's 1Password app, so
-// that Touch ID signs op in. Over SSH, or with the integration switched off,
-// it cannot, and the owner signs in to the op CLI with the account password.
-func AppIntegrationInUse() bool {
-	return os.Getenv("SSH_CONNECTION") == "" && os.Getenv(biometricEnv) != "false"
-}
+// appNoticeAfter is how long a read waits for the 1Password app before it
+// tells the owner how to use the password. An app that is unlocked answers
+// sooner, and then the owner sees nothing.
+const appNoticeAfter = 2 * time.Second
+
+// AppIntegrationOff says whether the owner switched the 1Password app off for
+// op. Nothing else tells before a read if op can reach the app. SSH_CONNECTION
+// does not: a tmux pane keeps it from the client that made the session, and
+// the app serves op there.
+func AppIntegrationOff() bool { return os.Getenv(biometricEnv) == "false" }
 
 // OPAccount is one account that the op CLI knows, as `op account list` says.
 type OPAccount struct {
@@ -83,31 +88,99 @@ type ownerSession struct {
 	// `op signin` uses. Nil means this process's own.
 	stdin  io.Reader
 	stderr io.Writer
+	// enter waits until the owner presses Enter (true) or ctx ends (false).
+	// Nil means this process's own terminal.
+	enter       func(ctx context.Context) bool
+	noticeAfter time.Duration // zero means appNoticeAfter
+	noticed     bool          // the owner knows about Enter
 }
 
-// ReadAsOwner reads a reference in the owner's own program. With the app
-// integration, op uses the app and Touch ID. Over SSH, or when op says that
-// the app cannot sign it in, op runs with the integration off and the owner
-// signs in to each account once with `op signin`, whose password prompt goes
-// to the owner's terminal.
+// ReadAsOwner reads a reference in the owner's own program. op asks the
+// 1Password app first, which uses Touch ID. When op says that no app can sign
+// it in, as in a plain SSH session, or when the owner presses Enter, op runs
+// with the integration off from then on. The owner then signs in to each
+// account once with `op signin`, whose password prompt goes to the terminal.
 func (o *onePassword) ReadAsOwner(ctx context.Context, src Source, ref Reference) (string, error) {
-	if !AppIntegrationInUse() {
+	if AppIntegrationOff() {
 		o.cliOnly = true
 	}
-	if o.cliOnly {
-		if err := o.signIn(ctx, src.Account); err != nil {
-			return "", err
+	if !o.cliOnly {
+		out, err := o.readWithApp(ctx, src.Account, ref)
+		if !errors.Is(err, errUsePassword) && (err == nil || !signedOut(err)) {
+			return out, err
 		}
-	}
-	out, err := o.read(ctx, src.Account, ref)
-	if err != nil && !o.cliOnly && signedOut(err) {
 		o.cliOnly = true
-		if err := o.signIn(ctx, src.Account); err != nil {
-			return "", err
-		}
-		out, err = o.read(ctx, src.Account, ref)
 	}
-	return out, err
+	if err := o.signIn(ctx, src.Account); err != nil {
+		return "", err
+	}
+	return o.read(ctx, src.Account, ref)
+}
+
+// errUsePassword says that the owner pressed Enter in place of Touch ID.
+var errUsePassword = errors.New("the owner chose the account password")
+
+// readWithApp reads with the app. The Touch ID window is on the screen of the
+// Mac, and the owner may be at another device, so Enter on the terminal stops
+// op and gives errUsePassword.
+func (o *onePassword) readWithApp(ctx context.Context, account string, ref Reference) (string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type answer struct {
+		value string
+		err   error
+	}
+	read := make(chan answer, 1)
+	go func() {
+		value, err := o.read(ctx, account, ref)
+		read <- answer{value, err}
+	}()
+
+	enter := o.enter
+	if enter == nil {
+		if !isTerminal(os.Stdin) {
+			a := <-read
+			return a.value, a.err
+		}
+		enter = func(ctx context.Context) bool { return waitEnter(ctx, os.Stdin) }
+	}
+	after := o.noticeAfter
+	if after == 0 {
+		after = appNoticeAfter
+	}
+	select {
+	case a := <-read:
+		return a.value, a.err
+	case <-time.After(after):
+	}
+	if !o.noticed {
+		o.noticed = true
+		fmt.Fprintln(o.terminal(), "Waiting for the 1Password app on the screen of this machine. To type the account password here, press Enter.")
+	}
+	entered := make(chan bool, 1)
+	go func() { entered <- enter(ctx) }()
+	select {
+	case a := <-read:
+		cancel()
+		<-entered // the terminal is free again before anything else reads it
+		return a.value, a.err
+	case pressed := <-entered:
+		if pressed {
+			cancel()
+			<-read
+			return "", errUsePassword
+		}
+		a := <-read
+		return a.value, a.err
+	}
+}
+
+// terminal is where the owner reads the prompts.
+func (o *onePassword) terminal() io.Writer {
+	if o.stderr != nil {
+		return o.stderr
+	}
+	return os.Stderr
 }
 
 // signedOut tells the message of op when it has no session for the account
@@ -144,6 +217,7 @@ func (o *onePassword) sessionVar(account string) string { return sessionEnv + o.
 func (o *onePassword) read(ctx context.Context, account string, ref Reference) (string, error) {
 	cmd := exec.CommandContext(ctx, "op", "read", "--no-newline", "--account", account, string(ref))
 	cmd.Env = o.env(account)
+	cmd.WaitDelay = time.Second // a stopped op may leave a child that holds its output
 	out, err := runOp(cmd)
 	if err != nil {
 		// op may echo a session token in a message, so it is cut out.
@@ -184,12 +258,9 @@ func (o *onePassword) signIn(ctx context.Context, account string) error {
 	}
 	cmd := exec.CommandContext(ctx, "op", "signin", "--account", account, "--raw")
 	cmd.Env = o.env(account)
-	cmd.Stdin, cmd.Stderr = o.stdin, o.stderr
+	cmd.Stdin, cmd.Stderr = o.stdin, o.terminal()
 	if cmd.Stdin == nil {
 		cmd.Stdin = os.Stdin
-	}
-	if cmd.Stderr == nil {
-		cmd.Stderr = os.Stderr
 	}
 	var out bytes.Buffer
 	cmd.Stdout = &out

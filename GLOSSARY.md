@@ -84,7 +84,7 @@ _Avoid_: path, secret ID
 The secret that the tool gateway keeps at rest to read one secret source, for example the token of a service account. A tool gateway has one secret zero for each secret source with `read_by: gateway`. A secret source with `read_by: owner` has none.
 
 **Owner reads**:
-A secret source with `read_by: owner`. The owner reads its store with their own session, for example 1Password with Touch ID, and `vakhter secrets load` sends the values to the tool gateway. Without the 1Password app, for example over SSH, `vakhter secrets load` signs in to the op CLI with the account password, and keeps the session only in its own memory. The tool gateway never reads such a source by itself, so its secrets are not loaded after each restart until the owner loads them. A source with `read_by: gateway` is the other mode: the tool gateway reads it with a secret zero. The approved policy of an older version has no `read_by`, and it reads as `gateway`.
+A secret source with `read_by: owner`. The owner reads its store with their own session, for example 1Password with Touch ID, and `vakhter secrets load` sends the values to the tool gateway. When op cannot reach the 1Password app, or when the owner presses Enter, `vakhter secrets load` signs in to the op CLI with the account password, and keeps the session only in its own memory. The tool gateway never reads such a source by itself, so its secrets are not loaded after each restart until the owner loads them. A source with `read_by: gateway` is the other mode: the tool gateway reads it with a secret zero. The approved policy of an older version has no `read_by`, and it reads as `gateway`.
 _Avoid_: unlock, session source
 
 **Load**:
@@ -268,8 +268,12 @@ Two tool gateways that `make sandbox` starts apart from the installed one, with 
 _Avoid_: test mode, dev gateway, demo
 
 **Relay**:
-The send of the owner secrets of one tool gateway by another. `secrets_from` in the `gateways:` block names the sending gateway, for example `hetzner-workbench: {secrets_from: macbook-tds-1}`. The receiving gateway asks the sending one when it has owner secrets that are not loaded. The sending gateway shows a notice, and after one proof it sends the values, sealed to the ask key. The receiving gateway takes a value only for a secret that its policy grants from the same source and reference. The sending gateway loads and holds these secrets, but it never serves them.
-_Avoid_: sync, replication, mirror
+The send of the owner secrets of one tool gateway by another. `secrets_from` in the `gateways:` block names the sending gateway, for example `hetzner-workbench: {secrets_from: macbook-tds-1}`. The receiving gateway asks the sending one when it has owner secrets that are not loaded. The sending gateway shows a notice, and after one proof it sends the values, sealed to the ask key. The receiving gateway takes a value only for a secret that its policy grants from the same source and reference. A loaded secret gets a new value only when the receiving gateway itself finds the approval of the vakhter app good. The sending gateway loads and holds these secrets, but it never serves them.
+_Avoid_: replication, mirror, and sync for the relay itself
+
+**Secrets sync**:
+The order of the owner, `vakhter secrets sync` on the sending gateway, that makes each receiving gateway start a relay now, also when it misses no secret. It carries no secret. Each send still needs its own approval, and an agent cannot run the command.
+_Avoid_: push, refresh (a refresh reads the source again)
 
 **Ask key**:
 The X25519 key pair that a receiving gateway makes for one relay ask. The ask carries its public half, signed with the gateway key. The sending gateway seals the values to it, so only the process that made the ask can open them. The private half stays only in memory, and goes when the ask closes or the gateway restarts.
