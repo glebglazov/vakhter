@@ -402,6 +402,22 @@ func (s *Server) noticeQuiet(me policy.Member) {
 	})
 }
 
+// noticeReplaced tells the phones that the values of a send took the place of
+// loaded ones. An owner who did not expect it learns of it at once.
+func (s *Server) noticeReplaced(n int, source string) {
+	s.tell(notice{
+		Title: "vakhter replaced secrets", Body: replacedWords(n, source), TTL: ttlSeconds(startNoticeTTL),
+		App: &appNotice{Kind: secretsChanged, Count: n, Source: source},
+	})
+}
+
+func replacedWords(n int, source string) string {
+	if n == 1 {
+		return "1 loaded secret has a new value from " + source
+	}
+	return fmt.Sprintf("%d loaded secrets have new values from %s", n, source)
+}
+
 // push sends one payload to every phone with a subscription. It returns at
 // once: each send runs in its own goroutine, and an error only goes to the log.
 func (s *Server) push(payload []byte, ttl time.Duration) {

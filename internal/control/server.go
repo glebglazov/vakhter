@@ -139,6 +139,7 @@ type Server struct {
 	intents *intents      // what the commands that call tools said about themselves
 
 	rmu   sync.Mutex // the relay: sends that wait for a proof, and open asks
+	askMu sync.Mutex // held while an ask goes out, so that both gateways agree which is the newest
 	relay relayState
 
 	hub hubLast // the last answer of the notice hub
@@ -475,6 +476,8 @@ type given struct {
 	// versions are what an app gave for a policy change: the version that it
 	// signed, after those that this gateway may have missed.
 	versions []approval.Signed
+	// signed is what an app signed for any other operation.
+	signed *approval.Signed
 }
 
 var (
@@ -576,20 +579,26 @@ func (s *Server) newPending(text string, accepts []policy.ProofKind, ttl time.Du
 	return s.addPending(&pendingOp{text: text, accepts: accepts}, ttl)
 }
 
-// addPending gives p its nonce and its end, and shows it to the approvers.
+// addPending is openPending with a challenge that is new each time.
 func (s *Server) addPending(p *pendingOp, ttl time.Duration) (*pendingOp, error) {
-	challenge := make([]byte, 32)
-	if _, err := rand.Read(challenge); err != nil {
+	p.challenge = make([]byte, 32)
+	if _, err := rand.Read(p.challenge); err != nil {
 		return nil, err
 	}
-	p.nonce, p.challenge = base64.RawURLEncoding.EncodeToString(challenge), challenge
+	return s.openPending(p, ttl), nil
+}
+
+// openPending gives p its nonce and its end, and shows it to the approvers. The
+// proof is over its challenge, which no other operation may have.
+func (s *Server) openPending(p *pendingOp, ttl time.Duration) *pendingOp {
+	p.nonce = base64.RawURLEncoding.EncodeToString(p.challenge)
 	p.asked = s.cfg.Now()
 	p.expires, p.proven = p.asked.Add(ttl), make(chan struct{})
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
 	s.pending[p.nonce] = p
 	s.apps.wake()
-	return p, nil
+	return p
 }
 
 // dropPending ends a pending operation, and takes its notice back from each
