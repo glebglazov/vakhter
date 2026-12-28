@@ -22,7 +22,7 @@ struct RequestRow: View {
         VStack(alignment: .leading, spacing: 10) {
             RequestText(waiting: waiting, change: change)
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
-            ApproveButton(busy: busy) {
+            ApproveButton(busy: busy, title: waiting.request.ask?.approve) {
                 (busy, error) = (true, nil)
                 Task {
                     do { try await model.approve(waiting, change) } catch is CancellationError {} catch { self.error = error.localizedDescription }
@@ -36,12 +36,13 @@ struct RequestRow: View {
 
 struct ApproveButton: View {
     let busy: Bool
+    var title: String? // nil: it names only the sensor
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Group {
-                if busy { ProgressView() } else { Text("Approve with \(Model.biometry)") }
+                if busy { ProgressView() } else { Text(title ?? "Approve with \(Model.biometry)").multilineTextAlignment(.center) }
             }
             .frame(maxWidth: .infinity)
         }

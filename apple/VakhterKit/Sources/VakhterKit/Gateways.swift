@@ -25,6 +25,17 @@ public struct AppRequest: Codable, Hashable, Sendable {
     public let expires: Int64
     /// The request is a policy change, and the app signs a policy version for it.
     public let policy: PolicyOffer?
+    /// What the text says, for the call of a command.
+    public let ask: Ask?
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        nonce = try c.decode(String.self, forKey: .nonce)
+        text = try c.decode(String.self, forKey: .text)
+        expires = try c.decode(Int64.self, forKey: .expires)
+        policy = try c.decodeIfPresent(PolicyOffer.self, forKey: .policy)
+        ask = Ask.known(in: c, .ask)
+    }
 
     public var ends: Date { Date(timeIntervalSince1970: TimeInterval(expires)) }
 }

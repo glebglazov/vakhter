@@ -79,9 +79,10 @@ sets `CLAUDECODE=1` and `CLAUDE_CODE_SESSION_ID`.
 
 These variables tell the person about the agent's call:
 
-- `VAKHTER_REASON` tells why the command runs. The phone shows it under "The
-  agent says (not checked)".
-- `VAKHTER_LABEL` names the session on the phone.
+- `VAKHTER_REASON` tells why the command runs. The phone shows it in
+  quotation marks, because nobody checks it.
+- `VAKHTER_LABEL` names the work. It is the first line of the request on the
+  phone.
 - `VAKHTER_LABEL_COMMAND` is a shell command that prints the name. vakhter runs
   it for each command that gives a reason, so a name that changes in another
   tool is always the newest one. It has 1 second, and only its first line
@@ -161,8 +162,9 @@ more than one rule, the rule with the strictest mark asks, so one call asks
 once. A GraphQL rule also asks when the gateway cannot read the body: larger
 than 1 MiB, compressed, or not JSON. You see the call on the phone and decide.
 
-The phone shows who asks, the secret, the command, the folder, the call, and
-the reason:
+The app shows a card with the work, the access, the reason and the whole command:
+see [Read a request](app.md#read-a-request). The page for a passkey, and an app
+from before the card, show the same facts as text:
 
 ```
 claude · review-bot asks for github/you

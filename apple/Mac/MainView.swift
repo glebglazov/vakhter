@@ -62,7 +62,16 @@ struct ListView: View {
             Section("Waiting for you") {
                 if model.waiting.isEmpty { Text("No request waits.").foregroundStyle(.secondary) }
                 ForEach(model.waiting) { w in
-                    LabeledContent(w.gateway.name) { Button("Read and approve") { model.openRequests(w.id) } }
+                    LabeledContent {
+                        Button("Read and approve") { model.openRequests(w.id) }
+                    } label: {
+                        if let ask = w.request.ask {
+                            Text(verbatim: ask.work).lineLimit(2)
+                            Text(verbatim: "\(ask.access) · \(w.gateway.name)")
+                        } else {
+                            Text(w.gateway.name)
+                        }
+                    }
                 }
             }
             HistoryLink()

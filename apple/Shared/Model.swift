@@ -165,7 +165,7 @@ class Model {
             requests[w.gateway.name]?.removeAll { $0.nonce == w.request.nonce }
             return
         }
-        let r = Request(gateway: w.gateway.key, nonce: w.request.nonce, text: w.request.text)
+        let r = Request(gateway: w.gateway.key, w.request)
         let signed = try await Signed.make(.request, r, key: key ?? keys.approve, reason: "Approve the request of \(w.gateway.name)")
         try await client(of: w.gateway).approve(signed)
         requests[w.gateway.name]?.removeAll { $0.nonce == w.request.nonce }

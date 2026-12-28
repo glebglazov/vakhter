@@ -3,7 +3,7 @@ import Testing
 @testable import VakhterKit
 
 private func past(_ id: String, _ ended: Int64, asked: Int64? = nil, _ outcome: String = "approved") -> Past {
-    Past(id: id, kind: "policy", text: "Policy version 2\n\n+x", asked: asked, ended: ended, outcome: outcome, by: "iphone")
+    Past(id: id, kind: "policy", text: "Policy version 2\n\n+x", ask: nil, asked: asked, ended: ended, outcome: outcome, by: "iphone")
 }
 
 @Test func oneVersionIsOneEntry() {

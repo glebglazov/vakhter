@@ -198,11 +198,29 @@ removal and an addition of all its lines.
 A gateway with passkeys has an approval page, and `vakhter policy approve` prints
 its link. A tap there changes the policy of that gateway only.
 
+## Read a request
+
+A request is a card, with the most important fact first:
+
+1. The program that asks and the computer, and the time that is left.
+2. The name of the work, from `VAKHTER_LABEL` or `VAKHTER_LABEL_COMMAND`.
+3. The access: the title of the secret, and below it the exact name and the call.
+4. The reason, in quotation marks.
+5. The whole command, with its lines, and its folder. When it is longer than 4,000
+   characters, a line says how many are missing.
+6. A line that says which of these facts nobody checked.
+7. **Details**: the caller in the policy, the session and the ask rule.
+8. What an approval gives, and for how long.
+
+The app writes the card from the facts that it gets, and your approval signs the
+same facts.
+
 ## See what was approved
 
 Open **History** in the app on an iPhone, an iPad or a Mac. It shows each request
 of every computer on the list: what was asked, when, how it ended, and which device
-approved. It also has the changes of the policy and of the list.
+approved. It also has the changes of the policy and of the list. The search finds the
+words of the work, the access, the command and the reason, in any order.
 
 | It says | What it means |
 | --- | --- |
