@@ -31,6 +31,7 @@ const (
 	Cancelled Outcome = "cancelled" // a socket operation whose client left before the proof
 	Asked     Outcome = "asked"     // a call waits for an approval on use; the owner's phone got a request
 	Approved  Outcome = "approved"  // the owner approved a token's use of a grant
+	Closed    Outcome = "closed"    // the owner ended such an approval before its time
 )
 
 // Peer is the process at the other end of the control socket.

@@ -71,7 +71,7 @@ func TestResetTakesTheAppsAwayAndKeepsThePolicy(t *testing.T) {
 	p, r, url, a := pairedMac(t)
 	before := r.srv.view.Load().approvedFiles
 	// The lost phone approved this for a while.
-	r.srv.uses.given[useKey{token: "tok"}] = time.Now()
+	r.srv.uses.given[useKey{token: "tok"}] = &access{at: time.Now()}
 
 	if got := r.open(r.owner, "reset", nil).errorText(); !strings.Contains(got, "root") {
 		t.Fatalf("the owner without root: %q", got)

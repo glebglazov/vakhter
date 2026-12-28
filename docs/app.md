@@ -215,6 +215,20 @@ A request is a card, with the most important fact first:
 The app writes the card from the facts that it gets, and your approval signs the
 same facts.
 
+## Close an open access
+
+An approval can hold for a duration, a reason or a session, and a command can run
+for hours. While one lets calls through, the app shows it under **Open accesses**:
+the access, the work, the reason, how long it stays open and how many calls used
+it. Tap it to see the whole request.
+
+**Close** ends it at once, with no Face ID or Touch ID. The next call asks you
+again. AWS keys and an SSH login that a command has already stay good until they
+end by themselves.
+
+A computer that does not answer is not in the list. What is open there stays open
+until its time.
+
 ## See what was approved
 
 Open **History** in the app on an iPhone, an iPad or a Mac. It shows each request

@@ -164,6 +164,21 @@ public struct GatewayClient: Sendable {
         }
     }
 
+    private struct OpenAnswer: Decodable { let open: [Access] }
+
+    /// The approvals that still let calls through there, the newest first.
+    public func openAccesses() async throws -> [Access] {
+        let answer: OpenAnswer? = try await call("/app/open", Empty())
+        return answer?.open ?? []
+    }
+
+    /// Ends one of them, and gives the ones that are open after it.
+    public func close(_ access: Access) async throws -> [Access] {
+        struct Close: Encodable { let id: String }
+        let answer: OpenAnswer? = try await call("/app/close", Close(id: access.id))
+        return answer?.open ?? []
+    }
+
     /// Gives the gateway of a Mac the roster that adds the app there.
     public func welcome(_ welcome: MacWelcome) async throws {
         let _: Empty? = try await call("/app/welcome", welcome)

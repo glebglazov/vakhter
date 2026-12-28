@@ -38,11 +38,13 @@ struct HomeView: View {
                 }
                 if let digits = model.digits { DigitsSection(gateway: digits.gateway, digits: digits.text) }
                 requests
+                OpenSection()
                 HistoryLink()
                 computers
                 devices
             }
             .navigationTitle("vakhter")
+            .task(id: model.openTag) { await model.watchOpen() }
             .toolbar {
                 Button("Add", systemImage: "plus") { sheet = .add }
             }
