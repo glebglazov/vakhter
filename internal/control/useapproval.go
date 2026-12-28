@@ -205,6 +205,12 @@ func askOf(r proxy.UseRequest, in intent) approval.Ask {
 		Command: in.command, CommandSeen: in.seen, Folder: in.folder, Reason: in.reason,
 		Scope: approval.AskSession, Hold: int64(r.Approval.Hold() / time.Second),
 	}
+	if a.Harness == "" {
+		a.Harness = in.harness
+	}
+	if in.label != "" {
+		a.Label = in.label
+	}
 	switch r.Approval.Scope() {
 	case policy.ScopeCommand:
 		a.Scope = approval.AskCommand

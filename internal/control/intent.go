@@ -28,6 +28,8 @@ type intent struct {
 	seen    bool // the gateway read the command from the kernel
 	folder  string
 	reason  string
+	label   string // empty: the label of the token counts
+	harness string // empty: the session tells it, or nothing does
 	ends    time.Time
 }
 
@@ -37,8 +39,8 @@ const (
 	intentLife = 8 * time.Hour
 	// maxIntents keeps a caller that registers in a loop from filling memory.
 	maxIntents = 10000
-	// The longest reason, command and folder that an approval shows.
-	reasonLen, commandLen, folderLen, labelLen = 140, 200, 120, 60
+	// The longest reason, command, folder and label that an approval shows.
+	reasonLen, commandLen, folderLen, labelLen = 140, 200, 120, 120
 )
 
 type intents struct {
@@ -101,7 +103,10 @@ func prepareIntentRegister(s *Server, peer Peer, args json.RawMessage) (prepared
 		if err != nil {
 			return nil, errors.New("the gateway token is not valid")
 		}
-		in := intent{token: who.Key, command: commandLine(a.Command), folder: clean(a.Folder, folderLen), reason: clean(a.Reason, reasonLen)}
+		in := intent{token: who.Key, command: commandLine(a.Command), folder: clean(a.Folder, folderLen), reason: clean(a.Reason, reasonLen), label: clean(a.Label, labelLen)}
+		if harnessName.MatchString(a.Harness) {
+			in.harness = a.Harness
+		}
 		if argv, ok := peerArgs(peer.PID, a.Parent); ok {
 			in.command, in.seen = commandLine(argv), true
 		}
@@ -112,6 +117,9 @@ func prepareIntentRegister(s *Server, peer Peer, args json.RawMessage) (prepared
 		return IntentResult{ID: id}, nil
 	})
 }
+
+// harnessName is the form of a harness in a session name and in an intent.
+var harnessName = regexp.MustCompile(`^[a-z]{1,16}$`)
 
 // peerArgs reads the arguments of the peer, or of its parent when the peer is
 // a helper that the command started, such as vakhter aws credentials.

@@ -8,12 +8,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/callers"
 	"github.com/glebglazov/vakhter/internal/control"
+	"github.com/glebglazov/vakhter/internal/proxy"
 	"github.com/glebglazov/vakhter/internal/runenv"
 )
 
@@ -87,15 +89,27 @@ func (g socketGateway) Issue(ctx context.Context, as, session string) (control.I
 	return control.Call[control.IssueResult](ctx, g.socket, "token.issue", args, nil)
 }
 
-// labelVar names an agent session for the owner, in place of its tmux session.
-const labelVar = "VAKHTER_LABEL"
+const (
+	// labelVar names an agent session for the owner.
+	labelVar = "VAKHTER_LABEL"
+	// labelCommandVar is a shell command whose first line of output names it. A
+	// name that changes while the session runs, such as a title in another
+	// tool, is then always the newest one.
+	labelCommandVar = "VAKHTER_LABEL_COMMAND"
+	// labelWait bounds the label command, for each command with a reason waits
+	// for it.
+	labelWait = time.Second
+)
 
 // sessionLabel is the name that an approval on use shows for the agent
-// session: VAKHTER_LABEL, or else the name of the tmux session of the pane
-// where the harness runs, which Muxify names after the Topic. "" when neither
-// is there.
+// session: VAKHTER_LABEL, or else what VAKHTER_LABEL_COMMAND prints, or else
+// the name of the tmux session of the pane where the harness runs. "" when
+// none is there.
 func sessionLabel(ctx context.Context, environ []string) string {
 	if v := envValue(environ, labelVar); v != "" {
+		return v
+	}
+	if v := commandLabel(ctx, environ); v != "" {
 		return v
 	}
 	pane := envValue(environ, "TMUX_PANE")
@@ -109,6 +123,42 @@ func sessionLabel(ctx context.Context, environ []string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// commandLabel runs the label command with sh. The command gets no gateway
+// token and no reason, so it cannot ask for an approval of its own. It gives ""
+// when the command fails or is too slow.
+func commandLabel(ctx context.Context, environ []string) string {
+	line := envValue(environ, labelCommandVar)
+	if line == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, labelWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", line)
+	cmd.Env = slices.DeleteFunc(slices.Clone(environ), func(kv string) bool {
+		return strings.HasPrefix(kv, runenv.TokenVar+"=") || strings.HasPrefix(kv, proxy.ReasonVar+"=")
+	})
+	cmd.WaitDelay = 100 * time.Millisecond // a child of the shell can hold the output open
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	return strings.TrimSpace(first)
+}
+
+// claudeHarness names Claude Code in an intent, as an agent shim does in a
+// session name.
+const claudeHarness = "claude"
+
+// sessionHarness is the harness of an agent session whose name does not tell
+// it: a Claude Code that no agent shim started. "" for every other process.
+func sessionHarness(environ []string) string {
+	if envValue(environ, sessionVar) == "" && envValue(environ, "CLAUDECODE") == "1" {
+		return claudeHarness
+	}
+	return ""
 }
 
 // newGateway is a variable so that a test puts its own gateway in place of the socket.

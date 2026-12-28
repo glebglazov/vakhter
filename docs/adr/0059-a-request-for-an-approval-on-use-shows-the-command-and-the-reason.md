@@ -1,5 +1,7 @@
 # A request for an approval on use shows the command and the reason
 
+> **Amended by [ADR 0089](0089-each-command-says-the-newest-name-of-its-work.md):** each intent carries the session label, and a label command can give it.
+
 A request for an approval on use said only who and what: "Agent session claude-1f0c… of coding wants aws/tds: GET sts.amazonaws.com/credentials/aws". The owner could not tell which agent asked, which command made the call, or why. So the owner approved without the facts, or refused work that was correct.
 
 ## What is decided

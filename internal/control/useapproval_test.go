@@ -265,6 +265,31 @@ func TestTheRequestShowsWhoAsksTheCommandAndTheReason(t *testing.T) {
 	}
 }
 
+func TestTheLabelAndTheHarnessOfTheCommandCount(t *testing.T) {
+	r := newRig(t, defaultFiles())
+	issued := result[IssueResult](t, r.open(r.owner, "token.issue", IssueArgs{As: "coding", Session: "1f0c-aa", Label: "old name"}))
+	who, err := r.srv.cfg.Gateway.Callers.Identify(issued.Token, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		session, label, harness, want string
+	}{
+		{"1f0c-aa", "New\ntitle", "claude", "claude · New title asks for"},
+		{"codex-aa", "New title", "claude", "codex · New title asks for"}, // the session names its harness
+		{"1f0c-aa", "", "", "coding · old name asks for"},
+		{"1f0c-aa", "", "Not A Harness", "coding · old name asks for"},
+	} {
+		res := result[IntentResult](t, r.open(r.owner, "intent.register", IntentArgs{Token: issued.Token, Reason: "why", Label: c.label, Harness: c.harness}))
+		in, _ := r.srv.intents.get(res.ID, who.Key, time.Now())
+		req := agentRequest(who.Key)
+		req.Caller, req.Session, req.Label = "coding", c.session, who.Label
+		if text := askOf(req, in).Text(); !strings.HasPrefix(text, c.want) {
+			t.Errorf("%+v: text = %q", c, text)
+		}
+	}
+}
+
 func TestAnIntentOfAnotherTokenGivesNoReason(t *testing.T) {
 	r := newRig(t, defaultFiles())
 	id, _ := r.srv.intents.add(intent{token: "tok-bbbb", reason: "not mine"}, time.Now())
