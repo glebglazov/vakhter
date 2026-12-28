@@ -78,6 +78,9 @@ type Backend interface {
 	// RelayValues takes the owner secrets that another gateway sends, signed
 	// with its gateway key, for an ask that this gateway made.
 	RelayValues(m gatewaykey.Signed) error
+	// RelaySync makes this gateway ask for its owner secrets now, because the
+	// gateway that sends them says so, signed with its gateway key.
+	RelaySync(m gatewaykey.Signed) error
 	// Notice takes a notice of another gateway, signed with its gateway key,
 	// and sends it to the phones of this page, when the policy names this
 	// gateway as its notice hub.
@@ -152,6 +155,7 @@ func Handler(b Backend) http.Handler {
 	// the internet out: the Backend checks the gateway key that signed.
 	mux.HandleFunc("POST /relay/ask", s.gate(onTailnet, s.relay(maxRelayBody, s.b.RelayAsk)))
 	mux.HandleFunc("POST /relay/values", s.gate(onTailnet, s.relay(maxRelayBody, s.b.RelayValues)))
+	mux.HandleFunc("POST /relay/sync", s.gate(onTailnet, s.relay(maxRelayBody, s.b.RelaySync)))
 	mux.HandleFunc("POST /relay/notice", s.gate(onTailnet, s.relay(maxRelayBody, s.b.Notice)))
 	mux.HandleFunc("POST /relay/state", s.gate(onTailnet, answer(maxBody, func(_ context.Context, m gatewaykey.Signed) (gatewaykey.Signed, error) {
 		return s.b.TellState(m)
