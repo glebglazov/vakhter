@@ -4,13 +4,12 @@
 package sharedpolicy
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"unicode/utf8"
 
 	"github.com/glebglazov/vakhter/internal/approval"
+	"github.com/glebglazov/vakhter/internal/chain"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/roster"
 )
@@ -32,12 +31,10 @@ type Version struct {
 	Hash   approval.Hash
 }
 
-// Nobody can use up the numbers: a first version starts below maxFirst, and each
-// later one is one higher than those that it names, which must be there.
-const (
-	maxFirst = 1_000_000_000
-	maxSig   = 80 // bytes: a P-256 signature in DER has 72 at most
-)
+// Link puts the version in its chain.
+func (v Version) Link() chain.Link {
+	return chain.Link{Number: v.Version, Prev: v.Prev, Signed: v.Signed, Hash: v.Hash}
+}
 
 // Read opens the body of a policy approval.
 func Read(s approval.Signed) (Version, error) {
@@ -45,33 +42,10 @@ func Read(s approval.Signed) (Version, error) {
 	if err := s.Read(approval.KindPolicy, &v.Body); err != nil {
 		return Version{}, err
 	}
-	// A body has only a number and hashes, so an app writes it in one way but
-	// for the order of the fields. Go and Swift both refuse all others, for
-	// what one of them takes and the other refuses would stop each later version.
-	again, err := json.Marshal(v.Body)
-	if err != nil {
+	if err := v.Link().Check(v.Body); err != nil {
 		return Version{}, err
 	}
-	if !sameBytes(s.Body, again) {
-		return Version{}, errors.New("the body of a policy approval is not in the form that the app writes")
-	}
-	switch {
-	case v.Version == 0:
-		return Version{}, errors.New("policy versions start at 1")
-	case len(v.Prev) == 0 && v.Version > maxFirst:
-		return Version{}, fmt.Errorf("the number %d is too high for a first policy version", v.Version)
-	case len(s.Sig) > maxSig:
-		return Version{}, fmt.Errorf("the signature of policy version %d is too long", v.Version)
-	case len(v.Prev) > 2:
-		return Version{}, fmt.Errorf("policy version %d names more than two versions before it", v.Version)
-	case len(v.Prev) == 2 && v.Prev[0] == v.Prev[1]:
-		return Version{}, fmt.Errorf("policy version %d names the same version before it twice", v.Version)
-	}
 	return v, nil
-}
-
-func sameBytes(a, b []byte) bool {
-	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }
 
 // Counts says whether the signature of v is one that a gateway with r trusts:
@@ -107,38 +81,23 @@ func Open(signed []approval.Signed) (Chain, error) {
 	return c, nil
 }
 
+func (c Chain) links() chain.Chain[Version] { return chain.Chain[Version](c) }
+
 // Newest is the version that counts; false when there is none yet.
-func (c Chain) Newest() (Version, bool) {
-	if len(c) == 0 {
-		return Version{}, false
-	}
-	return c[len(c)-1], true
-}
+func (c Chain) Newest() (Version, bool) { return c.links().Newest() }
 
 // Signed is what goes to another gateway or an app.
-func (c Chain) Signed() []approval.Signed {
-	out := make([]approval.Signed, len(c))
-	for i, v := range c {
-		out[i] = v.Signed
-	}
-	return out
-}
+func (c Chain) Signed() []approval.Signed { return c.links().Signed() }
 
 // Knows says whether the chain has the version h.
-func (c Chain) Knows(h approval.Hash) bool {
-	return slices.ContainsFunc(c, func(v Version) bool { return v.Hash == h })
-}
+func (c Chain) Knows(h approval.Hash) bool { return c.links().Knows(h) }
 
 // ErrSplit is a newest version that does not come after the one that is here.
-var ErrSplit = errors.New("it does not come after the version here")
+var ErrSplit = chain.ErrSplit
 
-// Take gives the chain with the last of offered as its newest version. The
-// versions before it in offered are those that the receiver may have missed.
-//
-// Only the newest one needs a signer that counts, for it names the ones before
-// it by their hashes, and its signer had them. It counts when an approver on r
-// signed it, or when r names it: r then says that it is good, though its
-// signer has left. took is false when the chain has the version already.
+// Take gives the chain with the last of offered as its newest version, as
+// chain.Take does. The newest one counts when an approver on r signed it, or
+// when r names it: r then says that it is good, though its signer has left.
 func (c Chain) Take(offered []approval.Signed, r roster.Roster) (next Chain, took bool, err error) {
 	if len(offered) == 0 {
 		return nil, false, errors.New("a policy with no version")
@@ -147,76 +106,18 @@ func (c Chain) Take(offered []approval.Signed, r roster.Roster) (next Chain, too
 	if err != nil {
 		return nil, false, err
 	}
-	newest := all[len(all)-1]
-	if c.Knows(newest.Hash) {
-		return c, false, nil
-	}
-	if err := newest.Counts(r); err != nil {
+	links, took, err := c.links().Take(all, func(v Version) error { return v.Counts(r) })
+	if err != nil {
 		return nil, false, err
 	}
-
-	byHash := map[approval.Hash]Version{}
-	for _, v := range append(slices.Clone(c), all...) {
-		byHash[v.Hash] = v
-	}
-	here, have := c.Newest()
-	// With no version here, a chain counts from its first version on, and it
-	// must hold the version that the roster names: an older one could come from
-	// somebody who hides the newest.
-	comesAfter, named, whole := false, have || r.Policy == (approval.Hash{}), true
-	next = slices.Clone(c)
-	seen := map[approval.Hash]bool{newest.Hash: true}
-	for walk := []Version{newest}; len(walk) > 0; walk = walk[1:] {
-		v := walk[0]
-		next = append(next, v)
-		named = named || v.Hash == r.Policy
-		if len(v.Prev) == 0 && !have {
-			comesAfter = true
-		}
-		highest := uint64(0)
-		for _, p := range v.Prev {
-			before, ok := byHash[p]
-			if !ok {
-				whole = false
-				continue
-			}
-			highest = max(highest, before.Version)
-			if have && p == here.Hash {
-				comesAfter = true
-			}
-			if !seen[p] && !c.Knows(p) {
-				seen[p] = true
-				walk = append(walk, before)
-			}
-		}
-		if whole && len(v.Prev) > 0 && v.Version != highest+1 {
-			return nil, false, fmt.Errorf("policy version %d has the wrong number after version %d", v.Version, highest)
-		}
-	}
-	switch {
-	case !comesAfter && have:
-		return nil, false, fmt.Errorf("policy version %d, and version %d is here: %w", newest.Version, here.Version, ErrSplit)
-	case !comesAfter || !whole:
-		return nil, false, fmt.Errorf("policy version %d came without the versions before it", newest.Version)
-	case !named:
+	next = Chain(links)
+	// With no version here, the chain must hold the version that the roster
+	// names: an older one could come from somebody who hides the newest.
+	if len(c) == 0 && r.Policy != (approval.Hash{}) && !next.Knows(r.Policy) {
+		newest, _ := next.Newest()
 		return nil, false, fmt.Errorf("policy version %d came without the version that the roster names", newest.Version)
 	}
-	// A version has a higher number than those that it names.
-	added := next[len(c):]
-	slices.SortStableFunc(added, func(a, b Version) int {
-		switch {
-		case a.Hash == newest.Hash:
-			return 1
-		case b.Hash == newest.Hash:
-			return -1
-		case a.Version < b.Version:
-			return -1
-		case a.Version > b.Version:
-			return 1
-		}
-		return 0
-	})
-	return next, true, nil
+	return next, took, nil
 }
 
 // Limits of the files of one version. They travel in messages between gateways
