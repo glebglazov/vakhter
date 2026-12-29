@@ -56,6 +56,14 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 	c.done(true, fmt.Sprintf("tailnet name %s, address %s", tn.Name, tn.IP))
 	c.done(true, "passkey address "+cmp.Or(opts.ApproveRPID, tn.Name))
 
+	u, release, err := c.takeOver(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := u.Bringing(control.ThisProgram().Time); err != nil {
+		return err
+	}
 	var rep install.Report
 	err = c.keepVault(ctx, f, func() (err error) {
 		rep, err = install.Install(system, layout, opts)
@@ -110,6 +118,13 @@ func (c *cli) setup(ctx context.Context, args []string) error {
 	if layout.HasSSHAgent() {
 		c.installSSHAgent(owner, token, rep.BinaryChanged)
 	}
+	if err := c.trustRoster(u); err != nil {
+		return err
+	}
+	if err := c.installUpgrader(u, opts, token); err != nil {
+		return err
+	}
+	release() // the owner may need time for what is left
 	c.trustGatewayCA()
 	c.makeShims(owner)
 	if err := c.loadOwnerSecrets(ctx, f, owner, *passwordSignIn); err != nil {
@@ -387,7 +402,7 @@ func (c *cli) waitForGateway(ctx context.Context, f socketFlags) (control.Status
 	var st control.Status
 	err := c.waitFor(ctx, "the gateway at "+*f.socket, func() (bool, error) {
 		var err error
-		st, err = ask[control.Status](ctx, c, f, "status", nil)
+		st, err = askSoon[control.Status](ctx, c, f, "status", nil)
 		return err == nil, nil // not up yet: try again
 	})
 	return st, err

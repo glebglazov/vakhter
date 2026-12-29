@@ -135,6 +135,9 @@ func writeJSON(path string, v any) error {
 // keepShared writes p, whose files run now, and wakes who waits for it: the
 // other gateways and the apps. The caller holds s.mu.
 func (s *Server) keepShared(p *sharedPolicy) error {
+	if err := s.mayKeep(); err != nil {
+		return err
+	}
 	if err := writeJSON(s.sharedPath(), signedPolicy{p.chain.Signed(), p.files}); err != nil {
 		return err
 	}
@@ -214,6 +217,9 @@ func (s *Server) takeShared(ctx context.Context, versions []approval.Signed, fil
 	defer s.mu.Unlock()
 	next, took, err := s.checkVersions(versions, files)
 	if err != nil || !took {
+		return nil, false, err
+	}
+	if err := s.mayKeep(); err != nil { // before the files go to policy.d
 		return nil, false, err
 	}
 	p, err := s.loadPolicy(files, false)

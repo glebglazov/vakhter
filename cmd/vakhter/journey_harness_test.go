@@ -870,7 +870,7 @@ func (j *Journey) startGateway(m *machine, plist string) error {
 	}
 	args = args[1:]
 	for i := 0; i+1 < len(args); i++ {
-		if slices.Contains([]string{"--state", "--public", "--socket"}, args[i]) {
+		if slices.Contains([]string{"--state", "--public", "--socket", "--upgrade"}, args[i]) {
 			args[i+1] = layout.At(args[i+1])
 		}
 	}

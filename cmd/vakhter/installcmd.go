@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -21,7 +22,7 @@ var (
 	proxyAddr = install.ProxyAddr
 )
 
-func (c *cli) uninstall(args []string) error {
+func (c *cli) uninstall(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("uninstall", flag.ContinueOnError)
 	purge := fs.Bool("purge", false, "also delete the state, the system user and its data")
 	if err := fs.Parse(args); err != nil {
@@ -30,6 +31,11 @@ func (c *cli) uninstall(args []string) error {
 	if !isRoot() {
 		return errors.New("uninstall needs root: run it with sudo")
 	}
+	_, done, err := c.takeOver(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer done()
 	if err := install.Uninstall(system, agents, layout, *purge); err != nil {
 		return err
 	}

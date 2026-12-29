@@ -80,6 +80,11 @@ func (r Roster) Lists(name string, key gatewaykey.PublicKey) bool {
 	return slices.ContainsFunc(r.Gateways, func(g Gateway) bool { return g.Name == name && g.Key.Equal(key) })
 }
 
+// File is how a gateway, and the upgrader of its computer, keep every version.
+type File struct {
+	Versions []approval.Signed `json:"versions"`
+}
+
 // Open reads all versions of a roster, the first one first, and gives the
 // newest. As with First, the signatures do not say whose roster it is.
 func Open(versions []approval.Signed) (Roster, error) {

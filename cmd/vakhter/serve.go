@@ -57,6 +57,7 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 	approveName := fs.String("approve-name", "", "tailnet name of the approval page")
 	approveRPID := fs.String("approve-rp-id", "", "the passkey address: the approval page's name or a suffix of it after a dot, which several gateways can share; default: the name")
 	approveAddr := fs.String("approve-addr", "", "tailnet ip:port of the approval page")
+	upgrades := fs.String("upgrade", "", "the folder of the upgrader; empty: this gateway has none")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -92,7 +93,7 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 		binarySHA, _ = install.FileSHA256(self)
 	}
 	srv, err := control.New(control.Config{
-		BinarySHA256: binarySHA, Program: control.ThisProgram(),
+		BinarySHA256: binarySHA, Program: control.ThisProgram(), Upgrade: *upgrades,
 		State: *state, Public: *public, Socket: *socket, Gateway: gw, Audit: log,
 		// On Linux, vakhter run gives the programs the CA file, so the new CA
 		// needs no trust of the owner.

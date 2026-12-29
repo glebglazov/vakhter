@@ -52,11 +52,6 @@ type rosters struct {
 	carry chan struct{}
 }
 
-// rosterFile is what state/roster.json holds.
-type rosterFile struct {
-	Versions []approval.Signed `json:"versions"`
-}
-
 func (s *Server) rosterPath() string { return filepath.Join(s.cfg.State, "roster.json") }
 
 // loadRoster checks all versions again. A file that does not check stops the
@@ -71,7 +66,7 @@ func (s *Server) loadRoster() error {
 	if err != nil {
 		return err
 	}
-	var f rosterFile
+	var f roster.File
 	if err := json.Unmarshal(data, &f); err != nil {
 		return fmt.Errorf("%s: %w", s.rosterPath(), err)
 	}
@@ -109,7 +104,10 @@ func (s *Server) appsReady() bool {
 // keepRoster writes h to disk and makes it the roster. The caller holds
 // rosters.mu.
 func (s *Server) keepRoster(h *heldRoster) error {
-	data, err := json.Marshal(rosterFile{h.versions})
+	if err := s.mayKeep(); err != nil {
+		return err
+	}
+	data, err := json.Marshal(roster.File{Versions: h.versions})
 	if err != nil {
 		return err
 	}

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 )
 
@@ -20,6 +21,9 @@ type Options struct {
 	// ApproveRPID is the passkey address when it is not ApproveName: a suffix
 	// of the name that several gateways share. Empty: the name itself.
 	ApproveRPID string
+	// Unattended: no person runs this. Root then reads nothing in the home of the
+	// owner, where each program of the owner can put a link to a file of root.
+	Unattended bool `json:"-"`
 }
 
 // ownerData is the folder in the owner's home that the gateway used before.
@@ -106,11 +110,13 @@ func Install(sys System, l Layout, o Options) (Report, error) {
 		return rep, err
 	}
 	rep.step("folders and owner", dirsDone)
-	copied, err := copyOldState(sys, l, id, o)
-	if err != nil {
-		return rep, err
+	if !o.Unattended {
+		copied, err := copyOldState(sys, l, id, o)
+		if err != nil {
+			return rep, err
+		}
+		rep.step("your old policy and CA copied", !copied)
 	}
-	rep.step("your old policy and CA copied", !copied)
 	daemonChanged, err := writeUnits(sys, l, daemon)
 	if err != nil {
 		return rep, err
@@ -139,7 +145,8 @@ func Install(sys System, l Layout, o Options) (Report, error) {
 // user. Agents is nil when
 // the layout has no LaunchAgent. It keeps state and public files unless purge is set.
 func Uninstall(sys System, agents OwnerAgents, l Layout, purge bool) error {
-	for _, svc := range []Service{l.Daemon, l.Renewal} {
+	// The upgrader goes first: it would start the gateway again.
+	for _, svc := range append(slices.Clone(l.Upgrader), l.Daemon, l.Renewal) {
 		if err := stopService(sys, svc.Name); err != nil {
 			return err
 		}
@@ -176,7 +183,7 @@ func Uninstall(sys System, agents OwnerAgents, l Layout, purge bool) error {
 	if !purge {
 		return nil
 	}
-	for _, path := range []string{l.State, l.Public, l.certLog()} {
+	for _, path := range []string{l.State, l.Public, l.certLog(), l.Upgrade, l.UpgraderLog()} {
 		if err := os.RemoveAll(l.on(path)); err != nil {
 			return err
 		}

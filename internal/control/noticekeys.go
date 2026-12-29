@@ -91,6 +91,9 @@ func (s *Server) takeNoticeKey(from roster.Approver, by approval.KeyID, body jso
 	if err == nil && in.Key.IsZero() {
 		err = errors.New("the notice key is empty")
 	}
+	if err == nil {
+		err = s.mayKeep()
+	}
 	changed := false
 	if err == nil {
 		changed, err = s.noticeKeys.take(s.rosterNow(), by, in.Key)

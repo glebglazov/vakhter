@@ -83,6 +83,7 @@ func compareGateways(states []control.GatewayState, cli control.Program) []strin
 		case rosterSplit:
 			news = append(news, fmt.Sprintf("another roster with the same version %d as a different gateway: repair it in the vakhter app", g.Roster))
 		}
+		news = append(news, upgraderNews(g)...)
 		out[i] = cmp.Or(strings.Join(news, "; "), fmt.Sprintf("up to date (%s, policy version %d)", programLine(g.Program), g.Policy))
 	}
 	return out

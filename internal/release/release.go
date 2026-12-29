@@ -179,6 +179,24 @@ func Open(signed []approval.Signed) (Chain, error) {
 	return c, nil
 }
 
+// Bundle is what a gateway keeps and sends: every release, and the content of the
+// newest one.
+type Bundle struct {
+	Releases []approval.Signed `json:"releases"`
+	Content  Content           `json:"content"`
+}
+
+// Fits says whether content is what the newest release of c names.
+func Fits(c Chain, content Content) error {
+	if err := content.Check(); err != nil {
+		return err
+	}
+	if r, _ := c.Newest(); r.Content != content.Hash() {
+		return fmt.Errorf("the content is not that of release %d", r.Number)
+	}
+	return nil
+}
+
 // Take gives c with the last of offered as its newest release, as chain.Take
 // does, when an iPhone or iPad on the roster signed it.
 func Take(c Chain, offered []approval.Signed, on roster.Roster) (next Chain, took bool, err error) {

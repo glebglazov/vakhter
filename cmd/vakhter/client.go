@@ -82,6 +82,14 @@ func ask[R any](ctx context.Context, c *cli, f socketFlags, op string, args any)
 	return control.Call[R](ctx, *f.socket, op, args, c.onChallenge())
 }
 
+// askSoon is ask for an operation that needs no person. A gateway that takes the
+// question and never answers must not stop who waits for it.
+func askSoon[R any](ctx context.Context, c *cli, f socketFlags, op string, args any) (R, error) {
+	ctx, cancel := context.WithTimeout(ctx, min(setupWait, 15*time.Second))
+	defer cancel()
+	return ask[R](ctx, c, f, op, args)
+}
+
 // appleLine says which apps get notices, and what Apple said last.
 func appleLine(a *control.AppleStatus) string {
 	line := "no app gets them yet"

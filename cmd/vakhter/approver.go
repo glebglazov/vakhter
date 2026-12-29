@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/glebglazov/vakhter/internal/control"
+	"github.com/glebglazov/vakhter/internal/upgrade"
 )
 
 // A gateway approves with the vakhter app or with passkeys. setup makes the
@@ -41,6 +42,18 @@ func (c *cli) reset(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	u := c.newUpgrader()
+	_, upgrades, err := upgrade.ReadSettings(u.Dir)
+	if err != nil {
+		return err
+	}
+	if upgrades {
+		unlock, err := upgrade.Lock(ctx, u.Dir)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
 	if st.Roster != nil || st.Passkeys > 0 || st.Devices > 0 {
 		if r := st.Roster; r != nil {
 			fmt.Fprintf(c.errOut, "These can approve on this gateway now: %s.\n", strings.Join(appNames(r), ", "))
@@ -51,6 +64,13 @@ func (c *cli) reset(ctx context.Context, args []string) error {
 		if !c.saysYes() {
 			return errors.New("nothing changed")
 		}
+	}
+	// First: a lost phone must not sign a release, whatever fails after this, and
+	// also when the gateway says that nobody can approve.
+	if err := u.ForgetRoster(); err != nil {
+		return err
+	}
+	if st.Roster != nil || st.Passkeys > 0 || st.Devices > 0 {
 		gone, err := ask[control.ResetResult](ctx, c, f, "reset", nil)
 		if err != nil {
 			return err
@@ -70,7 +90,10 @@ func (c *cli) reset(ctx context.Context, args []string) error {
 	if err := c.addFirstApprover(ctx, f, st, *with, *name); err != nil {
 		return fmt.Errorf("nobody can approve here yet: %w; run sudo vakhter reset again", err)
 	}
-	return nil
+	if !upgrades {
+		return nil
+	}
+	return c.trustRoster(u)
 }
 
 func checkWith(with string) error {

@@ -73,11 +73,17 @@ func (l Layout) renewalFiles() ([]unitFile, error) {
 	return []unitFile{{l.Renewal.File, data}}, err
 }
 
-// unitPaths are the definition files that Install writes.
+// unitPaths are the definition files that setup writes.
 func (l Layout) unitPaths() []string {
 	paths := []string{l.Daemon.File, l.Renewal.File}
 	if l.RenewalRun != "" {
 		paths = append(paths, l.RenewalRun)
+	}
+	for _, svc := range l.Upgrader {
+		paths = append(paths, svc.File)
+	}
+	if l.UpgraderRun != "" {
+		paths = append(paths, l.UpgraderRun)
 	}
 	return paths
 }

@@ -43,7 +43,14 @@ func writeFile(sys System, path string, data []byte, mode os.FileMode, uid, gid 
 	if err := createFile(sys, root, tmp, data, mode, uid, gid); err != nil {
 		return false, err
 	}
-	return changed, root.Rename(tmp, name)
+	if err := root.Rename(tmp, name); err != nil {
+		return false, err
+	}
+	d, err := root.Open(".")
+	if err != nil {
+		return false, err
+	}
+	return changed, errors.Join(sys.Sync(d), d.Close())
 }
 
 // readOwn gives the bytes of a regular file, nil when there is none, and
@@ -82,6 +89,9 @@ func createFile(sys System, root *os.Root, name string, data []byte, mode os.Fil
 	}
 	if err == nil {
 		err = f.Chmod(mode) // after the write and past the umask
+	}
+	if err == nil {
+		err = sys.Sync(f) // else a power loss can leave an empty file with this name
 	}
 	return errors.Join(err, f.Close())
 }

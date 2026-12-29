@@ -131,3 +131,5 @@ func (MacOS) DeleteUser(name string) error {
 func (MacOS) Chown(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
 
 func (MacOS) PortBusy(addr string) (bool, error) { return portBusy(addr) }
+
+func (MacOS) Sync(f *os.File) error { return f.Sync() }

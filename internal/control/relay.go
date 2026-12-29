@@ -69,7 +69,7 @@ type relayMessage struct {
 	Notice   *notice          `json:"notice,omitempty"`
 	Policy   *signedPolicy    `json:"policy,omitempty"`
 	State    *GatewayState    `json:"state,omitempty"`
-	Release  *signedRelease   `json:"release,omitempty"`
+	Release  *release.Bundle  `json:"release,omitempty"`
 	Part     *releasePart     `json:"part,omitempty"`
 	// Lacks is the answer to the two: the files that are not whole, each with
 	// the number of bytes that are there.

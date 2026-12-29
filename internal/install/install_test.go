@@ -687,3 +687,5 @@ func TestUninstallKeepsACommandThatIsNotItsLink(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+func (*fakeSystem) Sync(*os.File) error { return nil }

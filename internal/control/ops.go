@@ -29,6 +29,7 @@ type op struct {
 	prepare  func(s *Server, p Peer, args json.RawMessage) (prepared, error)
 	rootOnly bool
 	quiet    bool // the socket writes no audit entry for it
+	onTrial  bool // it changes no file of the state, so it runs on trial too
 }
 
 // prepared is an operation that is ready to run. With a text, the client must
@@ -84,37 +85,37 @@ type prepared struct {
 //	reset        root (sudo is its proof): removes everybody who can approve
 //	             here, for a lost phone (reset.go)
 var ops = map[string]op{
-	"status":          {prepare: prepareStatus},
-	"gateways":        {prepare: prepareGateways},
-	"token.list":      {prepare: prepareTokenList},
+	"status":          {prepare: prepareStatus, onTrial: true},
+	"gateways":        {prepare: prepareGateways, onTrial: true},
+	"token.list":      {prepare: prepareTokenList, onTrial: true},
 	"token.revoke":    {prepare: prepareTokenRevoke},
 	"token.issue":     {prepare: prepareTokenIssue},
-	"intent.register": {prepare: prepareIntentRegister},
-	"policy.show":     {prepare: preparePolicyShow},
+	"intent.register": {prepare: prepareIntentRegister, onTrial: true},
+	"policy.show":     {prepare: preparePolicyShow, onTrial: true},
 	"policy.stage":    {prepare: preparePolicyStage},
 	"policy.approve":  {prepare: preparePolicyApprove},
-	"approval.test":   {prepare: prepareApprovalTest},
+	"approval.test":   {prepare: prepareApprovalTest, onTrial: true},
 	"ca.renew":        {prepare: prepareCARenew},
 	"ca.trust":        {prepare: prepareCATrust},
 	"proof.enroll":    {prepare: prepareProofEnroll},
 	"proof.confirm":   {prepare: prepareProofConfirm},
 	"proof.remove":    {prepare: prepareProofRemove},
-	"proof.list":      {prepare: prepareProofList},
-	"proof.export":    {prepare: prepareProofExport},
+	"proof.list":      {prepare: prepareProofList, onTrial: true},
+	"proof.export":    {prepare: prepareProofExport, onTrial: true},
 	"proof.import":    {prepare: prepareProofImport},
 	"reset":           {prepare: prepareReset, rootOnly: true},
 	"device.add":      {prepare: prepareDeviceAdd},
 	"device.remove":   {prepare: prepareDeviceRemove},
-	"device.list":     {prepare: prepareDeviceList},
-	"app.call":        {prepare: prepareAppCall, quiet: true},
-	"audit.read":      {prepare: prepareAuditRead},
-	"secrets.needs":   {prepare: prepareSecretsNeeds},
-	"secrets.load":    {prepare: prepareSecretsLoad},
-	"secrets.sync":    {prepare: prepareSecretsSync},
+	"device.list":     {prepare: prepareDeviceList, onTrial: true},
+	"app.call":        {prepare: prepareAppCall, quiet: true, onTrial: true},
+	"audit.read":      {prepare: prepareAuditRead, onTrial: true},
+	"secrets.needs":   {prepare: prepareSecretsNeeds, onTrial: true},
+	"secrets.load":    {prepare: prepareSecretsLoad, onTrial: true},
+	"secrets.sync":    {prepare: prepareSecretsSync, onTrial: true},
 	"pair.start":      {prepare: preparePairStart, rootOnly: true},
 	"pair.confirm":    {prepare: preparePairConfirm, rootOnly: true},
-	"vault.handoff":   {prepare: prepareVaultHandoff, rootOnly: true},
-	"vault.receive":   {prepare: prepareVaultReceive, rootOnly: true},
+	"vault.handoff":   {prepare: prepareVaultHandoff, rootOnly: true, onTrial: true},
+	"vault.receive":   {prepare: prepareVaultReceive, rootOnly: true, onTrial: true},
 	"source.set":      {prepare: prepareSourceSet, rootOnly: true},
 	"notices.key":     {prepare: prepareNoticesKey, rootOnly: true},
 	"release.put":     {prepare: prepareReleasePut, quiet: true},

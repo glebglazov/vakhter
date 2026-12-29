@@ -128,3 +128,5 @@ func Real(goos string) (System, OwnerAgents) {
 	}
 	return MacOS{}, MacOS{}
 }
+
+func (Linux) Sync(f *os.File) error { return f.Sync() }
