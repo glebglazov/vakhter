@@ -38,7 +38,10 @@ type prepared struct {
 	// offer is set for a policy change. An app then signs a policy version with
 	// its files, and not the text.
 	offer *approve.PolicyOffer
-	run   func(c *call) (any, error)
+	// release is set for a vakhter release. An iPhone or iPad then signs it, and
+	// not the text.
+	release *approve.ReleaseOffer
+	run     func(c *call) (any, error)
 }
 
 // ops is every operation, with its proof rule in its prepare:
@@ -76,6 +79,8 @@ type prepared struct {
 //	vault.handoff, vault.receive   root, no proof: the root process that
 //	             restarts the daemon carries the owner's loaded secrets from
 //	             the old daemon to the new one, through its own memory
+//	release.put  no proof: it only keeps bytes that a release may name later
+//	release.offer the signature of an iPhone or iPad under the release
 //	reset        root (sudo is its proof): removes everybody who can approve
 //	             here, for a lost phone (reset.go)
 var ops = map[string]op{
@@ -112,6 +117,8 @@ var ops = map[string]op{
 	"vault.receive":   {prepare: prepareVaultReceive, rootOnly: true},
 	"source.set":      {prepare: prepareSourceSet, rootOnly: true},
 	"notices.key":     {prepare: prepareNoticesKey, rootOnly: true},
+	"release.put":     {prepare: prepareReleasePut, quiet: true},
+	"release.offer":   {prepare: prepareReleaseOffer},
 }
 
 // immediate is an operation with no proof.

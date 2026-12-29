@@ -151,6 +151,8 @@ type Server struct {
 	// carry wakes carryPolicy when there is a new signed policy to send.
 	carry chan struct{}
 
+	releases releases // the vakhter releases that an iPhone or iPad signed
+
 	rosters rosters // the roster of this gateway, and an open pairing
 	apps    appCalls
 	history history // what the owner was asked, for the apps
@@ -226,6 +228,7 @@ func New(cfg Config) (*Server, error) {
 		s.logf("notices: the keys of the apps: %v", err)
 	}
 	s.loadHistory()
+	s.loadRelease()
 	if err := s.loadRoster(); err != nil {
 		return nil, fmt.Errorf("roster: %w", err)
 	}
@@ -292,6 +295,7 @@ func (s *Server) Serve(ctx context.Context, ln *net.UnixListener) error {
 	go s.askLoop(ctx)
 	go s.carryPolicy(ctx)
 	go s.carryRoster(ctx)
+	go s.carryRelease(ctx)
 	for {
 		conn, err := ln.AcceptUnix()
 		if err != nil {
@@ -461,7 +465,8 @@ type pendingOp struct {
 	accepts   []policy.ProofKind
 	proven    chan struct{}
 	isProven  bool
-	offer     *approve.PolicyOffer // for a policy change
+	offer     *approve.PolicyOffer  // for a policy change
+	release   *approve.ReleaseOffer // for a release
 	// noticed gives the hub that took the notice of dispatch, or "", so that
 	// dropPending takes it back: nil when no notice went out.
 	noticed <-chan string
@@ -473,8 +478,8 @@ type given struct {
 	kind policy.ProofKind
 	by   string // the device or the passkey
 	at   time.Time
-	// versions are what an app gave for a policy change: the version that it
-	// signed, after those that this gateway may have missed.
+	// versions are what an app gave for a policy change or a release: the version
+	// that it signed, after those that this gateway may have missed.
 	versions []approval.Signed
 	// signed is what an app signed for any other operation.
 	signed *approval.Signed
@@ -541,7 +546,10 @@ func (s *Server) awaitProof(ctx context.Context, prep prepared, by string, gone 
 		wait = s.cfg.PolicyWait
 		offer = &approve.PolicyOffer{Files: prep.offer.Files, Here: append(slices.Clone(prep.offer.Here), by)}
 	}
-	p, err := s.addPending(&pendingOp{text: text, accepts: accepts, offer: offer}, wait)
+	if prep.release != nil {
+		wait = s.cfg.PolicyWait
+	}
+	p, err := s.addPending(&pendingOp{text: text, accepts: accepts, offer: offer, release: prep.release}, wait)
 	if err != nil {
 		return given{}, err
 	}

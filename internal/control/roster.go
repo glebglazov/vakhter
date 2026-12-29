@@ -125,6 +125,7 @@ func (s *Server) keepRoster(h *heldRoster) error {
 	case s.rosters.carry <- struct{}{}:
 	default:
 	}
+	s.wakeRelease() // for a gateway that is new on the roster
 	s.apps.wake()
 	return nil
 }

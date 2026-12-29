@@ -89,6 +89,12 @@ type Backend interface {
 	// signed with its gateway key. The backend checks the signature of the app
 	// itself.
 	SignedPolicy(m gatewaykey.Signed) error
+	// TakeRelease takes the vakhter releases that another gateway carries, signed
+	// with its gateway key, and answers which files are missing. The backend
+	// checks the signature of the iPhone or iPad itself.
+	TakeRelease(m gatewaykey.Signed) (gatewaykey.Signed, error)
+	// TakeReleasePart takes bytes of a file of the newest release.
+	TakeReleasePart(m gatewaykey.Signed) (gatewaykey.Signed, error)
 	// TellState says what this gateway runs to another gateway that signed the
 	// ask. The answer is signed with the key of this one.
 	TellState(m gatewaykey.Signed) (gatewaykey.Signed, error)
@@ -120,7 +126,8 @@ const maxBody = 64 << 10
 
 // maxRelayBody holds the values of every owner secret of a gateway.
 // maxPolicyBody holds every policy version with the largest files
-// (sharedpolicy.CheckFiles), which JSON writes as base64 inside of base64.
+// (sharedpolicy.CheckFiles), which JSON writes as base64 inside of base64. A part
+// of a release (release.MaxPart) is smaller.
 const (
 	maxRelayBody  = 1 << 20
 	maxPolicyBody = 8 << 20
@@ -157,9 +164,12 @@ func Handler(b Backend) http.Handler {
 	mux.HandleFunc("POST /relay/values", s.gate(onTailnet, s.relay(maxRelayBody, s.b.RelayValues)))
 	mux.HandleFunc("POST /relay/sync", s.gate(onTailnet, s.relay(maxRelayBody, s.b.RelaySync)))
 	mux.HandleFunc("POST /relay/notice", s.gate(onTailnet, s.relay(maxRelayBody, s.b.Notice)))
-	mux.HandleFunc("POST /relay/state", s.gate(onTailnet, answer(maxBody, func(_ context.Context, m gatewaykey.Signed) (gatewaykey.Signed, error) {
-		return s.b.TellState(m)
-	})))
+	signed := func(limit int64, take func(gatewaykey.Signed) (gatewaykey.Signed, error)) http.HandlerFunc {
+		return s.gate(onTailnet, answer(limit, func(_ context.Context, m gatewaykey.Signed) (gatewaykey.Signed, error) { return take(m) }))
+	}
+	mux.HandleFunc("POST /relay/state", signed(maxBody, s.b.TellState))
+	mux.HandleFunc("POST /relay/release", signed(maxRelayBody, s.b.TakeRelease))
+	mux.HandleFunc("POST /relay/release-part", signed(maxPolicyBody, s.b.TakeReleasePart))
 	mux.HandleFunc("POST /relay/policy", s.gate(onTailnet, s.relay(maxPolicyBody, s.b.SignedPolicy)))
 	s.appRoutes(mux)
 	mux.Handle("GET /app.js", asset("web/app.js", "text/javascript; charset=utf-8"))
