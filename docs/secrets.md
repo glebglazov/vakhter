@@ -180,7 +180,7 @@ The request then says `SSH to the workbench (ssh/workbench)`. A title is one
 line of at most 60 characters. It gives no right, but a changed title waits for
 your approval, so that no request shows words that you did not approve. Do not
 write a secret in it. An older vakhter refuses a policy with a title, so run
-`make deploy` on each gateway first.
+`vakhter upgrade` first.
 
 ## Keep the 1Password password off a receiving gateway
 

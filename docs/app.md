@@ -341,7 +341,9 @@ code with your iPhone. It takes the place of the old one on the list.
 
 Update every gateway and every app before the next policy change. An old and a
 new version do not read each other's signed policy. Until then, the old policy
-runs on.
+runs on. [`vakhter upgrade`](using.md#upgrade-vakhter-you-iphone-or-ipad)
+updates every gateway with one approval on your iPhone or iPad. The apps you
+update as before.
 
 To see which gateway you forgot, run this on any one of them:
 

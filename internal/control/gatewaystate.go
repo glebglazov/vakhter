@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"runtime/debug"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/release"
 	"github.com/glebglazov/vakhter/internal/upgrade"
 )
 
@@ -60,7 +62,7 @@ func ThisProgram() Program {
 // gatewayState is what this gateway tells about itself. It has no line of the
 // policy, only its version.
 func (s *Server) gatewayState() GatewayState {
-	out := GatewayState{Name: s.cfg.Name, Program: s.cfg.Program}
+	out := GatewayState{Name: s.cfg.Name, Program: s.cfg.Program, Target: release.Target(runtime.GOOS + "/" + runtime.GOARCH)}
 	v := s.policyVersion()
 	out.Policy, out.PolicyFiles, out.PolicyLocal = v.Runs, v.Files, len(v.Local) > 0
 	if r := s.rosterNow(); r.Version > 0 {

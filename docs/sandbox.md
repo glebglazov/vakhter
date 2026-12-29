@@ -69,4 +69,4 @@ To run it with another policy, change `sandboxPolicy` in
 
 The sandbox replaces sudo and the check of the tailnet address with fakes. This
 code is only in a build with the Go tag `sandbox`, which `make`, `make install`
-and `make deploy` never set.
+and `vakhter upgrade` never set.

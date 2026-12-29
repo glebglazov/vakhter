@@ -5,17 +5,8 @@
 #   make                      build ./bin/vakhter
 #   sudo make install         install to /usr/local/bin
 #   make install PREFIX=~/.local
-#   make deploy               upgrade every gateway: build for its OS/arch,
-#                             install, `sudo vakhter setup`, then `vakhter
-#                             status`. You type sudo passwords where asked.
-#   make deploy GATEWAYS="local user@host"
-#   make deploy DRY_RUN=1     print each command, run nothing
-#   OP_BIOMETRIC_UNLOCK_ENABLED=false make deploy
-#                             type the 1Password password here, not Touch ID
 #
-# GATEWAYS is `local` (this machine) and ssh hosts. Its default is the
-# words in the untracked file deploy.hosts, else $$VAKHTER_GATEWAYS, else
-# `local`. Use the full ssh host name that the host key check knows.
+# To upgrade every computer, run `vakhter upgrade`: docs/using.md.
 #
 # Build as yourself first if root has no go on its PATH:
 #   make && sudo make install
@@ -25,14 +16,11 @@ BINDIR  ?= $(PREFIX)/bin
 DESTDIR ?=
 GO      ?= go
 
-GATEWAYS ?= $(or $(strip $(shell grep -hv '^\#' deploy.hosts 2>/dev/null)),$(VAKHTER_GATEWAYS),local)
-DRY_RUN ?=
-
 BIN     := bin/vakhter
 # Every file, not only Go: the approval page embeds its web files.
 SOURCES := $(shell find cmd internal -type f -not -name '*_test.go') go.mod go.sum
 
-.PHONY: all build install uninstall deploy test app-test sandbox mac-app vet clean
+.PHONY: all build install uninstall test app-test sandbox mac-app vet clean
 
 all: build
 
@@ -47,9 +35,6 @@ install: $(BIN)
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/vakhter
-
-deploy:
-	GO=$(GO) BINDIR=$(BINDIR) DRY_RUN=$(DRY_RUN) sh scripts/deploy.sh $(GATEWAYS)
 
 test:
 	$(GO) test ./...

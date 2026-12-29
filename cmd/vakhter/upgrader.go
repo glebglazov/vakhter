@@ -262,18 +262,24 @@ func upgraderNews(g control.GatewayState) []string {
 		return nil
 	}
 	var news []string
-	switch u.Outcome {
-	case upgrade.WentBack:
-		news = append(news, fmt.Sprintf("release %d (%.7s) did not start, so the old program runs again: %s", u.Release, u.Commit, u.Reason))
-	case upgrade.Refused:
-		news = append(news, fmt.Sprintf("release %d is not installed: %s", u.Release, u.Reason))
-	case upgrade.Installed:
-		if u.Reason != "" {
-			news = append(news, fmt.Sprintf("release %d runs, but a part of it failed: %s", u.Release, u.Reason))
-		}
+	if n := outcomeNews(u); n != "" {
+		news = append(news, n)
 	}
 	if u.Roster < g.Roster {
 		news = append(news, "the upgrader there does not have the newest roster: if this stays, run sudo vakhter setup there")
 	}
 	return news
+}
+
+// outcomeNews says what went wrong with the last release. Empty: nothing.
+func outcomeNews(u *upgrade.Result) string {
+	switch {
+	case u.Outcome == upgrade.WentBack:
+		return fmt.Sprintf("release %d (%.7s) did not start, so the old program runs again: %s", u.Release, u.Commit, u.Reason)
+	case u.Outcome == upgrade.Refused:
+		return fmt.Sprintf("release %d is not installed: %s", u.Release, u.Reason)
+	case u.Outcome == upgrade.Installed && u.Reason != "":
+		return fmt.Sprintf("release %d runs, but a part of it failed: %s", u.Release, u.Reason)
+	}
+	return ""
 }

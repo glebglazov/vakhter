@@ -356,13 +356,15 @@ type Program struct {
 // GatewayState is what one gateway of the roster runs, as it says itself.
 // Error says why it is not known, and Old that its vakhter is too old to say.
 type GatewayState struct {
-	Name        string  `json:"name"`
-	Program     Program `json:"program"`
-	Policy      uint64  `json:"policy"`
-	PolicyFiles string  `json:"policy_files,omitempty"` // short hash
-	PolicyLocal bool    `json:"policy_local,omitempty"`
-	Roster      uint64  `json:"roster"`
-	RosterHash  string  `json:"roster_hash,omitempty"`
+	Name    string  `json:"name"`
+	Program Program `json:"program"`
+	// Target is the kind of its computer, for a release. Empty: an older vakhter.
+	Target      release.Target `json:"target,omitempty"`
+	Policy      uint64         `json:"policy"`
+	PolicyFiles string         `json:"policy_files,omitempty"` // short hash
+	PolicyLocal bool           `json:"policy_local,omitempty"`
+	Roster      uint64         `json:"roster"`
+	RosterHash  string         `json:"roster_hash,omitempty"`
 	// Upgrade is what the upgrader of its computer said last. nil: it has none.
 	Upgrade *upgrade.Result `json:"upgrade,omitempty"`
 	Error   string          `json:"error,omitempty"`

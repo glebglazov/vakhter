@@ -58,6 +58,7 @@ const usage = `usage:
   vakhter setup [--as CALLER] [--with app|passkey] [--name PASSKEY] [--approve-rp-id PASSKEY-ADDRESS]   (root: sudo vakhter setup; installs or updates the gateway, and pairs it with the vakhter app or enrolls a passkey. Run it again when it stopped half way)
   vakhter reset [--with app|passkey] [--name PASSKEY]   (root: sudo vakhter reset; for lost phones, or to change between the app and passkeys: removes everybody who can approve on this gateway, then adds one as setup does. The policy and the secrets stay)
   vakhter uninstall [--purge]   (root)
+  vakhter upgrade [--from REPOSITORY]   (builds the newest vakhter and installs it on every computer: you sign it once on your iPhone or iPad. Needs git and go. Default is https://github.com/glebglazov/vakhter)
   vakhter upgrader run   (root; the upgrader job runs it: installs the newest release that an iPhone or iPad signed)
   vakhter doctor [--socket PATH] [--json]   (leads you from nothing to a working gateway: lists the checks, then ends with the next step and who does it: agent, sudo, phone or person. --json prints {"checks":[{"name","verdict":"pass|fail|warn|skip","detail","fix","who"}],"next":{same fields}|null}; next is the first check that needs a fix, null when none does. An agent loops: run it, do the agent steps, hand the others to the person)
   vakhter run [--public DIR] [--proxy ADDR] [--socket PATH] -- CMD [ARGS...]
@@ -152,6 +153,8 @@ func run(ctx context.Context, args []string, c *cli) error {
 		return c.doctor(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "setup":
 		return c.setup(ctx, args[1:])
+	case args[0] == "upgrade":
+		return c.upgrade(ctx, args[1:])
 	case args[0] == "upgrader":
 		return c.upgrader(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "uninstall":
