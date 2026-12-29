@@ -187,7 +187,7 @@ func (s *Server) pull(ctx context.Context, by approval.KeyID, body json.RawMessa
 		if _, ok := held.now.Reader(by); !ok { // removed while the pull was open
 			return approve.PullAnswer{}, errNotOnRoster
 		}
-		out := approve.PullAnswer{Roster: held.after(has.Roster), Requests: s.appRequests(), Notices: s.apple.ready(), NoticeKey: s.wantsNoticeKey(), Welcome: welcome}
+		out := approve.PullAnswer{Roster: held.after(has.Roster), Requests: s.appRequests(), Notices: s.apple.ready(), NoticeKey: s.wantsNoticeKey(), Welcome: welcome, Program: s.programState()}
 		p, err := s.appPolicy()
 		if err != nil {
 			s.logf("app: the policy: %v", err)

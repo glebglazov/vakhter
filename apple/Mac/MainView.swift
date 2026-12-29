@@ -82,6 +82,7 @@ struct ListView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         LabeledContent(model.isHere(g) ? "\(g.name) (this Mac)" : g.name) { ReachLabel(reach: reach) }
                         if let note = note(reach) { Text(note).font(.footnote).foregroundStyle(.secondary) }
+                        ProgramNote(gateway: g)
                         PolicyNote(gateway: g) { repairs = $0 }
                     }
                 }

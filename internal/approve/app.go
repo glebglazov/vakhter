@@ -8,6 +8,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/approval"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/release"
+	"github.com/glebglazov/vakhter/internal/upgrade"
 )
 
 // The routes of the vakhter apps. An app signs its route, so the same call does
@@ -60,6 +61,20 @@ type PullAnswer struct {
 	Welcome *approval.MacWelcome `json:"welcome,omitempty"`
 	// Policy is nil when the app has it already.
 	Policy *AppPolicy `json:"policy,omitempty"`
+	// Program is nil only from an old vakhter.
+	Program *ProgramState `json:"program,omitempty"`
+}
+
+// ProgramState is what a gateway runs, as it says itself.
+type ProgramState struct {
+	Commit   string `json:"commit,omitempty"`
+	Time     int64  `json:"time,omitempty"` // of the commit, in Unix seconds
+	Modified bool   `json:"modified,omitempty"`
+	// Release is the number of the newest release that the gateway has. The
+	// upgrader may not have installed it.
+	Release uint64 `json:"release,omitempty"`
+	// Upgrade is how the last release ended. nil: the computer has no upgrader.
+	Upgrade *upgrade.Result `json:"upgrade,omitempty"`
 }
 
 // NoticeKey is the public half of the key that opens the words of a notice. It
@@ -94,6 +109,9 @@ type ReleaseOffer struct {
 	Content release.Content `json:"content"`
 	// Chain is the releases of the gateway, which the new one comes after.
 	Chain []approval.Signed `json:"chain,omitempty"`
+	// Stray is the releases of another gateway, when they split from Chain. The
+	// new release comes after both, and so repairs the split.
+	Stray []approval.Signed `json:"stray,omitempty"`
 }
 
 // Approval is the body of AppApprove: what an approver signed, and for a policy

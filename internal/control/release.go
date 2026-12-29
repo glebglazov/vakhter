@@ -16,6 +16,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/approval"
 	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/audit"
+	"github.com/glebglazov/vakhter/internal/chain"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/release"
@@ -51,7 +52,8 @@ type releases struct {
 	mu    sync.Mutex // one change of held at a time
 	held  atomic.Pointer[heldRelease]
 	files *release.Store
-	carry chan struct{} // wakes carryRelease
+	stray atomic.Pointer[release.Chain] // of another gateway, that split from held
+	carry chan struct{}                 // wakes carryRelease
 }
 
 func (s *Server) releaseDir() string { return filepath.Join(s.cfg.State, "release") }
@@ -208,7 +210,7 @@ func prepareReleaseOffer(s *Server, _ Peer, args json.RawMessage) (prepared, err
 	if err := whole(); err != nil {
 		return prepared{}, err
 	}
-	offer := &approve.ReleaseOffer{Content: content, Chain: s.releases.held.Load().chain.Signed()}
+	offer := s.releaseOffer(content)
 	return prepared{text: releaseText(content), release: offer, run: func(c *call) (any, error) {
 		if err := whole(); err != nil {
 			return nil, err
@@ -223,6 +225,17 @@ func prepareReleaseOffer(s *Server, _ Peer, args json.RawMessage) (prepared, err
 		c.entry.Reason = fmt.Sprintf("release %d, code %s, approved by %s", r.Number, content.Code(), c.proof.by)
 		return ReleaseOfferResult{Number: r.Number}, nil
 	}}, nil
+}
+
+func (s *Server) releaseOffer(content release.Content) *approve.ReleaseOffer {
+	held := s.releases.held.Load().chain
+	out := &approve.ReleaseOffer{Content: content, Chain: held.Signed()}
+	if stray := s.releases.stray.Load(); stray != nil {
+		if newest, ok := stray.Newest(); ok && !held.Knows(newest.Hash) {
+			out.Stray = stray.Signed()
+		}
+	}
+	return out
 }
 
 // releaseText is the release in words. The first line goes into a notice.
@@ -276,6 +289,11 @@ func (s *Server) TakeRelease(signed gatewaykey.Signed) (gatewaykey.Signed, error
 		return gatewaykey.Signed{}, s.refusedRelease(err)
 	}
 	r, took, err := s.takeRelease(msg.Release.Releases, msg.Release.Content)
+	if errors.Is(err, chain.ErrSplit) { // an iPhone or iPad signed it, or the error is another one
+		if stray, err := release.Open(msg.Release.Releases); err == nil {
+			s.releases.stray.Store(&stray)
+		}
+	}
 	if err != nil {
 		return gatewaykey.Signed{}, s.refusedRelease(fmt.Errorf("%w (from %s)", err, msg.From))
 	}

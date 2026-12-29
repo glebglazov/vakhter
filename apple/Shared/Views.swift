@@ -61,6 +61,49 @@ struct PolicyChangeText: View {
     }
 }
 
+/// A release that waits for a signature, in the words of this app.
+struct ReleaseChangeText: View {
+    let change: ReleaseChange
+
+    var body: some View {
+        let c = change.content
+        Text("Install vakhter release \(change.body.number) on every computer").font(.subheadline.bold())
+        LabeledContent("Code") {
+            Text(verbatim: c.code.split(4)).font(.body.monospaced().bold()).textSelection(.enabled)
+        }
+        Text("Compare the code with the one in the terminal. If it is another one, do not approve.").font(.footnote).foregroundStyle(.secondary)
+        Text(verbatim: "Commit \(c.commit.prefix(12)) of \(c.date.formatted(date: .abbreviated, time: .shortened))").font(.footnote)
+        ForEach(Array(change.changes.enumerated()), id: \.offset) { Text(verbatim: "• " + $1).font(.footnote) }
+        ForEach(c.targets, id: \.self) { t in
+            Text(verbatim: "\(t), \(c.files[t]!.size.formatted(.byteCount(style: .file))), \(c.files[t]!.hash.description.prefix(16))")
+                .font(.caption.monospaced()).foregroundStyle(.secondary)
+        }
+        if change.body.prev?.count == 2 {
+            Text("Two releases are in use now. This one replaces both.").font(.footnote).foregroundStyle(.orange)
+        }
+    }
+}
+
+private extension String {
+    /// In groups that a person can compare.
+    func split(_ n: Int) -> String {
+        stride(from: 0, to: count, by: n).map { String(dropFirst($0).prefix(n)) }.joined(separator: " ")
+    }
+}
+
+/// The program of one computer, and how the last release ended there.
+struct ProgramNote: View {
+    @Environment(Model.self) private var model
+    let gateway: Roster.Gateway
+
+    var body: some View {
+        if let p = model.program(of: gateway) {
+            Text(p.title(newest: model.newestProgram)).font(.footnote).foregroundStyle(.secondary)
+            if let note = p.note { Text(note).font(.footnote).foregroundStyle(.orange) }
+        }
+    }
+}
+
 /// The policy of one computer, when there is something to say about it.
 struct PolicyNote: View {
     @Environment(Model.self) private var model
@@ -119,12 +162,12 @@ struct RepairText: View {
     }
 }
 
-/// `change` is the policy version that the request asks for; nil: it asks for
-/// something else.
+/// `change` is what the request asks for each computer; nil: it asks for something
+/// else.
 struct RequestText: View {
     @Environment(Model.self) private var model
     let waiting: Waiting
-    let change: PolicyChange?
+    let change: Change?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
@@ -138,7 +181,10 @@ struct RequestText: View {
             Text(timerInterval: .now...max(.now, waiting.request.ends))
                 .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
         }
-        if let change {
+        switch change {
+        case .release(let change):
+            ReleaseChangeText(change: change)
+        case .policy(let change):
             PolicyChangeText(change: change)
             if let here = waiting.request.policy?.here, !here.isEmpty {
                 Text("\(waiting.gateway.name) says:").font(.subheadline.bold())
@@ -150,11 +196,13 @@ struct RequestText: View {
                     .font(.footnote).foregroundStyle(.orange)
                 DiffText(lines: model.local(g))
             }
-        } else if let ask = waiting.request.ask {
-            AskCard(ask: ask)
-            Text(ask.gives).font(.footnote)
-        } else if waiting.request.policy == nil {
-            Text(verbatim: waiting.request.text).textSelection(.enabled)
+        case nil:
+            if let ask = waiting.request.ask {
+                AskCard(ask: ask)
+                Text(ask.gives).font(.footnote)
+            } else if waiting.request.policy == nil, waiting.request.release == nil {
+                Text(verbatim: waiting.request.text).textSelection(.enabled)
+            }
         }
     }
 }
@@ -164,7 +212,7 @@ struct NoChangeText: View {
     let error: any Error
 
     var body: some View {
-        Text("This app cannot show the policy change, so it cannot approve it: \(error.localizedDescription)").foregroundStyle(.red)
+        Text("This app cannot show the change, so it cannot approve it: \(error.localizedDescription)").foregroundStyle(.red)
     }
 }
 
