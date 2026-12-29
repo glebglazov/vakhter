@@ -434,7 +434,7 @@ func (c *cli) ensureToken(ctx context.Context, f socketFlags, as string, owner a
 		return "", fmt.Errorf("the policy has several human callers (%s): say which one is you with --as", strings.Join(humans, ", "))
 	}
 
-	dir := tokenDir{path: owner.dataDir(), uid: owner.uid, gid: owner.gid}
+	dir := tokenDir{path: owner.dataDir(), uid: owner.uid, gid: owner.gid, home: owner.home}
 	path := dir.file(as)
 	tokens, err := ask[[]control.TokenInfo](ctx, c, f, "token.list", nil)
 	if err != nil {

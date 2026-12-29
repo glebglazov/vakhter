@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +17,9 @@ import (
 type tokenDir struct {
 	path     string
 	uid, gid int
+	// home is set when root writes for the owner. Programs of the owner can put
+	// links in it, so root follows none that leads out of it.
+	home string
 }
 
 // ownerTokenDir is the owner's own folder. Under sudo it is the folder of the
@@ -24,7 +28,7 @@ type tokenDir struct {
 func ownerTokenDir() tokenDir {
 	if os.Geteuid() == 0 {
 		if o, err := sudoOwner(); err == nil {
-			return tokenDir{path: o.dataDir(), uid: o.uid, gid: o.gid}
+			return tokenDir{path: o.dataDir(), uid: o.uid, gid: o.gid, home: o.home}
 		}
 	}
 	return tokenDir{path: defaultHome(), uid: -1, gid: -1}
@@ -60,37 +64,62 @@ var sudoOwner = func() (account, error) {
 
 func (d tokenDir) file(name string) string { return filepath.Join(d.path, name+".token") }
 
+// open makes the folder and gives a handle on it. Each later step uses the
+// handle, so a folder that changes to a link meanwhile does not matter.
+func (d tokenDir) open() (*os.Root, error) {
+	if d.home == "" {
+		if err := os.MkdirAll(d.path, 0o700); err != nil {
+			return nil, err
+		}
+		return os.OpenRoot(d.path)
+	}
+	home, err := os.OpenRoot(d.home)
+	if err != nil {
+		return nil, err
+	}
+	defer home.Close()
+	path, err := filepath.Rel(d.home, d.path)
+	if err != nil {
+		return nil, err
+	}
+	if err := home.MkdirAll(path, 0o700); err != nil {
+		return nil, fmt.Errorf("make the folder in %s, with no link that leads out of it: %w", d.home, err)
+	}
+	dir, err := home.OpenRoot(path)
+	if err != nil {
+		return nil, fmt.Errorf("open the folder in %s, with no link that leads out of it: %w", d.home, err)
+	}
+	return dir, nil
+}
+
 // write keeps the token in <name>.token with mode 0600, in one rename, so a
 // reader sees the old token or the new one. It returns the path.
 func (d tokenDir) write(name, token string) (string, error) {
 	if name == "" || name != filepath.Base(name) || name[0] == '.' {
 		return "", fmt.Errorf("%q is not a name for a token file", name)
 	}
-	if err := os.MkdirAll(d.path, 0o700); err != nil {
-		return "", err
-	}
-	if d.uid >= 0 {
-		if err := os.Chown(d.path, d.uid, d.gid); err != nil {
-			return "", err
-		}
-	}
-	tmp, err := os.CreateTemp(d.path, ".token-*") // mode 0600
+	dir, err := d.open()
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.WriteString(token + "\n"); err != nil {
-		tmp.Close()
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
+	defer dir.Close()
 	if d.uid >= 0 {
-		if err := os.Chown(tmp.Name(), d.uid, d.gid); err != nil {
+		if err := dir.Chown(".", d.uid, d.gid); err != nil {
 			return "", err
 		}
 	}
-	path := d.file(name)
-	return path, os.Rename(tmp.Name(), path)
+	tmp := ".token-" + rand.Text()
+	f, err := dir.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer dir.Remove(tmp)
+	_, err = f.WriteString(token + "\n")
+	if err == nil && d.uid >= 0 {
+		err = f.Chown(d.uid, d.gid)
+	}
+	if err := errors.Join(err, f.Close()); err != nil {
+		return "", err
+	}
+	return d.file(name), dir.Rename(tmp, name+".token")
 }
