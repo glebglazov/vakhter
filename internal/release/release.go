@@ -22,8 +22,11 @@ import (
 )
 
 // Target is what a file is for: "darwin/arm64" or "linux/amd64" for the vakhter
-// program of such a computer.
+// program of such a computer, or MacApp.
 type Target string
+
+// MacApp is the app for each Mac, as a zip with Vakhter.app in it.
+const MacApp Target = "macapp"
 
 type File struct {
 	Hash approval.Hash `json:"hash"`
@@ -38,10 +41,12 @@ type Content struct {
 	Files   map[Target]File `json:"files"`
 }
 
+// MaxSize is the most bytes of one file; a vakhter program has about 20 MB.
+const MaxSize = 64 << 20
+
 // Limits of one release. A gateway keeps the files of two releases at most.
 const (
 	maxFiles   = 8
-	maxSize    = 64 << 20 // bytes of one file; a vakhter program has about 18 MB
 	maxChanges = 200
 	maxChange  = 300 // bytes
 )
@@ -72,8 +77,8 @@ func (c Content) Check() error {
 		if !targetForm.MatchString(string(t)) {
 			return fmt.Errorf("%.40q is not a target of a release", string(t))
 		}
-		if f.Size <= 0 || f.Size > maxSize {
-			return fmt.Errorf("the file for %s has %d bytes, and the limit is %d", t, f.Size, maxSize)
+		if f.Size <= 0 || f.Size > MaxSize {
+			return fmt.Errorf("the file for %s has %d bytes, and the limit is %d", t, f.Size, MaxSize)
 		}
 	}
 	return nil

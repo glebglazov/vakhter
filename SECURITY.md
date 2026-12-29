@@ -90,6 +90,8 @@ puts a new vakhter there when an iPhone or iPad on the roster signed the
 - It installs no release that is older than the program that is there.
 - When the new gateway does not answer, it puts the old program and the old state
   back.
+- Root checks the Mac app of a release, and a program that runs as you puts it in
+  `/Applications`. It replaces only an app with the same Apple team and app ID.
 - `vakhter upgrade` builds the release on your computer. An agent there that
   changes the build before you approve gets its program signed, for the code in
   the terminal and in the app is then the same.

@@ -382,7 +382,8 @@ vakhter upgrade
 ```
 
 1. It gets the newest commit of vakhter in a new clone, and builds a program
-   for each kind of computer that you have.
+   for each kind of computer that you have. On a Mac with the vakhter app and
+   Xcode, it also builds the app.
 2. It prints a code of 16 characters and the changes. The app on your iPhone or
    iPad shows the same request.
 3. Compare the code, then approve. A Mac cannot approve a release.
@@ -394,6 +395,12 @@ Release 4 is signed. Each computer installs it now:
 ✓ mac: runs commit 1a2b3c4 of 2026-12-27 16:00:00
 ✗ server: release 4 (1a2b3c4) did not start, so the old program runs again: ...
 ```
+
+Each Mac that has the vakhter app gets the new one too, when both have the same
+Apple team and app ID. The app closes and opens again. With another app ID, the
+result line says so and the old app stays: run `make mac-app` once on that Mac
+with the `apple/Local.xcconfig` of the Mac that builds, and pair it again. To
+leave the app out, add `--no-app`.
 
 The loaded secrets stay. While a computer tries the new program, at most 90
 seconds, its gateway keeps no change, so a command or an approval can fail:

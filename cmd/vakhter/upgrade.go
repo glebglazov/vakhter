@@ -41,12 +41,13 @@ const alwaysBuilt = 2
 func (c *cli) upgrade(ctx context.Context, args []string) error {
 	fs, f := newFlags("upgrade")
 	from := fs.String("from", vakhterRepository, "the repository to build: an address, or a folder with a clone")
+	noApp := fs.Bool("no-app", false, "leave the Mac app out of the release")
 	rest, err := parseMixed(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(rest) > 0 {
-		return errors.New("usage: vakhter upgrade [--from REPOSITORY]")
+		return errors.New("usage: vakhter upgrade [--from REPOSITORY] [--no-app]")
 	}
 	// As in secretsSync, this stops a mistake. The approval is what protects.
 	if err := refuseAgent(); err != nil {
@@ -79,7 +80,7 @@ func (c *cli) upgrade(ctx context.Context, args []string) error {
 		fmt.Fprintf(c.out, "Nothing to do: each computer that answers runs the commit %.7s.\n", content.Commit)
 		return nil
 	}
-	programs, err := b.build(ctx, &content, states)
+	programs, err := b.build(ctx, &content, states, !*noApp)
 	if err != nil {
 		return err
 	}
@@ -192,7 +193,7 @@ func isCommit(s string) bool {
 }
 
 // build makes a program for each kind of computer, and names it in content.
-func (b builder) build(ctx context.Context, content *release.Content, states []control.GatewayState) (map[release.Target][]byte, error) {
+func (b builder) build(ctx context.Context, content *release.Content, states []control.GatewayState, app bool) (map[release.Target][]byte, error) {
 	programs := map[release.Target][]byte{}
 	content.Files = map[release.Target]release.File{}
 	for i, t := range upgradeTargets {
@@ -214,6 +215,20 @@ func (b builder) build(ctx context.Context, content *release.Content, states []c
 			return nil, err
 		}
 		programs[t] = data
+	}
+	switch {
+	case !app:
+	case !hasMacApp():
+		fmt.Fprintln(b.c.errOut, "! This computer has no vakhter app for the Mac, so the release does not update the app of a Mac")
+	default:
+		fmt.Fprintf(b.c.errOut, "Build %.7s of the Mac app\n", content.Commit)
+		data, err := b.macApp(ctx)
+		if err != nil {
+			return nil, err
+		}
+		programs[release.MacApp] = data
+	}
+	for t, data := range programs {
 		content.Files[t] = release.File{Hash: approval.Hash(sha256.Sum256(data)), Size: int64(len(data))}
 	}
 	return programs, content.Check()

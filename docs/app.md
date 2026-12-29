@@ -122,7 +122,10 @@ repository on that Mac:
 make mac-app
 ```
 
-It builds the app, puts it in `/Applications` and opens it.
+It builds the app, puts it in `/Applications` and opens it. Later,
+[`vakhter upgrade`](using.md#upgrade-vakhter-you-iphone-or-ipad) on one Mac brings
+the new app to each Mac. This works only while all of them have the same team and
+app ID in `apple/Local.xcconfig`.
 
 1. The window shows a code. In the app on your iPhone, press **+**,
    scan the code and approve.
@@ -342,8 +345,8 @@ code with your iPhone. It takes the place of the old one on the list.
 Update every gateway and every app before the next policy change. An old and a
 new version do not read each other's signed policy. Until then, the old policy
 runs on. [`vakhter upgrade`](using.md#upgrade-vakhter-you-iphone-or-ipad)
-updates every gateway with one approval on your iPhone or iPad. The apps you
-update as before.
+updates every gateway and every Mac app with one approval on your iPhone or
+iPad. Update the app on the iPhone and the iPad as before.
 
 To see which gateway you forgot, run this on any one of them:
 
