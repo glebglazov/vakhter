@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
@@ -65,11 +66,31 @@ func (s *Server) gatewayState() GatewayState {
 	if r := s.rosterNow(); r.Version > 0 {
 		out.Roster, out.RosterHash = r.Version, r.Hash().String()[:12]
 	}
-	if s.cfg.Upgrade != "" {
-		var err error
-		if out.Upgrade, err = upgrade.ReadResult(s.cfg.Upgrade); err != nil {
-			s.logf("state: %v", err)
-		}
+	out.Upgrade = s.lastUpgrade()
+	return out
+}
+
+// lastUpgrade is nil when this computer has no upgrader.
+func (s *Server) lastUpgrade() *upgrade.Result {
+	if s.cfg.Upgrade == "" {
+		return nil
+	}
+	r, err := upgrade.ReadResult(s.cfg.Upgrade)
+	if err != nil {
+		s.logf("state: %v", err)
+	}
+	return r
+}
+
+// programState is the part of the state that an app shows.
+func (s *Server) programState() *approve.ProgramState {
+	p := s.cfg.Program
+	out := &approve.ProgramState{Commit: p.Commit, Modified: p.Modified, Upgrade: s.lastUpgrade()}
+	if !p.Time.IsZero() {
+		out.Time = p.Time.Unix()
+	}
+	if r, ok := s.releases.held.Load().chain.Newest(); ok {
+		out.Release = r.Number
 	}
 	return out
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/release"
+	"github.com/glebglazov/vakhter/internal/upgrade"
 )
 
 // build is a release with a program for each of two computers. The one for Linux
@@ -238,4 +240,62 @@ func TestAGatewayThatJoinsLaterGetsTheRelease(t *testing.T) {
 	p.phone.sign(p.listed("macbook-tds-1"), p.listed("hetzner-workbench"))
 	p.phone.pairWith(p.hz, p.hzURL)
 	eventually(t, "hetzner-workbench has the release", func() bool { return holds(p.hz, c, files) })
+}
+
+func TestOneReleaseRepairsASplit(t *testing.T) {
+	p := newPairedPair(t)
+	c1, files1 := build("one", 100)
+	one := p.mustRelease(1, c1, files1)
+	eventually(t, "hetzner-workbench has release 1", func() bool { return holds(p.hz, c1, files1) })
+
+	// The iPad signed another release 2 on hetzner-workbench at the same time.
+	other, _ := build("other", 100)
+	stray := signRelease(p.phone.approve, 2, other, one)
+	next, _, err := p.hz.srv.checkRelease([]approval.Signed{one, stray}, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.hz.srv.releases.held.Store(next) // it sends nothing yet, or the Mac would take it
+	c2, files2 := build("two", 100)
+	two := p.mustRelease(2, c2, files2, one)
+	p.hz.srv.wakeRelease()
+	eventually(t, "the Mac knows of the other release", func() bool { return p.mac.srv.releases.stray.Load() != nil })
+
+	c3, files3 := build("three", 100)
+	s, req := p.offerRelease(c3, files3)
+	if got := req.Release.Stray; len(got) != 2 || got[1].Hash() != stray.Hash() {
+		t.Fatalf("the phone got the other releases %+v", got)
+	}
+	a := approve.Approval{Signed: signRelease(p.phone.approve, 3, c3, two, stray), Nonce: req.Nonce, Before: []approval.Signed{one, two, stray}}
+	if refused := p.approveWith(a); refused != "" {
+		t.Fatal(refused)
+	}
+	result[ReleaseOfferResult](t, s)
+	for _, r := range []*rig{p.mac, p.hz} {
+		eventually(t, "each gateway has release 3", func() bool { return holds(r, c3, files3) })
+	}
+	if again := p.mac.srv.releaseOffer(c1); again.Stray != nil {
+		t.Error("the split stays after its repair")
+	}
+}
+
+func TestAnAppSeesWhatAGatewayRunsAndHowTheReleaseEnded(t *testing.T) {
+	p := newPairedPair(t)
+	pull := func() *approve.ProgramState {
+		return p.phone.pull(p.macURL, p.macKey.Public(), approve.PullRequest{}).Program
+	}
+	p.mac.srv.cfg.Program = Program{Commit: "abc", Time: time.Unix(1798500000, 0), Modified: true}
+	if got := pull(); got == nil || got.Commit != "abc" || got.Time != 1798500000 || !got.Modified || got.Release != 0 || got.Upgrade != nil {
+		t.Errorf("with no upgrader: %+v", got)
+	}
+	dir := t.TempDir()
+	p.mac.srv.cfg.Upgrade = dir
+	c, files := build("one", 100)
+	p.mustRelease(1, c, files)
+	if err := os.WriteFile(filepath.Join(dir, "result.json"), []byte(`{"release":1,"outcome":"went-back","reason":"no answer","roster":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := pull(); got.Release != 1 || got.Upgrade == nil || got.Upgrade.Outcome != upgrade.WentBack || got.Upgrade.Reason != "no answer" {
+		t.Errorf("after release 1: %+v", got)
+	}
 }

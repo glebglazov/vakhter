@@ -18,7 +18,7 @@ struct RequestRow: View {
         }
     }
 
-    private func row(_ change: PolicyChange?) -> some View {
+    private func row(_ change: Change?) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             RequestText(waiting: waiting, change: change)
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }

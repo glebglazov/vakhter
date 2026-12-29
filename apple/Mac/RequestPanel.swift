@@ -98,6 +98,10 @@ private struct RequestPage: View {
 
     var body: some View {
         switch Result(catching: { try model.change(for: waiting) }) {
+        case .success(.release(let change)):
+            // A program on this Mac could then give each computer a program for root.
+            RequestText(waiting: waiting, change: .release(change))
+            Label("Approve this on your iPhone or iPad. A Mac cannot.", systemImage: "iphone")
         case .success(let change):
             ReadAndTouch(isOpen: isOpen) {
                 RequestText(waiting: waiting, change: change)

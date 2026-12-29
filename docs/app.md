@@ -362,6 +362,9 @@ gateways:
 type. vakhter does not look for a newer one on the internet. The list does not
 show the versions of the apps.
 
+The app shows the version of each computer too, under **Computers**, and says
+when the last release did not start there.
+
 To go back to a version that has no policy in the app:
 
 1. Run `sudo vakhter reset` on each gateway and choose a passkey, because the old

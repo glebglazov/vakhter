@@ -63,6 +63,12 @@ struct Waiting: Identifiable, Hashable {
     var id: String { "\(gateway.key) \(request.nonce)" }
 }
 
+/// What the owner read of a request for each computer, and signs.
+enum Change: Hashable {
+    case policy(PolicyChange)
+    case release(ReleaseChange)
+}
+
 @MainActor @Observable
 class Model {
     enum Reach: Equatable {
@@ -77,6 +83,7 @@ class Model {
     var reach: [String: Reach] = [:]
     private var requests: [String: [AppRequest]] = [:] // by gateway name
     private var policies: [String: GatewayPolicy] = [:] // by gateway name
+    private var programs: [String: ProgramState] = [:] // by gateway name
     private var accesses: [String: Result<[Access], any Error>] = [:] // by gateway name
     /// By gateway: the newest version that this app brought there.
     @ObservationIgnored private var brought: [String: Hash] = [:]
@@ -118,7 +125,7 @@ class Model {
     func startAgain() {
         BookStore.delete()
         (book, keys, problem, reach, requests) = (nil, nil, nil, [:], [:])
-        (policies, brought, changes, accesses) = ([:], [:], [:], [:])
+        (policies, brought, changes, accesses, programs) = ([:], [:], [:], [:], [:])
     }
 
     /// The keys of this device. A device that is on no roster makes new ones, so
@@ -156,19 +163,19 @@ class Model {
 
     // MARK: Requests
 
-    /// `change` is what the owner read, when the request is a policy change. `key` is
+    /// `change` is what the owner read, when the request is for each computer. `key` is
     /// another form of the approve key, for example one that asks in a view.
-    func approve(_ w: Waiting, _ change: PolicyChange?, key: (any SigningKey)? = nil) async throws {
+    func approve(_ w: Waiting, _ change: Change?, key: (any SigningKey)? = nil) async throws {
         guard let keys else { return }
-        if w.request.policy != nil {
-            guard let change else { throw Failure("The app has no text of this policy change.") }
-            try await client(of: w.gateway).approve(change, nonce: w.request.nonce, key: key ?? keys.approve)
-            requests[w.gateway.name]?.removeAll { $0.nonce == w.request.nonce }
-            return
+        let key = key ?? keys.approve, client = try client(of: w.gateway)
+        switch change {
+        case .policy(let c): try await client.approve(c, nonce: w.request.nonce, key: key)
+        case .release(let c): try await client.approve(c, nonce: w.request.nonce, key: key)
+        case nil:
+            guard w.request.policy == nil, w.request.release == nil else { throw Failure("The app has no text of this change.") }
+            let r = Request(gateway: w.gateway.key, w.request)
+            try await client.approve(Signed.make(.request, r, key: key, reason: "Approve the request of \(w.gateway.name)"))
         }
-        let r = Request(gateway: w.gateway.key, w.request)
-        let signed = try await Signed.make(.request, r, key: key ?? keys.approve, reason: "Approve the request of \(w.gateway.name)")
-        try await client(of: w.gateway).approve(signed)
         requests[w.gateway.name]?.removeAll { $0.nonce == w.request.nonce }
     }
 
@@ -218,6 +225,14 @@ class Model {
         accesses[o.gateway.name] = .success(try await client(of: o.gateway).close(o.access))
     }
 
+    // MARK: The programs
+
+    /// What each gateway runs, as it said last; nil: it has an old vakhter, or did
+    /// not answer yet.
+    func program(of g: Roster.Gateway) -> ProgramState? { programs[g.name] }
+
+    var newestProgram: Int64 { programs.values.compactMap(\.time).max() ?? 0 }
+
     // MARK: The policy
 
     /// How the policy of a gateway fits the one of this app.
@@ -260,10 +275,16 @@ class Model {
 
     private var renames: [Rename] { book.map { Rename.all(in: $0.chain) } ?? [] }
 
+    /// What the owner signs for the request, when it is for each computer.
+    func change(for w: Waiting) throws -> Change? {
+        if let offer = w.request.release { return .release(try ReleaseChange(offer)) }
+        return try policyChange(for: w).map(Change.policy)
+    }
+
     /// The policy version that approves the request, with the text that the owner
     /// reads. A view asks for it each time that it draws, and the text of a large
     /// file takes long, so the model keeps the last ones.
-    func change(for w: Waiting) throws -> PolicyChange? {
+    private func policyChange(for w: Waiting) throws -> PolicyChange? {
         guard let offer = w.request.policy else { return nil }
         let mine = book?.policy, other = stray(first: w.gateway)
         let id = [w.id, mine?.newest.hash.description ?? "", other?.newest.hash.description ?? "",
@@ -325,6 +346,7 @@ class Model {
         guard let book else { return }
         brought = [:]
         policies = policies.filter { p in book.roster.gateways.contains { $0.name == p.key } }
+        programs = programs.filter { p in book.roster.gateways.contains { $0.name == p.key } }
         requests = requests.filter { r in book.roster.gateways.contains { $0.name == r.key } }
         await withTaskGroup(of: Void.self) { group in
             for g in book.roster.gateways { group.addTask { await self.watch(g) } }
@@ -344,6 +366,7 @@ class Model {
                 if Task.isCancelled { return }
                 showing = answer.requests
                 if let p = answer.policy { policies[g.name] = p }
+                programs[g.name] = answer.program
                 requests[g.name] = showing
                 await answered(g, answer, client)
                 let met = try await meet(answer.roster ?? [], client, g)

@@ -93,6 +93,7 @@ struct HomeView: View {
                         note("Two devices changed the list at the same time.")
                         Button("Repair the list") { sheet = .repair(other) }
                     default:
+                        ProgramNote(gateway: g)
                         PolicyNote(gateway: g) { sheet = .repairPolicy($0) }
                     }
                 }
