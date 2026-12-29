@@ -95,7 +95,8 @@ func (c *Client) call(ctx context.Context, method, path string, body, out any) e
 		req.Header.Set(proxy.IntentHeader, c.Intent)
 	}
 	// No proxy: the gateway is the proxy, and this call is to the gateway itself.
-	resp, err := (&http.Client{Transport: &http.Transport{Proxy: nil}}).Do(req)
+	// No keep-alive: the agent runs for days, and an idle connection would hold a local port until it ends.
+	resp, err := (&http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}).Do(req)
 	if err != nil {
 		return fmt.Errorf("cannot reach the tool gateway at %s", c.Gateway)
 	}
