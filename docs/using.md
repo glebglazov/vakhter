@@ -402,6 +402,11 @@ result line says so and the old app stays: run `make mac-app` once on that Mac
 with the `apple/Local.xcconfig` of the Mac that builds, and pair it again. To
 leave the app out, add `--no-app`.
 
+When the code of the iPhone app changed, the command then uploads that app to
+[TestFlight](app.md#with-testflight-and-no-cable), from a Mac with the vakhter
+app. Install it on each iPhone and iPad in the TestFlight app. If you do not use
+TestFlight, add `--no-testflight`.
+
 The loaded secrets stay. While a computer tries the new program, at most 90
 seconds, its gateway keeps no change, so a command or an approval can fail:
 try it again after that. When the new gateway does not answer, the computer
