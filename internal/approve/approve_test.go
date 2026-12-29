@@ -97,6 +97,14 @@ func (f *fake) SignedPolicy(m gatewaykey.Signed) error {
 	f.relayed = append(f.relayed, "policy "+string(m.Payload))
 	return f.relayErr
 }
+func (f *fake) TakeRelease(m gatewaykey.Signed) (gatewaykey.Signed, error) {
+	f.relayed = append(f.relayed, "release "+string(m.Payload))
+	return m, f.relayErr
+}
+func (f *fake) TakeReleasePart(m gatewaykey.Signed) (gatewaykey.Signed, error) {
+	f.relayed = append(f.relayed, "part "+string(m.Payload))
+	return m, f.relayErr
+}
 func (f *fake) Subscribe(s webpush.Subscription) error {
 	f.subscribed = append(f.subscribed, s)
 	return f.subscribeErr

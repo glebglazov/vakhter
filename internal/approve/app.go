@@ -7,6 +7,7 @@ import (
 
 	"github.com/glebglazov/vakhter/internal/approval"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
+	"github.com/glebglazov/vakhter/internal/release"
 )
 
 // The routes of the vakhter apps. An app signs its route, so the same call does
@@ -88,12 +89,20 @@ type PolicyOffer struct {
 	Here []string `json:"here,omitempty"`
 }
 
+// ReleaseOffer is a vakhter release that waits.
+type ReleaseOffer struct {
+	Content release.Content `json:"content"`
+	// Chain is the releases of the gateway, which the new one comes after.
+	Chain []approval.Signed `json:"chain,omitempty"`
+}
+
 // Approval is the body of AppApprove: what an approver signed, and for a policy
-// version what a gateway needs to take it.
+// version or a release what a gateway needs to take it.
 type Approval struct {
 	approval.Signed
-	// Nonce names the policy change that the version approves, whose files the
-	// gateway has. Empty: the app brings the version with its Files.
+	// Nonce names the policy change or the release that the version approves,
+	// whose files the gateway has. Empty: the app brings a policy version with
+	// its Files.
 	Nonce  string            `json:"nonce,omitempty"`
 	Before []approval.Signed `json:"before,omitempty"` // versions that the gateway may have missed
 	Files  map[string][]byte `json:"files,omitempty"`
@@ -112,6 +121,10 @@ type AppRequest struct {
 	Ask *approval.Ask `json:"ask,omitempty"`
 
 	Policy *PolicyOffer `json:"policy,omitempty"`
+
+	// Release: an iPhone or iPad signs a release with this content. No other
+	// approval counts.
+	Release *ReleaseOffer `json:"release,omitempty"`
 }
 
 // How a request ended.
@@ -126,6 +139,7 @@ const (
 	PastRequest = "request"
 	PastPolicy  = "policy" // Text ends with a diff
 	PastRoster  = "roster"
+	PastRelease = "release"
 )
 
 // Past is one thing that the owner was asked or signed. It says that somebody

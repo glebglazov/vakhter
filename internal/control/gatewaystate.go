@@ -114,8 +114,8 @@ func (s *Server) askState(ctx context.Context, to string) (GatewayState, error) 
 		return GatewayState{}, fmt.Errorf("it refused to say (HTTP %d); its log says why", res.StatusCode)
 	}
 	var signed gatewaykey.Signed
-	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&signed); err != nil {
-		return GatewayState{}, errors.New("an answer that this vakhter cannot read")
+	if err := decodeAnswer(res.Body, &signed); err != nil {
+		return GatewayState{}, err
 	}
 	msg, err := s.openRelay(signed, stateKind, func(_, _ policy.Member) bool { return true })
 	if err != nil {
@@ -126,6 +126,14 @@ func (s *Server) askState(ctx context.Context, to string) (GatewayState, error) 
 	}
 	msg.State.Name = to
 	return *msg.State, nil
+}
+
+// decodeAnswer reads the short signed answer of another gateway.
+func decodeAnswer(body io.Reader, signed *gatewaykey.Signed) error {
+	if err := json.NewDecoder(io.LimitReader(body, 64<<10)).Decode(signed); err != nil {
+		return errors.New("an answer that this vakhter cannot read")
+	}
+	return nil
 }
 
 var errOldGateway = errors.New("its vakhter is too old to say what it runs")

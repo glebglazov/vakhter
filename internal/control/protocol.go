@@ -13,6 +13,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/approval"
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/release"
 	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
@@ -448,4 +449,23 @@ type LoadResult struct {
 type SyncResult struct {
 	Waiting []string `json:"waiting,omitempty"`
 	Failed  []string `json:"failed,omitempty"`
+}
+
+// ReleasePutArgs brings bytes of one file of a release that the owner will be
+// asked to sign. With no data it only asks how much is there.
+type ReleasePutArgs struct {
+	Content release.Content `json:"content"`
+	Target  release.Target  `json:"target"`
+	Offset  int64           `json:"offset"`
+	Data    []byte          `json:"data,omitempty"` // release.MaxPart at most
+}
+
+// ReleasePutResult says from where the next part goes on.
+type ReleasePutResult struct {
+	Has int64 `json:"has"`
+}
+
+// ReleaseOfferResult is the number of the release that the owner signed.
+type ReleaseOfferResult struct {
+	Number uint64 `json:"number"`
 }

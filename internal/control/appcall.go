@@ -230,7 +230,7 @@ func (s *Server) appRequests() []approve.AppRequest {
 	out := []approve.AppRequest{}
 	for _, p := range s.pending {
 		if !p.isProven && now.Before(p.expires) && slices.Contains(p.accepts, policy.App) {
-			out = append(out, approve.AppRequest{Nonce: p.nonce, Text: p.text, Expires: p.expires.Unix(), Policy: p.offer, Ask: p.ask})
+			out = append(out, approve.AppRequest{Nonce: p.nonce, Text: p.text, Expires: p.expires.Unix(), Policy: p.offer, Release: p.release, Ask: p.ask})
 		}
 	}
 	slices.SortFunc(out, func(a, b approve.AppRequest) int {
@@ -254,6 +254,8 @@ func (s *Server) takeApproval(from roster.Approver, body json.RawMessage) error 
 			return s.TakeRoster([]approval.Signed{signed}) // it writes its own audit entry
 		case approval.KindRequest:
 			entry.Reason, err = s.approveRequest(signed)
+		case approval.KindRelease:
+			entry.Reason, err = s.approveRelease(a.Nonce, append(slices.Clone(a.Before), signed))
 		case approval.KindPolicy:
 			versions := append(slices.Clone(a.Before), signed)
 			if a.Nonce != "" {
@@ -293,6 +295,9 @@ func (s *Server) approveRequest(signed approval.Signed) (string, error) {
 	return "approved by " + who.Name, s.markProven(r.Nonce, policy.App, func(p *pendingOp) error {
 		if p.offer != nil {
 			return errors.New("this vakhter app cannot approve a policy change: install its new version")
+		}
+		if p.release != nil {
+			return errors.New("this vakhter app cannot approve a release: use the newest version on an iPhone or iPad")
 		}
 		switch {
 		case r.Ask == nil:

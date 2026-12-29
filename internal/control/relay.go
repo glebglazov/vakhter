@@ -18,6 +18,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/release"
 	"github.com/glebglazov/vakhter/internal/secrets"
 	"golang.org/x/crypto/nacl/box"
 )
@@ -68,6 +69,11 @@ type relayMessage struct {
 	Notice   *notice          `json:"notice,omitempty"`
 	Policy   *signedPolicy    `json:"policy,omitempty"`
 	State    *GatewayState    `json:"state,omitempty"`
+	Release  *signedRelease   `json:"release,omitempty"`
+	Part     *releasePart     `json:"part,omitempty"`
+	// Lacks is the answer to the two: the files that are not whole, each with
+	// the number of bytes that are there.
+	Lacks map[release.Target]int64 `json:"lacks,omitempty"`
 }
 
 // openAsk is an ask of this gateway that waits for its send. The private half

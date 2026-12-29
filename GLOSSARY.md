@@ -244,8 +244,16 @@ _Avoid_: device list, trust store, member list
 What a gateway says about itself to another gateway of the roster: the commit of its program, its policy version and its roster version. It is signed, but only that gateway vouches for it (ADR 0084). `vakhter status` compares the states and names what is old.
 _Avoid_: health, inventory, attestation
 
+**Release**:
+A new vakhter for every computer of the owner: a commit, its changes, and the hash of each file. A `phone` approver signs it, and a `mac` may not. Each release names the one before it. The gateways carry the newest one and its files to each other and only keep them.
+_Avoid_: update, version, package
+
+**Release code**:
+The 16 hex digits that the owner compares between the terminal and the iPhone before they sign a release. They come from everything in the release.
+_Avoid_: checksum, fingerprint
+
 **Split**:
-Two different versions of the roster, or of the policy, that both name the same version before them, because two devices signed at the same time. The next version names both, and repairs it.
+Two different versions of the roster, of the policy or of the releases, that both name the same version before them, because two devices signed at the same time. The next version names both, and repairs it.
 _Avoid_: fork, conflict, split brain
 
 **Pairing**:
