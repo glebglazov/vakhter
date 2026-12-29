@@ -10,6 +10,9 @@ import (
 func TestCertRenewWritesTheCertificateAndGivesItToTheSystemUser(t *testing.T) {
 	f, ts, l := useMac(t)
 	f.users["_vakhter"] = 301
+	if err := os.MkdirAll(filepath.Join(l.Root, l.State), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	out, _, err := run0(t, "cert", "renew")
 	if err != nil || !strings.Contains(out, "mac.tail1234.ts.net") {
 		t.Fatalf("%q %v", out, err)

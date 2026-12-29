@@ -181,6 +181,10 @@ var certPlistTemplate = template.Must(template.New("certplist").Funcs(template.F
 </plist>
 `))
 
+// certLog is the log of the renewal job. launchd opens it as root and follows
+// a link, so it is in the folder of root above state, not in state.
+func (l Layout) certLog() string { return filepath.Join(filepath.Dir(l.State), "cert.log") }
+
 // renderCertPlist is the LaunchDaemon that runs `vakhter cert renew` as root
 // once a day. It has no UserName: only root may run `tailscale cert`.
 // Tailscale renews a certificate only when it is near its end, so most runs
@@ -190,7 +194,7 @@ func renderCertPlist(l Layout) ([]byte, error) {
 	err := certPlistTemplate.Execute(&b, map[string]any{
 		"Label": CertLabel,
 		"Args":  []string{l.Binary, "cert", "renew"},
-		"Log":   filepath.Join(l.State, "cert.log"),
+		"Log":   l.certLog(),
 	})
 	return b.Bytes(), err
 }

@@ -128,6 +128,6 @@ func (MacOS) DeleteUser(name string) error {
 	return nil
 }
 
-func (MacOS) Chown(path string, uid, gid int) error { return os.Chown(path, uid, gid) }
+func (MacOS) Chown(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
 
 func (MacOS) PortBusy(addr string) (bool, error) { return portBusy(addr) }

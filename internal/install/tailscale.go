@@ -181,9 +181,8 @@ func RenewCert(sys System, ts Tailscale, l Layout) (Tailnet, error) {
 }
 
 // EnsureCert is RenewCert unless the files already hold a certificate for the
-// name that is good beyond renewBefore from now. It always gives the files to
-// _vakhter, so a run that stopped between the two steps repairs itself. It
-// says whether it asked Tailscale for a new certificate.
+// name that is good beyond renewBefore from now. It says whether it asked
+// Tailscale for a new certificate.
 func EnsureCert(sys System, ts Tailscale, l Layout, now time.Time) (renewed bool, tn Tailnet, err error) {
 	return ensureCert(sys, ts, l, now)
 }
@@ -204,16 +203,40 @@ func ensureCert(sys System, ts Tailscale, l Layout, now time.Time) (bool, Tailne
 	cert, key := l.CertFiles()
 	renewed := now.IsZero() || !certCurrent(l.on(cert), l.on(key), tn.Name, now)
 	if renewed {
-		if err := ts.Cert(tn.Name, l.on(cert), l.on(key)); err != nil {
-			return false, Tailnet{}, err
-		}
-	}
-	for _, f := range []string{cert, key} {
-		if err := sys.Chown(l.on(f), id, id); err != nil {
+		if err := fetchCert(sys, ts, l, tn.Name, id); err != nil {
 			return false, Tailnet{}, err
 		}
 	}
 	return renewed, tn, nil
+}
+
+// fetchCert has Tailscale write the pair into a new folder of root, and puts
+// it in state from there. Tailscale runs as root here and follows a link, so it
+// must not write into a folder of _vakhter.
+func fetchCert(sys System, ts Tailscale, l Layout, name string, id int) error {
+	dir, err := os.MkdirTemp(l.on(filepath.Dir(l.State)), "cert-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	cert, key := l.CertFiles()
+	newCert, newKey := filepath.Join(dir, filepath.Base(cert)), filepath.Join(dir, filepath.Base(key))
+	if err := ts.Cert(name, newCert, newKey); err != nil {
+		return err
+	}
+	for _, f := range []struct {
+		from, to string
+		mode     os.FileMode
+	}{{newCert, cert, 0o644}, {newKey, key, 0o600}} {
+		data, err := os.ReadFile(f.from)
+		if err != nil {
+			return err
+		}
+		if _, err := writeFile(sys, l.on(f.to), data, f.mode, id, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // certCurrent says whether the pair loads, is for the name, and is good

@@ -167,7 +167,7 @@ func Uninstall(sys System, agents OwnerAgents, l Layout, purge bool) error {
 	if !purge {
 		return nil
 	}
-	for _, path := range []string{l.State, l.Public} {
+	for _, path := range []string{l.State, l.Public, l.certLog()} {
 		if err := os.RemoveAll(l.on(path)); err != nil {
 			return err
 		}
@@ -228,7 +228,7 @@ func installBinary(sys System, l Layout, binary []byte) (changed bool, err error
 
 // makeDirs makes state and public, owned by _vakhter, and puts the owner's uid
 // in state. A state that an earlier uninstall kept may belong to an old uid,
-// so the whole tree is chowned.
+// so its files go to _vakhter too.
 func makeDirs(sys System, l Layout, id int, o Options) error {
 	if err := ensureFolders(sys, l, id); err != nil {
 		return err
@@ -260,13 +260,15 @@ func ensureFolders(sys System, l Layout, id int) error {
 			return err
 		}
 	}
-	for _, d := range folders(l) {
-		if err := makeDir(sys, l.on(d.path), d.mode, id, id); err != nil {
+	// The folder goes to _vakhter after its files: its old owner tells which
+	// files to give.
+	for _, path := range []string{l.State, l.Public} {
+		if err := giveTree(sys, l.on(path), id); err != nil {
 			return err
 		}
 	}
-	for _, path := range []string{l.State, l.Public} {
-		if err := chownTree(sys, l.on(path), id, id); err != nil {
+	for _, d := range folders(l) {
+		if err := makeDir(sys, l.on(d.path), d.mode, id, id); err != nil {
 			return err
 		}
 	}
@@ -334,91 +336,8 @@ func copyOldState(sys System, l Layout, id int, o Options) (copied bool, err err
 	return true, nil
 }
 
-// copyTree copies the regular files of a folder to a new folder that
-// then goes to _vakhter. The new folder gets its name by a rename at the end, so it is
-// either whole or missing. A missing source gives an empty folder.
-func copyTree(sys System, from, to string, id int) error {
-	partial := to + ".partial"
-	if err := os.RemoveAll(partial); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(partial, 0o700); err != nil {
-		return err
-	}
-	err := filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(from, path)
-		target := filepath.Join(partial, rel)
-		switch {
-		case d.IsDir():
-			return os.MkdirAll(target, 0o700)
-		case d.Type().IsRegular():
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			return os.WriteFile(target, data, 0o600)
-		}
-		return nil // links and devices are not copied
-	})
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	if err := os.RemoveAll(to); err != nil {
-		return err
-	}
-	if err := os.Rename(partial, to); err != nil {
-		return err
-	}
-	return chownTree(sys, to, id, id)
-}
-
-func chownTree(sys System, root string, uid, gid int) error {
-	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		return sys.Chown(path, uid, gid)
-	})
-}
-
-func makeDir(sys System, path string, mode os.FileMode, uid, gid int) error {
-	if err := os.MkdirAll(path, mode); err != nil {
-		return err
-	}
-	if err := os.Chmod(path, mode); err != nil {
-		return err
-	}
-	return sys.Chown(path, uid, gid)
-}
-
 // differs is true when the file is missing or holds other bytes.
 func differs(path string, want []byte) bool {
 	have, err := os.ReadFile(path)
 	return err != nil || !bytes.Equal(have, want)
-}
-
-// writeFile makes the file hold data with the mode and owner. It writes a
-// temp file and renames it, so a reader sees the old file or the new one.
-// It reports whether the bytes changed.
-func writeFile(sys System, path string, data []byte, mode os.FileMode, uid, gid int) (bool, error) {
-	changed := differs(path, data)
-	if changed {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return false, err
-		}
-		tmp := path + ".tmp"
-		if err := os.WriteFile(tmp, data, mode); err != nil {
-			return false, err
-		}
-		if err := os.Rename(tmp, path); err != nil {
-			return false, err
-		}
-	}
-	if err := os.Chmod(path, mode); err != nil {
-		return false, err
-	}
-	return changed, sys.Chown(path, uid, gid)
 }

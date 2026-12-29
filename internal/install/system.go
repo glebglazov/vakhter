@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -33,8 +34,9 @@ type System interface {
 	FreeSystemID() (int, error)
 	// DeleteUser removes the user and the group. Missing ones are fine.
 	DeleteUser(name string) error
-	// Chown sets the owner of one path.
-	Chown(path string, uid, gid int) error
+	// Chown sets the owner of an open file or folder. It takes no path: a path
+	// in a folder of _vakhter can lead to a file of root by the time of the call.
+	Chown(f *os.File, uid, gid int) error
 	// PortBusy says whether a process listens on the address.
 	PortBusy(addr string) (bool, error)
 	Services
