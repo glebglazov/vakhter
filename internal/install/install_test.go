@@ -95,9 +95,11 @@ func (f *fakeSystem) DeleteUser(name string) error {
 	return f.do("DeleteUser", func() error { delete(f.users, name); return nil })
 }
 
-func (f *fakeSystem) Chown(path string, uid, gid int) error {
+// Chown keeps the owner under the name that the file gets after its rename.
+func (f *fakeSystem) Chown(file *os.File, uid, gid int) error {
 	return f.do("Chown", func() error {
-		rel, _ := filepath.Rel(f.root, path)
+		rel, _ := filepath.Rel(f.root, file.Name())
+		rel = strings.Replace(strings.TrimSuffix(rel, ".tmp"), ".partial", "", 1)
 		f.owners[rel] = fmt.Sprintf("%d:%d", uid, gid)
 		return nil
 	})

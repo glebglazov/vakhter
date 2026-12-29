@@ -116,7 +116,7 @@ func (Linux) DeleteUser(name string) error {
 	return nil
 }
 
-func (Linux) Chown(path string, uid, gid int) error { return os.Chown(path, uid, gid) }
+func (Linux) Chown(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
 
 func (Linux) PortBusy(addr string) (bool, error) { return portBusy(addr) }
 

@@ -47,8 +47,8 @@ func (f *fakeSystem) DeleteUser(name string) error {
 	delete(f.users, name)
 	return nil
 }
-func (f *fakeSystem) Chown(path string, uid, gid int) error {
-	f.chowns = append(f.chowns, path)
+func (f *fakeSystem) Chown(file *os.File, uid, gid int) error {
+	f.chowns = append(f.chowns, strings.TrimSuffix(file.Name(), ".tmp"))
 	return nil
 }
 func (f *fakeSystem) ServiceLoaded(label string) (bool, error) { return f.loaded[label], nil }
