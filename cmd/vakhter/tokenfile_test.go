@@ -83,6 +83,33 @@ func TestANewTokenReplacesTheOldFileAndLeavesNoTempFile(t *testing.T) {
 	}
 }
 
+// Root writes the token for the owner, whose programs can put a link in the home
+// folder. Root must not write, and not give away, what the link leads to.
+func TestRootFollowsNoLinkOutOfTheHomeOfTheOwner(t *testing.T) {
+	for _, link := range []string{"vakhter", "data"} { // the folder itself, or the one above it
+		t.Run(link, func(t *testing.T) {
+			home, system := t.TempDir(), t.TempDir()
+			owner := tokenDir{path: filepath.Join(home, "data", "vakhter"), uid: os.Getuid(), gid: os.Getgid(), home: home}
+			at := filepath.Join(home, "data")
+			if link == "vakhter" {
+				if err := os.Mkdir(at, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				at = owner.path
+			}
+			if err := os.Symlink(system, at); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := owner.write("gleb", "t"); err == nil || !strings.Contains(err.Error(), "leads out of it") {
+				t.Errorf("%v", err)
+			}
+			if in, _ := os.ReadDir(system); len(in) != 0 {
+				t.Errorf("root wrote %v", in)
+			}
+		})
+	}
+}
+
 func TestATokenFileNameCannotLeaveTheFolder(t *testing.T) {
 	d := tokenDir{path: t.TempDir(), uid: -1, gid: -1}
 	for _, name := range []string{"", "../x", "a/b", ".hidden"} {
