@@ -39,11 +39,9 @@ func RemovePrompt(agents OwnerAgents, l Layout) (removed bool, err error) {
 // stopAgent unloads the LaunchAgent label from the owner's session, when it
 // is loaded.
 func stopAgent(agents OwnerAgents, owner int, label string) error {
-	loaded, err := agents.AgentLoaded(owner, label)
-	if err != nil || !loaded {
-		return err
-	}
-	return agents.BootoutAgent(owner, label)
+	return stopJob(label,
+		func() (bool, error) { return agents.AgentLoaded(owner, label) },
+		func() error { return agents.BootoutAgent(owner, label) })
 }
 
 // stateOwner is the uid in the owner file of the state, or 0 when there is

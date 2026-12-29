@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func sshAgentOptions(w *world) SSHAgentOptions {
@@ -70,6 +71,69 @@ func TestInstallSSHAgentAgainChangesNothingAndANewBinaryRestartsIt(t *testing.T)
 	if !f.called("BootoutAgent") || !f.called("BootstrapAgent") || !f.loaded["gui/501/"+SSHAgentLabel] {
 		t.Fatalf("a new binary does not start the agent again: %v", f.calls)
 	}
+}
+
+func TestInstallSSHAgentStartsTheAgentAgainWhenLaunchdStillHasTheOldOneAfterBootout(t *testing.T) {
+	w, f := installedWorld(t)
+	if _, err := InstallSSHAgent(f, f, w.layout, sshAgentOptions(w)); err != nil {
+		t.Fatal(err)
+	}
+	f.lingers = 3
+	o := sshAgentOptions(w)
+	o.Restart = true
+	rep, err := InstallSSHAgent(f, f, w.layout, o)
+	if err != nil || rep.NotRunning != "" {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	if !f.loaded["gui/501/"+SSHAgentLabel] {
+		t.Fatalf("setup leaves the agent stopped and reports %+v", rep.Steps)
+	}
+}
+
+func TestInstallSSHAgentReportsAnAgentThatDoesNotAnswerAsNotRunning(t *testing.T) {
+	w, f := installedWorld(t)
+	shortJobWait(t)
+	f.silent = true
+	rep, err := InstallSSHAgent(f, f, w.layout, sshAgentOptions(w))
+	if err != nil || !strings.Contains(rep.NotRunning, OwnerAgentLog(w.home)) {
+		t.Fatalf("the report must say where to look: %+v %v", rep, err)
+	}
+	for _, s := range rep.Steps {
+		if strings.Contains(s.Name, "running") {
+			t.Errorf("setup reports %q", s.Name)
+		}
+	}
+}
+
+func TestInstallSSHAgentFailsWhenLaunchdKeepsTheOldAgent(t *testing.T) {
+	w, f := installedWorld(t)
+	if _, err := InstallSSHAgent(f, f, w.layout, sshAgentOptions(w)); err != nil {
+		t.Fatal(err)
+	}
+	shortJobWait(t)
+	f.lingers = 1 << 30
+	o := sshAgentOptions(w)
+	o.Restart = true
+	if rep, err := InstallSSHAgent(f, f, w.layout, o); err == nil {
+		t.Fatalf("no error: %+v", rep)
+	}
+}
+
+func TestRestartDaemonStartsTheGatewayAgainWhenTheOldOneStillEnds(t *testing.T) {
+	w, f := installedWorld(t)
+	f.lingers = 3
+	if err := RestartDaemon(f, w.layout); err != nil {
+		t.Fatal(err)
+	}
+	if !f.loaded[Label] {
+		t.Fatal("the restart leaves the gateway stopped")
+	}
+}
+
+func shortJobWait(t *testing.T) {
+	wait, poll := jobWait, jobPoll
+	jobWait, jobPoll = 20*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { jobWait, jobPoll = wait, poll })
 }
 
 func TestInstallSSHAgentWithNoGraphicalSessionSaysWhy(t *testing.T) {

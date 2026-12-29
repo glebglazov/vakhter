@@ -2,6 +2,7 @@ package install
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 )
@@ -19,8 +20,8 @@ type SSHAgentOptions struct {
 // SSHAgentReport says what InstallSSHAgent did.
 type SSHAgentReport struct {
 	Steps []Step
-	// NotRunning is why the agent does not run yet, for example because the
-	// owner has no graphical session. It starts at the next login.
+	// NotRunning is why the agent does not run yet: the owner has no graphical
+	// session, so it starts at the next login, or it does not answer.
 	NotRunning string
 }
 
@@ -57,6 +58,15 @@ func InstallSSHAgent(sys System, agents OwnerAgents, l Layout, o SSHAgentOptions
 			rep.NotRunning = err.Error()
 			return rep, nil
 		}
+	}
+	sock := OwnerAgentSocket(o.OwnerHome)
+	answers, err := waitFor(func() (bool, error) { return agents.AgentAnswers(sock), nil })
+	if err != nil {
+		return rep, err
+	}
+	if !answers {
+		rep.NotRunning = fmt.Sprintf("nothing answers on %s after %s: see %s", sock, jobWait, OwnerAgentLog(o.OwnerHome))
+		return rep, nil
 	}
 	rep.Steps = append(rep.Steps, Step{"owner SSH agent running in your session", loaded})
 	return rep, nil

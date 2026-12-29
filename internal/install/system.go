@@ -49,7 +49,8 @@ type Services interface {
 	// LoadService makes the manager start the job from its definition file,
 	// now and at every boot.
 	LoadService(name, file string) error
-	// UnloadService stops the job and takes it out of the manager.
+	// UnloadService stops the job and takes it out of the manager. It can
+	// return before ServiceLoaded says no: stopService waits for that.
 	UnloadService(name string) error
 }
 
@@ -63,7 +64,10 @@ type OwnerAgents interface {
 	// graphical session. It fails while that user has no session.
 	BootstrapAgent(uid int, plist string) error
 	// BootoutAgent stops the LaunchAgent in the owner's session and unloads it.
+	// It can return before AgentLoaded says no: stopAgent waits for that.
 	BootoutAgent(uid int, label string) error
+	// AgentAnswers says whether a process listens on the Unix socket.
+	AgentAnswers(socket string) bool
 }
 
 func portBusy(addr string) (bool, error) {

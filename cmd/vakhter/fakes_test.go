@@ -79,6 +79,7 @@ func (f *fakeSystem) BootoutAgent(uid int, label string) error {
 	delete(f.loaded, fmt.Sprintf("gui/%d/%s", uid, label))
 	return nil
 }
+func (f *fakeSystem) AgentAnswers(string) bool { return true }
 func (f *fakeSystem) PortBusy(addr string) (bool, error) {
 	if !strings.HasSuffix(addr, ":7843") {
 		return f.proxyBusy, nil

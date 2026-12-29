@@ -194,11 +194,9 @@ func ensureUser(sys System) (id int, made bool, err error) {
 }
 
 func stopService(sys System, name string) error {
-	loaded, err := sys.ServiceLoaded(name)
-	if err != nil || !loaded {
-		return err
-	}
-	return sys.UnloadService(name)
+	return stopJob(name,
+		func() (bool, error) { return sys.ServiceLoaded(name) },
+		func() error { return sys.UnloadService(name) })
 }
 
 // portHeldByOther says whether a process that is not the daemon holds the
