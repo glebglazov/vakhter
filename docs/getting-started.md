@@ -75,8 +75,13 @@ make
 sudo make install
 ```
 
+Later, `sudo vakhter setup` copies this program to
+`/usr/local/libexec/vakhter`, and makes `/usr/local/bin/vakhter` a link to
+the copy. The command and the gateway are then always the same version.
+
 To install with no sudo, use `make install PREFIX=~/.local`, with
-`~/.local/bin` on your PATH.
+`~/.local/bin` on your PATH. After setup, `vakhter doctor` gives the command
+that makes this file a link too.
 
 Check: `vakhter doctor` runs, and it names the next step. It exits with
 status 1 while a step is left.

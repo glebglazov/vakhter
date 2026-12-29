@@ -26,6 +26,7 @@ type Layout struct {
 	Root    string
 	Manager Manager
 	Binary  string // root:wheel (macOS) or root:root (Linux), 0755
+	Command string // the vakhter that a person types: a link to Binary
 	State   string // _vakhter 0700
 	Public  string // _vakhter 0755
 	// SocketDir is _vakhter 0755. On macOS install makes it, and it is not
@@ -57,6 +58,7 @@ func DefaultLayoutFor(goos string) Layout {
 		return Layout{
 			Manager:    ManagerSystemd,
 			Binary:     "/usr/local/libexec/vakhter/vakhter",
+			Command:    "/usr/local/bin/vakhter",
 			State:      "/var/lib/vakhter/state",
 			Public:     "/var/lib/vakhter/public",
 			SocketDir:  "/run/vakhter",
@@ -68,6 +70,7 @@ func DefaultLayoutFor(goos string) Layout {
 	return Layout{
 		Manager:   ManagerLaunchd,
 		Binary:    "/usr/local/libexec/vakhter/vakhter",
+		Command:   "/usr/local/bin/vakhter",
 		State:     "/Library/Application Support/vakhter/state",
 		Public:    "/Library/Application Support/vakhter/public",
 		SocketDir: "/Library/Application Support/vakhter/run",

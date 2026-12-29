@@ -47,11 +47,13 @@ goarch() { case $1 in x86_64|amd64) echo amd64;; aarch64|arm64) echo arm64;; *) 
 deploy_local() {
 	step "local: build"
 	run "$GO" build -trimpath -o bin/vakhter ./cmd/vakhter
-	step "local: install"
-	run install -m 755 bin/vakhter "$LOCAL_BINDIR/vakhter"
-	# sudo runs the binary that was just installed.
+	# A link leads to the program that setup installs, so it stays.
+	if [ ! -L "$LOCAL_BINDIR/vakhter" ]; then
+		step "local: install"
+		run install -m 755 bin/vakhter "$LOCAL_BINDIR/vakhter"
+	fi
 	step "local: sudo vakhter setup$SETUP_ARGS"
-	run sudo "$LOCAL_BINDIR/vakhter" setup $SETUP_ARGS
+	run sudo bin/vakhter setup $SETUP_ARGS
 }
 
 deploy_remote() {

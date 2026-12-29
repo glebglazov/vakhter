@@ -322,6 +322,7 @@ func (d *doctor) checks() []check {
 		{"daemon running", []string{"daemon loaded"}, (*doctor).checkPort},
 		{"socket answers this user", []string{"daemon running"}, (*doctor).checkSocket},
 		{"daemon binary is this CLI", []string{"socket answers this user"}, (*doctor).checkBinary},
+		{"one vakhter on PATH", []string{installed}, (*doctor).checkCopies},
 		{"secrets loaded", []string{"socket answers this user"}, (*doctor).checkSecrets},
 		{"owner source accounts added to op", []string{"socket answers this user"}, (*doctor).checkOwnerAccounts},
 		{"you can approve", []string{"socket answers this user"}, (*doctor).checkApprovers},
@@ -476,6 +477,33 @@ func (d *doctor) checkBinary() []finding {
 		return mechanical(fmt.Sprintf("the daemon runs another program: its SHA-256 is %.12s, this CLI's is %.12s", theirs, mine), fixInstall)
 	}
 	return ok(fmt.Sprintf("SHA-256 %.12s", mine))
+}
+
+// checkCopies finds each vakhter on PATH that is not the installed program. An
+// upgrade does not change such a copy, so it falls behind the gateway. The fix
+// keeps the path, because a config of the owner can name it.
+func (d *doctor) checkCopies() []finding {
+	if isRoot() {
+		return []finding{{verdict: warn, detail: "not checked: sudo changes PATH"}}
+	}
+	command, program := layout.At(layout.Command), resolved(layout.At(layout.Binary))
+	if resolved(command) != program {
+		return []finding{{verdict: warn, detail: command + " is not a link to the installed program", fix: "sudo vakhter setup"}}
+	}
+	var out []finding
+	seen := map[string]bool{}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		path := filepath.Join(dir, "vakhter")
+		if seen[path] || !isExecutable(path) || resolved(path) == program {
+			continue
+		}
+		seen[path] = true
+		out = append(out, finding{verdict: warn, detail: path + " is a copy of its own: an upgrade does not change it", fix: fmt.Sprintf("ln -sf %s '%s'", command, path)})
+	}
+	if out == nil {
+		return ok(command)
+	}
+	return out
 }
 
 // checkSecrets prints a line per source with a secret that did not load, with
@@ -915,7 +943,7 @@ func checkShimFolder(dir, prefix, syncCmd string, defaults []string) []finding {
 	for _, name := range names {
 		label := prefix + name
 		link := filepath.Join(dir, name)
-		if resolved(link) != self {
+		if to := resolved(link); to != self && to != resolved(layout.At(layout.Binary)) {
 			out = append(out, finding{name: label, verdict: warn, detail: link + " does not point at this vakhter", fix: fix})
 			continue
 		}

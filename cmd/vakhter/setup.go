@@ -150,11 +150,9 @@ func (c *cli) trustGatewayCA() {
 // that it has; an empty one gets the defaults. A failure is printed and the
 // setup goes on: a command with no shim still runs, without the gateway.
 func (c *cli) makeShims(owner account) {
-	self, err := selfPath()
-	if err != nil {
-		fmt.Fprintf(c.errOut, "the shims are not made: %v\n", err)
-		return
-	}
+	// The installed file, not the one that runs now: that can be a build in a
+	// folder that goes away, and the next upgrade does not change it.
+	program := resolved(layout.At(layout.Binary))
 	for _, set := range []struct {
 		what, dir string
 		defaults  []string
@@ -167,12 +165,12 @@ func (c *cli) makeShims(owner account) {
 			names = set.defaults
 		}
 		step := fmt.Sprintf("%s %s in %s", set.what, strings.Join(names, ", "), set.dir)
-		if !slices.ContainsFunc(names, func(n string) bool { return resolved(filepath.Join(set.dir, n)) != self }) {
+		if !slices.ContainsFunc(names, func(n string) bool { return resolved(filepath.Join(set.dir, n)) != program }) {
 			c.done(true, step)
 			continue
 		}
 		quiet := &cli{out: io.Discard, errOut: c.errOut, in: c.in}
-		if err := runAsOwner(owner, self, append([]string{"shims", "sync", "--dir", set.dir}, names...), nil, quiet); err != nil {
+		if err := runAsOwner(owner, program, append([]string{"shims", "sync", "--dir", set.dir}, names...), nil, quiet); err != nil {
 			fmt.Fprintf(c.errOut, "the %s are not made: %v\n", set.what, err)
 			continue
 		}

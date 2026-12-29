@@ -22,7 +22,7 @@ func TestInstallOnLinuxStartsTheGatewayAndTheRenewalTimerFromSystemdUnits(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Steps) != 7 || f.called("AgentLoaded", "BootstrapAgent") {
+	if len(rep.Steps) != 8 || f.called("AgentLoaded", "BootstrapAgent") {
 		t.Errorf("steps %+v, calls %v", rep.Steps, f.calls)
 	}
 	l := w.layout

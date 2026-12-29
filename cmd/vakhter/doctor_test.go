@@ -76,6 +76,12 @@ func newWorld(t *testing.T, o worldOptions) *world {
 	os.WriteFile(l.Renewal.File, []byte("plist"), 0o644)
 	l.SSHAgentPlist = filepath.Join(t.TempDir(), install.SSHAgentLabel+".plist")
 	os.WriteFile(l.SSHAgentPlist, []byte("plist"), 0o644)
+	// With no layout root, the program and the command of this computer are in
+	// reach of a fix: give the test its own.
+	installed := t.TempDir()
+	l.Binary, l.Command = filepath.Join(installed, "libexec-vakhter"), filepath.Join(installed, "vakhter")
+	os.WriteFile(l.Binary, []byte("the installed program"), 0o755)
+	os.Symlink(l.Binary, l.Command)
 	layout, w.l = l, l
 	sys.users["_vakhter"], sys.loaded[install.Label], sys.loaded[install.CertLabel], sys.proxyBusy = 301, true, true, true
 	sys.loaded[fmt.Sprintf("gui/%d/%s", os.Getuid(), install.SSHAgentLabel)] = true
@@ -371,6 +377,36 @@ func TestDoctorNamesTheShellInitLineWhenTheProfileLacksIt(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin")
 	out, _ := w.doctor(t)
 	has(t, out, `add eval "$(vakhter shell-init bash)" to ~/.bashrc`, "Next step (person): add eval")
+}
+
+func TestDoctorNamesEachVakhterOnPathThatAnUpgradeDoesNotChange(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	out, _ := w.doctor(t)
+	has(t, out, "✓ one vakhter on PATH: "+w.l.Command)
+
+	dir := t.TempDir()
+	other := filepath.Join(dir, "vakhter")
+	os.WriteFile(other, []byte("an old copy"), 0o755)
+	list := string(os.PathListSeparator)
+	t.Setenv("PATH", os.Getenv("PATH")+list+filepath.Dir(w.l.Command)+list+dir+list+dir)
+	out, err := w.doctor(t)
+	if err != nil {
+		t.Fatalf("a copy is a warning, not a fault: %v", err)
+	}
+	fix := "ln -sf " + w.l.Command + " '" + other + "'"
+	has(t, out, "! one vakhter on PATH: "+other+" is a copy of its own", fix)
+	if n := strings.Count(out, "is a copy of its own"); n != 1 {
+		t.Errorf("the copy is named %d times:\n%s", n, out)
+	}
+	if b, err := exec.Command("/bin/sh", "-c", "PATH=/usr/bin:/bin; "+fix).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, b)
+	}
+	out, _ = w.doctor(t)
+	has(t, out, "✓ one vakhter on PATH")
+
+	os.Remove(w.l.Command)
+	out, _ = w.doctor(t)
+	has(t, out, "! one vakhter on PATH: "+w.l.Command+" is not a link to the installed program", "sudo vakhter setup")
 }
 
 func TestDoctorChecksTheAgentShimsOnlyWhenTheFolderExists(t *testing.T) {

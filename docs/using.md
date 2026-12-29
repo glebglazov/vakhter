@@ -387,9 +387,10 @@ the copy first and the script then compares the SHA-256 of the installed file
 with the local build; setup runs only when they match. A gateway word cannot
 start with `-`. You type the sudo password of each machine. At the end it runs `vakhter status` on each one.
 
-- `local` is this machine. The command replaces the `vakhter` that is on
-  your PATH. With none on PATH, it goes to `BINDIR` (`/usr/local/bin`). Set
-  `LOCAL_BINDIR` for another folder.
+- `local` is this machine. When the `vakhter` on your PATH is a link, the
+  script keeps it, because setup installs the program that it leads to. When
+  it is a file, the script replaces it. With none on PATH, the command goes to
+  `BINDIR` (`/usr/local/bin`). Set `LOCAL_BINDIR` for another folder.
 - Each other word is an ssh host. Use the full host name that the host key
   check knows, for example `alex@linux.tail1234.ts.net`. The command goes to
   `/usr/local/bin/vakhter` there.
@@ -416,6 +417,11 @@ OP_BIOMETRIC_UNLOCK_ENABLED=false make deploy
 The script then runs `sudo vakhter setup --password-signin`, because sudo
 drops the variable. The session stays only in the memory of the load, and the
 load signs out at its end.
+
+`sudo vakhter setup` makes `/usr/local/bin/vakhter` a link to the installed
+program. `vakhter doctor` names each other copy of vakhter on your PATH,
+because an upgrade does not change it, and gives the command that makes it a
+link.
 
 To upgrade one gateway by hand, install the new command, then run
 `sudo vakhter setup` on it. Setup keeps the loaded secrets (the handoff).
