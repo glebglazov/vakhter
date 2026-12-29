@@ -2,8 +2,10 @@ package install
 
 import (
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Launchd is the service manager of macOS, through launchctl. It runs as root.
@@ -51,6 +53,15 @@ func (Launchd) BootstrapAgent(uid int, plist string) error {
 
 func (Launchd) BootoutAgent(uid int, label string) error {
 	return mustRun("launchctl", "bootout", guiDomain(uid)+"/"+label)
+}
+
+func (Launchd) AgentAnswers(socket string) bool {
+	conn, err := net.DialTimeout("unix", socket, time.Second)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
 }
 
 func (Launchd) UnloadService(label string) error {

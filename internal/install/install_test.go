@@ -24,12 +24,36 @@ type fakeSystem struct {
 	failPost  bool
 	root      string
 	noSession bool // the owner has no graphical session
+	// lingers is for how many more questions launchd still has a job after
+	// bootout: launchctl returns while the program of the job still ends.
+	lingers int
+	ending  map[string]int // the jobs that end now, and the questions left
+	silent  bool           // the owner SSH agent does not answer on its socket
 }
 
 var errInjected = errors.New("injected failure")
 
 func newFake(root string) *fakeSystem {
-	return &fakeSystem{users: map[string]int{}, loaded: map[string]bool{}, owners: map[string]string{}, root: root}
+	return &fakeSystem{users: map[string]int{}, loaded: map[string]bool{}, owners: map[string]string{}, ending: map[string]int{}, root: root}
+}
+
+// has answers whether launchd has the job. A job that ends counts down.
+func (f *fakeSystem) has(key string) bool {
+	if f.ending[key] > 0 {
+		f.ending[key]--
+		return true
+	}
+	return f.loaded[key]
+}
+
+// end is bootout: the job goes at once, or after f.lingers questions.
+func (f *fakeSystem) end(key string) error {
+	if !f.loaded[key] {
+		return errors.New("fake: not loaded")
+	}
+	delete(f.loaded, key)
+	f.ending[key] = f.lingers
+	return nil
 }
 
 // do logs the call and runs effect, with the failure injected around it.
@@ -80,13 +104,13 @@ func (f *fakeSystem) Chown(path string, uid, gid int) error {
 }
 
 func (f *fakeSystem) ServiceLoaded(label string) (loaded bool, err error) {
-	err = f.do("ServiceLoaded", func() error { loaded = f.loaded[label]; return nil })
+	err = f.do("ServiceLoaded", func() error { loaded = f.has(label); return nil })
 	return
 }
 
 func (f *fakeSystem) LoadService(name, file string) error {
 	return f.do("LoadService", func() error {
-		if f.loaded[name] {
+		if f.loaded[name] || f.ending[name] > 0 {
 			return errors.New("fake: already loaded")
 		}
 		if _, err := os.Stat(file); err != nil {
@@ -98,24 +122,18 @@ func (f *fakeSystem) LoadService(name, file string) error {
 }
 
 func (f *fakeSystem) UnloadService(label string) error {
-	return f.do("UnloadService", func() error {
-		if !f.loaded[label] {
-			return errors.New("fake: not loaded")
-		}
-		delete(f.loaded, label)
-		return nil
-	})
+	return f.do("UnloadService", func() error { return f.end(label) })
 }
 
 func (f *fakeSystem) AgentLoaded(uid int, label string) (loaded bool, err error) {
-	err = f.do("AgentLoaded", func() error { loaded = f.loaded[fmt.Sprintf("gui/%d/%s", uid, label)]; return nil })
+	err = f.do("AgentLoaded", func() error { loaded = f.has(fmt.Sprintf("gui/%d/%s", uid, label)); return nil })
 	return
 }
 
 func (f *fakeSystem) BootstrapAgent(uid int, plist string) error {
 	return f.do("BootstrapAgent", func() error {
 		key := fmt.Sprintf("gui/%d/%s", uid, strings.TrimSuffix(filepath.Base(plist), ".plist"))
-		if f.loaded[key] {
+		if f.loaded[key] || f.ending[key] > 0 {
 			return errors.New("fake: already loaded")
 		}
 		if f.noSession {
@@ -127,14 +145,11 @@ func (f *fakeSystem) BootstrapAgent(uid int, plist string) error {
 }
 
 func (f *fakeSystem) BootoutAgent(uid int, label string) error {
-	return f.do("BootoutAgent", func() error {
-		key := fmt.Sprintf("gui/%d/%s", uid, label)
-		if !f.loaded[key] {
-			return errors.New("fake: not loaded")
-		}
-		delete(f.loaded, key)
-		return nil
-	})
+	return f.do("BootoutAgent", func() error { return f.end(fmt.Sprintf("gui/%d/%s", uid, label)) })
+}
+
+func (f *fakeSystem) AgentAnswers(string) bool {
+	return !f.silent && f.loaded["gui/501/"+SSHAgentLabel]
 }
 
 func (f *fakeSystem) PortBusy(addr string) (busy bool, err error) {
