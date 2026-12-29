@@ -359,6 +359,9 @@ func (a *apple) sendOne(sender *apns.Sender, app appleApp, push apns.Push) {
 func (s *Server) takePushAddress(from roster.Approver, by approval.KeyID, body json.RawMessage) error {
 	var to apns.Address
 	err := approval.Decode(body, &to)
+	if err == nil {
+		err = s.mayKeep()
+	}
 	changed := false
 	if err == nil {
 		changed, err = s.apple.take(s.rosterNow(), by, to)

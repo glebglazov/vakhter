@@ -61,6 +61,9 @@ type Config struct {
 	BinarySHA256 string
 	// Program is the build of the daemon, which the other gateways may ask for.
 	Program Program
+	// Upgrade is the folder of the upgrader, which this gateway only reads.
+	// Empty: this gateway has no upgrader.
+	Upgrade string
 
 	// PushClient reaches the push service of the phone's browser. Default: a
 	// client with a 10-second timeout. Tests put one that never leaves the process.
@@ -372,6 +375,10 @@ func (s *Server) handle(ctx context.Context, conn *net.UnixConn) {
 	case spec.rootOnly && peer.UID != 0:
 		entry.Outcome = audit.Refused
 		answer = Reply{Error: "this operation is for root: run it with sudo"}
+		return
+	case !spec.onTrial && s.onTrial():
+		entry.Outcome, entry.Reason = audit.Refused, errOnTrial.Error()
+		answer = Reply{Error: errOnTrial.Error()}
 		return
 	}
 
@@ -830,6 +837,9 @@ func (s *Server) Enrollment(id string) (approve.Enrollment, bool) {
 // registration finishes once; a check that fails leaves it open until it
 // expires.
 func (s *Server) Enroll(id string, from netip.Addr, r proof.Registration) error {
+	if err := s.mayKeep(); err != nil {
+		return err
+	}
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
 	now := s.cfg.Now()
@@ -892,6 +902,9 @@ func (s *Server) DeviceLink(id string) (approve.DeviceLink, bool) {
 // that can sign here, and holds its address until the person at the CLI
 // confirms it. An address that is an approver device already is refused.
 func (s *Server) AddDevice(id string, from netip.Addr, a proof.Assertion) error {
+	if err := s.mayKeep(); err != nil {
+		return err
+	}
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
 	now := s.cfg.Now()

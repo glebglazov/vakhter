@@ -72,6 +72,27 @@ also approve on the iPhone or iPad and type the 6 digits that it shows.
 When `setup` restarts the gateway, root gives the loaded secrets to the new
 process with no approval, so that you do not load them again.
 
+### The upgrader runs as root
+
+`setup` also installs the **upgrader**, a small job of root on each computer. It
+puts a new vakhter there when an iPhone or iPad on the roster signed the
+[release](GLOSSARY.md). A Mac app and a passkey cannot sign one.
+
+- It does not trust the gateway. It has its own copy of the roster, in a folder
+  that only root can write, and it checks the signature and the hash of the
+  program itself.
+- Only `sudo vakhter setup` and `sudo vakhter reset` start that copy. They show
+  the names, the list version and the first 12 characters of its hash, and you
+  say if your iPhone or iPad shows the same. Without your yes, the upgrader
+  trusts nobody. Each later roster must follow the copy by signature.
+- When the gateway has another roster than the copy, `setup` says so and keeps
+  the copy. Only `sudo vakhter reset` removes it.
+- It installs no release that is older than the program that is there.
+- When the new gateway does not answer, it puts the old program and the old state
+  back.
+- To use only passkeys, or to pair with no app, means no upgrades of this kind:
+  the job then installs nothing.
+
 ### What needs no approval
 
 | Operation | Why |
@@ -118,7 +139,7 @@ on it could use such a right. Gateways only bring things to each other:
 | You trust | Because | Make it stronger |
 |---|---|---|
 | Root on each gateway | It can read the memory of the gateway, and change its program. | Keep `gateways:` lists short. Do not give agents `sudo`. |
-| Each iPhone and iPad on the roster | It approves requests and the policy on every gateway, and it changes the roster. | Have two, so that you can remove a lost one. |
+| Each iPhone and iPad on the roster | It approves requests and the policy on every gateway, it changes the roster, and it can sign a program that runs as root on every computer. | Have two, so that you can remove a lost one. |
 | Each Mac app on the roster | It approves requests and the policy on every gateway. It cannot change the roster. | Read [the Apple certificate](#the-apple-certificate-on-a-mac-with-agents). |
 | Your Apple signing certificate | A program with your signature can pass for the vakhter app. | See the same section. |
 | The place of your passkey | Who has it, and one of your approver devices, can approve on each gateway where it is enrolled, one by one. | Use a hardware security key, or a store that is not open on your gateways. |
@@ -307,7 +328,8 @@ API.
   its caller had an AWS grant, end the AWS sessions in AWS too.
 - **An iPhone or iPad is lost:** take it off the tailnet. Remove it in the app on
   your other iPhone or iPad. If it was the only one, run `sudo vakhter reset` on
-  each gateway, and pair a new one.
+  each gateway, and pair a new one. The reset also takes the lost one from the
+  upgrader, so that it cannot sign a release.
 - **A server was taken over:** take it off the tailnet. Remove it in the iPhone
   app and from the policy. Replace each secret that it could load, that it held
   for another gateway, or that its secret zero could read, and the secret zero.
@@ -351,6 +373,9 @@ Each command works only on the gateway where you run it.
   loaded secrets and its tokens. The removal protects the other gateways. To
   end it there, run `sudo vakhter uninstall --purge` on it, and replace its
   secrets.
+- **A removed device can sign a release for a computer that did not hear of the
+  removal yet,** as with the other old rights. `vakhter status` says when the
+  upgrader of a gateway has an old roster.
 - **A split keeps old rights on one side** until you repair it.
 - **A device that can sign many times can fill the store of policy versions**
   over time. After that, the gateways take no new version.

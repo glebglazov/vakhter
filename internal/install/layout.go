@@ -38,6 +38,12 @@ type Layout struct {
 	// systemd it is the timer, and RenewalRun is the service the timer starts.
 	Renewal    Service
 	RenewalRun string
+	// Upgrade is the folder of the upgrader, which only root may change (0755).
+	// Upgrader is what the service manager loads for it: for systemd a path unit
+	// and a timer, which start the service UpgraderRun.
+	Upgrade     string
+	Upgrader    []Service
+	UpgraderRun string
 	// PromptBinary and PromptPlist are the Touch ID prompt program that an
 	// older vakhter installed. Setup and uninstall remove both. Empty on Linux.
 	PromptBinary string
@@ -65,6 +71,12 @@ func DefaultLayoutFor(goos string) Layout {
 			Daemon:     Service{SystemdService, "/etc/systemd/system/" + SystemdService},
 			Renewal:    Service{SystemdTimer, "/etc/systemd/system/" + SystemdTimer},
 			RenewalRun: "/etc/systemd/system/" + SystemdCertService,
+			Upgrade:    "/var/lib/vakhter/upgrade",
+			Upgrader: []Service{
+				{SystemdUpgraderPath, "/etc/systemd/system/" + SystemdUpgraderPath},
+				{SystemdUpgraderTimer, "/etc/systemd/system/" + SystemdUpgraderTimer},
+			},
+			UpgraderRun: "/etc/systemd/system/" + SystemdUpgraderService,
 		}
 	}
 	return Layout{
@@ -76,6 +88,8 @@ func DefaultLayoutFor(goos string) Layout {
 		SocketDir: "/Library/Application Support/vakhter/run",
 		Daemon:    Service{Label, "/Library/LaunchDaemons/" + Label + ".plist"},
 		Renewal:   Service{CertLabel, "/Library/LaunchDaemons/" + CertLabel + ".plist"},
+		Upgrade:   "/Library/Application Support/vakhter/upgrade",
+		Upgrader:  []Service{{UpgraderLabel, "/Library/LaunchDaemons/" + UpgraderLabel + ".plist"}},
 
 		PromptBinary: "/usr/local/libexec/vakhter/vakhter-prompt",
 		PromptPlist:  "/Library/LaunchAgents/" + promptLabel + ".plist",

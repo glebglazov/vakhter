@@ -28,7 +28,7 @@ func (c *cli) keepVault(ctx context.Context, f socketFlags, restart func() error
 // takeVault asks the running daemon for its owner secrets. A daemon that is
 // not there, or is too old to know the operation, has nothing to give.
 func (c *cli) takeVault(ctx context.Context, f socketFlags) []control.HandoffValue {
-	got, err := ask[control.HandoffResult](ctx, c, f, "vault.handoff", nil)
+	got, err := askSoon[control.HandoffResult](ctx, c, f, "vault.handoff", nil)
 	switch {
 	case err == nil:
 		return got.Values
@@ -48,7 +48,7 @@ func (c *cli) returnVault(ctx context.Context, f socketFlags, held []control.Han
 			return
 		}
 	}
-	got, err := ask[control.ReceiveResult](ctx, c, f, "vault.receive", control.ReceiveArgs{Values: held})
+	got, err := askSoon[control.ReceiveResult](ctx, c, f, "vault.receive", control.ReceiveArgs{Values: held})
 	switch {
 	case err != nil:
 		fmt.Fprintf(c.errOut, "the loaded secrets are not given back: %v\n", err)

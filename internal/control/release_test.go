@@ -203,10 +203,10 @@ func TestAGatewayTakesOnlyTheFilesOfTheNewestRelease(t *testing.T) {
 	if _, err := send(part(files["linux/amd64"])); err == nil || !strings.Contains(err.Error(), "the newest release does not have") {
 		t.Fatalf("a file with no release: %v", err)
 	}
-	if _, err := send(relayMessage{Release: &signedRelease{[]approval.Signed{signRelease(approvaltest.NewKey(t), 1, c)}, c}}); err == nil {
+	if _, err := send(relayMessage{Release: &release.Bundle{Releases: []approval.Signed{signRelease(approvaltest.NewKey(t), 1, c)}, Content: c}}); err == nil {
 		t.Fatal("it took the release of a stranger from the Mac")
 	}
-	lacks, err := send(relayMessage{Release: &signedRelease{[]approval.Signed{signRelease(p.phone.approve, 1, c)}, c}})
+	lacks, err := send(relayMessage{Release: &release.Bundle{Releases: []approval.Signed{signRelease(p.phone.approve, 1, c)}, Content: c}})
 	if err != nil || len(lacks) != 2 {
 		t.Fatalf("lacks %v: %v", lacks, err)
 	}
@@ -218,7 +218,7 @@ func TestAGatewayTakesOnlyTheFilesOfTheNewestRelease(t *testing.T) {
 		t.Fatalf("lacks %v: %v", lacks, err)
 	}
 	stranger, _ := gatewaykey.LoadOrCreate(t.TempDir() + "/key")
-	payload, _ := json.Marshal(relayMessage{Kind: releaseKind, From: "macbook-tds-1", To: "hetzner-workbench", Time: time.Now(), Release: &signedRelease{}})
+	payload, _ := json.Marshal(relayMessage{Kind: releaseKind, From: "macbook-tds-1", To: "hetzner-workbench", Time: time.Now(), Release: &release.Bundle{}})
 	if _, err := p.hz.srv.TakeRelease(stranger.Sign(payload)); err == nil {
 		t.Error("it took a message with another gateway key")
 	}

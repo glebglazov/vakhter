@@ -164,6 +164,9 @@ func (s *Server) VAPIDPublic() []byte {
 // Subscribe keeps a phone's push subscription. The page's gate has checked
 // where it came from.
 func (s *Server) Subscribe(sub webpush.Subscription) error {
+	if err := s.mayKeep(); err != nil {
+		return err
+	}
 	if s.notices.subs == nil {
 		return errors.New("notices are off: the approval page does not run")
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/control"
 	"github.com/glebglazov/vakhter/internal/install"
 	"github.com/glebglazov/vakhter/internal/secrets"
+	"github.com/glebglazov/vakhter/internal/upgrade"
 )
 
 // The parts of the machine that doctor reads and a test replaces: who owns a
@@ -106,6 +107,7 @@ const (
 	fixInstall
 	fixCert
 	fixRenewal
+	fixUpgrader
 	fixRestart
 )
 
@@ -319,6 +321,7 @@ func (d *doctor) checks() []check {
 		{"state, public and socket folders", []string{installed}, (*doctor).checkFolders},
 		{"daemon loaded", []string{"state, public and socket folders"}, (*doctor).checkLoaded},
 		{"certificate renewal job loaded", []string{"state, public and socket folders"}, (*doctor).checkRenewalLoaded},
+		{"upgrader loaded", []string{"state, public and socket folders"}, (*doctor).checkUpgrader},
 		{"daemon running", []string{"daemon loaded"}, (*doctor).checkPort},
 		{"socket answers this user", []string{"daemon running"}, (*doctor).checkSocket},
 		{"daemon binary is this CLI", []string{"socket answers this user"}, (*doctor).checkBinary},
@@ -431,6 +434,29 @@ func (d *doctor) checkRenewalLoaded() []finding {
 		return bad("the renewal job is not installed", "sudo vakhter setup")
 	}
 	return mechanical(layout.Manager.String()+" does not have "+name+", so the approval certificate is not renewed", fixRenewal)
+}
+
+// checkUpgrader looks at the job, and at what the job said last.
+func (d *doctor) checkUpgrader() []finding {
+	name, installed, err := install.UpgraderMissing(system, layout)
+	switch {
+	case err != nil:
+		return bad(err.Error(), layout.Manager.StatusCommand(name))
+	case !installed:
+		return bad("the upgrader is not installed, so this computer gets no release that you sign", "sudo vakhter setup")
+	case name != "":
+		return mechanical(layout.Manager.String()+" does not have "+name+", so this computer gets no release that you sign", fixUpgrader)
+	}
+	res, err := upgrade.ReadResult(layout.At(layout.Upgrade))
+	switch {
+	case err != nil:
+		return bad(err.Error(), "sudo vakhter setup")
+	case res == nil || res.Release == 0:
+		return ok("no release yet")
+	case res.Outcome == upgrade.Installed && res.Reason == "":
+		return ok(fmt.Sprintf("release %d installed", res.Release))
+	}
+	return []finding{{verdict: warn, detail: strings.Join(upgraderNews(control.GatewayState{Upgrade: res}), "; "), fix: "sign a new release, or run sudo vakhter setup with the program that you want"}}
 }
 
 // checkPort says whether anything listens on the proxy port. The socket check
@@ -1015,7 +1041,7 @@ func (d *doctor) checkShellWiring() []finding {
 
 // fixOrder is the order of the mechanical fixes: the folders first, because
 // the daemon needs them, and a restart last.
-var fixOrder = []fixKind{fixFolders, fixInstall, fixCert, fixRenewal, fixRestart}
+var fixOrder = []fixKind{fixFolders, fixInstall, fixCert, fixRenewal, fixUpgrader, fixRestart}
 
 // maxFixRounds bounds the loop of fix and check. A fault hides the checks
 // below it, so a fix can show the next fault.
@@ -1089,9 +1115,24 @@ func (c *cli) applyFix(ctx context.Context, f socketFlags, kind fixKind) error {
 			return fmt.Errorf("renewal job: %w", err)
 		}
 		c.done(false, "certificate renewal job "+layout.Renewal.Name+" loaded")
+	case fixUpgrader:
+		if err := install.StartUpgrader(system, layout); err != nil {
+			return fmt.Errorf("upgrader: %w", err)
+		}
+		c.done(false, "upgrader loaded")
 	case fixInstall:
-		return c.keepVault(ctx, f, func() error { return c.installOrRestart(ctx, f) })
+		u, done, err := c.takeOver(ctx, false)
+		if err != nil {
+			return err
+		}
+		defer done()
+		return c.keepVault(ctx, f, func() error { return c.installOrRestart(ctx, f, u) })
 	case fixRestart:
+		_, done, err := c.takeOver(ctx, false)
+		if err != nil {
+			return err
+		}
+		defer done()
 		return c.keepVault(ctx, f, func() error { return c.restartDaemon(ctx, f) })
 	}
 	return nil
@@ -1100,7 +1141,7 @@ func (c *cli) applyFix(ctx context.Context, f socketFlags, kind fixKind) error {
 // installOrRestart puts this program file in place when the installed file
 // differs. When the installed file is already this one, the daemon only holds
 // the old copy in memory, and a restart is enough.
-func (c *cli) installOrRestart(ctx context.Context, f socketFlags) error {
+func (c *cli) installOrRestart(ctx context.Context, f socketFlags, u upgrade.Upgrader) error {
 	opts, _, _, err := installOptions("")
 	if err != nil {
 		return err
@@ -1108,6 +1149,9 @@ func (c *cli) installOrRestart(ctx context.Context, f socketFlags) error {
 	mine, _ := install.FileSHA256(opts.SelfBinary)
 	if installed, err := install.FileSHA256(layout.At(layout.Binary)); err == nil && installed == mine {
 		return c.restartDaemon(ctx, f)
+	}
+	if err := u.Bringing(control.ThisProgram().Time); err != nil {
+		return err
 	}
 	rep, err := install.Install(system, layout, opts)
 	if err != nil {
@@ -1117,7 +1161,14 @@ func (c *cli) installOrRestart(ctx context.Context, f socketFlags) error {
 	if rep.OldServe {
 		return errors.New("a vakhter serve that runs as you holds " + install.ProxyAddr + ": stop it, then run sudo vakhter doctor --fix again")
 	}
-	return c.waitFor(ctx, "the gateway at "+*f.socket, c.gatewayUp(ctx, f))
+	if err := c.waitFor(ctx, "the gateway at "+*f.socket, c.gatewayUp(ctx, f)); err != nil {
+		return err
+	}
+	s, had, err := upgrade.ReadSettings(u.Dir)
+	if err != nil || !had { // the check of the upgrader names setup
+		return err
+	}
+	return c.installUpgrader(u, opts, s.TokenFile)
 }
 
 func (c *cli) restartDaemon(ctx context.Context, f socketFlags) error {
@@ -1131,7 +1182,7 @@ func (c *cli) restartDaemon(ctx context.Context, f socketFlags) error {
 // gatewayUp says whether the socket answers a status call yet.
 func (c *cli) gatewayUp(ctx context.Context, f socketFlags) func() (bool, error) {
 	return func() (bool, error) {
-		_, err := ask[control.Status](ctx, c, f, "status", nil)
+		_, err := askSoon[control.Status](ctx, c, f, "status", nil)
 		return err == nil, nil
 	}
 }

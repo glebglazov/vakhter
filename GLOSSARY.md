@@ -241,12 +241,20 @@ The signed list of the approvers and the gateways of one owner, with their publi
 _Avoid_: device list, trust store, member list
 
 **Gateway state**:
-What a gateway says about itself to another gateway of the roster: the commit of its program, its policy version and its roster version. It is signed, but only that gateway vouches for it (ADR 0084). `vakhter status` compares the states and names what is old.
+What a gateway says about itself to another gateway of the roster: the commit of its program, its policy version, its roster version and how its last upgrade ended. It is signed, but only that gateway vouches for it (ADR 0084). `vakhter status` compares the states and names what is old.
 _Avoid_: health, inventory, attestation
 
 **Release**:
-A new vakhter for every computer of the owner: a commit, its changes, and the hash of each file. A `phone` approver signs it, and a `mac` may not. Each release names the one before it. The gateways carry the newest one and its files to each other and only keep them.
+A new vakhter for every computer of the owner: a commit, its changes, and the hash of each file. A `phone` approver signs it, and a `mac` may not. Each release names the one before it. The gateways carry the newest one and its files to each other and only keep them. The upgrader installs it.
 _Avoid_: update, version, package
+
+**Upgrader**:
+The root job on each computer that installs the newest release. It trusts nothing that the gateway says: it keeps its own copy of the roster, which only `sudo vakhter setup` and `sudo vakhter reset` start, and checks each signature and each hash itself.
+_Avoid_: updater, installer, agent
+
+**Trial**:
+The time from the start of a new program until the upgrader sees that its gateway answers. The gateway answers calls then, but keeps no change of its state. If it does not answer in 90 seconds, the upgrader puts the old program and the old state back.
+_Avoid_: canary, health check, probation
 
 **Release code**:
 The 16 hex digits that the owner compares between the terminal and the iPhone before they sign a release. They come from everything in the release.

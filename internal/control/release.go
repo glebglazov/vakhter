@@ -33,12 +33,6 @@ const (
 	releasePartKind = "vakhter/release-part/1"
 )
 
-// signedRelease is every release, and the content of the newest one.
-type signedRelease struct {
-	Releases []approval.Signed `json:"releases"`
-	Content  release.Content   `json:"content"`
-}
-
 // releasePart is bytes of one file of the newest release.
 type releasePart struct {
 	Target release.Target `json:"target"`
@@ -70,7 +64,11 @@ func (s *Server) loadRelease() {
 	s.releases.carry = make(chan struct{}, 1)
 	s.releases.files = release.OpenStore(filepath.Join(s.releaseDir(), "files"))
 	s.releases.held.Store(&heldRelease{})
-	var file signedRelease
+	// The upgrader watches this folder, and nobody can watch one that is not there.
+	if err := os.MkdirAll(filepath.Join(s.releaseDir(), "files"), 0o700); err != nil {
+		s.logf("releases: %v", err)
+	}
+	var file release.Bundle
 	err := readJSON(s.releasePath(), &file)
 	if err != nil || len(file.Releases) == 0 {
 		if err != nil {
@@ -80,24 +78,13 @@ func (s *Server) loadRelease() {
 	}
 	c, err := release.Open(file.Releases)
 	if err == nil {
-		err = fits(c, file.Content)
+		err = release.Fits(c, file.Content)
 	}
 	if err != nil {
 		s.logf("the releases start again: %s: %v", s.releasePath(), err)
 		return
 	}
 	s.releases.held.Store(&heldRelease{c, file.Content})
-}
-
-// fits says whether content is what the newest release of c names.
-func fits(c release.Chain, content release.Content) error {
-	if err := content.Check(); err != nil {
-		return err
-	}
-	if r, _ := c.Newest(); r.Content != content.Hash() {
-		return fmt.Errorf("the content is not that of release %d", r.Number)
-	}
-	return nil
 }
 
 // checkRelease gives what this gateway holds with the offered releases. took is
@@ -110,7 +97,7 @@ func (s *Server) checkRelease(offered []approval.Signed, content release.Content
 	if err != nil || !took {
 		return nil, false, err
 	}
-	return &heldRelease{c, content}, true, fits(c, content)
+	return &heldRelease{c, content}, true, release.Fits(c, content)
 }
 
 // takeRelease keeps the offered releases, and wakes who carries them on. It
@@ -125,7 +112,7 @@ func (s *Server) takeRelease(offered []approval.Signed, content release.Content)
 	if err := os.MkdirAll(s.releaseDir(), 0o700); err != nil {
 		return release.Release{}, false, err
 	}
-	if err := writeJSON(s.releasePath(), signedRelease{next.chain.Signed(), content}); err != nil {
+	if err := writeJSON(s.releasePath(), release.Bundle{Releases: next.chain.Signed(), Content: content}); err != nil {
 		return release.Release{}, false, err
 	}
 	s.releases.held.Store(next)
@@ -385,7 +372,7 @@ func (s *Server) carryRelease(ctx context.Context) {
 // sendRelease says whether the gateway to has all files now. It is false with no
 // error when this gateway lacks one itself: the last part of it wakes the loop.
 func (s *Server) sendRelease(ctx context.Context, to gateway, held *heldRelease) (whole bool, err error) {
-	lacks, err := s.askRelease(ctx, to, "/relay/release", relayMessage{Kind: releaseKind, Release: &signedRelease{held.chain.Signed(), held.content}})
+	lacks, err := s.askRelease(ctx, to, "/relay/release", relayMessage{Kind: releaseKind, Release: &release.Bundle{Releases: held.chain.Signed(), Content: held.content}})
 	if err != nil {
 		return false, err
 	}

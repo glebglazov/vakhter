@@ -16,6 +16,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/upgrade"
 )
 
 // The gateways of a roster tell each other what they run, so that the owner
@@ -63,6 +64,12 @@ func (s *Server) gatewayState() GatewayState {
 	out.Policy, out.PolicyFiles, out.PolicyLocal = v.Runs, v.Files, len(v.Local) > 0
 	if r := s.rosterNow(); r.Version > 0 {
 		out.Roster, out.RosterHash = r.Version, r.Hash().String()[:12]
+	}
+	if s.cfg.Upgrade != "" {
+		var err error
+		if out.Upgrade, err = upgrade.ReadResult(s.cfg.Upgrade); err != nil {
+			s.logf("state: %v", err)
+		}
 	}
 	return out
 }

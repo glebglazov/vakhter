@@ -21,6 +21,13 @@ func (w *world) useLinux(t *testing.T) {
 	l.Renewal.File = filepath.Join(t.TempDir(), install.SystemdTimer)
 	os.WriteFile(l.Daemon.File, []byte("unit"), 0o644)
 	os.WriteFile(l.Renewal.File, []byte("unit"), 0o644)
+	l.Upgrade, l.UpgraderRun = t.TempDir(), filepath.Join(t.TempDir(), install.SystemdUpgraderService)
+	l.Upgrader = nil
+	for _, unit := range []string{install.SystemdUpgraderPath, install.SystemdUpgraderTimer} {
+		l.Upgrader = append(l.Upgrader, install.Service{Name: unit, File: filepath.Join(t.TempDir(), unit)})
+		os.WriteFile(l.Upgrader[len(l.Upgrader)-1].File, []byte("unit"), 0o644)
+		w.sys.loaded[unit] = true
+	}
 	layout, w.l = l, l
 	delete(w.sys.loaded, install.Label)
 	delete(w.sys.loaded, install.CertLabel)

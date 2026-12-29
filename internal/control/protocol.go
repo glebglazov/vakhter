@@ -15,6 +15,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/release"
 	"github.com/glebglazov/vakhter/internal/secrets"
+	"github.com/glebglazov/vakhter/internal/upgrade"
 )
 
 // Request is the one line that a client sends.
@@ -362,8 +363,10 @@ type GatewayState struct {
 	PolicyLocal bool    `json:"policy_local,omitempty"`
 	Roster      uint64  `json:"roster"`
 	RosterHash  string  `json:"roster_hash,omitempty"`
-	Error       string  `json:"error,omitempty"`
-	Old         bool    `json:"old,omitempty"`
+	// Upgrade is what the upgrader of its computer said last. nil: it has none.
+	Upgrade *upgrade.Result `json:"upgrade,omitempty"`
+	Error   string          `json:"error,omitempty"`
+	Old     bool            `json:"old,omitempty"`
 }
 
 // RosterStatus is the roster of the gateway, for status and doctor.

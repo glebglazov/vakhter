@@ -37,6 +37,8 @@ type System interface {
 	// Chown sets the owner of an open file or folder. It takes no path: a path
 	// in a folder of _vakhter can lead to a file of root by the time of the call.
 	Chown(f *os.File, uid, gid int) error
+	// Sync returns when the file is on the disk, so that a power loss keeps it.
+	Sync(f *os.File) error
 	// PortBusy says whether a process listens on the address.
 	PortBusy(addr string) (bool, error)
 	Services

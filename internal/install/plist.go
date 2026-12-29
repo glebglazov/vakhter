@@ -14,13 +14,15 @@ import (
 	"text/template"
 )
 
-var plistTemplate = template.Must(template.New("plist").Funcs(template.FuncMap{
+var plistFuncs = template.FuncMap{
 	"esc": func(s string) (string, error) {
 		var b bytes.Buffer
 		err := xml.EscapeText(&b, []byte(s))
 		return b.String(), err
 	},
-}).Parse(`<?xml version="1.0" encoding="UTF-8"?>
+}
+
+var plistTemplate = template.Must(template.New("plist").Funcs(plistFuncs).Parse(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -55,6 +57,7 @@ func (l Layout) serveArgs(o Options) []string {
 		"--state", l.State,
 		"--public", l.Public,
 		"--socket", filepath.Join(l.SocketDir, SocketName),
+		"--upgrade", l.Upgrade,
 	}
 	if o.ApproveName != "" {
 		args = append(args, "--approve-name", o.ApproveName)
@@ -148,13 +151,7 @@ func renderPlist(l Layout, o Options) ([]byte, error) {
 // CertLabel is the launchd label of the job that renews the certificate.
 const CertLabel = Label + ".cert"
 
-var certPlistTemplate = template.Must(template.New("certplist").Funcs(template.FuncMap{
-	"esc": func(s string) (string, error) {
-		var b bytes.Buffer
-		err := xml.EscapeText(&b, []byte(s))
-		return b.String(), err
-	},
-}).Parse(`<?xml version="1.0" encoding="UTF-8"?>
+var certPlistTemplate = template.Must(template.New("certplist").Funcs(plistFuncs).Parse(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -202,13 +199,7 @@ func renderCertPlist(l Layout) ([]byte, error) {
 // SSHAgentLabel is the launchd label of the owner SSH agent.
 const SSHAgentLabel = Label + ".ssh-agent"
 
-var sshAgentPlistTemplate = template.Must(template.New("sshagentplist").Funcs(template.FuncMap{
-	"esc": func(s string) (string, error) {
-		var b bytes.Buffer
-		err := xml.EscapeText(&b, []byte(s))
-		return b.String(), err
-	},
-}).Parse(`<?xml version="1.0" encoding="UTF-8"?>
+var sshAgentPlistTemplate = template.Must(template.New("sshagentplist").Funcs(plistFuncs).Parse(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>

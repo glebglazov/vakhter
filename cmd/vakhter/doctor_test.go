@@ -74,6 +74,9 @@ func newWorld(t *testing.T, o worldOptions) *world {
 	os.WriteFile(l.Daemon.File, []byte("plist"), 0o644)
 	l.Renewal.File = filepath.Join(t.TempDir(), install.CertLabel+".plist")
 	os.WriteFile(l.Renewal.File, []byte("plist"), 0o644)
+	l.Upgrade = t.TempDir()
+	l.Upgrader = []install.Service{{Name: install.UpgraderLabel, File: filepath.Join(t.TempDir(), install.UpgraderLabel+".plist")}}
+	os.WriteFile(l.Upgrader[0].File, []byte("plist"), 0o644)
 	l.SSHAgentPlist = filepath.Join(t.TempDir(), install.SSHAgentLabel+".plist")
 	os.WriteFile(l.SSHAgentPlist, []byte("plist"), 0o644)
 	// With no layout root, the program and the command of this computer are in
@@ -83,7 +86,7 @@ func newWorld(t *testing.T, o worldOptions) *world {
 	os.WriteFile(l.Binary, []byte("the installed program"), 0o755)
 	os.Symlink(l.Binary, l.Command)
 	layout, w.l = l, l
-	sys.users["_vakhter"], sys.loaded[install.Label], sys.loaded[install.CertLabel], sys.proxyBusy = 301, true, true, true
+	sys.users["_vakhter"], sys.loaded[install.Label], sys.loaded[install.CertLabel], sys.loaded[install.UpgraderLabel], sys.proxyBusy = 301, true, true, true, true
 	sys.loaded[fmt.Sprintf("gui/%d/%s", os.Getuid(), install.SSHAgentLabel)] = true
 	oldOwner := pathOwner
 	pathOwner = func(string) (int, error) { return 301, nil }

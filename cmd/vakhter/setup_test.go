@@ -15,6 +15,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/install"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/secrets"
+	"github.com/glebglazov/vakhter/internal/upgrade"
 )
 
 // owner is the account that ran sudo, in a temp home, owned by this process.
@@ -142,6 +143,9 @@ func TestSetupDoesEveryStepOnABareMacAndPrintsHowToLoadTheToken(t *testing.T) {
 	}
 	if !f.loaded["dev.glebglazov.vakhter"] || !f.loaded["dev.glebglazov.vakhter.cert"] {
 		t.Errorf("services: %v", f.loaded)
+	}
+	if s, ok, err := upgrade.ReadSettings(l.At(l.Upgrade)); !f.loaded[install.UpgraderLabel] || !ok || err != nil || s.Install.ApproveAddr != "100.64.0.1:7843" || s.TokenFile == "" {
+		t.Errorf("the upgrader: loaded %v, %+v %v", f.loaded[install.UpgraderLabel], s, err)
 	}
 	if ts.certs != 1 {
 		t.Errorf("tailscale cert ran %d times", ts.certs)

@@ -166,8 +166,9 @@ the phone three times:
 2. Issue a gateway token for you.
 3. Load your secrets.
 
-Setup also trusts the gateway CA in your login keychain, and makes the
-shims.
+Setup also trusts the gateway CA in your login keychain, makes the shims, and
+installs the upgrader, a root job that installs the vakhter releases that you
+sign on an iPhone or iPad ([Security](../SECURITY.md#the-upgrader-runs-as-root)).
 
 <!-- journey: taps 3, type 2, type y -->
 ```sh
@@ -191,6 +192,8 @@ The passkey came from 100.64.0.31. Is this your device? [y/N] enrolled the passk
 + passkey enrolled
 ...
 + token for alex
+...
++ upgrader, which installs the releases that you sign
 + gateway CA trusted in the login keychain
 + shims gh, npm in /Users/alex/Library/Application Support/vakhter/shims
 + agent shims claude, codex, opencode, pi in /Users/alex/Library/Application Support/vakhter/agent-shims
