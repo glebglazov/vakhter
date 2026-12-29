@@ -33,7 +33,8 @@ var (
 	signerForm = regexp.MustCompile(`^[A-Za-z0-9.-]{1,155}$`)
 )
 
-func readAppSigner(ctx context.Context, app string) (appSigner, error) {
+// A variable, because only an app with an Apple team can sign.
+var readAppSigner = func(ctx context.Context, app string) (appSigner, error) {
 	out, err := exec.CommandContext(ctx, "/usr/bin/codesign", "-dvv", app).CombinedOutput()
 	if err != nil {
 		return appSigner{}, fmt.Errorf("read the signature of %s: %w: %s", app, err, bytes.TrimSpace(out))
@@ -54,19 +55,24 @@ func hasMacApp() bool {
 	return runtime.GOOS == "darwin" && err == nil
 }
 
-// macApp builds the Mac app of the clone and gives it as a zip. This Mac must
-// have the app, for that says with which team and app ID to sign.
-func (b builder) macApp(ctx context.Context) ([]byte, error) {
+// signAsHere makes the clone sign its apps as the Mac app that is on this Mac.
+func (b *builder) signAsHere(ctx context.Context) (appSigner, error) {
 	signer, err := readAppSigner(ctx, layout.At(macAppPath))
 	if err != nil {
-		return nil, err
+		return signer, err
 	}
 	if !signerForm.MatchString(signer.Team) || !signerForm.MatchString(signer.ID) {
-		return nil, fmt.Errorf("the app on this Mac has no Apple team in its signature: install it once with make mac-app, or add --no-app")
+		return signer, errors.New("the app on this Mac has no Apple team in its signature: install it once with make mac-app")
 	}
 	config := fmt.Sprintf("DEVELOPMENT_TEAM = %s\nPRODUCT_BUNDLE_IDENTIFIER = %s\n", signer.Team, signer.ID)
-	if err := os.WriteFile(filepath.Join(b.source(), "apple", "Local.xcconfig"), []byte(config), 0o600); err != nil {
-		return nil, err
+	return signer, os.WriteFile(filepath.Join(b.source(), "apple", "Local.xcconfig"), []byte(config), 0o600)
+}
+
+// macApp builds the Mac app of the clone and gives it as a zip.
+func (b *builder) macApp(ctx context.Context) ([]byte, error) {
+	signer, err := b.signAsHere(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w\nTo release without the Mac app, add --no-app", err)
 	}
 	built := filepath.Join(b.dir, "app")
 	args := append([]string{"-quiet", "-project", filepath.Join(b.source(), "apple", "Vakhter.xcodeproj"), "-scheme", "VakhterMac",
@@ -83,6 +89,32 @@ func (b builder) macApp(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	return os.ReadFile(zip)
+}
+
+// testFlight uploads the iPhone app of the clone when its code is newer than the
+// computers were. The owner still installs it, in the TestFlight app.
+func (b *builder) testFlight(ctx context.Context) error {
+	if !hasMacApp() {
+		return nil // no app here says how to sign, and another computer can upload
+	}
+	if b.base != "" {
+		changed, err := b.git(ctx, "diff", "--name-only", b.base, "HEAD", "--", "apple", ":!apple/Mac")
+		if err != nil || changed == "" {
+			return err
+		}
+	}
+	fmt.Fprintln(b.c.errOut, "\nUpload the iPhone app to TestFlight")
+	_, err := b.signAsHere(ctx)
+	if err == nil {
+		cmd := exec.CommandContext(ctx, "make", "testflight")
+		cmd.Dir, cmd.Stdout, cmd.Stderr = b.source(), b.c.errOut, b.c.errOut
+		err = cmd.Run()
+	}
+	if err != nil {
+		return fmt.Errorf("the iPhone app is not on TestFlight: %w\nTry again with make testflight in a clone of vakhter. If you do not use TestFlight, add --no-testflight", err)
+	}
+	fmt.Fprintln(b.c.out, "✓ iPhone app: uploaded. Install it in the TestFlight app when Apple has processed it.")
+	return nil
 }
 
 // xcodeSigning lets Xcode renew the Apple profile, as make mac-app does.

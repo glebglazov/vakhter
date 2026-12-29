@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/glebglazov/vakhter/internal/control"
 	"github.com/glebglazov/vakhter/internal/install"
 	"github.com/glebglazov/vakhter/internal/upgrade"
 )
@@ -147,6 +148,77 @@ func TestFinishReplacesTheMacAppAsTheOwner(t *testing.T) {
 		}
 		if !slices.Equal(ran, want) {
 			t.Errorf("ran %q, want %q", ran, want)
+		}
+	}
+}
+
+// The upload is a real make in the clone, of a Makefile that only says what it
+// got.
+func TestUpgradeUploadsTheIPhoneAppOnlyWhenItChanged(t *testing.T) {
+	repo, commits := newRepository(t, "First")
+	commit := func(name, body string) string {
+		t.Helper()
+		p := filepath.Join(repo, name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(body), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command("sh", "-c", `cd "$0" && git add . && git -c user.name=T -c user.email=t@fake.example -c commit.gpgsign=false commit --quiet -m change && git rev-parse HEAD`, repo).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	commit("Makefile", "testflight:\n\t@cat apple/Local.xcconfig\n\t@test ! -e apple/fails\n")
+	phone := commit("apple/iOS/Home.swift", "1")
+	mac := commit("apple/Mac/Main.swift", "1")
+	commit("docs/x.md", "1")
+	for _, tt := range []struct {
+		name, base string
+		flags      []string
+		noApp      bool
+		uploads    bool
+	}{
+		{name: "the iPhone app changed", base: commits[0], uploads: true},
+		{name: "no known commit", base: strings.Repeat("a", 40), uploads: true},
+		{name: "only the Mac app changed", base: phone},
+		{name: "no app changed", base: mac},
+		{name: "the owner does not want it", base: commits[0], flags: []string{"--no-testflight"}},
+		{name: "a computer with no app", base: commits[0], noApp: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g := newUpgradeGateway(t, []control.GatewayState{computer("mac", tt.base)}, map[string]upgrade.Result{"mac": {Release: 4, Outcome: upgrade.Installed}})
+			useSigner(t, !tt.noApp)
+			out, errOut, err := runCLI(g.fakeGateway, append([]string{"upgrade", "--no-app", "--from", repo}, tt.flags...)...)
+			if err != nil {
+				t.Fatalf("%v\n%s", err, errOut)
+			}
+			if got := strings.Contains(out, "iPhone app: uploaded"); got != tt.uploads || strings.Contains(errOut, "DEVELOPMENT_TEAM = TEAM1") != tt.uploads {
+				t.Errorf("uploaded %v, want %v\n%s\n%s", got, tt.uploads, out, errOut)
+			}
+		})
+	}
+	t.Run("a failed upload", func(t *testing.T) {
+		commit("apple/fails", "")
+		g := newUpgradeGateway(t, []control.GatewayState{computer("mac", commits[0])}, map[string]upgrade.Result{"mac": {Release: 4, Outcome: upgrade.Installed}})
+		useSigner(t, true)
+		out, _, err := runCLI(g.fakeGateway, "upgrade", "--no-app", "--from", repo)
+		if err == nil || !strings.Contains(err.Error(), "not on TestFlight") || !strings.Contains(out, "✓ mac: runs") {
+			t.Errorf("%v\n%s", err, out)
+		}
+	})
+}
+
+// useSigner says who signed the Mac app of this computer, if it has one.
+func useSigner(t *testing.T, app bool) {
+	t.Helper()
+	old := readAppSigner
+	t.Cleanup(func() { readAppSigner = old })
+	readAppSigner = func(context.Context, string) (appSigner, error) {
+		return appSigner{Team: "TEAM1", ID: "com.example.vakhter"}, nil
+	}
+	if app {
+		if err := os.MkdirAll(layout.At(macAppPath), 0o755); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

@@ -42,12 +42,13 @@ func (c *cli) upgrade(ctx context.Context, args []string) error {
 	fs, f := newFlags("upgrade")
 	from := fs.String("from", vakhterRepository, "the repository to build: an address, or a folder with a clone")
 	noApp := fs.Bool("no-app", false, "leave the Mac app out of the release")
+	noTestFlight := fs.Bool("no-testflight", false, "do not upload the iPhone app to TestFlight")
 	rest, err := parseMixed(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(rest) > 0 {
-		return errors.New("usage: vakhter upgrade [--from REPOSITORY] [--no-app]")
+		return errors.New("usage: vakhter upgrade [--from REPOSITORY] [--no-app] [--no-testflight]")
 	}
 	// As in secretsSync, this stops a mistake. The approval is what protects.
 	if err := refuseAgent(); err != nil {
@@ -69,7 +70,7 @@ func (c *cli) upgrade(ctx context.Context, args []string) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	b := builder{c: c, dir: dir}
+	b := &builder{c: c, dir: dir}
 	content, err := b.clone(ctx, *from, states)
 	if err != nil {
 		return err
@@ -93,7 +94,11 @@ func (c *cli) upgrade(ctx context.Context, args []string) error {
 		return err
 	}
 	fmt.Fprintf(c.out, "Release %d is signed. Each computer installs it now:\n", signed.Number)
-	return c.awaitRelease(ctx, f, signed.Number, waitFor)
+	err = c.awaitRelease(ctx, f, signed.Number, waitFor)
+	if *noTestFlight || ctx.Err() != nil {
+		return err
+	}
+	return errors.Join(err, b.testFlight(ctx))
 }
 
 // whoUpgrades names the gateways to wait for, and tells about each other one.
@@ -120,12 +125,14 @@ func (c *cli) whoUpgrades(states []control.GatewayState) ([]string, error) {
 type builder struct {
 	c   *cli
 	dir string
+	// base is the newest commit that each computer has. Empty: not known.
+	base string
 }
 
-func (b builder) source() string { return filepath.Join(b.dir, "source") }
+func (b *builder) source() string { return filepath.Join(b.dir, "source") }
 
 // git runs git in the clone.
-func (b builder) git(ctx context.Context, args ...string) (string, error) {
+func (b *builder) git(ctx context.Context, args ...string) (string, error) {
 	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", b.source()}, args...)...).Output()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w", args[0], err)
@@ -143,7 +150,7 @@ func runTool(cmd *exec.Cmd) error {
 }
 
 // clone gets the newest commit of from, and gives a content with no files yet.
-func (b builder) clone(ctx context.Context, from string, states []control.GatewayState) (release.Content, error) {
+func (b *builder) clone(ctx context.Context, from string, states []control.GatewayState) (release.Content, error) {
 	fmt.Fprintf(b.c.errOut, "Get the newest commit of %s\n", from)
 	if err := runTool(exec.CommandContext(ctx, "git", "clone", "--quiet", "--", from, b.source())); err != nil {
 		return release.Content{}, err
@@ -161,26 +168,27 @@ func (b builder) clone(ctx context.Context, from string, states []control.Gatewa
 	return release.Content{Commit: commit, Time: seconds, Changes: changes}, err
 }
 
-// changes are the subjects of the commits that at least one computer does not
-// have. A commit that is not in the clone says nothing, for example that of an
-// own build; with no other one there is no list.
-func (b builder) changes(ctx context.Context, states []control.GatewayState) ([]string, error) {
-	base := []string{"merge-base", "--octopus", "HEAD"}
+// changes are the subjects of the commits after base, which it finds first. A
+// commit that is not in the clone says nothing, for example that of an own
+// build; with no other one there is no list.
+func (b *builder) changes(ctx context.Context, states []control.GatewayState) ([]string, error) {
+	find := []string{"merge-base", "--octopus", "HEAD"}
 	for _, g := range states {
 		if p := g.Program.Commit; isCommit(p) {
 			if _, err := b.git(ctx, "cat-file", "-e", p+"^{commit}"); err == nil {
-				base = append(base, p)
+				find = append(find, p)
 			}
 		}
 	}
-	if len(base) == 3 {
+	if len(find) == 3 {
 		return nil, nil
 	}
-	old, err := b.git(ctx, base...)
+	base, err := b.git(ctx, find...)
 	if err != nil {
 		return nil, nil // no commit in common: another repository
 	}
-	log, err := b.git(ctx, "log", "--format=%s", old+"..HEAD")
+	b.base = base
+	log, err := b.git(ctx, "log", "--format=%s", base+"..HEAD")
 	if err != nil || log == "" {
 		return nil, err
 	}
@@ -193,7 +201,7 @@ func isCommit(s string) bool {
 }
 
 // build makes a program for each kind of computer, and names it in content.
-func (b builder) build(ctx context.Context, content *release.Content, states []control.GatewayState, app bool) (map[release.Target][]byte, error) {
+func (b *builder) build(ctx context.Context, content *release.Content, states []control.GatewayState, app bool) (map[release.Target][]byte, error) {
 	programs := map[release.Target][]byte{}
 	content.Files = map[release.Target]release.File{}
 	for i, t := range upgradeTargets {

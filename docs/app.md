@@ -51,6 +51,9 @@ Then, for each upload, commit your changes and run:
 make testflight
 ```
 
+`vakhter upgrade` does this upload by itself when the app changed. Run it by hand
+before the 90 days end with no change.
+
 The build number is the number of commits, and the version stays the same until
 you close it. Add `UPLOAD=0` to build the file and upload nothing.
 
@@ -346,7 +349,8 @@ Update every gateway and every app before the next policy change. An old and a
 new version do not read each other's signed policy. Until then, the old policy
 runs on. [`vakhter upgrade`](using.md#upgrade-vakhter-you-iphone-or-ipad)
 updates every gateway and every Mac app with one approval on your iPhone or
-iPad. Update the app on the iPhone and the iPad as before.
+iPad. It also uploads a changed iPhone app to TestFlight, and you install that
+one in the TestFlight app. With no TestFlight, install it from Xcode.
 
 To see which gateway you forgot, run this on any one of them:
 
