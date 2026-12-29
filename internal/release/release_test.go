@@ -256,3 +256,21 @@ func TestAPartHasAtMostTwoMiB(t *testing.T) {
 		}
 	}
 }
+
+func TestShortChangesFitInARelease(t *testing.T) {
+	all := []string{strings.Repeat("ä", 400), "bad \xff text"}
+	for range 300 {
+		all = append(all, "a change")
+	}
+	got := release.ShortChanges(all)
+	c := release.Content{Commit: strings.Repeat("a", 40), Time: 1, Changes: got, Files: map[release.Target]release.File{"linux/amd64": {Size: 1}}}
+	if err := c.Check(); err != nil {
+		t.Error(err)
+	}
+	if last := got[len(got)-1]; last != "and 103 older changes" {
+		t.Errorf("the last line is %q", last)
+	}
+	if short := release.ShortChanges([]string{"one"}); len(short) != 1 || short[0] != "one" {
+		t.Errorf("a short list became %q", short)
+	}
+}

@@ -371,60 +371,76 @@ to the new gateway (the handoff), so they need no load. [Secrets](secrets.md)
 tells how secrets get to a gateway, and how one gateway sends them to
 another (the relay).
 
-## Upgrade the gateways (you: sudo)
+## Upgrade vakhter (you: iPhone or iPad)
 
 Upgrade every gateway before you stage a policy that uses a new field. An
-old gateway refuses a field that it does not know. In a clone of the vakhter
-repository:
+old gateway refuses a field that it does not know. On a computer with git and
+Go, run this as yourself, without sudo:
 
 ```sh
-make deploy
+vakhter upgrade
 ```
 
-For each gateway, the script builds vakhter for its OS and architecture,
-installs it, and runs `sudo vakhter setup`. On an ssh host, root installs
-the copy first and the script then compares the SHA-256 of the installed file
-with the local build; setup runs only when they match. A gateway word cannot
-start with `-`. You type the sudo password of each machine. At the end it runs `vakhter status` on each one.
+1. It gets the newest commit of vakhter in a new clone, and builds a program
+   for each kind of computer that you have.
+2. It prints a code of 16 characters and the changes. The app on your iPhone or
+   iPad shows the same request.
+3. Compare the code, then approve. A Mac cannot approve a release.
+4. Each computer checks your signature and installs the program. The command
+   shows the result of each one:
 
-- `local` is this machine. When the `vakhter` on your PATH is a link, the
-  script keeps it, because setup installs the program that it leads to. When
-  it is a file, the script replaces it. With none on PATH, the command goes to
-  `BINDIR` (`/usr/local/bin`). Set `LOCAL_BINDIR` for another folder.
-- Each other word is an ssh host. Use the full host name that the host key
-  check knows, for example `alex@linux.tail1234.ts.net`. The command goes to
-  `/usr/local/bin/vakhter` there.
+```text
+Release 4 is signed. Each computer installs it now:
+✓ mac: runs commit 1a2b3c4 of 2026-12-27 16:00:00
+✗ server: release 4 (1a2b3c4) did not start, so the old program runs again: ...
+```
 
-The list of gateways comes from the first of these that is set: `GATEWAYS`
-on the command line, the file `deploy.hosts` (one word per gateway, not in
-git), `VAKHTER_GATEWAYS`, else `local`.
+The loaded secrets stay. While a computer tries the new program, at most 90
+seconds, its gateway keeps no change, so a command or an approval can fail:
+try it again after that. When the new gateway does not answer, the computer
+puts the old one back.
+
+A computer that is off gets the release from another gateway when it is back.
+You can stop the command after you approve, and the upgrade goes on.
+`vakhter status` shows the result later. An agent cannot run this command.
+
+To build another repository, or the commit that a clone of yours has checked
+out, name it. Open changes in that folder do not go into the release:
 
 ```sh
-make deploy GATEWAYS="local alex@linux.tail1234.ts.net"
-make deploy DRY_RUN=1
+vakhter upgrade --from ~/src/vakhter
+```
+
+### Upgrade one computer by hand (you: sudo)
+
+A computer needs this once, before it has an upgrader. It is also the way out
+when the upgrader does not work. In a clone of the vakhter repository on that
+computer:
+
+```sh
+make && sudo bin/vakhter setup
+```
+
+Setup installs the program and the upgrader, and keeps the loaded secrets (the
+handoff). When that computer has no Go, build the program on another one and
+copy it, for example for Linux:
+
+```sh
+GOOS=linux GOARCH=amd64 go build -trimpath -o vakhter-linux ./cmd/vakhter
 ```
 
 Setup loads the secrets that you read with 1Password. On a Mac, the
 1Password app asks for Touch ID in a window on the Mac screen. If you use the
 terminal from away from the Mac, for example from your phone, press Enter when
 the load waits for the app. Then op asks for your 1Password account password on
-the terminal. To never ask the app, turn it off for the deploy:
-
-```sh
-OP_BIOMETRIC_UNLOCK_ENABLED=false make deploy
-```
-
-The script then runs `sudo vakhter setup --password-signin`, because sudo
-drops the variable. The session stays only in the memory of the load, and the
-load signs out at its end.
+the terminal. To never ask the app, run `sudo vakhter setup --password-signin`.
+The session stays only in the memory of the load, and the load signs out at its
+end.
 
 `sudo vakhter setup` makes `/usr/local/bin/vakhter` a link to the installed
 program. `vakhter doctor` names each other copy of vakhter on your PATH,
 because an upgrade does not change it, and gives the command that makes it a
 link.
-
-To upgrade one gateway by hand, install the new command, then run
-`sudo vakhter setup` on it. Setup keeps the loaded secrets (the handoff).
 
 ## Errors
 

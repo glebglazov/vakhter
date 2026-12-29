@@ -90,6 +90,9 @@ puts a new vakhter there when an iPhone or iPad on the roster signed the
 - It installs no release that is older than the program that is there.
 - When the new gateway does not answer, it puts the old program and the old state
   back.
+- `vakhter upgrade` builds the release on your computer. An agent there that
+  changes the build before you approve gets its program signed, for the code in
+  the terminal and in the app is then the same.
 - To use only passkeys, or to pair with no app, means no upgrades of this kind:
   the job then installs nothing.
 

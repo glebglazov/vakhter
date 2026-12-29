@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/glebglazov/vakhter/internal/approval"
@@ -76,6 +77,23 @@ func (c Content) Check() error {
 		}
 	}
 	return nil
+}
+
+// ShortChanges cuts a list of subjects to what Check takes. The last line then
+// says how many are not there.
+func ShortChanges(all []string) []string {
+	out := make([]string, 0, min(len(all), maxChanges))
+	for i, s := range all {
+		if i == maxChanges-1 && len(all) > maxChanges {
+			return append(out, fmt.Sprintf("and %d older changes", len(all)-i))
+		}
+		s = strings.ToValidUTF8(s, "?")
+		if len(s) > maxChange {
+			s = strings.ToValidUTF8(s[:maxChange-len("…")], "") + "…"
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // Targets are the targets with a file, in their order in the hash.
