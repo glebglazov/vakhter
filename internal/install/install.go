@@ -95,6 +95,11 @@ func Install(sys System, l Layout, o Options) (Report, error) {
 		return rep, err
 	}
 	rep.step("binary "+l.Binary, !binaryChanged)
+	linked, err := linkCommand(l)
+	if err != nil {
+		return rep, err
+	}
+	rep.step("command "+l.Command+", a link to it", !linked)
 	rep.BinaryChanged = binaryChanged
 	dirsDone := !differs(l.on(filepath.Join(l.State, "owner")), []byte(strconv.Itoa(o.Owner)+"\n"))
 	if err := makeDirs(sys, l, id, o); err != nil {
@@ -147,7 +152,11 @@ func Uninstall(sys System, agents OwnerAgents, l Layout, purge bool) error {
 			return err
 		}
 	}
-	for _, path := range append(l.unitPaths(), l.Binary) {
+	paths := append(l.unitPaths(), l.Binary)
+	if l.commandLinked() { // a file there is not from setup
+		paths = append(paths, l.Command)
+	}
+	for _, path := range paths {
 		if err := os.Remove(l.on(path)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -224,6 +233,37 @@ func installBinary(sys System, l Layout, binary []byte) (changed bool, err error
 		return false, err
 	}
 	return writeFile(sys, l.on(l.Binary), binary, 0o755, 0, 0)
+}
+
+// linkCommand makes the command that a person types a link to the binary, so
+// the two are never different versions. It replaces the copy that make install
+// put there. It says whether it changed anything.
+func linkCommand(l Layout) (changed bool, err error) {
+	if l.commandLinked() {
+		return false, nil
+	}
+	dir, name := filepath.Split(l.on(l.Command))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return false, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	tmp := name + ".tmp"
+	if err := root.RemoveAll(tmp); err != nil { // of a run that stopped
+		return false, err
+	}
+	if err := root.Symlink(l.on(l.Binary), tmp); err != nil {
+		return false, err
+	}
+	return true, root.Rename(tmp, name)
+}
+
+func (l Layout) commandLinked() bool {
+	to, err := os.Readlink(l.on(l.Command))
+	return err == nil && to == l.on(l.Binary)
 }
 
 // makeDirs makes state and public, owned by _vakhter, and puts the owner's uid

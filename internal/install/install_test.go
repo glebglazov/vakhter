@@ -255,7 +255,7 @@ func TestInstallBuildsTheSystem(t *testing.T) {
 			t.Errorf("a first run says %q is done already", s.Name)
 		}
 	}
-	if len(rep.Steps) != 7 {
+	if len(rep.Steps) != 8 {
 		t.Errorf("steps: %+v", rep.Steps)
 	}
 	l := w.layout
@@ -641,5 +641,49 @@ func TestTheWordsOfAUnitLineAreReadBackAsTheyWereGiven(t *testing.T) {
 	got, err := unitExecStart(unit)
 	if err != nil || !slices.Equal(got, args) {
 		t.Fatalf("%q %v", got, err)
+	}
+}
+
+func TestTheCommandIsALinkToTheInstalledProgram(t *testing.T) {
+	w := newWorld(t)
+	f := newFake(w.root)
+	command, binary := filepath.Join(w.root, w.layout.Command), filepath.Join(w.root, w.layout.Binary)
+	w.put(command, "an old copy", 0o755) // from make install
+	for range 2 {
+		if _, err := Install(f, w.layout, w.options()); err != nil {
+			t.Fatal(err)
+		}
+		if to, err := os.Readlink(command); err != nil || to != binary {
+			t.Fatalf("%q %v", to, err)
+		}
+	}
+	// setup, run again through the link, installs the same program.
+	o := w.options()
+	o.SelfBinary = command
+	if rep, err := Install(f, w.layout, o); err != nil || rep.BinaryChanged || w.read(t, w.layout.Binary) != "binary v1" {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	if err := Uninstall(f, f, w.layout, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(command); err == nil {
+		t.Error("uninstall leaves a link to nothing")
+	}
+}
+
+func TestUninstallKeepsACommandThatIsNotItsLink(t *testing.T) {
+	w := newWorld(t)
+	f := newFake(w.root)
+	if _, err := Install(f, w.layout, w.options()); err != nil {
+		t.Fatal(err)
+	}
+	command := filepath.Join(w.root, w.layout.Command)
+	os.Remove(command)
+	w.put(command, "a build of the owner", 0o755)
+	if err := Uninstall(f, f, w.layout, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.read(t, w.layout.Command); got != "a build of the owner" {
+		t.Errorf("%q", got)
 	}
 }

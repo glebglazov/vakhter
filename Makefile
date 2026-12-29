@@ -1,6 +1,6 @@
 # Builds vakhter and puts it on PATH. `vakhter setup` then copies the binary
-# into /usr/local/libexec/vakhter for the daemon; this only installs the
-# command you type.
+# into /usr/local/libexec/vakhter, and makes /usr/local/bin/vakhter a link to
+# that copy.
 #
 #   make                      build ./bin/vakhter
 #   sudo make install         install to /usr/local/bin

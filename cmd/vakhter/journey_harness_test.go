@@ -277,7 +277,8 @@ func (j *Journey) useSeams() {
 
 	isRoot = func() bool { return j.top().root }
 	sudoOwner = func() (account, error) { return account{uid: os.Getuid(), gid: os.Getgid(), home: j.Home}, nil }
-	selfPath = func() (string, error) { return j.vakhter, nil }
+	// As executablePath: setup makes the command a link to the installed program.
+	selfPath = func() (string, error) { return filepath.EvalSymlinks(j.vakhter) }
 	vakhterBinary = selfPath
 	setupWait, setupPoll = 10*time.Second, 5*time.Millisecond
 	// Setup runs a command as the owner: a new process with the owner's env.
@@ -743,7 +744,9 @@ func lookPath(name, pathEnv string) (string, error) {
 // are the ones of f.
 func (j *Journey) exec(path string, f *frame) int {
 	resolved, _ := filepath.EvalSymlinks(path)
-	isVakhter := j.machineWhere(func(m *machine) bool { return resolved == m.vakhter }) != nil
+	isVakhter := j.machineWhere(func(m *machine) bool {
+		return resolved == m.vakhter || resolved == m.layout.At(m.layout.Binary)
+	}) != nil
 	if !isVakhter && filepath.Dir(resolved) != j.fakeBin {
 		cmd := exec.Command(path, f.args[1:]...)
 		cmd.Args[0] = f.args[0]

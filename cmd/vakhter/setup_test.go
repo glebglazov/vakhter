@@ -35,7 +35,12 @@ func useOwner(t *testing.T) account {
 	// A command that setup runs as the owner runs here, as the program file
 	// that setup names.
 	vakhterBinary = selfPath
-	runAsOwner = func(_ account, _ string, args, _ []string, c *cli) error { return run(context.Background(), args, c) }
+	runAsOwner = func(_ account, program string, args, _ []string, c *cli) error {
+		old := vakhterBinary
+		defer func() { vakhterBinary = old }()
+		vakhterBinary = func() (string, error) { return program, nil }
+		return run(context.Background(), args, c)
+	}
 	useKeychain(t, &fakeKeychain{})
 	setupWait, setupPoll = 2*time.Second, time.Millisecond
 	t.Cleanup(func() {
@@ -154,10 +159,10 @@ func TestSetupDoesEveryStepOnABareMacAndPrintsHowToLoadTheToken(t *testing.T) {
 	if ca := filepath.Join(l.Root, l.Public, "ca.pem"); len(kc.trusted) != 1 || kc.trusted[0] != ca {
 		t.Errorf("trusted %v, want %s", kc.trusted, ca)
 	}
-	self, _ := selfPath()
+	program := l.At(l.Binary) // the build that runs setup can go away
 	for _, link := range []string{filepath.Join(shimsDir(owner.dataDir()), "gh"), filepath.Join(agentShimsDir(owner.dataDir()), "claude")} {
-		if got, _ := os.Readlink(link); got != self {
-			t.Errorf("%s -> %q, want %s", link, got, self)
+		if got, _ := os.Readlink(link); resolved(got) != resolved(program) {
+			t.Errorf("%s -> %q, want %s", link, got, program)
 		}
 	}
 	data, _ := os.ReadFile(filepath.Join(owner.dataDir(), "gleb.token"))
