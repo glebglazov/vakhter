@@ -25,6 +25,9 @@ import (
 // it. place and finish are the two halves that run asks of a program: only a
 // program knows its own service files. A person needs none of them.
 func (c *cli) upgrader(ctx context.Context, args []string) error {
+	if strings.Join(args, " ") == "app" { // finish runs it as the owner
+		return c.replaceMacApp(ctx)
+	}
 	if !isRoot() {
 		return errors.New("the upgrader needs root")
 	}
@@ -34,7 +37,7 @@ func (c *cli) upgrader(ctx context.Context, args []string) error {
 	case "place":
 		return c.placeProgram()
 	case "finish":
-		return c.finishProgram()
+		return c.finishProgram(ctx)
 	}
 	return errors.New(usage)
 }
@@ -47,7 +50,7 @@ func (c *cli) newUpgrader() upgrade.Upgrader {
 	quiet := &cli{out: io.Discard, errOut: c.errOut, in: strings.NewReader("")}
 	u := upgrade.Upgrader{
 		Sys: system, Layout: layout, Dir: layout.At(layout.Upgrade),
-		Target: release.Target(runtime.GOOS + "/" + runtime.GOARCH),
+		Target: release.Target(runtime.GOOS + "/" + runtime.GOARCH), HasMacApp: hasMacApp(),
 		Place:  func(ctx context.Context, program string) error { return runProgram(ctx, program, "place") },
 		Finish: func(ctx context.Context, program string) error { return runProgram(ctx, program, "finish") },
 		Take: func(ctx context.Context) func() {
@@ -170,15 +173,12 @@ func (c *cli) placeProgram() error {
 	return err
 }
 
-func (c *cli) finishProgram() error {
+func (c *cli) finishProgram(ctx context.Context) error {
 	s, err := upgraderSettings()
-	if err != nil || !layout.HasSSHAgent() || s.TokenFile == "" {
+	if err != nil {
 		return err
 	}
-	_, err = install.InstallSSHAgent(system, agents, layout, install.SSHAgentOptions{
-		Owner: s.Install.Owner, OwnerHome: s.Install.OwnerHome, TokenFile: s.TokenFile, Restart: true,
-	})
-	return err
+	return errors.Join(finishSSHAgent(s), c.finishMacApp(ctx, s))
 }
 
 func upgraderSettings() (upgrade.Settings, error) {

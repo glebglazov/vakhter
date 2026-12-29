@@ -245,7 +245,7 @@ What a gateway says about itself to another gateway of the roster: the commit of
 _Avoid_: health, inventory, attestation
 
 **Release**:
-A new vakhter for every computer of the owner: a commit, its changes, and the hash of each file. A `phone` approver signs it, and a `mac` may not. Each release names the one before it. The gateways carry the newest one and its files to each other and only keep them. The upgrader installs it.
+A new vakhter for every computer of the owner: a commit, its changes, and the hash of each file: a program for each kind of computer, and the Mac app. A `phone` approver signs it, and a `mac` may not. Each release names the one before it. The gateways carry the newest one and its files to each other and only keep them. The upgrader installs it.
 _Avoid_: update, version, package
 
 **Upgrader**:

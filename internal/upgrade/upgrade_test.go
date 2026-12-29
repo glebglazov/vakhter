@@ -268,6 +268,50 @@ func TestASignedReleaseReplacesTheProgramOnce(t *testing.T) {
 	}
 }
 
+// The upgrader gives finish only a Mac app that was signed, and waits for one
+// that still comes. A computer with no app does not wait.
+func TestAReleaseBringsTheMacApp(t *testing.T) {
+	for _, tt := range []struct {
+		name, file string // what the gateway has; empty: nothing yet
+		has        bool
+		want       string // the app that finish finds
+		installs   bool
+		fails      bool
+	}{
+		{name: "the signed app", file: "app", has: true, want: "app", installs: true},
+		{name: "another app", file: "bad", has: true, fails: true},
+		{name: "the app still comes", has: true},
+		{name: "a computer with no app", installs: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newComputer(t)
+			c.u.HasMacApp = tt.has
+			found := ""
+			c.u.Finish = func(context.Context, string) error {
+				data, _ := os.ReadFile(c.u.path(MacAppFile))
+				found = string(data)
+				return nil
+			}
+			file := func(s string) release.File {
+				return release.File{Hash: approval.Hash(sha256.Sum256([]byte(s))), Size: int64(len(s))}
+			}
+			c.offerContent(release.Content{Commit: strings.Repeat("ab", 20), Time: 2000,
+				Files: map[release.Target]release.File{here: file("v2"), release.MacApp: file("app")}}, c.phone)
+			c.put("release/files/"+file("v2").Hash.String(), "v2")
+			if tt.file != "" {
+				c.put("release/files/"+file("app").Hash.String(), tt.file)
+			}
+			res, _, err := c.u.Run(context.Background())
+			if (err != nil) != tt.fails || (res.Outcome == Installed) != tt.installs || found != tt.want {
+				t.Errorf("%+v, %v, finish found %q", res, err, found)
+			}
+			if tt.installs {
+				c.runs("v2")
+			}
+		})
+	}
+}
+
 func TestAReleaseThatDoesNotStartGoesBackAndIsNotTriedAgain(t *testing.T) {
 	c := newComputer(t)
 	c.offer("v2 broken", 2000, c.phone)

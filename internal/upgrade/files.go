@@ -28,6 +28,10 @@ const (
 	newDir       = "new"
 )
 
+// MacAppFile is the Mac app of the release that is installed now, in the folder of
+// the upgrader. Finish finds it there.
+const MacAppFile = newDir + "/macapp.zip"
+
 // Settings is what setup knows and no later run can ask: who ran sudo. The
 // upgrader never takes it from the gateway.
 type Settings struct {

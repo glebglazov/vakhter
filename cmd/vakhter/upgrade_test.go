@@ -67,6 +67,9 @@ type upgradeGateway struct {
 func newUpgradeGateway(t *testing.T, states []control.GatewayState, after map[string]upgrade.Result) *upgradeGateway {
 	t.Helper()
 	fakeRefuseAgent(t, nil)
+	oldLayout := layout
+	layout.Root = t.TempDir() // the Mac of the developer can have the app
+	t.Cleanup(func() { layout = oldLayout })
 	wait, poll, root := upgradeWait, upgradePoll, isRoot
 	upgradeWait, upgradePoll, isRoot = 300*time.Millisecond, 5*time.Millisecond, func() bool { return false }
 	t.Cleanup(func() { upgradeWait, upgradePoll, isRoot = wait, poll, root })
@@ -124,7 +127,7 @@ func TestUpgradeBuildsSignsAndTellsAboutEachComputer(t *testing.T) {
 		}
 	}
 	code := g.offer.Code()
-	for _, want := range []string{"laptop does not answer now", "new has no upgrader", "same code: " + code[:4] + " " + code[4:8] + " " + code[8:12] + " " + code[12:]} {
+	for _, want := range []string{"laptop does not answer now", "new has no upgrader", "no vakhter app for the Mac", "same code: " + code[:4] + " " + code[4:8] + " " + code[8:12] + " " + code[12:]} {
 		if !strings.Contains(errOut, want) {
 			t.Errorf("no %q in:\n%s", want, errOut)
 		}

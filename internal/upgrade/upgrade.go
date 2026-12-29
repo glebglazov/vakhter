@@ -30,7 +30,8 @@ type Upgrader struct {
 	// only it knows its own service files.
 	Place func(ctx context.Context, program string) error
 	// Up waits until a gateway with this program file answers.
-	Up func(ctx context.Context, program approval.Hash) error
+	Up        func(ctx context.Context, program approval.Hash) error
+	HasMacApp bool // this computer has the Mac app, so a release brings its new one
 	// Finish runs PROGRAM upgrader finish, for the parts outside the gateway.
 	Finish func(ctx context.Context, program string) error
 	// Take gets the loaded secrets from the gateway, which are only in its
@@ -100,19 +101,37 @@ func (u Upgrader) run(ctx context.Context, res *Result) error {
 		*res = Result{Release: number, Commit: w.content.Commit, Outcome: Refused, Reason: "it has no program for " + string(u.Target), Roster: on.Version}
 		return nil
 	}
-	switch have, err := install.CopyProgram(u.Sys, u.Layout, "release/files/"+f.Hash.String(), u.newProgram(), f.Size); {
-	case errors.Is(err, fs.ErrNotExist):
-		return nil // the file still comes
-	case err != nil:
+	if ready, err := u.copy(number, f, u.newProgram()); err != nil || !ready {
 		return err
-	case have != f.Hash:
-		return fmt.Errorf("the program that the gateway has for release %d is not the one that was signed", number)
+	}
+	if err := u.remove(MacAppFile); err != nil { // of a release that never came whole
+		return err
+	}
+	if app, ok := w.content.Files[release.MacApp]; ok && u.HasMacApp {
+		if ready, err := u.copy(number, app, u.path(MacAppFile)); err != nil || !ready {
+			return err
+		}
 	}
 	j = journal{Phase: keeping, Number: number, Commit: w.content.Commit, Releases: w.chain.Signed()}
 	if err := u.install(ctx, &j); err != nil {
 		return err
 	}
 	return u.tell(res, j)
+}
+
+// copy takes a file of the release from the gateway into the folder of root, and
+// checks it there. ready is false while the file still comes.
+func (u Upgrader) copy(number uint64, f release.File, to string) (ready bool, err error) {
+	have, err := install.CopyProgram(u.Sys, u.Layout, "release/files/"+f.Hash.String(), to, f.Size)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, err
+	case have != f.Hash:
+		return false, fmt.Errorf("a file that the gateway has for release %d is not the one that was signed", number)
+	}
+	return true, nil
 }
 
 // tell writes how an install ended, and only then forgets the install: after a
