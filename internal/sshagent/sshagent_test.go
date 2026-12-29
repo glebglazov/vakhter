@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -211,6 +212,43 @@ func TestTheAgentListsTheGrantedKeysAndRefusesToAddRemoveOrLock(t *testing.T) {
 
 // TestSSHKeygenSignsInTheGitNamespaceThroughTheAgent signs as git commit -S
 // does with gpg.format ssh, with the real ssh-keygen.
+func TestTheAgentLeavesNoConnectionToTheGatewayOpen(t *testing.T) {
+	var mu sync.Mutex
+	open := map[net.Conn]bool{}
+	gw := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `{}`)
+	}))
+	gw.Config.ConnState = func(conn net.Conn, state http.ConnState) {
+		mu.Lock()
+		defer mu.Unlock()
+		if state == http.StateClosed {
+			delete(open, conn)
+		} else {
+			open[conn] = true
+		}
+	}
+	gw.Start()
+	t.Cleanup(gw.Close)
+
+	client := &Client{Gateway: gw.Listener.Addr().String(), Token: "token"}
+	for range 20 {
+		if _, err := client.List(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(open)
+	}
+	for deadline := time.Now().Add(5 * time.Second); left() > 0 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := left(); n > 0 {
+		t.Fatalf("%d of 20 calls left a connection open", n)
+	}
+}
+
 func TestSSHKeygenSignsInTheGitNamespaceThroughTheAgent(t *testing.T) {
 	// Not the one on PATH: on a computer with vakhter that is a shim, which
 	// signs through the installed gateway.
