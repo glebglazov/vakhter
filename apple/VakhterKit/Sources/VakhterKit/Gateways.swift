@@ -29,8 +29,10 @@ public struct AppRequest: Decodable, Hashable, Sendable {
     public let release: ReleaseOffer?
     /// What the text says, for the call of a command.
     public let ask: Ask?
+    /// nil: the request is no approval on use, or the gateway has an old vakhter.
+    public let wait: RequestWait?
 
-    private enum CodingKeys: CodingKey { case nonce, text, expires, policy, release, ask }
+    private enum CodingKeys: CodingKey { case nonce, text, expires, policy, release, ask, wait }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -40,9 +42,31 @@ public struct AppRequest: Decodable, Hashable, Sendable {
         policy = try c.decodeIfPresent(PolicyOffer.self, forKey: .policy)
         release = try c.decodeIfPresent(ReleaseOffer.self, forKey: .release)
         ask = Ask.known(in: c, .ask)
+        wait = try c.decodeIfPresent(RequestWait.self, forKey: .wait)
     }
 
     public var ends: Date { Date(timeIntervalSince1970: TimeInterval(expires)) }
+}
+
+extension Sequence<AppRequest> {
+    /// Those that an approval can still serve. The gateway takes the others away, but
+    /// an app that comes back from the background did not hear of it yet.
+    public func waiting(at now: Date) -> [AppRequest] { filter { $0.ends > now } }
+}
+
+/// If a tap lets a command go on now, or only the next try. The app does not sign it.
+public struct RequestWait: Decodable, Hashable, Sendable {
+    /// The calls that wait now.
+    public let calls: Int
+    /// When the last call came, in Unix seconds.
+    public let tried: Int64
+
+    public var words: String {
+        calls > 0 ? "A command waits for you now." : "No command waits now. Your tap lets the next try in."
+    }
+
+    /// nil while a command waits: the last try is that one.
+    public var lastTry: Date? { calls > 0 ? nil : Date(timeIntervalSince1970: TimeInterval(tried)) }
 }
 
 /// A policy change that waits on a gateway.
@@ -75,6 +99,9 @@ public struct GatewayPolicy: Decodable, Sendable {
 public struct PullAnswer: Decodable, Sendable {
     public let roster: [Signed]?
     public let requests: [AppRequest]
+    /// Changes when a RequestWait in `requests` has other words. nil: no request has
+    /// one, or the gateway has an old vakhter.
+    let waits: String?
     /// This computer sends notices through Apple, so it wants the PushAddress.
     public let notices: Bool?
     /// The notices of this computer reach the apps, so it wants the NoticeKey.
@@ -86,7 +113,19 @@ public struct PullAnswer: Decodable, Sendable {
     /// nil: the gateway has an old vakhter.
     public let program: ProgramState?
 
-    enum CodingKeys: String, CodingKey { case roster, requests, notices, noticeKey = "notice_key", welcome, policy, program }
+    enum CodingKeys: String, CodingKey { case roster, requests, waits, notices, noticeKey = "notice_key", welcome, policy, program }
+}
+
+/// What an app shows of one gateway since its last pull that failed. After a
+/// failure it starts empty, and this also drops the tag of who waits: the gateway
+/// can now have an old vakhter, which refuses a pull with a field that it does not
+/// know.
+public struct Shown: Sendable {
+    let requests: [String] // their nonces
+    let waits: String?
+
+    public init() { (requests, waits) = ([], nil) }
+    public init(_ answer: PullAnswer) { (requests, waits) = (answer.requests.map(\.nonce), answer.waits) }
 }
 
 /// Where Apple delivers the notices of this app on this device.
@@ -116,13 +155,15 @@ public struct GatewayClient: Sendable {
         let requests: [String]
         let ends: Int64?
         let policy: String?
+        let waits: String?
     }
 
     /// Waits until the gateway has something that the app does not show yet, or
     /// for 25 seconds. `policy` is the tag of the last GatewayPolicy from there, and
     /// `ends` is when Apple stops this app.
-    public func pull(has roster: Hash?, policy: String? = nil, showing requests: [String] = [], ends: Date? = nil) async throws -> PullAnswer {
-        let body = PullRequest(roster: roster, requests: requests, ends: ends.map { Int64($0.timeIntervalSince1970) }, policy: policy)
+    public func pull(has roster: Hash?, policy: String? = nil, showing: Shown = Shown(), ends: Date? = nil) async throws -> PullAnswer {
+        let body = PullRequest(
+            roster: roster, requests: showing.requests, ends: ends.map { Int64($0.timeIntervalSince1970) }, policy: policy, waits: showing.waits)
         guard let out: PullAnswer = try await call("/app/pull", body) else { throw Failure("The answer of the computer is empty.") }
         return out
     }

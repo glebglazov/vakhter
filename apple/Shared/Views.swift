@@ -162,6 +162,24 @@ struct RepairText: View {
     }
 }
 
+/// If a command waits for the tap now, so the owner knows what a late tap does.
+struct WaitText: View {
+    let wait: RequestWait
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(wait.words)
+                if let last = wait.lastTry { Text("Last try at \(last.formatted(date: .omitted, time: .shortened))") }
+            }
+        } icon: {
+            Image(systemName: wait.calls > 0 ? "hourglass" : "clock.arrow.circlepath")
+        }
+        .font(.footnote)
+        .foregroundStyle(wait.calls > 0 ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+    }
+}
+
 /// `change` is what the request asks for each computer; nil: it asks for something
 /// else.
 struct RequestText: View {
@@ -181,6 +199,7 @@ struct RequestText: View {
             Text(timerInterval: .now...max(.now, waiting.request.ends))
                 .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
         }
+        if let wait = waiting.request.wait { WaitText(wait: wait) }
         switch change {
         case .release(let change):
             ReleaseChangeText(change: change)

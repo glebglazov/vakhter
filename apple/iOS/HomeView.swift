@@ -66,7 +66,6 @@ struct HomeView: View {
     }
 
     private var requests: some View {
-        // The computer takes a request away when its time ends.
         Section("Waiting for you") {
             if model.waiting.isEmpty {
                 Text("No request waits.").foregroundStyle(.secondary)

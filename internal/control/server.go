@@ -483,7 +483,18 @@ type pendingOp struct {
 	// dropPending takes it back: nil when no notice went out.
 	noticed <-chan string
 	given   given // set when proven closes
-	calls   int   // for an approval on use: the calls that wait on it now
+	// calls and tried are for an approval on use: the calls that wait on it now,
+	// and when the last one came.
+	calls int
+	tried time.Time
+}
+
+// wait is what the owner sees of calls and tried. The caller holds pmu.
+func (p *pendingOp) wait() *approve.RequestWait {
+	if p.ask == nil {
+		return nil
+	}
+	return &approve.RequestWait{Calls: p.calls, Tried: p.tried.Unix()}
 }
 
 // given is the proof that a pending operation got.
@@ -676,7 +687,7 @@ func (s *Server) Pending() []approve.Pending {
 	var out []approve.Pending
 	for _, p := range s.pending {
 		if !p.isProven && now.Before(p.expires) && slices.Contains(p.accepts, policy.Passkey) {
-			out = append(out, approve.Pending{Nonce: p.nonce, Text: p.text, Expires: p.expires})
+			out = append(out, approve.Pending{Nonce: p.nonce, Text: p.text, Expires: p.expires, Wait: p.wait()})
 		}
 	}
 	return out
