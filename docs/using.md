@@ -217,8 +217,13 @@ request says how many are missing.
 
 The gateway holds the call for 30 seconds. When you approve in that time, the
 call goes through. When you do not, the call gets 403, and the request stays
-open on the phone for 60 seconds. A retry after you approve goes through
-with no new request.
+open on the phone for 10 minutes. A retry in that time sends no new request,
+and a retry after you approve goes through.
+
+With the mark `command`, the request ends when its command ends, because an
+approval lets no other command through. The gateway sees the end about one
+second later. When it cannot see the command, the request ends after the last
+call that waits on it.
 
 An agent with no `VAKHTER_REASON` gets 403 at once, and the phone gets
 nothing. A human caller with no reason gets a request that says "No reason
@@ -504,8 +509,9 @@ never holds a secret or a token.
 | 403 `vakhter: this caller may use several secrets of tool TOOL; add one to the gateway token: #SECRET or #SECRET` | The grant has more than one secret, and the call has no pick. | Use `vakhter://TOOL#SECRET` in the env. |
 | 403 `vakhter: TOOL/SECRET needs your approval, and an agent must say why: set VAKHTER_REASON to the purpose of your task, with the same words for each command of that task, and run the command again` | An agent used a marked grant with no reason. No request went to the phone. | `VAKHTER_REASON='<purpose of the task>' CMD` |
 | 403 `vakhter: caller NAME may not use TOOL/SECRET for this call: deny rule RULE` | A deny rule of the grant refuses the call. | Do the work in another way, or as another caller. To allow the call, remove the rule, then stage and approve. |
-| 403 `vakhter: TOOL/SECRET needs your approval: it waits on your phone; try again after you approve` | Nobody approved in the 30 seconds that the gateway holds the call. | Approve on the phone, then run the command again in 60 seconds. |
-| 403 `vakhter: TOOL/SECRET needs your approval: the request ended with no answer; try again to send a new one` | The request ended with no approval. | Run the command again, and approve the new request. |
+| 403 `vakhter: TOOL/SECRET needs an approval: the request waits on the owner's phone for N more minutes. …` | Nobody approved in the 30 seconds that the gateway holds the call. | Approve on the phone, then run the command again. |
+| 403 `vakhter: TOOL/SECRET needs an approval, and nobody gave it in time. The request ends with this command. …` | The same, for the mark `command`. | Run the command again, and approve the new request in 30 seconds. |
+| 403 `vakhter: TOOL/SECRET needs an approval, and the request ended with no answer. …` | The request ended with no approval. | Run the command again, and approve the new request. |
 | 403 `vakhter: TOOL/SECRET needs your approval: no approval can be asked: nobody can approve here yet (sudo vakhter setup)` | The gateway has no app and no passkey. | `sudo vakhter setup` |
 | 503 `vakhter: the secret of this grant is not loaded` | The gateway restarted, and the secrets of a `read_by: owner` source are not loaded. | `vakhter secrets load` |
 | 403 `vakhter: this host is no longer a host of a tool; connect again` | The policy changed while the program kept its connection. | Run the program again. |

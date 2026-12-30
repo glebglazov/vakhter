@@ -297,7 +297,7 @@ func TestAMarkedSSHGrantAsksTheApproverAfterTheLimits(t *testing.T) {
 	if code, _ := r.sign(t, r.gleb, r.signing, sshsig("file", "x")); code != 403 || len(ap.seen) != 0 {
 		t.Fatalf("a refused use asked the approver: %d %d", code, len(ap.seen))
 	}
-	if code, body := r.sign(t, r.gleb, r.signing, sshsig("git", "x")); code != 403 || !strings.Contains(body, "needs your approval") {
+	if code, body := r.sign(t, r.gleb, r.signing, sshsig("git", "x")); code != 403 || !strings.Contains(body, "needs an approval") {
 		t.Fatalf("waiting: %d %s", code, body)
 	}
 	if len(ap.seen) != 1 || ap.seen[0].Secret.String() != "ssh/signing" || ap.seen[0].Method != "sshsig" || ap.seen[0].Path != "git" {
@@ -375,7 +375,7 @@ callers:
 		t.Fatalf("a login that an unmarked grant allows asked the approver: %+v", ap.seen)
 	}
 	// Only wide allows an sshsig, and its use waits for the phone.
-	if code, body := r.sign(t, r.gleb, r.user, sshsig("file", "x")); code != 403 || !strings.Contains(body, "needs your approval") {
+	if code, body := r.sign(t, r.gleb, r.user, sshsig("file", "x")); code != 403 || !strings.Contains(body, "needs an approval") {
 		t.Fatalf("sshsig: %d %s", code, body)
 	}
 	if len(ap.seen) != 1 || ap.seen[0].Secret.String() != "ssh/wide" {

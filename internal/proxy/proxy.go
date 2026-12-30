@@ -567,15 +567,38 @@ func approvalRefusal(err error, r UseRequest) (reason, body string) {
 	}
 	switch {
 	case errors.Is(err, ErrWaiting):
-		return "approval pending", "vakhter: " + what + " needs your approval: it waits on your phone; try again after you approve"
+		return "approval pending", "vakhter: " + what + " needs an approval" + waitingAdvice(err, r)
 	case errors.Is(err, ErrExpired):
-		return "approval expired", "vakhter: " + what + " needs your approval: the request ended with no answer; try again to send a new one"
+		return "approval expired", "vakhter: " + what + " needs an approval, and the request ended with no answer. Do not run this in a loop. Tell the owner, and run it again when they are ready"
 	case errors.Is(err, ErrNoReason):
 		return "approval needs a reason", "vakhter: " + what + " needs your approval, and an agent must say why: set " + ReasonVar + " to the purpose of your task, with the same words for each command of that task, and run the command again"
 	case errors.Is(err, ErrCannotAsk):
 		return "approval cannot be asked", "vakhter: " + what + " needs your approval: " + err.Error()
 	}
 	return "approval failed", "vakhter: " + what + " needs your approval, and the request failed"
+}
+
+// waitingAdvice tells the caller what to do while the owner has not answered.
+// Most callers are agents, and one that tries again in a loop sends a request
+// to the phone each time that the one before it ended.
+func waitingAdvice(err error, r UseRequest) string {
+	if r.Approval.Scope() == policy.ScopeCommand {
+		return ", and nobody gave it in time. The request ends with this command. Do not run this in a loop. Tell the owner, and run it again when they are ready"
+	}
+	var w WaitingError
+	errors.As(err, &w)
+	left := "less than a minute"
+	switch m := int(w.Left / time.Minute); {
+	case m == 1:
+		left = "1 more minute"
+	case m > 1:
+		left = strconv.Itoa(m) + " more minutes"
+	}
+	advice := ": the request waits on the owner's phone for " + left + ". Do not run this in a loop. Tell the owner, do other work, and run it once more later"
+	if r.Approval.Scope() == policy.ScopeReason {
+		advice += ". Keep the words of " + ReasonVar + ", because other words make a new request"
+	}
+	return advice
 }
 
 // refusalMessage tells the caller why it got 403. It names secrets, never

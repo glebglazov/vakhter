@@ -58,8 +58,9 @@ func reasonKey(reason string) string {
 }
 
 // useAsk is the request for one useKey. done closes when the request ends, and
-// approved is set before that.
+// approved is set before that. op is what the phone shows.
 type useAsk struct {
+	op       *pendingOp
 	approved bool
 	done     chan struct{}
 }
@@ -82,8 +83,9 @@ func (u *useApprovals) forget() {
 }
 
 // Require implements proxy.Approver. It holds the call for UseWait. The
-// request outlives that wait, for the pending proof's own time, so an approval
-// that comes late still serves the retry.
+// request outlives that wait, for AskWait, so an approval that comes late still
+// serves the retry. With the mark command it ends with its command, for then no
+// retry can use it.
 func (s *Server) Require(ctx context.Context, r proxy.UseRequest) error {
 	key := useKey{token: r.Token, secret: r.Secret, rule: r.Rule}
 	in, ok := s.intents.get(r.Intent, r.Token, s.cfg.Now())
@@ -101,6 +103,7 @@ func (s *Server) Require(ctx context.Context, r proxy.UseRequest) error {
 	if err != nil || ask == nil {
 		return err
 	}
+	defer s.stopWaiting(ask.op)
 	timer := time.NewTimer(s.cfg.UseWait)
 	defer timer.Stop()
 	select {
@@ -111,7 +114,7 @@ func (s *Server) Require(ctx context.Context, r proxy.UseRequest) error {
 		}
 		return proxy.ErrExpired
 	case <-timer.C:
-		return proxy.ErrWaiting
+		return proxy.WaitingError{Left: ask.op.expires.Sub(s.cfg.Now())}
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -119,7 +122,8 @@ func (s *Server) Require(ctx context.Context, r proxy.UseRequest) error {
 
 // askFor finds what a call must wait on: nothing (nil, nil) when the token
 // holds a live approval, else the open request for the key, which it starts
-// when there is none. An agent must give a reason for a new request: without
+// when there is none. The call counts as one that waits on the request, until
+// stopWaiting. An agent must give a reason for a new request: without
 // one, the owner could not tell why to approve, so no request goes out.
 func (s *Server) askFor(key useKey, r proxy.UseRequest, in intent) (*useAsk, error) {
 	u := s.uses
@@ -134,6 +138,9 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest, in intent) (*useAsk, err
 		delete(u.given, key)
 	}
 	if ask, ok := u.asking[key]; ok {
+		s.pmu.Lock()
+		ask.op.calls++
+		s.pmu.Unlock()
 		return ask, nil
 	}
 	if r.CallerKind == policy.Agent && in.reason == "" {
@@ -148,30 +155,37 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest, in intent) (*useAsk, err
 		return nil, fmt.Errorf("%w: nobody can approve here yet (sudo vakhter setup)", proxy.ErrCannotAsk)
 	}
 	facts := askOf(r, in)
-	p, err := s.addPending(&pendingOp{text: facts.Text(), ask: &facts, accepts: kinds}, s.cfg.ProofWait)
+	p, err := s.addPending(&pendingOp{text: facts.Text(), ask: &facts, accepts: kinds, calls: 1}, s.cfg.AskWait)
 	if err != nil {
 		return nil, err
 	}
-	ask := &useAsk{done: make(chan struct{})}
+	ask := &useAsk{op: p, done: make(chan struct{})}
 	u.asking[key] = ask
 	s.dispatch(p)
 	s.auditUse(audit.Asked, r, in, "approval on use asked: "+r.Approval.String()+forRule(r))
-	go s.finishAsk(key, r, in, p, ask)
+	go s.finishAsk(key, r, in, ask)
 	return ask, nil
 }
 
-// finishAsk waits for the proof or the end of the pending operation, and then
-// records the approval and ends the request.
-func (s *Server) finishAsk(key useKey, r proxy.UseRequest, in intent, p *pendingOp, ask *useAsk) {
-	timer := time.NewTimer(s.cfg.ProofWait)
-	defer timer.Stop()
+func (s *Server) stopWaiting(p *pendingOp) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	p.calls--
+}
+
+// finishAsk waits for the proof or the end of the request, and then records the
+// approval and ends the request.
+func (s *Server) finishAsk(key useKey, r proxy.UseRequest, in intent, ask *useAsk) {
+	p := ask.op
+	noAnswer := s.waitAsk(key, r, in, p)
+	s.dropPending(p)
+	// A proof can come at the moment of the end. After dropPending none can.
 	approved := false
 	select {
 	case <-p.proven:
 		approved = true
-	case <-timer.C:
+	default:
 	}
-	s.dropPending(p)
 	u := s.uses
 	u.mu.Lock()
 	if approved && key.lasts(r.Approval) {
@@ -186,8 +200,49 @@ func (s *Server) finishAsk(key useKey, r proxy.UseRequest, in intent, p *pending
 	if approved {
 		s.auditUse(audit.Approved, r, in, "approved for "+r.Approval.String()+forRule(r))
 	} else {
-		s.auditUse(audit.Expired, r, in, "approval on use: no answer from the phone"+forRule(r))
+		s.auditUse(audit.Expired, r, in, "approval on use: "+noAnswer+forRule(r))
 	}
+}
+
+// commandLook is how often an open request with the mark command looks if its
+// command still runs.
+const commandLook = time.Second
+
+// waitAsk returns when the request has its proof or can serve no call any more,
+// and says why no answer came.
+func (s *Server) waitAsk(key useKey, r proxy.UseRequest, in intent, p *pendingOp) string {
+	timer := time.NewTimer(s.cfg.AskWait)
+	defer timer.Stop()
+	var look <-chan time.Time
+	if r.Approval.Scope() == policy.ScopeCommand {
+		ticker := time.NewTicker(commandLook)
+		defer ticker.Stop()
+		look = ticker.C
+	}
+	for {
+		select {
+		case <-p.proven:
+			return ""
+		case <-timer.C:
+			return "no answer from the phone"
+		case <-look:
+			if s.commandGone(key, in, p) {
+				return "the command ended before an answer from the phone"
+			}
+		}
+	}
+}
+
+// commandGone says that no call can use an approval of the request p, which has
+// the mark command. When the gateway cannot see the command, or the call names
+// none, that is so when its last call left.
+func (s *Server) commandGone(key useKey, in intent, p *pendingOp) bool {
+	if key.intent != "" && in.process.Known() {
+		return in.over()
+	}
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	return p.calls == 0
 }
 
 // forRule names the ask rule of a request in its audit reason.

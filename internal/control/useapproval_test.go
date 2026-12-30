@@ -122,7 +122,7 @@ func TestTheSessionWindowEndsWithTheToken(t *testing.T) {
 }
 
 func TestACallThatTimesOutLeavesTheRequestOpenForTheRetry(t *testing.T) {
-	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 80 * time.Millisecond; c.ProofWait = 2 * time.Second })
+	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 80 * time.Millisecond; c.AskWait = 2 * time.Second })
 	req := useRequest("tok-aaaa", policy.ApprovalFor(time.Hour))
 	if err := r.srv.Require(context.Background(), req); !errors.Is(err, proxy.ErrWaiting) {
 		t.Fatalf("err = %v", err)
@@ -176,7 +176,7 @@ func TestCallsOfOneTokenAndGrantShareOneRequest(t *testing.T) {
 }
 
 func TestAnUnansweredRequestEndsAtItsOwnExpiryAndTheNextCallAsksAgain(t *testing.T) {
-	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 5 * time.Second; c.ProofWait = 150 * time.Millisecond })
+	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 5 * time.Second; c.AskWait = 150 * time.Millisecond })
 	req := useRequest("tok-aaaa", policy.ApprovalFor(time.Hour))
 	if err := r.srv.Require(context.Background(), req); !errors.Is(err, proxy.ErrExpired) {
 		t.Fatalf("err = %v", err)
@@ -453,6 +453,88 @@ func TestACommandApprovalEndsWithTheCommand(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestRetriesWithTheSameReasonShareOneRequest(t *testing.T) {
+	r := newRig(t, defaultFiles(), func(c *Config) {
+		c.UseWait, c.ProofWait, c.AskWait = 40*time.Millisecond, 60*time.Millisecond, 20*time.Second
+	})
+	// Each retry is a new command, as when an agent runs ssh again.
+	try := func() error {
+		req := agentRequest("tok-aaaa")
+		req.Approval = policy.ApprovalForReason(30 * time.Minute)
+		req.Intent, _ = r.srv.intents.add(intent{token: "tok-aaaa", command: "ssh server uptime", reason: "check the server"}, time.Now())
+		return r.srv.Require(context.Background(), req)
+	}
+	for range 5 {
+		err := try()
+		var w proxy.WaitingError
+		if !errors.As(err, &w) || w.Left <= 0 || w.Left > 20*time.Second {
+			t.Fatalf("err = %v, left = %v", err, w.Left)
+		}
+	}
+	r.approveOnPhone(r.onePending())
+	r.waitPendingEmpty()
+	if err := try(); err != nil {
+		t.Fatalf("a retry after the approval: %v", err)
+	}
+	if n := strings.Count(r.auditText(), `"outcome":"asked"`); n != 1 {
+		t.Fatalf("%d requests went to the phone, want 1", n)
+	}
+}
+
+func TestACommandRequestEndsWithItsCommand(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait, c.AskWait = 50*time.Millisecond, time.Minute })
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	process, err := proc.Find(cmd.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := agentRequest("tok-aaaa")
+	req.Approval = policy.ApprovalCommand
+	req.Intent, _ = r.srv.intents.add(intent{token: "tok-aaaa", command: "deploy", reason: "ship it", process: process}, time.Now())
+	if err := r.srv.Require(context.Background(), req); !errors.Is(err, proxy.ErrWaiting) {
+		t.Fatal(err)
+	}
+	// The command runs on after its call got the 403, so a retry of it can still use a tap.
+	time.Sleep(commandLook + commandLook/2)
+	r.onePending()
+	cmd.Process.Kill()
+	cmd.Wait()
+	r.waitPendingEmpty()
+	for end := time.Now().Add(3 * time.Second); !strings.Contains(r.auditText(), "the command ended before an answer from the phone"); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the audit log does not say why the request ended")
+		}
+	}
+}
+
+func TestARequestOfACommandThatTheGatewayCannotSeeEndsWithItsLastCall(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait, c.AskWait = 20*time.Second, time.Minute })
+	req := agentRequest("tok-aaaa")
+	req.Approval = policy.ApprovalCommand
+	req.Intent, _ = r.srv.intents.add(intent{token: "tok-aaaa", command: "deploy", reason: "ship it"}, time.Now())
+	first, leave := context.WithCancel(context.Background())
+	second, leaveToo := context.WithCancel(context.Background())
+	defer leaveToo()
+	done := make(chan error, 2)
+	go func() { done <- r.srv.Require(first, req) }()
+	r.onePending()
+	go func() { done <- r.srv.Require(second, req) }()
+	time.Sleep(100 * time.Millisecond) // the second call joins
+	leave()
+	<-done
+	time.Sleep(commandLook + commandLook/2)
+	r.onePending() // the second call still waits on it
+	leaveToo()
+	<-done
+	r.waitPendingEmpty()
 }
 
 func TestTheIntentKnowsTheProcessOfItsCommand(t *testing.T) {

@@ -118,7 +118,7 @@ func (a *app) pull(url string, gw gatewaykey.PublicKey, has approve.PullRequest)
 func noPasskey(c *Config) {
 	os.Remove(filepath.Join(c.State, "proof-keys.json"))
 	os.Remove(filepath.Join(c.State, "approvers.json"))
-	c.UseWait, c.ProofWait = 3*time.Second, 3*time.Second
+	c.UseWait, c.AskWait, c.ProofWait = 3*time.Second, 3*time.Second, 3*time.Second
 }
 
 // startWithApps starts a gateway and gives its address.

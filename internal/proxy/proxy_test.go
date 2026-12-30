@@ -724,6 +724,33 @@ func TestAMarkedGrantGoesOnWhenTheApproverSaysYes(t *testing.T) {
 	}
 }
 
+func TestTheRefusalTellsTheCallerWhatToDoWhileTheOwnerHasNotAnswered(t *testing.T) {
+	const loop = "Do not run this in a loop."
+	const reason = "Keep the words of VAKHTER_REASON"
+	for _, c := range []struct {
+		name string
+		mark policy.Approval
+		left time.Duration
+		has  []string
+		not  string
+	}{
+		{"reason", policy.ApprovalForReason(30 * time.Minute), 9 * time.Minute, []string{"for 9 more minutes", loop, reason}, "ends with this command"},
+		{"a time", policy.ApprovalFor(15 * time.Minute), 90 * time.Second, []string{"for 1 more minute.", loop}, reason},
+		{"the end is near", policy.ApprovalFor(15 * time.Minute), 20 * time.Second, []string{"for less than a minute.", loop}, reason},
+		{"command", policy.ApprovalCommand, 9 * time.Minute, []string{"The request ends with this command.", loop}, "more minutes"},
+	} {
+		_, body := approvalRefusal(WaitingError{Left: c.left}, UseRequest{Secret: policy.SecretID{Tool: "github", Name: "agent"}, Approval: c.mark})
+		for _, want := range c.has {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: %q does not say %q", c.name, body, want)
+			}
+		}
+		if strings.Contains(body, c.not) {
+			t.Errorf("%s: %q says %q", c.name, body, c.not)
+		}
+	}
+}
+
 func TestAMarkedGrantWithNoApprovalGets403AndNothingGoesUpstream(t *testing.T) {
 	for _, c := range []struct {
 		name     string
@@ -731,8 +758,8 @@ func TestAMarkedGrantWithNoApprovalGets403AndNothingGoesUpstream(t *testing.T) {
 		body     string
 		reason   string
 	}{
-		{"waiting", &fakeApprover{err: ErrWaiting}, "github/agent needs your approval: it waits on your phone; try again after you approve", "approval pending"},
-		{"expired", &fakeApprover{err: ErrExpired}, "github/agent needs your approval: the request ended with no answer", "approval expired"},
+		{"waiting", &fakeApprover{err: WaitingError{Left: 9*time.Minute + 20*time.Second}}, "github/agent needs an approval: the request waits on the owner's phone for 9 more minutes. Do not run this in a loop.", "approval pending"},
+		{"expired", &fakeApprover{err: ErrExpired}, "github/agent needs an approval, and the request ended with no answer. Do not run this in a loop.", "approval expired"},
 		{"cannot ask", &fakeApprover{err: fmt.Errorf("%w: no passkey is enrolled", ErrCannotAsk)}, "no approval can be asked: no passkey is enrolled", "approval cannot be asked"},
 		{"no approver", nil, "no approval can be asked", "approval cannot be asked"},
 		{"no reason", &fakeApprover{err: ErrNoReason}, "github/agent needs your approval, and an agent must say why: set VAKHTER_REASON", "approval needs a reason"},

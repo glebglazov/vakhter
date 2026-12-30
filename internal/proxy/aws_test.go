@@ -244,7 +244,7 @@ func TestAMarkedAWSGrantAsksTheApproverBeforeSTSOrTheCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp, body := r.credentials(t, "/credentials/aws/agent", "Bearer "+token)
-	if resp.StatusCode != 403 || !strings.Contains(body, "aws/agent needs your approval: it waits on your phone") || len(sts.seen()) != 0 {
+	if resp.StatusCode != 403 || !strings.Contains(body, "aws/agent needs an approval: the request waits on the owner's phone") || len(sts.seen()) != 0 {
 		t.Fatalf("%d %q, STS saw %d", resp.StatusCode, body, len(sts.seen()))
 	}
 	if len(ap.seen) != 1 {

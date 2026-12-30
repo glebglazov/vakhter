@@ -67,7 +67,7 @@ func TestAnAskRuleRefusesTheCallUntilTheOwnerApproves(t *testing.T) {
 	r := newRigWith(t, askPolicy, resolve(t), bodyEcho)
 	r.gw.Approver = &fakeApprover{err: ErrWaiting}
 	resp, body := r.call(t, "POST", "https://api.github.com/orgs/o/repos", r.issue(t, "coding"), `{}`)
-	if resp.StatusCode != 403 || !strings.Contains(body, "github/agent (ask rule POST /orgs/*/repos) needs your approval: it waits on your phone") {
+	if resp.StatusCode != 403 || !strings.Contains(body, "github/agent (ask rule POST /orgs/*/repos) needs an approval, and nobody gave it in time. The request ends with this command.") {
 		t.Fatalf("%d %q", resp.StatusCode, body)
 	}
 	if got := r.upstream.all(); len(got) != 0 {
