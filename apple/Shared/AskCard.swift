@@ -6,6 +6,7 @@ import VakhterKit
 /// see all of what they approve.
 struct AskCard: View {
     let ask: Ask
+    @State private var isOpen = false
 
     var body: some View {
         Text(verbatim: ask.work).font(.headline)
@@ -24,8 +25,20 @@ struct AskCard: View {
         }
         if !ask.command.isEmpty { command }
         Text(claims).font(.caption).foregroundStyle(.secondary)
-        DisclosureGroup("Details") {
-            VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
+            // Not a DisclosureGroup: its animation gives the row of a list the new
+            // height in steps, and each step moves and squeezes the texts of the card.
+            Button { isOpen.toggle() } label: {
+                HStack {
+                    Text("Details")
+                    Spacer()
+                    Image(systemName: "chevron.right").rotationEffect(.degrees(isOpen ? 90 : 0)).accessibilityHidden(true)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(isOpen ? "Open" : "Closed")
+            if isOpen {
                 detail("Caller in the policy", ask.caller)
                 detail("Session", ask.session)
                 detail("Ask rule", ask.rule)
@@ -70,7 +83,7 @@ struct AskCard: View {
         if !value.isEmpty {
             VStack(alignment: .leading) {
                 Text(name).foregroundStyle(.secondary)
-                Text(verbatim: value).monospaced().textSelection(.enabled)
+                Text(verbatim: value).monospaced().textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
