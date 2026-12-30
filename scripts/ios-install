@@ -1,0 +1,279 @@
+#!/bin/bash
+# ios-install 1 - a copy of muxify-dev/muxify-mobile scripts/ios-install @ b9c3a16; fix it there, then run scripts/ios-scripts update.
+#
+# Builds the app of this repo once and installs it on a paired iPhone or iPad, then opens it. A repo gives its
+# settings in its Makefile and includes scripts/ios-install.mk, so everyone runs `make install-ios`.
+#
+#   make install-ios                  a terminal lists the devices and asks; without one, the list and exit 2
+#   make install-ios DEVICE=<udid|name|part of a name|all>
+#   scripts/ios-install --list        the devices with their full ids;  --list --json  the same as JSON
+#
+# Settings: IOS_PROJECT or IOS_WORKSPACE, IOS_SCHEME, and IOS_PREPARE (a shell command run before the build).
+# Options:  CONFIG=Release|Debug (Release), LAUNCH=1|0 (1), TEAM=<Apple team id> to sign with your own team.
+#
+# Exit: 0 done; 2 a choice is needed (a setting, DEVICE, no match, two matches); 3 the device is not ready;
+# 4 install or launch failed; a failed prepare or build exits with the status of that command.
+# Without a terminal it never waits. In a terminal it asks again until the device is ready, or Ctrl-C.
+
+set -o pipefail
+
+cd "$(dirname "$0")/.." || exit 1
+CONFIG=${CONFIG:-Release}
+LAUNCH=${LAUNCH:-1}
+BUILD_DIR=build/ios-install
+TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$TMP"' EXIT
+
+say() { printf '%s\n' "$*" >&2; }
+interactive() { [ -t 0 ]; }
+
+# One line per paired iPhone or iPad, tab-separated: id, name, model, connection. Simulators and Macs are left out.
+devices() {
+  if ! xcrun devicectl list devices --timeout 15 --quiet --json-output "$TMP/list.json" >/dev/null 2>&1; then
+    say "ios-install: xcrun devicectl list devices failed. Is Xcode installed and selected (xcode-select -p)?"
+    exit 1
+  fi
+  jq -r '.result.devices[]
+    | select(.hardwareProperties.reality == "physical")
+    | select(.hardwareProperties.platform == "iOS")
+    | [.hardwareProperties.udid, .deviceProperties.name,
+       (.hardwareProperties.marketingName // .hardwareProperties.deviceType // "?"),
+       ({"wired": "USB", "localNetwork": "Wi-Fi"}[.connectionProperties.transportType // ""] // "-")]
+    | @tsv' "$TMP/list.json" | sort -t $'\t' -k2,2
+}
+
+# ready, locked or unreachable. lockState also opens the tunnel to a Wi-Fi device, and fails when it cannot.
+probe() {
+  local out="$TMP/lock-$1.json"
+  local locked=
+  xcrun devicectl device info lockState --device "$1" --timeout 10 --quiet --json-output "$out" >/dev/null 2>&1 &&
+    locked=$(jq -r '.result.passcodeRequired' "$out" 2>/dev/null)
+  case "$locked" in
+    false) echo ready ;;
+    true) echo locked ;;
+    *) echo unreachable ;;
+  esac
+}
+
+# Reads devices() on stdin and adds the state as a fifth field. Each device is probed in parallel.
+with_state() {
+  local i=0 id name model conn
+  while IFS=$'\t' read -r id name model conn; do
+    printf '%s\t%s\t%s\t%s\n' "$id" "$name" "$model" "$conn" >"$TMP/dev-$i"
+    probe "$id" >"$TMP/state-$i" </dev/null &
+    i=$((i + 1))
+  done
+  wait
+  local n=$i
+  for ((i = 0; i < n; i++)); do
+    printf '%s\t%s\n' "$(cat "$TMP/dev-$i")" "$(cat "$TMP/state-$i")"
+  done
+  rm -f "$TMP"/dev-* "$TMP"/state-*
+}
+
+scan() { devices | with_state >"$TMP/scan"; }
+
+# The list in $TMP/scan. With "numbered", each line starts with the number to type at the prompt.
+print_list() {
+  local n=0 id name model conn state
+  [ -s "$TMP/scan" ] || { say "  (no iPhone or iPad is paired with this Mac)"; return; }
+  while IFS=$'\t' read -r id name model conn state; do
+    n=$((n + 1))
+    if [ "$1" = numbered ]; then printf '  %2d  ' "$n" >&2; else printf '  ' >&2; fi
+    # The name goes last: printf pads by bytes, and the default name of a device has a curly quote.
+    printf '%-12s %-6s %-22s %-26s %s\n' "$state" "$conn" "$model" "$id" "$name" >&2
+  done <"$TMP/scan"
+}
+
+print_json() {
+  jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t")
+    | {id: .[0], name: .[1], model: .[2], connection: .[3], state: .[4]})' "$TMP/scan"
+}
+
+count() { awk 'END { print NR }' "$TMP/scan"; }
+field() { awk -F'\t' -v n="$1" -v f="$2" 'NR == n { print $f }' "$TMP/scan"; }
+ready_lines() { awk -F'\t' '$5 == "ready" { print NR }' "$TMP/scan"; }
+
+# DEVICE to the line numbers in $TMP/scan, on stdout. Exact id, then exact name, then a part of a name; or all.
+match_device() {
+  local want
+  want=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  if [ "$want" = all ]; then
+    ready_lines
+    return
+  fi
+  local hits
+  for rule in id name part; do
+    hits=$(awk -F'\t' -v w="$want" -v r="$rule" '{
+      id = tolower($1); name = tolower($2)
+      if ((r == "id" && id == w) || (r == "name" && name == w) || (r == "part" && index(name, w) > 0)) print NR
+    }' "$TMP/scan")
+    [ -n "$hits" ] && break
+  done
+  if [ -z "$hits" ]; then
+    say "ios-install: no paired iPhone or iPad matches DEVICE=$1."
+    [ "$(count)" -gt 0 ] && print_list
+    exit 2
+  fi
+  if [ "$(printf '%s\n' "$hits" | wc -l)" -gt 1 ]; then
+    say "ios-install: DEVICE=$1 matches more than one device. Give more of the name, or the id:"
+    awk 'NR == FNR { keep[$1]; next } FNR in keep' <(printf '%s\n' "$hits") "$TMP/scan" >"$TMP/hits"
+    mv "$TMP/hits" "$TMP/scan"
+    print_list
+    exit 2
+  fi
+  printf '%s\n' "$hits"
+}
+
+# Terminal only. Prints the chosen line numbers: one number, or every ready device for "a". "r" scans again.
+pick_device() {
+  local answer
+  while :; do
+    if [ "$(count)" -eq 0 ]; then
+      say "No iPhone or iPad is paired with this Mac. Connect one with a cable, trust this Mac on it, then press Enter to scan again."
+      read -r answer || exit 2
+      scan
+      continue
+    fi
+    say "Paired devices:"
+    print_list numbered
+    printf 'Install on which? Number, a (all ready), r (scan again): ' >&2
+    read -r answer || exit 2
+    case "$answer" in
+      r | R) scan ;;
+      a | A)
+        if [ -n "$(ready_lines)" ]; then ready_lines; return; fi
+        say "No device is ready. Unlock one, or connect it, then type r."
+        ;;
+      *)
+        if [[ "$answer" =~ ^[0-9]+$ ]] && [ "$answer" -ge 1 ] && [ "$answer" -le "$(count)" ]; then
+          echo "$answer"
+          return
+        fi
+        say "Type a number from 1 to $(count), a or r."
+        ;;
+    esac
+  done
+}
+
+# Each chosen device must be ready before the build. A terminal waits for the person; without one, exit 3.
+require_ready() {
+  local n state name id answer
+  while read -r n <&3; do
+    while :; do
+      state=$(field "$n" 5) name=$(field "$n" 2) id=$(field "$n" 1)
+      [ "$state" = ready ] && break
+      if ! interactive; then
+        say "ios-install: $name ($id) is $state. $(advice "$state")"
+        exit 3
+      fi
+      say "$name is $state. $(advice "$state") Then press Enter."
+      read -r answer || exit 3
+      state=$(probe "$id")
+      awk -F'\t' -v OFS='\t' -v n="$n" -v s="$state" 'NR == n { $5 = s } { print }' "$TMP/scan" >"$TMP/scan2"
+      mv "$TMP/scan2" "$TMP/scan"
+    done
+  done 3<"$TMP/chosen"
+}
+
+advice() {
+  case "$1" in
+    locked) echo "Unlock it." ;;
+    *) echo "Connect it with a cable, or wake it and put it on the same Wi-Fi as this Mac." ;;
+  esac
+}
+
+container() {
+  if [ -n "$IOS_WORKSPACE" ]; then echo -workspace; echo "$IOS_WORKSPACE"
+  else echo -project; echo "$IOS_PROJECT"; fi
+}
+
+build() {
+  local args=()
+  while IFS= read -r a; do args+=("$a"); done < <(container)
+  args+=(-scheme "$IOS_SCHEME" -configuration "$CONFIG" -destination generic/platform=iOS
+         -derivedDataPath "$BUILD_DIR" -allowProvisioningUpdates)
+  [ -n "$TEAM" ] && args+=("DEVELOPMENT_TEAM=$TEAM")
+  say "Building $IOS_SCHEME ($CONFIG)..."
+  xcodebuild "${args[@]}" -quiet build || return
+  xcodebuild "${args[@]}" -showBuildSettings -json 2>/dev/null >"$TMP/settings.json" || return
+  jq -r '[.[].buildSettings | select(.WRAPPER_EXTENSION == "app")][0]
+    | .PRODUCT_BUNDLE_IDENTIFIER, .TARGET_BUILD_DIR + "/" + .WRAPPER_NAME' "$TMP/settings.json" >"$TMP/app"
+}
+
+# Runs one devicectl step on one device. A terminal asks to fix the device and tries again; without one, it fails.
+on_device() {
+  local name=$1 what=$2 answer
+  shift 2
+  # --quiet goes before the arguments: what follows the bundle id of a launch goes to the app.
+  until xcrun devicectl device "$1" "$2" --quiet "${@:3}" >"$TMP/step.log" 2>&1; do
+    say "ios-install: $what on $name failed:"
+    sed 's/^/  /' "$TMP/step.log" >&2
+    interactive || return 4
+    say "Unlock $name and keep it awake, then press Enter to try again (Ctrl-C stops)."
+    read -r answer || return 4
+  done
+}
+
+check_settings() {
+  local missing=
+  [ -z "$IOS_SCHEME" ] && missing="IOS_SCHEME"
+  if [ -z "$IOS_PROJECT$IOS_WORKSPACE" ]; then missing="$missing IOS_PROJECT or IOS_WORKSPACE"
+  elif [ -n "$IOS_PROJECT" ] && [ -n "$IOS_WORKSPACE" ]; then missing="$missing (only one of IOS_PROJECT and IOS_WORKSPACE)"
+  fi
+  case "$CONFIG" in Release | Debug) ;; *) missing="$missing CONFIG=Release|Debug" ;; esac
+  if [ -n "$missing" ]; then
+    say "ios-install: the Makefile must set:$missing. See the top of scripts/ios-install."
+    exit 2
+  fi
+}
+
+main() {
+  if [ "$1" = --list ]; then
+    scan
+    if [ "$2" = --json ]; then print_json; else print_list; fi
+    exit 0
+  fi
+  if [ -n "$1" ]; then
+    say "ios-install: unknown argument $1. Use DEVICE=..., or --list [--json]."
+    exit 2
+  fi
+  check_settings
+
+  scan
+  if [ -n "$DEVICE" ]; then
+    match_device "$DEVICE" >"$TMP/chosen" || exit
+    if [ ! -s "$TMP/chosen" ]; then
+      interactive || { say "ios-install: no device is ready."; print_list; exit 3; }
+      pick_device >"$TMP/chosen" || exit
+    fi
+  elif interactive; then
+    pick_device >"$TMP/chosen" || exit
+  else
+    say "ios-install: say which device with DEVICE=<id, name or part of a name, or all>:"
+    print_list
+    exit 2
+  fi
+  require_ready
+
+  if [ -n "$IOS_PREPARE" ]; then
+    say "Preparing: $IOS_PREPARE"
+    bash -c "$IOS_PREPARE" || exit
+  fi
+  build || exit
+  local bundle app n id name failed=0
+  { read -r bundle; read -r app; } <"$TMP/app"
+
+  while read -r n <&3; do
+    id=$(field "$n" 1) name=$(field "$n" 2)
+    say "Installing on $name..."
+    on_device "$name" install install app --device "$id" "$app" || { failed=4; continue; }
+    if [ "$LAUNCH" != 0 ]; then
+      on_device "$name" launch process launch --device "$id" --terminate-existing "$bundle" || { failed=4; continue; }
+    fi
+    say "Done on $name."
+  done 3<"$TMP/chosen"
+  exit "$failed"
+}
+
+main "$@"
