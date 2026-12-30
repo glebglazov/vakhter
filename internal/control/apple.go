@@ -104,7 +104,7 @@ type applePayload struct {
 		Thread string `json:"thread-id"`
 		Wake   int    `json:"content-available,omitempty"`
 		// Mutable makes iOS start the extension of the app, which puts the Words
-		// in place of the Alert.
+		// in place of the Alert, and takes away the notices of closed requests.
 		Mutable int `json:"mutable-content,omitempty"`
 	} `json:"aps"`
 	Gateway string  `json:"gateway"`
@@ -115,12 +115,13 @@ type applePayload struct {
 
 // payload is the notice of the gateway from for one app. The notice that a request is
 // closed takes the place of the one that it waits, with no sound and no light.
-// It also wakes the app, which then takes it away; iOS does not always let it.
+// It also wakes the app, which then takes it away. iOS does not always let it, so
+// the extension takes away the older ones, and at most one stays.
 func (a appNotice) payload(from, op string, to approval.KeyID) []byte {
 	p := applePayload{Gateway: from, Kind: a.Kind, Request: op}
 	p.APS.Alert.Title, p.APS.Alert.Body, p.APS.Thread = from, a.words(from), from
 	if a.Kind == requestClosed {
-		p.APS.Level, p.APS.Wake = "passive", 1
+		p.APS.Level, p.APS.Wake, p.APS.Mutable = "passive", 1, 1
 	} else {
 		p.APS.Sound = "default"
 	}

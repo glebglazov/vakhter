@@ -310,6 +310,11 @@ Apple can read a notice, except whose work asks and for which access. The
 gateway that asks encrypts those words for each device, so neither Apple nor the
 hub can read them. The command and the reason are never in a notice.
 
+When a request ends, iOS wakes the app in most cases, and the app takes the
+notice "The request is closed" away. When iOS does not wake the app, the notice
+stays. The next notice about a request takes it away, so you see one of them at
+most, not one for each request. When you open the app, it takes away the last one.
+
 The words can show on the lock screen. To hide them there, choose **Settings**,
 **Notifications**, **Show Previews**, **When Unlocked** on the device.
 

@@ -4,6 +4,8 @@
 
 > **Changed by [ADR 0093](0093-a-notice-carries-words-that-only-the-app-can-read.md):** a notice also carries what a request is about, encrypted for the app, and an extension of the app opens it.
 
+> **Changed by [ADR 0098](0098-the-next-notice-takes-the-closed-ones-away.md):** a notice that a request is closed also starts the extension, which takes away the older ones.
+
 ADR 0034 sends notices as Web Push messages from the approval page, and ADR 0049 makes one gateway the notice hub. The iPhone app (ADR 0074) got no notice, because an app gets its notices only from Apple.
 
 ## What is decided
