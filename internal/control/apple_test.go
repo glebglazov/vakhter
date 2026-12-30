@@ -104,7 +104,7 @@ func TestARequestOfTheMacReachesTheAppThroughTheHubAndItsEndTakesItsPlace(t *tes
 		t.Fatal(err)
 	}
 	last := h.apple.Next(t)
-	if p := open(t, last); p.Kind != requestClosed || p.Request != req.Nonce || p.APS.Level != "passive" || p.APS.Sound != "" || p.APS.Wake != 1 {
+	if p := open(t, last); p.Kind != requestClosed || p.Request != req.Nonce || p.APS.Level != "passive" || p.APS.Sound != "" || p.APS.Wake != 1 || p.APS.Mutable != 1 {
 		t.Errorf("%s", last.Body)
 	}
 	if last.Header.Get("apns-collapse-id") != req.Nonce {

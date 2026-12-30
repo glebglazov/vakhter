@@ -87,7 +87,7 @@ func TestOnlyTheAppCanReadWhatARequestIsAbout(t *testing.T) {
 		t.Errorf("a notice of %d bytes: Apple takes 4096", len(sent.Body))
 	}
 	cancel()
-	if p := open(t, h.apple.Next(t)); p.Kind != requestClosed || p.Words != nil || p.APS.Mutable != 0 {
+	if p := open(t, h.apple.Next(t)); p.Kind != requestClosed || p.Words != nil || p.APS.Mutable != 1 {
 		t.Errorf("the close: %+v", p)
 	}
 
