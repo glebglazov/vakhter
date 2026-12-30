@@ -127,6 +127,10 @@ _Avoid_: client, user, identity
 One run of an agent, for example one Claude Code session in a tmux pane. It holds one gateway token of the caller `coding` that ends after the caller's `session_ttl` with no call, and the token names the session. `vakhter run` sees the session by `VAKHTER_SESSION`, which the agent shim of a harness sets, or else by `CLAUDECODE=1` and `CLAUDE_CODE_SESSION_ID`, gets the token with no proof, and keeps it in the owner's cache folder.
 _Avoid_: lease, run (for the session)
 
+**Agent skill**:
+The text that teaches an agent to use vakhter, `skills/vakhter/SKILL.md`. The program holds a copy, and `vakhter skill install` writes it for the agents of the user, so it fits the installed version. It holds nothing about one owner.
+_Avoid_: agent guide, prompt
+
 **Proof**:
 What a person shows one time to approve an operation that adds rights, for example a passkey on the phone. A caller can also show one to get a gateway token: its tailnet machine, or a platform token. A proof is never sent with an API call. An agent cannot give one.
 _Avoid_: credentials, authentication (for the proof itself)

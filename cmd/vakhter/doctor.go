@@ -344,6 +344,8 @@ func (d *doctor) checks() []check {
 		{"agent shims", []string{installed}, (*doctor).checkAgentShims},
 		{"no CA key in your folder", nil, (*doctor).checkOwnerCAKeys},
 		{"owner SSH agent for apps", []string{installed}, (*doctor).checkOwnerAgent},
+		// The last one, so that an old skill never hides a step of the gateway.
+		{"agent skill", nil, (*doctor).checkSkill},
 	}
 	// A system with no LaunchAgents has no owner SSH agent.
 	return slices.DeleteFunc(checks, func(c check) bool {

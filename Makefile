@@ -15,8 +15,8 @@ DESTDIR ?=
 GO      ?= go
 
 BIN     := bin/vakhter
-# Every file, not only Go: the approval page embeds its web files.
-SOURCES := $(shell find cmd internal -type f -not -name '*_test.go') go.mod go.sum
+# Every file, not only Go: the program embeds the web files and the skill.
+SOURCES := $(shell find cmd internal skills -type f -not -name '*_test.go') go.mod go.sum
 
 .DEFAULT_GOAL := help
 .PHONY: help build install uninstall test app-test sandbox install-mac vet clean

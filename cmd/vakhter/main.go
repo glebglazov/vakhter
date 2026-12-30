@@ -66,6 +66,7 @@ const usage = `usage:
   vakhter init [DIR]                 (writes a starter policy source into a new or empty folder; default is the folder that policy stage reads)
   vakhter shell-init zsh|bash [--as NAME]   (prints the code for your profile: eval "$(vakhter shell-init zsh)" puts the agent shims and the shims first on PATH and sets VAKHTER_TOKEN from your token file, except in an agent session)
   vakhter shims sync [--agent] [--dir DIR] NAME...   (makes a shim for each NAME: a link to vakhter that runs the real command through vakhter run, or plain when the gateway is down; removes the shims that it made earlier for other names; prints DIR, default is the shims folder of your vakhter home, to put first on PATH. With --agent, each NAME is a harness such as claude, and its agent shim in the agent shims folder starts it as a new agent session with no VAKHTER_TOKEN)
+  vakhter skill install   (writes the skill that teaches your agents to use vakhter in ~/.agents/skills, and in ~/.claude/skills when you have ~/.claude; run it again after an upgrade. It keeps a file that you changed)
   vakhter ssh-agent [--gateway ADDR] [--socket PATH]   (an SSH agent for the keys that the gateway holds: prints SSH_AUTH_SOCK=PATH, then serves; run starts one by itself when the caller has an SSH key)
   vakhter ssh-agent --listen PATH --token-file FILE [--gateway ADDR] [--only-uid UID] [--launchd-setenv]   (the owner SSH agent: serves the keys of the token in FILE on PATH to the apps of this user, and refuses each process that an agent session started; setup runs it as a LaunchAgent on macOS)
 Commands that talk to the gateway take --socket PATH (default $VAKHTER_SOCKET, else the installed socket).`
@@ -163,6 +164,8 @@ func run(ctx context.Context, args []string, c *cli) error {
 		return c.awsCredentials(ctx, args[2:])
 	case len(args) >= 2 && args[0] == "shims" && args[1] == "sync":
 		return c.syncShims(args[2:])
+	case len(args) >= 2 && args[0] == "skill" && args[1] == "install":
+		return c.installSkill(args[2:])
 	case len(args) >= 1 && args[0] == "ssh-agent":
 		return c.sshAgent(ctx, args[1:])
 	case len(args) >= 1 && args[0] == "run":

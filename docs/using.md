@@ -107,6 +107,37 @@ An agent cannot:
   source that the owner reads. Each needs a proof of yours.
 - run `sudo`. It must not ask for the password.
 
+## Teach your agents to use vakhter (agent)
+
+vakhter has a skill for agents: how to run a command, how to give a reason, and
+what to do when the gateway refuses a call. Install it as yourself, without
+sudo, on each computer where agents run:
+
+```sh
+vakhter skill install
+```
+
+It writes `~/.agents/skills/vakhter/SKILL.md`, and the same file in
+`~/.claude/skills` when you have a `~/.claude` folder. When one folder is a link
+to the other, it writes the file once.
+
+The skill fits the vakhter that you have. After an upgrade, `vakhter doctor`
+says when the installed skill is old. Run the command again to replace it.
+
+The command does not replace a file that you changed: it says so, and exits with
+status 1. Put your own rules in another file, for example your `AGENTS.md`. To
+get the skill of vakhter back, move your file away and run the command again.
+
+With Node, `npx skills` is the other way. It downloads the newest skill of the
+repository, which can be newer than your vakhter:
+
+```sh
+npx skills add glebglazov/vakhter -g
+```
+
+Use one of the two ways. `vakhter skill install` does not replace a skill from
+`npx skills` that has another text, and `vakhter doctor` cannot tell its age.
+
 ## Approve a call on use (you: phone)
 
 A grant can ask for your approval before a token uses it. You write it in the
@@ -298,7 +329,7 @@ and the old policy keeps running.
 
 A new tool goes in its own file in `tools/`, with its `hosts`, the `header`
 that carries the secret, and its `secrets`. A host is in one tool only.
-[Getting started, step 10](getting-started.md#10-add-a-tool-with-a-new-host-you-phone-1)
+[Getting started, step 11](getting-started.md#11-add-a-tool-with-a-new-host-you-phone-1)
 shows a full example.
 
 The gateway CA signs only for the hosts of the policy. When the new host is
