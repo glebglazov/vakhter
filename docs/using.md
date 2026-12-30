@@ -261,6 +261,8 @@ callers:
 A rule is `METHOD /path`, or `METHOD /path field` for a GraphQL endpoint:
 
 - METHOD is an HTTP method in capitals, such as `POST`, or `*` for any.
+  `vakhter policy stage` refuses a method that does not exist, such as `PSOT`.
+  It cannot find a typo in the path.
 - Each `*` in the path is one whole segment: `/orgs/*/repos` matches
   `/orgs/acme/repos`, and not `/orgs/acme/repos/x`. Case does not count.
 - The field is a GraphQL field name. The rule refuses each call whose
