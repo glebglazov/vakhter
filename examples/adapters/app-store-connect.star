@@ -48,4 +48,7 @@ def apply(req, secret):
         "exp": t + 120,
         "aud": "appstoreconnect-v1",
     }, headers={"kid": secret.values["key_id"]})
+    # vakhter takes each value that a script writes out of the answer. The first
+    # line is for the JWT alone, so that no answer brings it to the caller.
+    req.headers["Authorization"] = jwt
     req.headers["Authorization"] = "Bearer " + jwt

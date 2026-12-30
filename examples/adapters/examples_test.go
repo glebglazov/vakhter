@@ -172,8 +172,10 @@ func TestAppStoreConnectSignsAShortJWTForEachCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	auth := req.Header.Get("Authorization")
-	if !slices.Contains(written, auth) {
-		t.Fatal("the scrub list lacks the new Authorization header")
+	for _, want := range []string{auth, strings.TrimPrefix(auth, "Bearer ")} {
+		if !slices.Contains(written, want) {
+			t.Fatalf("the scrub list lacks %q", want)
+		}
 	}
 	parts := strings.Split(strings.TrimPrefix(auth, "Bearer "), ".")
 	if len(parts) != 3 {
