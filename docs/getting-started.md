@@ -237,7 +237,26 @@ gh api user
 {"host":"api.github.com","path":"/user","you":"alex"}
 ```
 
-## 8. Make a call as an agent (agent, you: phone ×1)
+## 8. Teach your agents (agent)
+
+vakhter has a skill for agents. It tells them how to run a command through
+the gateway, how to give a reason, and what to do when the gateway refuses a
+call. Install it for the agents of your user:
+
+```sh
+vakhter skill install
+```
+
+```output
+wrote /Users/alex/.agents/skills/vakhter/SKILL.md
+```
+
+With a `~/.claude` folder, the skill also goes in `~/.claude/skills`. An agent
+that runs now can need a new session to see it.
+
+Check: `vakhter doctor`.
+
+## 9. Make a call as an agent (agent, you: phone ×1)
 
 Start your agent harness as usual, for example `claude`. Its agent shim
 starts it as an agent session, with its own gateway token. The starter
@@ -269,7 +288,7 @@ When you approve, the call goes through:
 {"host":"api.github.com","path":"/user","you":"alex"}
 ```
 
-## 9. Check the gateway (agent)
+## 10. Check the gateway (agent)
 
 Every check passes, and there is no next step:
 
@@ -285,7 +304,7 @@ vakhter doctor
 Every check passed.
 ```
 
-## 10. Add a tool with a new host (you: phone ×1)
+## 11. Add a tool with a new host (you: phone ×1)
 
 A new tool goes in its own file in `tools/`. This one is an example API at
 `api.example.test`:
