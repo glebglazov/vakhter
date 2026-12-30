@@ -71,7 +71,7 @@ Run this in a clone of the vakhter repository:
 
 <!-- journey: skip the test runs the vakhter of its own build -->
 ```sh
-make
+make build
 sudo make install
 ```
 

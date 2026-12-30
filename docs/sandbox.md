@@ -68,5 +68,5 @@ To run it with another policy, change `sandboxPolicy` in
 ## Why an installed vakhter cannot do this
 
 The sandbox replaces sudo and the check of the tailnet address with fakes. This
-code is only in a build with the Go tag `sandbox`, which `make`, `make install`
+code is only in a build with the Go tag `sandbox`, which `make build`, `make install`
 and `vakhter upgrade` never set.

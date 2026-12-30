@@ -430,7 +430,7 @@ when the upgrader does not work. In a clone of the vakhter repository on that
 computer:
 
 ```sh
-make && sudo bin/vakhter setup
+make build && sudo bin/vakhter setup
 ```
 
 Setup installs the program and the upgrader, and keeps the loaded secrets (the
