@@ -305,6 +305,9 @@ func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 	if err := whole.CheckGatewayNames(); err != nil {
 		return prepared{}, err
 	}
+	if err := whole.CheckMethods(); err != nil {
+		return prepared{}, err
+	}
 	if err := sharedpolicy.CheckFiles(files); err != nil {
 		return prepared{}, err
 	}
