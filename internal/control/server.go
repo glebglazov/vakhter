@@ -37,6 +37,7 @@ const (
 	proofWait  = 60 * time.Second // how long a prepared operation waits for its proof
 	policyWait = 10 * time.Minute // the same for a policy change, whose text can be all files
 	enrollWait = 5 * time.Minute  // how long a registration waits for the phone
+	askWait    = 10 * time.Minute // how long a request for an approval on use waits for the phone
 	useWait    = 30 * time.Second // how long a call holds for an approval on use
 	maxRequest = 4 << 20          // a policy folder, base64 in JSON, fits
 	ioTimeout  = 10 * time.Second
@@ -81,6 +82,7 @@ type Config struct {
 
 	ProofWait  time.Duration // default 60 s
 	PolicyWait time.Duration // default 10 min
+	AskWait    time.Duration // how long a request for an approval on use stays open; default 10 min
 	UseWait    time.Duration // how long a call holds for an approval on use; default 30 s
 	EnrollWait time.Duration // default 5 min
 	// StartNoticeWait is how long after the start the gateway waits before it
@@ -179,6 +181,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.PolicyWait == 0 {
 		cfg.PolicyWait = policyWait
+	}
+	if cfg.AskWait == 0 {
+		cfg.AskWait = askWait
 	}
 	if cfg.UseWait == 0 {
 		cfg.UseWait = useWait
@@ -478,6 +483,7 @@ type pendingOp struct {
 	// dropPending takes it back: nil when no notice went out.
 	noticed <-chan string
 	given   given // set when proven closes
+	calls   int   // for an approval on use: the calls that wait on it now
 }
 
 // given is the proof that a pending operation got.

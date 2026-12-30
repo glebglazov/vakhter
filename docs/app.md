@@ -194,7 +194,9 @@ on every gateway of the list. A gateway that is off gets it when it is back.
 
 With no earlier version, the app shows all files. This is so for the first
 policy that you approve in an app. A policy change waits for 10 minutes, so that
-you have the time to read it. Each other request waits for 60 seconds.
+you have the time to read it. An approval on use waits for 10 minutes too, but
+with the mark `command` only until its command ends. Each other request waits
+for 60 seconds.
 
 A computer with a new name and the same key shows as one line, and not as a
 removal and an addition of all its lines.

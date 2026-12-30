@@ -49,8 +49,8 @@ type Approver interface {
 }
 
 var (
-	// ErrWaiting: the owner has not answered yet. The request stays open, so a
-	// call after the approval goes through.
+	// ErrWaiting: the owner has not answered yet. A WaitingError says how long the
+	// request stays open for a later call.
 	ErrWaiting = errors.New("the approval waits on the owner's phone")
 	// ErrExpired: the request ended with no approval.
 	ErrExpired = errors.New("the approval request ended with no answer")
@@ -60,3 +60,13 @@ var (
 	// ErrCannotAsk: no request can be sent, for example no passkey is enrolled.
 	ErrCannotAsk = errors.New("no approval can be asked")
 )
+
+// WaitingError is an ErrWaiting with what the caller must know for its next
+// try.
+type WaitingError struct {
+	Left time.Duration // the request ends after this; with the mark command also when its command ends
+}
+
+func (e WaitingError) Error() string { return ErrWaiting.Error() }
+
+func (e WaitingError) Unwrap() error { return ErrWaiting }

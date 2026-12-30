@@ -43,7 +43,7 @@ func TestTheHistoryTellsARenameFromARemoval(t *testing.T) {
 }
 
 func TestTheHistoryTellsWhoApprovedAndWhatEnded(t *testing.T) {
-	p, r, url, a := pairedMac(t, noPasskey, func(c *Config) { c.UseWait, c.ProofWait = 400*time.Millisecond, 400*time.Millisecond })
+	p, r, url, a := pairedMac(t, noPasskey, func(c *Config) { c.UseWait, c.AskWait = 400*time.Millisecond, 400*time.Millisecond })
 	mac := p.macKey.Public()
 	first := a.history(url, mac)
 	if len(first) != 1 || first[0].Kind != approve.PastRoster || first[0].By != "iphone" || first[0].ID != a.now.Hash().String() ||

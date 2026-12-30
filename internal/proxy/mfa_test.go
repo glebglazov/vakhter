@@ -105,7 +105,7 @@ func TestMFAKeysWaitForTheApproval(t *testing.T) {
 	r, sts := newAWSRig(t)
 	r.gw.Approver = &fakeApprover{err: ErrWaiting}
 	resp, body := r.credentials(t, "/credentials/aws/admin", "Bearer "+r.issue(t, "owner"))
-	if resp.StatusCode != 403 || !strings.Contains(body, "aws/admin needs your approval") || len(sts.seen()) != 0 {
+	if resp.StatusCode != 403 || !strings.Contains(body, "aws/admin needs an approval") || len(sts.seen()) != 0 {
 		t.Fatalf("%d %q", resp.StatusCode, body)
 	}
 }
