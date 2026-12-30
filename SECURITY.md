@@ -242,11 +242,27 @@ Mac. There are two ways to your phone:
 | Way | What it needs | What to do |
 |---|---|---|
 | From Xcode | The certificate, and your iPhone paired with that Mac, near and unlocked | Protect the certificate, as in option a above. Remove the pairing in Xcode if you do not use it. |
-| TestFlight | Your Apple account in Xcode, or an App Store Connect API key. Your phone can be anywhere. | Turn off **Automatic Updates** for vakhter in the TestFlight app. Install a build only when you uploaded it, and compare its build number with `git rev-list --count HEAD`. Keep no API key on a machine with agents. |
+| TestFlight | Your Apple account in Xcode, or an App Store Connect API key. Your phone can be anywhere. | Turn off **Automatic Updates** for vakhter in the TestFlight app. Install a build only when you uploaded it, and compare its build number with `git rev-list --count HEAD`. Keep no API key in a file on a machine with agents (see below). |
 
 With automatic updates off, a false build waits until you press **Update**. So an
 update that you did not expect is a warning. Do not install it, sign out of Xcode
 and look in App Store Connect who uploaded it.
+
+An App Store Connect API key is a file, and a program that reads it can upload
+from anywhere. If you upload with one, keep it in vakhter:
+
+- Give the key the role **Developer**. By Apple's table, that role can upload
+  builds, and it cannot make users, keys or distribution certificates.
+- Copy the [example adapter](examples/adapters/app-store-connect.star), which
+  signs a token for each call. The key stays in the gateway.
+- Put the mark `command` on the grant of each caller, also of your human
+  caller. Then no upload with the key starts without your approval.
+- Sign out of Xcode. While Xcode has your account, an agent can upload with it,
+  and nothing asks you.
+
+The approval is for the upload, and not for what is in the app. vakhter cannot
+see if the build is honest, so the advice on automatic updates and the build
+number stays.
 
 ## When two approvals meet (a split)
 

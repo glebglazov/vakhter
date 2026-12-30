@@ -1,5 +1,7 @@
 # The iPhone app can come through TestFlight
 
+> **Amended by [ADR 0099](0099-an-app-store-connect-key-may-upload-when-vakhter-holds-it.md):** an upload may use an API key when the gateway holds it.
+
 The app came to an iPhone or iPad only from Xcode, on a Mac that is paired with the device. For more than one device this is slow, and it fails when the device is not near.
 
 ## What is decided
