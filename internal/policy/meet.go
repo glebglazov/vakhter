@@ -175,53 +175,37 @@ func meetCaller(m Policy, old, next Caller) Caller {
 	if next.Proof == ProofApproval {
 		c.Proof = ProofApproval
 	}
-	for tool, names := range old.Grants {
-		mt, ok := m.Tool(tool)
-		if !ok {
+	for id, og := range old.Grants {
+		mt, _ := m.Tool(id.Tool)
+		_, has := mt.Secrets[id.Name]
+		ng, both := next.Grants[id]
+		if !has || !both {
 			continue
 		}
-		for _, name := range names {
-			if _, has := mt.Secrets[name]; has && slices.Contains(next.Grants[tool], name) {
-				if c.Grants == nil {
-					c.Grants = map[string][]string{}
-				}
-				c.Grants[tool] = append(c.Grants[tool], name)
-				id := SecretID{Tool: tool, Name: name}
-				// An ask only takes rights away: the meet keeps the stricter
-				// mark of the whole grant and every ask rule of both, so a new
-				// rule or a stricter mark applies at once, and the rest waits.
-				a := stricterOf(old.Approvals[id], next.Approvals[id])
-				asks := unionAskRules(old.AskRules[id], next.AskRules[id])
-				if a.Needed() && len(asks) > 0 {
-					// The grant moves between the two forms of an ask. One
-					// file holds one form, so the grant keeps the ask it has,
-					// and the move waits whole for an approval.
-					a, asks = old.Approvals[id], old.AskRules[id]
-				}
-				if a.Needed() {
-					if c.Approvals == nil {
-						c.Approvals = map[SecretID]Approval{}
-					}
-					c.Approvals[id] = a
-				}
-				if len(asks) > 0 {
-					if c.AskRules == nil {
-						c.AskRules = map[SecretID][]AskRule{}
-					}
-					c.AskRules[id] = asks
-				}
-				// A deny rule only takes rights away, so the meet keeps the
-				// rules of both: a new one applies at once, and a dropped one waits.
-				if rules := unionRules(old.Deny[id], next.Deny[id]); len(rules) > 0 {
-					if c.Deny == nil {
-						c.Deny = map[SecretID][]Rule{}
-					}
-					c.Deny[id] = rules
-				}
-			}
+		if c.Grants == nil {
+			c.Grants = map[SecretID]Grant{}
 		}
+		c.Grants[id] = meetGrant(og, ng)
 	}
 	return c
+}
+
+// meetGrant keeps what asks and what refuses in either grant, because an ask
+// and a deny rule only take rights away: a new rule or a stricter mark applies
+// at once, and a dropped or looser one waits.
+func meetGrant(old, next Grant) Grant {
+	g := Grant{
+		Approval: stricterOf(old.Approval, next.Approval),
+		AskRules: unionAskRules(old.AskRules, next.AskRules),
+		Deny:     unionRules(old.Deny, next.Deny),
+	}
+	if g.Approval.Needed() && len(g.AskRules) > 0 {
+		// The grant moves between the two forms of an ask. One file holds one
+		// form, so the grant keeps the ask it has, and the move waits whole for
+		// an approval.
+		g.Approval, g.AskRules = old.Approval, old.AskRules
+	}
+	return g
 }
 
 func meetSources(m, old, next Policy) []Source {
@@ -302,15 +286,6 @@ func meaning(p Policy) Policy {
 		p.Callers[i].File = ""
 		if len(p.Callers[i].Grants) == 0 {
 			p.Callers[i].Grants = nil
-		}
-		if len(p.Callers[i].Approvals) == 0 {
-			p.Callers[i].Approvals = nil
-		}
-		if len(p.Callers[i].AskRules) == 0 {
-			p.Callers[i].AskRules = nil
-		}
-		if len(p.Callers[i].Deny) == 0 {
-			p.Callers[i].Deny = nil
 		}
 	}
 	if len(p.Sources) == 0 {

@@ -92,29 +92,14 @@ func (t Tool) keep(keep func(gateways []string, loc secrets.Location) bool) (Too
 	return kept, len(kept.Secrets) > 0
 }
 
-// servedBy keeps the grants, the asks and the deny rules of c that name a secret of p.
+// servedBy keeps the grants of c that name a secret of p.
 func (c Caller) servedBy(p Policy) Caller {
-	has := func(tool, secret string) bool {
-		t, ok := p.Tool(tool)
-		_, has := t.Secrets[secret]
-		return ok && has
-	}
 	kept := c
-	kept.Grants = nil
-	for tool, names := range c.Grants {
-		names = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return !has(tool, n) })
-		if len(names) > 0 {
-			if kept.Grants == nil {
-				kept.Grants = map[string][]string{}
-			}
-			kept.Grants[tool] = names
-		}
-	}
-	kept.Approvals = maps.Clone(c.Approvals)
-	maps.DeleteFunc(kept.Approvals, func(id SecretID, _ Approval) bool { return !has(id.Tool, id.Name) })
-	kept.AskRules = maps.Clone(c.AskRules)
-	maps.DeleteFunc(kept.AskRules, func(id SecretID, _ []AskRule) bool { return !has(id.Tool, id.Name) })
-	kept.Deny = maps.Clone(c.Deny)
-	maps.DeleteFunc(kept.Deny, func(id SecretID, _ []Rule) bool { return !has(id.Tool, id.Name) })
+	kept.Grants = maps.Clone(c.Grants)
+	maps.DeleteFunc(kept.Grants, func(id SecretID, _ Grant) bool {
+		t, _ := p.Tool(id.Tool)
+		_, has := t.Secrets[id.Name]
+		return !has
+	})
 	return kept
 }

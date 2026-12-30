@@ -129,10 +129,10 @@ func TestTheMacLoadsTheOwnerSecretsOfHetznerButNeverServesThem(t *testing.T) {
 	if _, ok := served.Vault[you]; ok {
 		t.Fatal("the proxy on the Mac has the value of github/you")
 	}
-	if gleb, _ := served.Policy.Caller("gleb"); slices.Contains(gleb.Grants["github"], "you") {
+	if gleb, _ := served.Policy.Caller("gleb"); slices.Contains(gleb.SecretNames("github"), "you") {
 		t.Fatal("the proxy on the Mac grants github/you")
 	}
-	if gleb, _ := r.show().Running.Caller("gleb"); slices.Contains(gleb.Grants["github"], "you") {
+	if gleb, _ := r.show().Running.Caller("gleb"); slices.Contains(gleb.SecretNames("github"), "you") {
 		t.Fatal("policy show on the Mac says that it serves github/you")
 	}
 }

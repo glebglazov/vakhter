@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -212,19 +213,24 @@ type Caller struct {
 	Kind       Kind
 	SessionTTL time.Duration // agents only
 	Proof      Proof
-	Grants     map[string][]string // tool name -> secret names, sorted
-	// Approvals marks the grants whose every use waits for an approval on the
-	// phone, and for how long one approval holds: the ask of a whole grant.
-	// Each key is a granted secret.
-	Approvals map[SecretID]Approval
-	// AskRules lists, for a granted secret of an http tool, the rules whose
-	// calls wait for an approval on the phone, each with its own mark, sorted
-	// (ADR 0070). A grant has Approvals or AskRules in its file, never both.
-	AskRules map[SecretID][]AskRule
-	// Deny lists, for a granted secret of an http tool, the operation rules
-	// whose calls the gateway refuses with that secret (ADR 0069), sorted.
-	Deny map[SecretID][]Rule
-	File string
+	Grants     map[SecretID]Grant
+	File       string
+}
+
+// Grant is the whole rule of one secret that a caller may use: the calls that
+// wait for an approval on the phone, and the calls that the gateway refuses.
+// The zero value lets each call through.
+type Grant struct {
+	// Approval is the ask of the whole grant: every use waits, and one approval
+	// holds as the mark says.
+	Approval Approval
+	// AskRules are the rules whose calls wait, each with its own mark, sorted
+	// (ADR 0070). They are for a secret of an http tool. A grant has Approval
+	// or AskRules in its file, never both.
+	AskRules []AskRule
+	// Deny are the operation rules whose calls the gateway refuses with this
+	// secret (ADR 0069), sorted. They are for a secret of an http tool.
+	Deny []Rule
 }
 
 // Refusal says why a call gets no secret. Empty means it gets one.
@@ -949,20 +955,19 @@ func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
 	}
 	c := Caller{Name: name, Kind: Kind(fc.Kind), Proof: Proof(fc.Proof), File: path}
 	if len(fc.Grants) > 0 {
-		c.Grants = make(map[string][]string, len(fc.Grants))
+		c.Grants = map[SecretID]Grant{}
 	}
 	for tool, names := range fc.Grants {
 		if len(names) == 0 {
 			return Caller{}, fmt.Errorf("policy %s: caller %s: grant to tool %s names no secret", path, name, tool)
 		}
-		sorted := append([]string(nil), names...)
-		sort.Strings(sorted)
-		for i := 1; i < len(sorted); i++ {
-			if sorted[i] == sorted[i-1] {
-				return Caller{}, fmt.Errorf("policy %s: caller %s: grant to tool %s names secret %s twice", path, name, tool, sorted[i])
+		for _, secret := range names {
+			id := SecretID{Tool: tool, Name: secret}
+			if _, twice := c.Grants[id]; twice {
+				return Caller{}, fmt.Errorf("policy %s: caller %s: grant to tool %s names secret %s twice", path, name, tool, secret)
 			}
+			c.Grants[id] = Grant{}
 		}
-		c.Grants[tool] = sorted
 	}
 	switch c.Kind {
 	case Human, Agent:
@@ -977,7 +982,7 @@ func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
 		if err != nil {
 			return SecretID{}, fmt.Errorf("policy %s: caller %s: %s: %w", path, name, key, err)
 		}
-		if id.Part != "" || !slices.Contains(c.Grants[id.Tool], id.Name) {
+		if _, ok := c.Grants[id]; !ok {
 			return SecretID{}, fmt.Errorf("policy %s: caller %s: %s: %s is not a grant of this caller", path, name, key, id)
 		}
 		return id, nil
@@ -1001,20 +1006,18 @@ func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
 			if err != nil {
 				return Caller{}, fmt.Errorf("policy %s: caller %s: %s: %s: %w", path, name, key, id, err)
 			}
-			if c.Approvals == nil {
-				c.Approvals = map[SecretID]Approval{}
-			}
-			c.Approvals[id] = a
+			g := c.Grants[id]
+			g.Approval = a
+			c.Grants[id] = g
 			continue
 		}
 		rules, err := parseAskRules(fa.Rules)
 		if err != nil {
 			return Caller{}, fmt.Errorf("policy %s: caller %s: %s: %s: %w", path, name, key, id, err)
 		}
-		if c.AskRules == nil {
-			c.AskRules = map[SecretID][]AskRule{}
-		}
-		c.AskRules[id] = rules
+		g := c.Grants[id]
+		g.AskRules = rules
+		c.Grants[id] = g
 	}
 	for ref, texts := range fc.Deny {
 		id, err := grant("deny", ref)
@@ -1025,10 +1028,9 @@ func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
 		if err != nil {
 			return Caller{}, fmt.Errorf("policy %s: caller %s: deny: %s: %w", path, name, id, err)
 		}
-		if c.Deny == nil {
-			c.Deny = map[SecretID][]Rule{}
-		}
-		c.Deny[id] = rules
+		g := c.Grants[id]
+		g.Deny = rules
+		c.Grants[id] = g
 	}
 	switch c.Proof {
 	case "":
@@ -1053,33 +1055,32 @@ func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
 }
 
 func (p Policy) checkGrants(c Caller) error {
-	for tool, names := range c.Grants {
+	for _, id := range c.SecretIDs() {
+		tool, secret, g := id.Tool, id.Name, c.Grants[id]
 		t, ok := p.Tool(tool)
 		if !ok {
 			return fmt.Errorf("policy %s: caller %s: grant to unknown tool %s", c.File, c.Name, tool)
 		}
-		for _, secret := range names {
-			if _, ok := t.Secrets[secret]; !ok {
-				return fmt.Errorf("policy %s: caller %s: tool %s has no secret %s", c.File, c.Name, tool, secret)
-			}
-			// A rule matches a method and a path, which only an http tool has.
-			if _, ok := c.Deny[SecretID{Tool: tool, Name: secret}]; ok && t.Kind != ToolHTTP {
-				return fmt.Errorf("policy %s: caller %s: deny: %s/%s: tool %s is of kind %s, and operation rules are for http tools only", c.File, c.Name, tool, secret, tool, t.Kind)
-			}
-			if _, ok := c.AskRules[SecretID{Tool: tool, Name: secret}]; ok && t.Kind != ToolHTTP {
-				return fmt.Errorf("policy %s: caller %s: ask: %s/%s: tool %s is of kind %s, and operation rules are for http tools only; give the whole grant a mark, such as %s/%s: 15m", c.File, c.Name, tool, secret, tool, t.Kind, tool, secret)
-			}
-			// An agent gets AWS keys only with the rights that its work needs, or
-			// with wider rights only after a person approves on the phone.
-			if c.Kind == Agent && t.Kind == ToolAWS && t.AWS[secret].SessionPolicy == "" && !c.Approvals[SecretID{Tool: tool, Name: secret}].Needed() {
-				return fmt.Errorf("policy %s: caller %s: grant %s/%s: a caller of kind agent may use an aws secret only with a session_policy or an approval on use, and secret %s of tool %s (%s) has no session_policy, and the grant has no approval, for example ask: {%s/%s: 15m}",
-					c.File, c.Name, tool, secret, secret, tool, t.File, tool, secret)
-			}
-			// Keys that may call IAM go out only after a person approves on the phone.
-			if t.AWS[secret].HasMFA() && !c.Approvals[SecretID{Tool: tool, Name: secret}].Needed() {
-				return fmt.Errorf("policy %s: caller %s: grant %s/%s: secret %s of tool %s (%s) has mfa, so the grant needs an approval on use, for example ask: {%s/%s: 15m}",
-					c.File, c.Name, tool, secret, secret, tool, t.File, tool, secret)
-			}
+		if _, ok := t.Secrets[secret]; !ok {
+			return fmt.Errorf("policy %s: caller %s: tool %s has no secret %s", c.File, c.Name, tool, secret)
+		}
+		// A rule matches a method and a path, which only an http tool has.
+		if len(g.Deny) > 0 && t.Kind != ToolHTTP {
+			return fmt.Errorf("policy %s: caller %s: deny: %s: tool %s is of kind %s, and operation rules are for http tools only", c.File, c.Name, id, tool, t.Kind)
+		}
+		if len(g.AskRules) > 0 && t.Kind != ToolHTTP {
+			return fmt.Errorf("policy %s: caller %s: ask: %s: tool %s is of kind %s, and operation rules are for http tools only; give the whole grant a mark, such as %s: 15m", c.File, c.Name, id, tool, t.Kind, id)
+		}
+		// An agent gets AWS keys only with the rights that its work needs, or
+		// with wider rights only after a person approves on the phone.
+		if c.Kind == Agent && t.Kind == ToolAWS && t.AWS[secret].SessionPolicy == "" && !g.Approval.Needed() {
+			return fmt.Errorf("policy %s: caller %s: grant %s: a caller of kind agent may use an aws secret only with a session_policy or an approval on use, and secret %s of tool %s (%s) has no session_policy, and the grant has no approval, for example ask: {%s: 15m}",
+				c.File, c.Name, id, secret, tool, t.File, id)
+		}
+		// Keys that may call IAM go out only after a person approves on the phone.
+		if t.AWS[secret].HasMFA() && !g.Approval.Needed() {
+			return fmt.Errorf("policy %s: caller %s: grant %s: secret %s of tool %s (%s) has mfa, so the grant needs an approval on use, for example ask: {%s: 15m}",
+				c.File, c.Name, id, secret, tool, t.File, id)
 		}
 	}
 	return nil
@@ -1116,24 +1117,40 @@ func (p Policy) Caller(name string) (Caller, bool) {
 	return Caller{}, false
 }
 
+// SecretIDs lists the secrets that c has a grant for, sorted by TOOL/SECRET.
+func (c Caller) SecretIDs() []SecretID {
+	return slices.SortedFunc(maps.Keys(c.Grants), func(a, b SecretID) int {
+		return strings.Compare(a.String(), b.String())
+	})
+}
+
+// SecretNames lists the secrets of one tool that c has a grant for, sorted.
+func (c Caller) SecretNames(tool string) []string {
+	var names []string
+	for _, id := range c.SecretIDs() {
+		if id.Tool == tool {
+			names = append(names, id.Name)
+		}
+	}
+	return names
+}
+
 // Secret finds the secret that one call of this caller to a tool gets. pick is
 // the secret name the call sent after '#' on its gateway token, or empty. With
 // no pick, a grant of one secret gives that secret, and a grant of several
 // gives PickRequired.
 func (c Caller) Secret(tool, pick string) (SecretID, Refusal) {
-	names, ok := c.Grants[tool]
+	names := c.SecretNames(tool)
 	switch {
-	case !ok:
+	case len(names) == 0:
 		return SecretID{}, NoGrant
 	case pick == "" && len(names) > 1:
 		return SecretID{}, PickRequired
 	case pick == "":
 		return SecretID{Tool: tool, Name: names[0]}, ""
 	}
-	for _, name := range names {
-		if name == pick {
-			return SecretID{Tool: tool, Name: name}, ""
-		}
+	if slices.Contains(names, pick) {
+		return SecretID{Tool: tool, Name: pick}, ""
 	}
 	return SecretID{}, PickNotGranted
 }
@@ -1144,18 +1161,15 @@ func (c Caller) Secret(tool, pick string) (SecretID, Refusal) {
 func (p Policy) GrantedLocations() map[SecretID]secrets.Location {
 	refs := map[SecretID]secrets.Location{}
 	for _, c := range p.Callers {
-		for tool, names := range c.Grants {
-			for _, t := range p.Tools {
-				if t.Name != tool {
-					continue
-				}
-				for _, secret := range names {
-					id := SecretID{Tool: tool, Name: secret}
-					refs[id] = t.Secrets[secret]
-					for part, ref := range t.Parts(secret) {
-						refs[id.With(part)] = secrets.Location{Source: t.Secrets[secret].Source, Reference: ref}
-					}
-				}
+		for id := range c.Grants {
+			t, ok := p.Tool(id.Tool)
+			if !ok {
+				continue
+			}
+			loc := t.Secrets[id.Name]
+			refs[id] = loc
+			for part, ref := range t.Parts(id.Name) {
+				refs[id.With(part)] = secrets.Location{Source: loc.Source, Reference: ref}
 			}
 		}
 	}

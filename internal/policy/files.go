@@ -110,39 +110,38 @@ func Files(p Policy) (map[string][]byte, error) {
 		}
 		if len(c.Grants) > 0 {
 			fc.Grants = map[string]grantNames{}
-			for tool, names := range c.Grants {
-				fc.Grants[tool] = names
+			for _, id := range c.SecretIDs() {
+				fc.Grants[id.Tool] = append(fc.Grants[id.Tool], id.Name)
 			}
 		}
-		for id, a := range c.Approvals {
-			if fc.Ask == nil {
-				fc.Ask = map[string]fileAsk{}
-			}
-			fc.Ask[id.String()] = fileAsk{Mark: a.String()}
-		}
-		for id, rules := range c.AskRules {
-			if fc.Ask == nil {
-				fc.Ask = map[string]fileAsk{}
-			}
-			if _, both := fc.Ask[id.String()]; both {
-				// A met policy can hold both forms for one grant; a file cannot.
+		for id, g := range c.Grants {
+			if g.Approval.Needed() && len(g.AskRules) > 0 {
+				// One file holds one form of an ask, so nothing can write this.
 				return nil, fmt.Errorf("write policy: caller %s: %s has a mark for the whole grant and ask rules", c.Name, id)
 			}
-			fa := fileAsk{ByRule: true}
-			for _, r := range rules {
-				fa.Rules = append(fa.Rules, fileAskRule{Rule: r.Rule.String(), Mark: r.Approval.String()})
+			if g.Approval.Needed() || len(g.AskRules) > 0 {
+				if fc.Ask == nil {
+					fc.Ask = map[string]fileAsk{}
+				}
+				fa := fileAsk{ByRule: len(g.AskRules) > 0}
+				if !fa.ByRule {
+					fa.Mark = g.Approval.String()
+				}
+				for _, r := range g.AskRules {
+					fa.Rules = append(fa.Rules, fileAskRule{Rule: r.Rule.String(), Mark: r.Approval.String()})
+				}
+				fc.Ask[id.String()] = fa
 			}
-			fc.Ask[id.String()] = fa
-		}
-		for id, rules := range c.Deny {
-			if fc.Deny == nil {
-				fc.Deny = map[string][]string{}
+			if len(g.Deny) > 0 {
+				if fc.Deny == nil {
+					fc.Deny = map[string][]string{}
+				}
+				texts := make([]string, len(g.Deny))
+				for i, r := range g.Deny {
+					texts[i] = r.String()
+				}
+				fc.Deny[id.String()] = texts
 			}
-			texts := make([]string, len(rules))
-			for i, r := range rules {
-				texts[i] = r.String()
-			}
-			fc.Deny[id.String()] = texts
 		}
 		f := at(c.File)
 		if f.Callers == nil {

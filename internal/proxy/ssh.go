@@ -174,7 +174,7 @@ func pickSSHGrant(c policy.Caller, grants []policy.SSHGrantedKey, req SSHSignReq
 			reasons = append(reasons, g.ID.String()+": "+refusal)
 			continue
 		}
-		if !found || (c.Approvals[pick.ID].Needed() && !c.Approvals[g.ID].Needed()) {
+		if !found || (c.Grants[pick.ID].Approval.Needed() && !c.Grants[g.ID].Approval.Needed()) {
 			pick, pickUse, found = g, use, true
 		}
 	}

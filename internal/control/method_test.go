@@ -3,13 +3,15 @@ package control
 import (
 	"strings"
 	"testing"
+
+	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
 // An upgrade must not stop a gateway: only the next stage asks for the repair.
 func TestARuleWithAnUnknownMethodRunsWhenApprovedButDoesNotStage(t *testing.T) {
 	doc := strings.Replace(basePolicy, "grants: {github: agent}", "grants: {github: agent}\n    deny: {github/agent: [PSOT /user/repos]}", 1)
 	r := newRig(t, map[string]string{"all.yaml": doc})
-	if coding, _ := r.show().Running.Caller("coding"); len(coding.Deny) != 1 {
+	if coding, _ := r.show().Running.Caller("coding"); len(coding.Grants[secrets.ID{Tool: "github", Name: "agent"}].Deny) != 1 {
 		t.Fatalf("the approved policy does not run: %+v", coding)
 	}
 	s := r.open(r.owner, "policy.stage", StageArgs{Files: map[string][]byte{"all.yaml": []byte(doc)}})

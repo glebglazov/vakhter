@@ -221,7 +221,7 @@ func (p Policy) SSHGrants(c Caller) []SecretID {
 		if t.Kind != ToolSSH {
 			continue
 		}
-		for _, name := range c.Grants[t.Name] {
+		for _, name := range c.SecretNames(t.Name) {
 			out = append(out, SecretID{Tool: t.Name, Name: name})
 		}
 	}
