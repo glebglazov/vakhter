@@ -234,6 +234,13 @@ An agent with no `VAKHTER_REASON` gets 403 at once, and the phone gets
 nothing. A human caller with no reason gets a request that says "No reason
 given."
 
+The audit log names the command and the reason of each call that uses an
+approval on use, in `command` and `because`. A call that uses an approval that
+is already open has its own command there, not the command that you approved.
+A call with no `VAKHTER_REASON` has no intent, so its line has neither of them.
+A gateway token in the command or in the reason shows as `vkt_[vakhter]`. The
+gateway cannot find other secrets that a caller writes in its command.
+
 ## Refuse some calls of a grant (you: phone)
 
 A grant can refuse the calls that its secret could make but the caller must
@@ -501,7 +508,7 @@ The gateway answers a refused call with a `vakhter:` message. The CLI starts
 its errors with `vakhter:` too. In the table, `TOOL`, `SECRET`, `NAME`,
 `VAR`, `VALUE`, `FILE`, `ERROR` and `SOCKET` stand for the values in the
 message. `vakhter audit -n 20` shows the reason of each refused call. It
-never holds a secret or a token.
+never holds a gateway token, or the secret that the gateway adds to a call.
 
 | Error | Cause | Fix |
 |---|---|---|

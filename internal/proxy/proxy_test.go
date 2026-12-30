@@ -680,13 +680,14 @@ func TestASecretThatDidNotLoadGetsNoCallOut(t *testing.T) {
 }
 
 type fakeApprover struct {
+	use  Use
 	err  error
 	seen []UseRequest
 }
 
-func (f *fakeApprover) Require(_ context.Context, r UseRequest) error {
+func (f *fakeApprover) Require(_ context.Context, r UseRequest) (Use, error) {
 	f.seen = append(f.seen, r)
-	return f.err
+	return f.use, f.err
 }
 
 func TestAMarkedGrantGoesOnWhenTheApproverSaysYes(t *testing.T) {
@@ -787,6 +788,24 @@ func TestAnUnmarkedGrantNeverAsksTheApprover(t *testing.T) {
 	r.gw.Approver = ap
 	if resp, _ := r.get(t, r.issue(t, "coding")); resp.StatusCode != 200 || len(ap.seen) != 0 {
 		t.Fatalf("status %d, approver saw %+v", resp.StatusCode, ap.seen)
+	}
+}
+
+func TestACallUnderAnApprovalOnUseNamesItsCommandInTheAuditLog(t *testing.T) {
+	r := newRig(t, echoHandler)
+	marked, unmarked := r.issue(t, "metered"), r.issue(t, "coding")
+	r.gw.Approver = &fakeApprover{use: Use{Command: "curl -H 'Authorization: Bearer " + marked + "' api.github.com/issues", Reason: "read the issues"}}
+	for _, token := range []string{marked, unmarked} {
+		if resp, _ := r.get(t, token+"~i12ab"); resp.StatusCode != 200 {
+			t.Fatalf("status %d", resp.StatusCode)
+		}
+	}
+	log := readAudit(t, r.auditLog)
+	if e := log[0]; e["outcome"] != "forwarded" || e["command"] != "curl -H 'Authorization: Bearer vkt_[vakhter]' api.github.com/issues" || e["because"] != "read the issues" {
+		t.Errorf("the marked grant: %v", e)
+	}
+	if e := log[1]; e["outcome"] != "forwarded" || e["command"] != nil || e["because"] != nil {
+		t.Errorf("the unmarked grant: %v", e)
 	}
 }
 

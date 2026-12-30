@@ -82,7 +82,7 @@ func TestARequestOfTheMacReachesTheAppThroughTheHubAndItsEndTakesItsPlace(t *tes
 	}
 	used := make(chan error, 1)
 	go func() {
-		used <- h.mac.srv.Require(context.Background(), useRequest("tok-aaaa", policy.ApprovalFor(10*time.Minute)))
+		used <- requireErr(h.mac.srv, context.Background(), useRequest("tok-aaaa", policy.ApprovalFor(10*time.Minute)))
 	}()
 	first := h.apple.Next(t)
 	req := h.app.pull(h.macURL, mac, approve.PullRequest{Roster: h.app.now.Hash()}).Requests[0]

@@ -70,7 +70,7 @@ func newOpenRig(t *testing.T) *openRig {
 func (o *openRig) use(q proxy.UseRequest, asked bool) {
 	o.t.Helper()
 	done := make(chan error, 1)
-	go func() { done <- o.srv.Require(context.Background(), q) }()
+	go func() { done <- requireErr(o.srv, context.Background(), q) }()
 	if asked {
 		waits := o.app.pull(o.url, o.gw, approve.PullRequest{Roster: o.app.now.Hash()}).Requests
 		if len(waits) != 1 {

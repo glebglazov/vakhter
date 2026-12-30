@@ -290,6 +290,24 @@ func TestAKeyWithNoLimitsSignsAnyLoginButNoForwardedOne(t *testing.T) {
 	}
 }
 
+func TestASignatureUnderAnApprovalOnUseNamesItsCommandInTheAuditLog(t *testing.T) {
+	r := newSSHRig(t)
+	r.gw.Approver = &fakeApprover{use: Use{Command: "git commit -S", Reason: "sign the release"}}
+	if code, body := r.sign(t, r.gleb, r.signing, sshsig("git", "x")); code != 200 {
+		t.Fatalf("the marked grant: %d %s", code, body)
+	}
+	if code, body := r.sign(t, r.agent, r.botKey, login(r.botKey, session(1))); code != 200 {
+		t.Fatalf("the unmarked grant: %d %s", code, body)
+	}
+	log := readAudit(t, r.auditLog)
+	if e := log[0]; e["outcome"] != "signed" || e["secret"] != "signing" || e["command"] != "git commit -S" || e["because"] != "sign the release" {
+		t.Errorf("the marked grant: %v", e)
+	}
+	if e := log[1]; e["outcome"] != "signed" || e["command"] != nil || e["because"] != nil {
+		t.Errorf("the unmarked grant: %v", e)
+	}
+}
+
 func TestAMarkedSSHGrantAsksTheApproverAfterTheLimits(t *testing.T) {
 	r := newSSHRig(t)
 	ap := &fakeApprover{err: ErrWaiting}
