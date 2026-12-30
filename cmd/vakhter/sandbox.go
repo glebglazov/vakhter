@@ -53,13 +53,11 @@ tools:
 callers:
   you:
     kind: human
-    grants: {demo: token}
-    ask: {demo/token: command}
+    grants: {demo/token: command}
   coding:
     kind: agent
     session_ttl: 1h
-    grants: {demo: token}
-    ask: {demo/token: command}
+    grants: {demo/token: command}
 `
 )
 

@@ -146,16 +146,16 @@ func markSet(v reflect.Value, set map[string]bool) {
 // waits.
 func operationPairs(t *testing.T) []pair {
 	deny := func(rules string) string {
-		return edit(t, base, "grants: {github: agent}}", "grants: {github: agent}, deny: {github/agent: ["+rules+"]}}")
+		return edit(t, base, "grants: {github/agent: free}}", "grants: {github/agent: {default: free, "+rules+"}}}")
 	}
-	one := deny("POST /orgs/*/repos")
-	two := deny("POST /orgs/*/repos, POST /graphql createRepository")
+	one := deny("POST /orgs/*/repos: deny")
+	two := deny("POST /orgs/*/repos: deny, POST /graphql createRepository: deny")
 	return []pair{
 		{name: "deny rules added", old: base, next: two, removes: true},
 		{name: "deny rule added", old: one, next: two, removes: true},
 		{name: "deny rule dropped", old: two, next: one, adds: true},
 		{name: "deny rules dropped", old: two, next: base, adds: true},
-		{name: "deny rule changed", old: one, next: deny("POST /user/repos"), removes: true, adds: true},
-		{name: "deny rules same", old: two, next: deny("POST /graphql createRepository, POST /orgs/*/repos")},
+		{name: "deny rule changed", old: one, next: deny("POST /user/repos: deny"), removes: true, adds: true},
+		{name: "deny rules same", old: two, next: deny("POST /graphql createRepository: deny, POST /orgs/*/repos: deny")},
 	}
 }

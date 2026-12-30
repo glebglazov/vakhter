@@ -57,8 +57,8 @@ type sshRig struct {
 
 const sshRigCallers = `
 callers:
-  gleb: {kind: human, grants: {ssh: [github, signing]}, ask: {ssh/signing: 15m}}
-  coding: {kind: agent, grants: {ssh: bot}}
+  gleb: {kind: human, grants: {ssh/github: free, ssh/signing: 15m}}
+  coding: {kind: agent, grants: {ssh/bot: free}}
 `
 
 func newSSHRig(t *testing.T) *sshRig { return newSSHRigWith(t, sshRigCallers) }
@@ -375,7 +375,7 @@ func encode(b []byte) string {
 func TestTheGatewaySignsWhenAnyGrantOfTheKeyAllowsIt(t *testing.T) {
 	r := newSSHRigWith(t, `
 callers:
-  gleb: {kind: human, grants: {ssh: [github, hetzner, wide]}, ask: {ssh/wide: 15m}}
+  gleb: {kind: human, grants: {ssh/github: free, ssh/hetzner: free, ssh/wide: 15m}}
 `)
 	ap := &fakeApprover{err: ErrWaiting}
 	r.gw.Approver = ap
@@ -410,7 +410,7 @@ callers:
 func TestARefusalNamesEachGrantOfTheKeyAndItsReason(t *testing.T) {
 	r := newSSHRigWith(t, `
 callers:
-  gleb: {kind: human, grants: {ssh: [github, hetzner]}}
+  gleb: {kind: human, grants: {ssh/github: free, ssh/hetzner: free}}
 `)
 	third, _, _ := sshTestKey(t, 12)
 	code, body := r.sign(t, r.gleb, r.user, login(r.user, session(1)), bind(t, third, session(1), false))

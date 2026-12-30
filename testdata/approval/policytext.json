@@ -36,9 +36,9 @@
       "all.yaml": "gateways:\n  mac: {key: \"ed25519:A\"}\n  server: {key: \"ed25519:B\", secrets_from: mac}\ntools:\n  github:\n    hosts: [api.github.com]\n    secrets:\n      agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}\ncallers:\n  gleb: {kind: human}\n  coding: {kind: agent, session_ttl: 12h}\n  macro: {kind: agent}\n"
     },
     "new": {
-      "all.yaml": "gateways:\n  mac: {key: \"ed25519:A\"}\n  server: {key: \"ed25519:B\", secrets_from: mac}\ntools:\n  github:\n    hosts: [api.github.com]\n    secrets:\n      agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}\ncallers:\n  gleb: {kind: human, grants: {github: agent}}\n  coding: {kind: agent, session_ttl: 12h}\n"
+      "all.yaml": "gateways:\n  mac: {key: \"ed25519:A\"}\n  server: {key: \"ed25519:B\", secrets_from: mac}\ntools:\n  github:\n    hosts: [api.github.com]\n    secrets:\n      agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}\ncallers:\n  gleb: {kind: human, grants: {github/agent: free}}\n  coding: {kind: agent, session_ttl: 12h}\n"
     },
-    "hash": "a3256e671e380951d34edc45d4e3f49f293ea7deb5870319d2d1cd6e93b61fb3",
+    "hash": "377858a6f97d5fe29f5ce17acae14c9ee8ade067eee0806b28b58a2af6c9ec23",
     "lines": [
       "--- a/all.yaml",
       "+++ b/all.yaml",
@@ -47,7 +47,7 @@
       "       agent: {reference: op://Dev/GitHub/token, gateways: [mac, server]}",
       " callers:",
       "-  gleb: {kind: human}",
-      "+  gleb: {kind: human, grants: {github: agent}}",
+      "+  gleb: {kind: human, grants: {github/agent: free}}",
       "   coding: {kind: agent, session_ttl: 12h}",
       "-  macro: {kind: agent}"
     ]

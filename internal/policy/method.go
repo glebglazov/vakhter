@@ -24,17 +24,17 @@ var knownMethods = strings.Fields(`
 func (p Policy) CheckMethods() error {
 	var bad []string
 	for _, c := range p.Callers {
-		check := func(id SecretID, key string, r Rule) {
+		check := func(id SecretID, r Rule) {
 			if r.Method != "*" && !slices.Contains(knownMethods, r.Method) {
-				bad = append(bad, fmt.Sprintf("policy %s: caller %s: %s: %s: rule %q: %s is not an HTTP method; write one such as POST, or * for any", c.File, c.Name, key, id, r, r.Method))
+				bad = append(bad, fmt.Sprintf("policy %s: caller %s: grants: %s: rule %q: %s is not an HTTP method; write one such as POST, or * for any", c.File, c.Name, id, r, r.Method))
 			}
 		}
 		for id, g := range c.Grants {
 			for _, r := range g.AskRules {
-				check(id, "ask", r.Rule)
+				check(id, r.Rule)
 			}
 			for _, r := range g.Deny {
-				check(id, "deny", r)
+				check(id, r)
 			}
 		}
 	}

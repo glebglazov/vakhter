@@ -36,7 +36,7 @@ tools:
 callers:
   gleb:
     kind: human
-    grants: {github: [agent, you], pagerduty: account}
+    grants: {github/agent: free, github/you: free, pagerduty/account: free}
 `
 
 // readLog is a gateway resolver that records each location it is asked for.
@@ -216,7 +216,7 @@ func TestLoadHoldsAValueAcrossPolicyChangesAndRefreshReplacesIt(t *testing.T) {
 	r.load(t, LoadArgs{Values: ownerValues})
 
 	// A removal applies at once and builds the state again.
-	narrow := strings.Replace(sourcesPolicy, "grants: {github: [agent, you], pagerduty: account}", "grants: {github: you, pagerduty: account}", 1)
+	narrow := strings.Replace(sourcesPolicy, "grants: {github/agent: free, github/you: free, pagerduty/account: free}", "grants: {github/you: free, pagerduty/account: free}", 1)
 	if res := r.removeNow(map[string]string{"all.yaml": narrow}); !res.Applied {
 		t.Fatalf("stage: %+v", res)
 	}
@@ -267,7 +267,7 @@ func TestARefreshThatFailsToReadAGatewaySourceKeepsTheValueAndNamesTheFailure(t 
 }
 
 // agentOnlyPolicy grants github/agent only; sourcesPolicy adds github/you.
-var agentOnlyPolicy = strings.Replace(sourcesPolicy, "grants: {github: [agent, you], pagerduty: account}", "grants: {github: agent, pagerduty: account}", 1)
+var agentOnlyPolicy = strings.Replace(sourcesPolicy, "grants: {github/agent: free, github/you: free, pagerduty/account: free}", "grants: {github/agent: free, pagerduty/account: free}", 1)
 
 func (r *rig) approve(t *testing.T, args ApproveArgs) (StageResult, Challenge) {
 	t.Helper()
@@ -295,7 +295,7 @@ func TestApproveLoadsTheOwnersNewSecretsUnderTheOneProof(t *testing.T) {
 	}
 
 	res, ch := r.approve(t, ApproveArgs{Values: ownerValues[1:]})
-	if !strings.Contains(ch.Text, "+        - you\n") || !strings.Contains(ch.Text, "\n--- /dev/null\n+++ b/loads\n@@ -0,0 +1,1 @@\n+github/you: personal\n") {
+	if !strings.Contains(ch.Text, "+      github/you: free\n") || !strings.Contains(ch.Text, "\n--- /dev/null\n+++ b/loads\n@@ -0,0 +1,1 @@\n+github/you: personal\n") {
 		t.Errorf("challenge: %q", ch.Text)
 	}
 	if !res.Applied || res.Loaded["personal"] != 1 {

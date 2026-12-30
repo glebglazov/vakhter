@@ -159,6 +159,8 @@ type StageResult struct {
 	Deprecations []string `json:"deprecations,omitempty"`
 	Removals     []string `json:"removals,omitempty"`  // applied at once, with RemovalsNow
 	Additions    []string `json:"additions,omitempty"` // what waits
+	// SameRights: what waits changes only the text of the files.
+	SameRights bool `json:"same_rights,omitempty"`
 	// Earlier is the number of an older version that has exactly the staged
 	// files; 0: none.
 	Earlier uint64 `json:"earlier,omitempty"`

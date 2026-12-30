@@ -48,9 +48,9 @@ func TestLoadJoinsFilesAtAnyDepth(t *testing.T) {
     header: Api-Key
     secrets: {default: op://Gateway/newrelic/key}
 `,
-		"callers/gleb.yaml":        "callers:\n  gleb: {kind: human, grants: {github: you}}\n",
-		"callers/deep/coding.yaml": "callers:\n  coding: {kind: agent, session_ttl: 12h, grants: {github: agent}}\n",
-		"callers/ops.yaml":         "callers:\n  ops: {kind: human, grants: {github: [you, agent]}}\n",
+		"callers/gleb.yaml":        "callers:\n  gleb: {kind: human, grants: {github/you: free}}\n",
+		"callers/deep/coding.yaml": "callers:\n  coding: {kind: agent, session_ttl: 12h, grants: {github/agent: free}}\n",
+		"callers/ops.yaml":         "callers:\n  ops: {kind: human, grants: {github/you: free, github/agent: free}}\n",
 		"callers/triage.yaml":      "callers:\n  triage: {kind: agent, proof: approval}\n",
 		"notes.txt":                "not yaml, not read",
 	})
@@ -90,7 +90,7 @@ func TestLoadJoinsFilesAtAnyDepth(t *testing.T) {
 
 func TestAGrantOfSeveralSecretsNeedsAPick(t *testing.T) {
 	p, err := Load(folder(t, map[string]string{
-		"a.yaml": github + "callers:\n  ops: {kind: human, grants: {github: [you, agent]}}\n",
+		"a.yaml": github + "callers:\n  ops: {kind: human, grants: {github/you: free, github/agent: free}}\n",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +117,7 @@ func TestAGrantOfSeveralSecretsNeedsAPick(t *testing.T) {
 
 func TestGrantedReferencesHoldOnlySecretsThatAGrantNames(t *testing.T) {
 	p, err := Load(folder(t, map[string]string{
-		"a.yaml": github + "callers:\n  gleb: {kind: human, grants: {github: you}}\n  coding: {kind: agent, grants: {github: agent}}\n",
+		"a.yaml": github + "callers:\n  gleb: {kind: human, grants: {github/you: free}}\n  coding: {kind: agent, grants: {github/agent: free}}\n",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -157,11 +157,11 @@ func TestLoadRejects(t *testing.T) {
 		"ttl on a human":       {"a.yaml": github + "callers:\n c: {kind: human, session_ttl: 1h}\n"},
 		"bad ttl":              {"a.yaml": github + "callers:\n c: {kind: agent, session_ttl: soon}\n"},
 		"bad proof":            {"a.yaml": github + "callers:\n c: {kind: agent, proof: password}\n"},
-		"grant unknown tool":   {"a.yaml": github + "callers:\n c: {kind: agent, grants: {todoist: default}}\n"},
-		"grant unknown secret": {"a.yaml": github + "callers:\n c: {kind: agent, grants: {github: root}}\n"},
-		"unknown in a list":    {"a.yaml": github + "callers:\n c: {kind: agent, grants: {github: [you, root]}}\n"},
-		"empty grant list":     {"a.yaml": github + "callers:\n c: {kind: agent, grants: {github: []}}\n"},
-		"secret twice":         {"a.yaml": github + "callers:\n c: {kind: agent, grants: {github: [you, you]}}\n"},
+		"grant unknown tool":   {"a.yaml": github + "callers:\n c: {kind: agent, grants: {todoist/default: free}}\n"},
+		"grant unknown secret": {"a.yaml": github + "callers:\n c: {kind: agent, grants: {github/root: free}}\n"},
+		"unknown in a list":    {"a.yaml": github + "callers:\n c: {kind: agent, grants: {github/you: free, github/root: free}}\n"},
+		"grant with no rule":   {"a.yaml": github + "callers:\n c: {kind: agent, grants: {github/you: }}\n"},
+		"secret twice":         {"a.yaml": github + "callers:\n c: {kind: agent, grants: {github/you: free, github/you: free}}\n"},
 		"slash in name":        {"a.yaml": "tools:\n 'a/b': {hosts: [x.com], header: Authorization, secrets: {s: op://a/b/c}}\n"},
 	}
 	for name, files := range cases {
@@ -387,7 +387,7 @@ func TestGatewayInTwoFilesNamesBoth(t *testing.T) {
 }
 
 func TestLoadFilesReadsOnlyYamlAndMatchesLoad(t *testing.T) {
-	files := map[string]string{"tools.yaml": github, "callers/gleb.yaml": "callers:\n  gleb: {kind: human, grants: {github: you}}\n", "notes.txt": "not yaml"}
+	files := map[string]string{"tools.yaml": github, "callers/gleb.yaml": "callers:\n  gleb: {kind: human, grants: {github/you: free}}\n", "notes.txt": "not yaml"}
 	fromDir, err := Load(folder(t, files))
 	if err != nil {
 		t.Fatal(err)
@@ -448,8 +448,7 @@ const markedPolicy = `tools:
 callers:
   coding:
     kind: agent
-    grants: {openai: [work, spare, once, task, job]}
-    ask: {openai/work: 15m, openai/spare: session, openai/once: command, openai/task: reason 30m, openai/job: reason}
+    grants: {openai/work: 15m, openai/spare: session, openai/once: command, openai/task: reason 30m, openai/job: reason}
 `
 
 // approvalsOf is the mark of each grant of c that has one.
@@ -500,12 +499,12 @@ func TestApprovalsOnUseLoadAndRoundTrip(t *testing.T) {
 
 func TestApprovalsOnUseRejects(t *testing.T) {
 	for name, c := range map[string]struct{ edit, want string }{
-		"not a grant":    {"openai/other: 15m", "openai/other is not a grant of this caller"},
+		"unknown secret": {"openai/other: 15m", "tool openai has no secret other"},
 		"not a secret":   {"work: 15m", "is not a secret"},
 		"no duration":    {"openai/work: soon", "must be command, reason, reason with a positive duration"},
 		"zero":           {"openai/work: 0s", "must be command, reason, reason with a positive duration"},
 		"negative":       {"openai/work: -5m", "must be command, reason, reason with a positive duration"},
-		"unknown caller": {"nobody/work: 5m", "nobody/work is not a grant of this caller"},
+		"unknown tool":   {"nobody/work: 5m", "grant to unknown tool nobody"},
 		"reason zero":    {"openai/work: reason 0s", "must be command, reason, reason with a positive duration"},
 		"reason word":    {"openai/work: reason soon", "must be command, reason, reason with a positive duration"},
 	} {
@@ -517,7 +516,7 @@ func TestApprovalsOnUseRejects(t *testing.T) {
 }
 
 func TestAnApprovedPolicyOfAnOlderVersionHasNoApprovalsAndStagingThemTakesEffectAtOnce(t *testing.T) {
-	older := strings.Replace(markedPolicy, "    ask: {openai/work: 15m, openai/spare: session, openai/once: command, openai/task: reason 30m, openai/job: reason}\n", "", 1)
+	older := strings.Replace(markedPolicy, "{openai/work: 15m, openai/spare: session, openai/once: command, openai/task: reason 30m, openai/job: reason}", "{openai: [work, spare, once, task, job]}", 1)
 	old, err := LoadApprovedFiles(map[string][]byte{"p.yaml": []byte(older)})
 	if err != nil {
 		t.Fatal(err)
@@ -557,7 +556,7 @@ func TestAnAWSToolLoadsWithItsKeyAndDefaultDuration(t *testing.T) {
 sources:
   personal: {kind: 1password, read_by: owner, account: my.1password.com}
 callers:
-  gleb: {kind: human, grants: {aws: tds}}
+  gleb: {kind: human, grants: {aws/tds: free}}
 `)})
 	if err != nil {
 		t.Fatal(err)
@@ -652,8 +651,8 @@ const awsAgentPolicy = `tools:
         role_arn: arn:aws:iam::123456789012:role/admin
         session_policy: [{Effect: Deny, NotAction: "s3:*", NotResource: ["arn:aws:s3:::a", "arn:aws:s3:::b"]}]
 callers:
-  gleb: {kind: human, grants: {aws: [tds, agent, admin]}}
-  coding: {kind: agent, grants: {aws: [agent, admin]}}
+  gleb: {kind: human, grants: {aws/tds: free, aws/agent: free, aws/admin: free}}
+  coding: {kind: agent, grants: {aws/agent: free, aws/admin: free}}
 `
 
 func TestASessionPolicyIsKeptAsCompactJSONAndPicksTheSTSCall(t *testing.T) {
@@ -727,16 +726,16 @@ func TestASessionPolicyRejectsEachBadStatement(t *testing.T) {
 
 func TestAnAgentGetsAWSSecretsOnlyWithASessionPolicyOrAnApproval(t *testing.T) {
 	const want = "caller coding: grant aws/tds: a caller of kind agent may use an aws secret only with a session_policy or an approval on use"
-	for _, grant := range []string{"tds", "[agent, tds]"} {
-		doc := strings.Replace(awsAgentPolicy, "coding: {kind: agent, grants: {aws: [agent, admin]}}", "coding: {kind: agent, grants: {aws: "+grant+"}}", 1)
+	for _, grant := range []string{"aws/tds: free", "aws/agent: free, aws/tds: free"} {
+		doc := strings.Replace(awsAgentPolicy, "coding: {kind: agent, grants: {aws/agent: free, aws/admin: free}}", "coding: {kind: agent, grants: {"+grant+"}}", 1)
 		_, err := LoadFiles(map[string][]byte{"a.yaml": []byte(doc)})
-		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "ask: {aws/tds: 15m}") {
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "for example aws/tds: 15m") {
 			t.Fatalf("grant %s: %v", grant, err)
 		}
 	}
 	withRole := strings.Replace(awsAgentPolicy, "tds: {reference: op://TDS/aws/key, access_key_id: AKIAEXAMPLEKEYID0001}",
 		"tds: {reference: op://TDS/aws/key, access_key_id: AKIAEXAMPLEKEYID0001, role_arn: 'arn:aws:iam::123456789012:role/read'}", 1)
-	withRole = strings.Replace(withRole, "grants: {aws: [agent, admin]}", "grants: {aws: tds}", 1)
+	withRole = strings.Replace(withRole, "grants: {aws/agent: free, aws/admin: free}", "grants: {aws/tds: free}", 1)
 	if _, err := LoadFiles(map[string][]byte{"a.yaml": []byte(withRole)}); err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("an agent grant to a role with no session policy and no approval loads: %v", err)
 	}
@@ -745,13 +744,13 @@ func TestAnAgentGetsAWSSecretsOnlyWithASessionPolicyOrAnApproval(t *testing.T) {
 		t.Fatalf("an agent grant to secrets with a session policy and no approval does not load: %v", err)
 	}
 	for _, mark := range []string{"15m", "session"} {
-		approved := strings.Replace(awsAgentPolicy, "coding: {kind: agent, grants: {aws: [agent, admin]}}",
-			"coding: {kind: agent, grants: {aws: tds}, ask: {aws/tds: "+mark+"}}", 1)
+		approved := strings.Replace(awsAgentPolicy, "coding: {kind: agent, grants: {aws/agent: free, aws/admin: free}}",
+			"coding: {kind: agent, grants: {aws/tds: "+mark+"}}", 1)
 		if _, err := LoadFiles(map[string][]byte{"a.yaml": []byte(approved)}); err != nil {
 			t.Fatalf("an agent grant with approval %s and no session policy does not load: %v", mark, err)
 		}
-		approvedRole := strings.Replace(withRole, "coding: {kind: agent, grants: {aws: tds}}",
-			"coding: {kind: agent, grants: {aws: tds}, ask: {aws/tds: "+mark+"}}", 1)
+		approvedRole := strings.Replace(withRole, "coding: {kind: agent, grants: {aws/tds: free}}",
+			"coding: {kind: agent, grants: {aws/tds: "+mark+"}}", 1)
 		if _, err := LoadFiles(map[string][]byte{"a.yaml": []byte(approvedRole)}); err != nil {
 			t.Fatalf("an agent grant to a role with approval %s and no session policy does not load: %v", mark, err)
 		}

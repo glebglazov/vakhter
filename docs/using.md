@@ -140,29 +140,36 @@ Use one of the two ways. `vakhter skill install` does not replace a skill from
 
 ## Approve a call on use (you: phone)
 
-A grant can ask for your approval before a token uses it. You write it in the
-`ask` of the caller, in one of two forms for each grant:
+Each secret that a caller may use has one entry in its `grants`, with the whole
+rule of that secret:
 
-- a mark: each call of the grant asks.
-- a map from rule to mark: only the calls that a rule matches ask, and the
-  other calls of the grant go through with no approval.
+- `free`: each call goes through with no approval.
+- a mark, such as `15m`: each call asks for your approval before a token uses
+  the secret.
+- a map with a `default` and rules: each rule names some calls, and says that
+  they ask (a mark) or that the gateway refuses them (`deny`). The `default` is
+  for all other calls.
 
 ```yaml
 callers:
   coding:
     kind: agent
     session_ttl: 8h
-    grants: { github: [you, work], aws: admin }
-    ask:
+    grants:
       github/you: 15m
       aws/admin: reason 30m
+      openai/work: free
       github/work:
+        default: free
         POST /orgs/*/repos: command
         POST /graphql createRepository: command
+        POST /repos/*/*/transfer: deny
 ```
 
-A rule has the form of a deny rule (see "Refuse some calls of a grant"
-below). One grant has a mark or a map, never both. Rules are for `http` tools
+A secret with no entry is not granted. An entry with no rule is an error, so
+that no secret is free by accident. When a rule has a mark, the `default` must
+be `free`. A `default` with a mark can have `deny` rules only. The form of a
+rule is in "Refuse some calls of a grant" below. Rules are for `http` tools
 only.
 
 The marks are:
@@ -244,23 +251,24 @@ gateway cannot find other secrets that a caller writes in its command.
 ## Refuse some calls of a grant (you: phone)
 
 A grant can refuse the calls that its secret could make but the caller must
-not. List them as deny rules in the `deny` of the caller. The key is the
-secret of the grant, as in `ask`. This keeps an agent from transferring a
-GitHub repository with the same token that it uses for all other work:
+not. Write each one as a rule with `deny`, at the secret in `grants`. This
+keeps an agent from transferring a GitHub repository with the same token that
+it uses for all other work:
 
 ```yaml
 callers:
   coding:
     kind: agent
-    grants: { github: work }
-    deny:
+    grants:
       github/work:
-        - POST /repos/*/*/transfer
+        default: free
+        POST /repos/*/*/transfer: deny
 ```
 
 A rule is `METHOD /path`, or `METHOD /path field` for a GraphQL endpoint:
 
-- METHOD is an HTTP method in capitals, such as `POST`, or `*` for any.
+- METHOD is an HTTP method in capitals, such as `POST`, or `*` for any. Put a
+  rule that starts with `*` in quotes, as YAML needs: `"* /user/keys": deny`.
   `vakhter policy stage` refuses a method that does not exist, such as `PSOT`.
   It cannot find a typo in the path.
 - Each `*` in the path is one whole segment: `/orgs/*/repos` matches
@@ -279,14 +287,24 @@ waits for `vakhter policy approve`, as each change does. `vakhter policy show` l
 a stricter mark at once, on this gateway. It does not apply a grant that changes
 from a mark to a map, or back.
 
-A deny list or an ask list covers only what it names. When an API has another
+The rules cover only the calls that they name. When an API has another
 way to do the same thing, add a rule for it too
 ([ADR 0069](adr/0069-a-grant-may-deny-listed-operations.md),
 [ADR 0070](adr/0070-a-grant-may-ask-before-the-calls-that-its-rules-name.md)).
 
-`approvals` is the old name of `ask`. It still works for marks, and
-`vakhter policy stage` and `vakhter policy show` warn when a file uses it.
-Rename it to `ask`: a later version will not read it.
+### Policy files from before this form
+
+Before [ADR 0100](adr/0100-one-map-has-the-whole-rule-of-each-grant.md), a
+caller had `grants: { github: [you, work] }` and the keys `ask`, `deny` and
+`approvals`. `vakhter policy stage` refuses these files, and prints the new
+`grants` of each caller. To change your files:
+
+1. Upgrade vakhter on each gateway. An older vakhter cannot read the new form.
+   A gateway that runs an approved policy in the old form keeps it.
+2. Run `vakhter policy stage`. For each caller that it names, put the printed
+   block in place of `grants`, `ask`, `deny` and `approvals`.
+3. Stage again. vakhter says that the change gives and takes no right.
+4. Run `vakhter policy approve`.
 
 ## Change the policy (agent, you: phone)
 
@@ -339,9 +357,9 @@ and the old policy keeps running.
    work: { source: personal, reference: "op://Dev/GitHub work/token" }
    ```
 
-3. Add it to the grant of the caller, in `callers/alex.yaml`:
-   `grants: { github: [you, work] }`. A grant of more than one secret needs a
-   pick in each call.
+3. Add it to `grants` of the caller, in `callers/alex.yaml`: `github/work: free`.
+   A caller with grants to more than one secret of a tool needs a pick in each
+   call.
 4. Stage and approve. The approval also loads the new secret.
 
 ### Add a tool
@@ -365,9 +383,9 @@ that `vakhter run` started before. It trusts only the old CA.
 
 ### Add a grant
 
-Add the tool and its secret to `grants` of the caller, then stage and
-approve. To make it ask for an approval on use, add it to `ask` in the same
-change.
+Add `tool/secret: free` to `grants` of the caller, then stage and approve. To
+make it ask for an approval on use, write a mark in place of `free`, for example
+`tool/secret: 15m`.
 
 ## Renew your token (you: phone)
 

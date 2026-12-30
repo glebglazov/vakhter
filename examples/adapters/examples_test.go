@@ -238,7 +238,7 @@ func TestTheExamplesLoadAsAdaptersOfAPolicy(t *testing.T) {
           key_id: op://Gateway/app-store-connect/key-id
           issuer_id: op://Gateway/app-store-connect/issuer-id
 callers:
-  gleb: {kind: human, grants: {exchange: you, github-app: you, app-store-connect: team}, ask: {app-store-connect/team: command}}
+  gleb: {kind: human, grants: {exchange/you: free, github-app/you: free, app-store-connect/team: command}}
 `
 	p, err := policy.LoadFiles(map[string][]byte{
 		"all.yaml":                        []byte(doc),

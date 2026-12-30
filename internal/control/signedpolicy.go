@@ -222,7 +222,8 @@ func (s *Server) takeShared(ctx context.Context, versions []approval.Signed, fil
 	if err := s.mayKeep(); err != nil { // before the files go to policy.d
 		return nil, false, err
 	}
-	p, err := s.loadPolicy(files, false)
+	// An approver signed these files, maybe with an older version of vakhter.
+	p, err := s.loadPolicy(files, true)
 	if err != nil {
 		return nil, false, fmt.Errorf("policy version %d does not load here, so the old policy runs on: %w", next.newest().Version, err)
 	}

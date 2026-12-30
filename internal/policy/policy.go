@@ -242,22 +242,6 @@ const (
 	PickRequired   Refusal = "pick required"
 )
 
-// grantNames is a grant in a policy file: one secret name or a list of them.
-type grantNames []string
-
-func (g *grantNames) UnmarshalYAML(n *yaml.Node) error {
-	if n.Kind == yaml.ScalarNode {
-		*g = grantNames{n.Value}
-		return nil
-	}
-	var names []string
-	if err := n.Decode(&names); err != nil {
-		return err
-	}
-	*g = names
-	return nil
-}
-
 // fileSecret is a secret in a policy file: a reference alone, or
 // {source: work, reference: op://…}.
 type fileSecret struct {
@@ -340,18 +324,12 @@ type fileSource struct {
 }
 
 type fileCaller struct {
-	Kind       string                `yaml:"kind"`
-	SessionTTL string                `yaml:"session_ttl,omitempty"`
-	Proof      string                `yaml:"proof,omitempty"`
-	Grants     map[string]grantNames `yaml:"grants,omitempty"`
-	// Ask has, by tool/secret, a mark for the whole grant or a map from rule
-	// to mark (ADR 0070).
-	Ask map[string]fileAsk `yaml:"ask,omitempty"`
-	// Approvals is the old name of ask, with marks for whole grants only. It
-	// goes away; Files never writes it.
-	Approvals map[string]string `yaml:"approvals,omitempty"`
-	// Deny has the deny rules of each grant, by tool/secret (ADR 0069).
-	Deny map[string][]string `yaml:"deny,omitempty"`
+	Kind       string `yaml:"kind"`
+	SessionTTL string `yaml:"session_ttl,omitempty"`
+	Proof      string `yaml:"proof,omitempty"`
+	// Grants has one entry for each secret (see readGrants).
+	Grants   yaml.Node `yaml:"grants,omitempty"`
+	oldRules `yaml:",inline"`
 }
 
 type fileGateway struct {
@@ -415,13 +393,13 @@ func Load(dir string) (Policy, error) {
 func LoadFiles(files map[string][]byte) (Policy, error) { return loadFiles(files, false) }
 
 // LoadApprovedFiles is LoadFiles for the approved policy that the gateway
-// keeps on disk. A policy that an older version approved has no read_by on its
-// sources, and the gateway was then the only reader, so a source with none
-// reads as read_by: gateway. A staged policy never gets this: it names the
-// reader of each source.
+// keeps on disk, or that an approver signed. A policy that an older version
+// approved has no read_by on its sources, and the gateway was then the only
+// reader, so a source with none reads as read_by: gateway. Its callers may
+// have the old form of the grants (ADR 0100). A staged policy never gets this.
 func LoadApprovedFiles(files map[string][]byte) (Policy, error) { return loadFiles(files, true) }
 
-func loadFiles(files map[string][]byte, legacyReadBy bool) (Policy, error) {
+func loadFiles(files map[string][]byte, approved bool) (Policy, error) {
 	paths := sortedNames(files)
 	paths = slices.DeleteFunc(paths, func(path string) bool { return !IsPolicyFile(path) })
 	if !slices.ContainsFunc(paths, func(path string) bool { return !isAdapterFile(path) }) {
@@ -436,6 +414,7 @@ func loadFiles(files map[string][]byte, legacyReadBy bool) (Policy, error) {
 	sourceFile := map[string]string{}
 	toolFile := map[string]string{}
 	callerFile := map[string]string{}
+	var oldForm []Caller
 	memberFile := map[string]string{}
 	hostOwner := map[string]*Tool{}
 	for _, path := range paths {
@@ -470,7 +449,7 @@ func loadFiles(files map[string][]byte, legacyReadBy bool) (Policy, error) {
 				return Policy{}, fmt.Errorf("policy: source %s is in %s and %s", name, other, path)
 			}
 			sourceFile[name] = path
-			src, err := checkSource(name, fs, path, legacyReadBy)
+			src, err := checkSource(name, fs, path, approved)
 			if err != nil {
 				return Policy{}, err
 			}
@@ -497,7 +476,13 @@ func loadFiles(files map[string][]byte, legacyReadBy bool) (Policy, error) {
 				return Policy{}, err
 			}
 			p.Callers = append(p.Callers, c)
+			if fc.isOld() {
+				oldForm = append(oldForm, c)
+			}
 		}
+	}
+	if len(oldForm) > 0 && !approved {
+		return Policy{}, oldFormError(oldForm)
 	}
 	sortMembers(p.Members)
 	if err := p.checkMembers(); err != nil {
@@ -857,7 +842,7 @@ func checkGatewayNames(names []string) ([]string, error) {
 	return sorted, nil
 }
 
-func checkSource(name string, fs fileSource, path string, legacyReadBy bool) (Source, error) {
+func checkSource(name string, fs fileSource, path string, approved bool) (Source, error) {
 	if !entryName.MatchString(name) {
 		return Source{}, fmt.Errorf("policy %s: %q is not a valid source name", path, name)
 	}
@@ -867,7 +852,7 @@ func checkSource(name string, fs fileSource, path string, legacyReadBy bool) (So
 	}
 	readBy := secrets.ReadBy(fs.ReadBy)
 	switch {
-	case readBy == "" && legacyReadBy:
+	case readBy == "" && approved:
 		readBy = secrets.ByGateway
 	case readBy != secrets.ByOwner && readBy != secrets.ByGateway:
 		return Source{}, fmt.Errorf("policy %s: source %s: read_by: must be owner or gateway, got %q", path, name, fs.ReadBy)
@@ -954,83 +939,20 @@ func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
 		return Caller{}, fmt.Errorf("policy %s: %q is not a valid caller name", path, name)
 	}
 	c := Caller{Name: name, Kind: Kind(fc.Kind), Proof: Proof(fc.Proof), File: path}
-	if len(fc.Grants) > 0 {
-		c.Grants = map[SecretID]Grant{}
-	}
-	for tool, names := range fc.Grants {
-		if len(names) == 0 {
-			return Caller{}, fmt.Errorf("policy %s: caller %s: grant to tool %s names no secret", path, name, tool)
-		}
-		for _, secret := range names {
-			id := SecretID{Tool: tool, Name: secret}
-			if _, twice := c.Grants[id]; twice {
-				return Caller{}, fmt.Errorf("policy %s: caller %s: grant to tool %s names secret %s twice", path, name, tool, secret)
-			}
-			c.Grants[id] = Grant{}
-		}
-	}
 	switch c.Kind {
 	case Human, Agent:
 	default:
 		return Caller{}, fmt.Errorf("policy %s: caller %s: kind must be human or agent, got %q", path, name, fc.Kind)
 	}
-	if len(fc.Ask) > 0 && len(fc.Approvals) > 0 {
-		return Caller{}, fmt.Errorf("policy %s: caller %s: ask and approvals are one key with two names; move the marks of approvals into ask", path, name)
+	read := readGrants
+	if fc.isOld() {
+		read = fc.readOldGrants
+	} else if fc.Ask != nil || fc.Approvals != nil || fc.Deny != nil {
+		return Caller{}, fmt.Errorf("policy %s: caller %s: ask, deny and approvals are gone: write each mark and each rule at its secret in grants", path, name)
 	}
-	grant := func(key, ref string) (SecretID, error) {
-		id, err := secrets.ParseID(ref)
-		if err != nil {
-			return SecretID{}, fmt.Errorf("policy %s: caller %s: %s: %w", path, name, key, err)
-		}
-		if _, ok := c.Grants[id]; !ok {
-			return SecretID{}, fmt.Errorf("policy %s: caller %s: %s: %s is not a grant of this caller", path, name, key, id)
-		}
-		return id, nil
-	}
-	asks := fc.Ask
-	key := "ask"
-	if len(fc.Approvals) > 0 {
-		key = "approvals"
-		asks = make(map[string]fileAsk, len(fc.Approvals))
-		for ref, text := range fc.Approvals {
-			asks[ref] = fileAsk{Mark: text}
-		}
-	}
-	for ref, fa := range asks {
-		id, err := grant(key, ref)
-		if err != nil {
-			return Caller{}, err
-		}
-		if !fa.ByRule {
-			a, err := parseApproval(fa.Mark)
-			if err != nil {
-				return Caller{}, fmt.Errorf("policy %s: caller %s: %s: %s: %w", path, name, key, id, err)
-			}
-			g := c.Grants[id]
-			g.Approval = a
-			c.Grants[id] = g
-			continue
-		}
-		rules, err := parseAskRules(fa.Rules)
-		if err != nil {
-			return Caller{}, fmt.Errorf("policy %s: caller %s: %s: %s: %w", path, name, key, id, err)
-		}
-		g := c.Grants[id]
-		g.AskRules = rules
-		c.Grants[id] = g
-	}
-	for ref, texts := range fc.Deny {
-		id, err := grant("deny", ref)
-		if err != nil {
-			return Caller{}, err
-		}
-		rules, err := parseRules(texts)
-		if err != nil {
-			return Caller{}, fmt.Errorf("policy %s: caller %s: deny: %s: %w", path, name, id, err)
-		}
-		g := c.Grants[id]
-		g.Deny = rules
-		c.Grants[id] = g
+	var err error
+	if c.Grants, err = read(&fc.Grants); err != nil {
+		return Caller{}, fmt.Errorf("policy %s: caller %s: grants: %w", path, name, err)
 	}
 	switch c.Proof {
 	case "":
@@ -1065,21 +987,18 @@ func (p Policy) checkGrants(c Caller) error {
 			return fmt.Errorf("policy %s: caller %s: tool %s has no secret %s", c.File, c.Name, tool, secret)
 		}
 		// A rule matches a method and a path, which only an http tool has.
-		if len(g.Deny) > 0 && t.Kind != ToolHTTP {
-			return fmt.Errorf("policy %s: caller %s: deny: %s: tool %s is of kind %s, and operation rules are for http tools only", c.File, c.Name, id, tool, t.Kind)
-		}
-		if len(g.AskRules) > 0 && t.Kind != ToolHTTP {
-			return fmt.Errorf("policy %s: caller %s: ask: %s: tool %s is of kind %s, and operation rules are for http tools only; give the whole grant a mark, such as %s: 15m", c.File, c.Name, id, tool, t.Kind, id)
+		if len(g.Deny)+len(g.AskRules) > 0 && t.Kind != ToolHTTP {
+			return fmt.Errorf("policy %s: caller %s: grant %s: tool %s is of kind %s, and rules are for http tools only; give the secret one mark, such as %s: 15m", c.File, c.Name, id, tool, t.Kind, id)
 		}
 		// An agent gets AWS keys only with the rights that its work needs, or
 		// with wider rights only after a person approves on the phone.
 		if c.Kind == Agent && t.Kind == ToolAWS && t.AWS[secret].SessionPolicy == "" && !g.Approval.Needed() {
-			return fmt.Errorf("policy %s: caller %s: grant %s: a caller of kind agent may use an aws secret only with a session_policy or an approval on use, and secret %s of tool %s (%s) has no session_policy, and the grant has no approval, for example ask: {%s: 15m}",
+			return fmt.Errorf("policy %s: caller %s: grant %s: a caller of kind agent may use an aws secret only with a session_policy or an approval on use, and secret %s of tool %s (%s) has no session_policy, and the grant has no approval, for example %s: 15m",
 				c.File, c.Name, id, secret, tool, t.File, id)
 		}
 		// Keys that may call IAM go out only after a person approves on the phone.
 		if t.AWS[secret].HasMFA() && !g.Approval.Needed() {
-			return fmt.Errorf("policy %s: caller %s: grant %s: secret %s of tool %s (%s) has mfa, so the grant needs an approval on use, for example ask: {%s: 15m}",
+			return fmt.Errorf("policy %s: caller %s: grant %s: secret %s of tool %s (%s) has mfa, so the grant needs an approval on use, for example %s: 15m",
 				c.File, c.Name, id, secret, tool, t.File, id)
 		}
 	}

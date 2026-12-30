@@ -41,7 +41,7 @@ tools:
 callers:
   gleb:
     kind: human
-    grants: {drive: you}
+    grants: {drive/you: free}
 `
 
 // tokenServer is the fake token URL and API behind api.drive.example.

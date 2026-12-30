@@ -68,7 +68,7 @@ tools:
           serial: arn:aws:iam::412041701469:mfa/1Password
           reference: op://TDS/aws-mfa/one-time password
 callers:
-  gleb: {kind: human, grants: {aws-admin: tds}, ask: {aws-admin/tds: 15m}}
+  gleb: {kind: human, grants: {aws-admin/tds: 15m}}
 `
 }
 
@@ -103,7 +103,7 @@ func newSignedPair(t *testing.T) *signedPair {
 	p.phone = authenticator{priv: priv, id: []byte("shared-phone")}
 	p.spki, _ = x509.MarshalPKIXPublicKey(&priv.PublicKey)
 	p.before = signedPolicyDoc(p.macKey.Public().String(), p.hzKey.Public().String())
-	p.next = p.before + "  coding: {kind: agent, session_ttl: 8h, grants: {aws-state: agent}}\n"
+	p.next = p.before + "  coding: {kind: agent, session_ttl: 8h, grants: {aws-state/agent: free}}\n"
 	tmp := httptest.NewTLSServer(http.NotFoundHandler())
 	p.client = tmp.Client()
 	tmp.Close()
@@ -490,6 +490,23 @@ func TestAVersionOfARemovedAppCountsOnlyWhenTheRosterNamesIt(t *testing.T) {
 	}
 	if !hasCaller(p.hz, "coding") {
 		t.Fatal("version 2 does not run")
+	}
+}
+
+// A gateway that was off gets a version that an older vakhter signed. Its files
+// are in the form from before ADR 0100, and the signature covers their bytes.
+func TestASignedVersionInTheOldFormStillApplies(t *testing.T) {
+	p := newPairedPair(t)
+	doc := strings.NewReplacer("grants: {aws-state/agent: free}", "grants: {aws-state: agent}").Replace(p.next)
+	if doc == p.next {
+		t.Fatal("the policy has no grant to write in the old form")
+	}
+	one := p.phone.version(1, files(doc))
+	if _, _, err := p.hz.srv.takeShared(context.Background(), []approval.Signed{one}, files(doc)); err != nil {
+		t.Fatal(err)
+	}
+	if !hasCaller(p.hz, "coding") || p.hz.policyFile(t) != doc {
+		t.Fatalf("the approved file:\n%s", p.hz.policyFile(t))
 	}
 }
 

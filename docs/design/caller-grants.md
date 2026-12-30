@@ -38,19 +38,19 @@ tools:
 callers:
   gleb:
     kind: human
-    grants: { github: you, newrelic: [prod, nonprod] }   # one name, or a list
+    grants: { github/you: free, newrelic/prod: 15m, newrelic/nonprod: free }   # each secret with its rule (ADR 0100)
   coding:
     kind: agent
     session_ttl: 12h               # agent only; default 8h
     proof: none                    # none | approval; default none
-    grants: { github: agent }
+    grants: { github/agent: free }
 ```
 
 Checked at load, each error naming the file (and both files for a
 duplicate): a tool or caller name in two files; a host in two tools; a
 grant to a tool or secret name that does not exist; a kind that is not
 human/agent; `session_ttl` on a human; a proof that is not none/approval;
-a grant list that is empty or names a secret twice; the checks of today for
+a secret listed twice in the grants, or with no rule; the checks of today for
 hosts, header and `op://`; a source in two files, a source whose kind is
 not `1password` or that has no account, and a secret that names an unknown
 source. A secret that names no source reads from op's default account when

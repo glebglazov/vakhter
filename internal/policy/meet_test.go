@@ -18,8 +18,8 @@ const base = `tools:
       agent: op://Gateway/github-agent/token
       work: op://Gateway/github-work/token
 callers:
-  gleb: {kind: human, grants: {github: [agent, work]}}
-  coding: {kind: agent, session_ttl: 8h, grants: {github: agent}}
+  gleb: {kind: human, grants: {github/agent: free, github/work: free}}
+  coding: {kind: agent, session_ttl: 8h, grants: {github/agent: free}}
 `
 
 const newrelic = `  newrelic:
@@ -38,7 +38,7 @@ const awsTool = `  aws:
         duration: 1h
 `
 
-var withAWS = strings.Replace(base, "callers:", awsTool+"callers:", 1) + "  agent2: {kind: human, grants: {aws: tds}}\n"
+var withAWS = strings.Replace(base, "callers:", awsTool+"callers:", 1) + "  agent2: {kind: human, grants: {aws/tds: free}}\n"
 
 // sessionPolicy is the session_policy of aws/tds in withPolicy.
 const sessionPolicy = `        session_policy:
@@ -113,21 +113,21 @@ func (c pair) load(t *testing.T) (old, next Policy) {
 }
 
 func pairs(t *testing.T) []pair {
-	narrow := edit(t, base, "grants: {github: [agent, work]}", "grants: {github: agent}")
-	withOps := base + "  ops: {kind: human, grants: {github: work}}\n"
+	narrow := edit(t, base, "grants: {github/agent: free, github/work: free}", "grants: {github/agent: free}")
+	withOps := base + "  ops: {kind: human, grants: {github/work: free}}\n"
 	twoHosts := edit(t, base, "[api.github.com]", "[api.github.com, uploads.github.com]")
 	withTool := edit(t, base, "callers:", newrelic+"callers:")
 	approval := edit(t, base, "session_ttl: 8h,", "session_ttl: 8h, proof: approval,")
-	marked := edit(t, base, "grants: {github: [agent, work]}}", "grants: {github: [agent, work]}, ask: {github/work: 15m}}")
+	marked := edit(t, base, "grants: {github/agent: free, github/work: free}}", "grants: {github/agent: free, github/work: 15m}}")
 	markedSession := edit(t, marked, "15m", "session")
 	markedCommand := edit(t, marked, "15m", "command")
 	markedHour := edit(t, marked, "15m", "1h")
 	markedReason := edit(t, marked, "15m", "reason 15m")
 	markedReasonHour := edit(t, marked, "15m", "reason 1h")
 	markedReasonSession := edit(t, marked, "15m", "reason")
-	withMarkedOps := base + "  ops: {kind: human, grants: {github: work}, ask: {github/work: session}}\n"
+	withMarkedOps := base + "  ops: {kind: human, grants: {github/work: session}}\n"
 	awsNext := func(pairs ...string) string { return edit(t, withAWS, pairs...) }
-	userKeys := awsNext("        role_arn: arn:aws:iam::123456789012:role/agent\n", "", "grants: {aws: tds}}", "grants: {aws: tds}, ask: {aws/tds: 15m}}")
+	userKeys := awsNext("        role_arn: arn:aws:iam::123456789012:role/agent\n", "", "grants: {aws/tds: free}}", "grants: {aws/tds: 15m}}")
 	withMFA := edit(t, userKeys, "        duration: 1h\n", "        duration: 1h\n"+mfa)
 	return append(sshPairs(t), []pair{
 		{name: "aws mfa added", old: userKeys, next: withMFA,
@@ -226,7 +226,7 @@ func pairs(t *testing.T) []pair {
 		{name: "secret added", old: base, next: edit(t, base, "      work:", "      spare: op://Gateway/github-spare/token\n      work:"),
 			adds: true},
 		{name: "secret removed", old: base,
-			next:    edit(t, base, "      work: op://Gateway/github-work/token\n", "", "[agent, work]", "agent"),
+			next:    edit(t, base, "      work: op://Gateway/github-work/token\n", "", "github/agent: free, github/work: free", "github/agent: free"),
 			removes: true},
 		{name: "ttl longer", old: base, next: edit(t, base, "8h", "12h"),
 			adds: true},
@@ -396,7 +396,7 @@ func TestMeetKeepsOldReferenceAndHeaderUntilProven(t *testing.T) {
 
 func TestMeetTakesAwayRightsAtOnce(t *testing.T) {
 	old := parse(t, base)
-	next := parse(t, edit(t, base, "grants: {github: [agent, work]}", "grants: {github: agent}", "8h", "1h"))
+	next := parse(t, edit(t, base, "grants: {github/agent: free, github/work: free}", "grants: {github/agent: free}", "8h", "1h"))
 	if m := Meet(old, next); !Equal(m, next) {
 		t.Fatalf("a change that only removes rights is held back: %+v", m)
 	}
@@ -426,7 +426,7 @@ func TestEqualIgnoresFiles(t *testing.T) {
 }
 
 func TestMeetKeepsTheStricterApprovalOnUse(t *testing.T) {
-	marked := parse(t, edit(t, base, "grants: {github: [agent, work]}}", "grants: {github: [agent, work]}, ask: {github/work: 15m}}"))
+	marked := parse(t, edit(t, base, "grants: {github/agent: free, github/work: free}}", "grants: {github/agent: free, github/work: 15m}}"))
 	plain := parse(t, base)
 	id := SecretID{Tool: "github", Name: "work"}
 	for _, c := range []struct {
@@ -438,8 +438,8 @@ func TestMeetKeepsTheStricterApprovalOnUse(t *testing.T) {
 		{"added", plain, marked, ApprovalFor(15 * time.Minute)},
 		// Neither holds less than the other: the meet takes the one reason
 		// and the shorter hold.
-		{"one reason for longer", marked, parse(t, edit(t, base, "grants: {github: [agent, work]}}", "grants: {github: [agent, work]}, ask: {github/work: reason 1h}}")), ApprovalForReason(15 * time.Minute)},
-		{"one command", parse(t, edit(t, base, "grants: {github: [agent, work]}}", "grants: {github: [agent, work]}, ask: {github/work: command}}")), parse(t, edit(t, base, "grants: {github: [agent, work]}}", "grants: {github: [agent, work]}, ask: {github/work: reason 1h}}")), ApprovalCommand},
+		{"one reason for longer", marked, parse(t, edit(t, base, "grants: {github/agent: free, github/work: free}}", "grants: {github/agent: free, github/work: reason 1h}}")), ApprovalForReason(15 * time.Minute)},
+		{"one command", parse(t, edit(t, base, "grants: {github/agent: free, github/work: free}}", "grants: {github/agent: free, github/work: command}}")), parse(t, edit(t, base, "grants: {github/agent: free, github/work: free}}", "grants: {github/agent: free, github/work: reason 1h}}")), ApprovalCommand},
 	} {
 		got, _ := Meet(c.old, c.next).Caller("gleb")
 		if got.Grants[id].Approval != c.want {

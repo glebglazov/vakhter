@@ -31,6 +31,7 @@ type view struct {
 	approvedFiles, stagedFiles map[string][]byte // stagedFiles nil: nothing waits
 	approved, staged           policy.Policy
 	waits                      []string            // the approval diff of staged over approved
+	sameRights                 bool                // waits changes only the text of the files
 	notLoaded                  []string            // secrets of the running policy that did not load
 	notLoadedSources           map[string][]string // the same lines, by the name of their source
 }
@@ -51,7 +52,7 @@ func (v *view) waiting() []string { return v.waits }
 // wait for the other gateways, and the diff is from sharedFiles, those of the
 // newest version.
 func (v *view) setWaits(sharedFiles map[string][]byte) error {
-	v.waits = nil
+	v.waits, v.sameRights = nil, false
 	if !v.hasStaged() {
 		return nil
 	}
@@ -68,6 +69,7 @@ func (v *view) setWaits(sharedFiles map[string][]byte) error {
 		return err
 	}
 	if v.waits, err = policy.Changes(from, to); err == nil && len(v.waits) == 0 {
+		v.sameRights = true
 		v.waits = sharedpolicy.Text(old, v.stagedFiles, nil)
 	}
 	return err

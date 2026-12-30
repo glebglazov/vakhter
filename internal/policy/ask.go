@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 // AskRule is one rule of a grant's ask: the calls that the rule matches wait
@@ -16,72 +14,6 @@ type AskRule struct {
 }
 
 func (a AskRule) String() string { return a.Rule.String() + ": " + a.Approval.String() }
-
-// fileAsk is the ask of one grant as a policy file writes it: a mark for the
-// whole grant ("15m"), or a map from rule to mark.
-type fileAsk struct {
-	Mark   string
-	ByRule bool // the file wrote a map, even an empty one
-	Rules  []fileAskRule
-}
-
-type fileAskRule struct{ Rule, Mark string }
-
-func (a *fileAsk) UnmarshalYAML(n *yaml.Node) error {
-	switch n.Kind {
-	case yaml.ScalarNode:
-		return n.Decode(&a.Mark)
-	case yaml.MappingNode:
-		a.ByRule = true
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			k, v := n.Content[i], n.Content[i+1]
-			if k.Kind != yaml.ScalarNode || v.Kind != yaml.ScalarNode {
-				return fmt.Errorf("line %d: each rule of an ask maps to a mark, such as POST /orgs/*/repos: command", k.Line)
-			}
-			a.Rules = append(a.Rules, fileAskRule{Rule: k.Value, Mark: v.Value})
-		}
-		return nil
-	}
-	return fmt.Errorf("line %d: an ask is a mark for the whole grant, such as 15m, or a map from rule to mark", n.Line)
-}
-
-func (a fileAsk) MarshalYAML() (any, error) {
-	if !a.ByRule {
-		return a.Mark, nil
-	}
-	n := &yaml.Node{Kind: yaml.MappingNode}
-	for _, r := range a.Rules {
-		n.Content = append(n.Content,
-			&yaml.Node{Kind: yaml.ScalarNode, Value: r.Rule},
-			&yaml.Node{Kind: yaml.ScalarNode, Value: r.Mark})
-	}
-	return n, nil
-}
-
-// parseAskRules reads the map form of one grant's ask: sorted by rule, with
-// no rule twice.
-func parseAskRules(in []fileAskRule) ([]AskRule, error) {
-	if len(in) == 0 {
-		return nil, fmt.Errorf("the ask lists no rule; give the whole grant a mark, such as 15m, or list rules as %s", ruleFormText)
-	}
-	out := make([]AskRule, 0, len(in))
-	for _, fr := range in {
-		r, err := ParseRule(fr.Rule)
-		if err != nil {
-			return nil, err
-		}
-		if slices.ContainsFunc(out, func(o AskRule) bool { return o.Rule.String() == r.String() }) {
-			return nil, fmt.Errorf("rule %q is listed twice", r)
-		}
-		a, err := parseApproval(fr.Mark)
-		if err != nil {
-			return nil, fmt.Errorf("rule %q: %w", r, err)
-		}
-		out = append(out, AskRule{Rule: r, Approval: a})
-	}
-	sortAskRules(out)
-	return out, nil
-}
 
 func sortAskRules(rules []AskRule) {
 	slices.SortFunc(rules, func(a, b AskRule) int { return strings.Compare(a.Rule.String(), b.Rule.String()) })
@@ -148,11 +80,6 @@ func Deprecations(files map[string][]byte) []string {
 		}
 		for _, name := range sortedNames(f.Members) {
 			noTouchID("gateways: "+name, f.Members[name].Proofs)
-		}
-		for _, name := range sortedNames(f.Callers) {
-			if len(f.Callers[name].Approvals) > 0 {
-				out = append(out, fmt.Sprintf("policy %s: caller %s: approvals is the old name of ask; rename it to ask, because a later version of vakhter will not read approvals", path, name))
-			}
 		}
 	}
 	return out

@@ -200,11 +200,12 @@ func meetGrant(old, next Grant) Grant {
 		Deny:     unionRules(old.Deny, next.Deny),
 	}
 	if g.Approval.Needed() && len(g.AskRules) > 0 {
-		// The grant moves between the two forms of an ask. One file holds one
-		// form, so the grant keeps the ask it has, and the move waits whole for
-		// an approval.
+		// The grant moves between a mark for every call and marks for some. A
+		// grant has one of the two, so it keeps the ask it has, and the move
+		// waits whole for an approval.
 		g.Approval, g.AskRules = old.Approval, old.AskRules
 	}
+	g.AskRules = withoutDenied(g.AskRules, g.Deny)
 	return g
 }
 

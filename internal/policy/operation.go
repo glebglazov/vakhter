@@ -177,26 +177,6 @@ func isNameByte(c byte) bool {
 	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-// parseRules reads the deny list of one grant: sorted, with no rule twice.
-func parseRules(texts []string) ([]Rule, error) {
-	if len(texts) == 0 {
-		return nil, fmt.Errorf("deny lists no rule; remove the grant's operations, or list rules as %s", ruleFormText)
-	}
-	rules := make([]Rule, 0, len(texts))
-	for _, text := range texts {
-		r, err := ParseRule(text)
-		if err != nil {
-			return nil, err
-		}
-		if slices.ContainsFunc(rules, func(o Rule) bool { return o.String() == r.String() }) {
-			return nil, fmt.Errorf("rule %q is listed twice", r)
-		}
-		rules = append(rules, r)
-	}
-	sortRules(rules)
-	return rules, nil
-}
-
 func sortRules(rules []Rule) {
 	slices.SortFunc(rules, func(a, b Rule) int { return strings.Compare(a.String(), b.String()) })
 }

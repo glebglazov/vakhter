@@ -20,7 +20,7 @@ const driveDoc = `tools:
         reference: op://Gateway/drive/refresh
         with: {client_id: op://Gateway/drive/id, client_secret: op://Gateway/drive/secret}
 callers:
-  gleb: {kind: human, grants: {drive: you}}
+  gleb: {kind: human, grants: {drive/you: free}}
 `
 
 func TestAnExchangeAndWithValuesLoad(t *testing.T) {
@@ -110,7 +110,7 @@ func TestDroppingTheExchangeIsAnAdditionToo(t *testing.T) {
     header: Authorization
     secrets: {you: op://Gateway/drive/refresh}
 callers:
-  gleb: {kind: human, grants: {drive: you}}
+  gleb: {kind: human, grants: {drive/you: free}}
 `)
 	if d := waits(t, old, bare); !hasLines(d, "-    exchange:", "-      url: https://oauth2.googleapis.com/token") {
 		t.Fatalf("diff:\n%s", strings.Join(d, "\n"))

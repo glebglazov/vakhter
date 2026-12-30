@@ -1,6 +1,8 @@
 # A grant may ask before the calls that its rules name
 
 > Supersedes the `operations` shape of [ADR 0069](0069-a-grant-may-deny-listed-operations.md): deny rules move to the `deny` of the caller. Builds the "marked operation" part of [ADR 0033](0033-operation-rules-limit-each-grant-to-listed-methods-and-paths.md). The allow list of ADR 0033 is not built yet.
+>
+> **Changed by [ADR 0100](0100-one-map-has-the-whole-rule-of-each-grant.md):** a mark and an ask rule are in the entry of their secret in `grants`. `ask` and `approvals` are gone.
 
 An approval on use (ADR 0038) covers each call of a grant. A broad secret, such as a classic GitHub token, does much work that the owner lets an agent do alone, and a few things that the owner wants to see first, such as making a repository. With a mark on the whole grant, the agent asks for each read too, and the owner taps through approvals that tell nothing. A deny rule (ADR 0069) stops the few calls, but then the owner cannot let one through when the work needs it.
 
