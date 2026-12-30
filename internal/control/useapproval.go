@@ -138,9 +138,7 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest, in intent) (*useAsk, err
 		delete(u.given, key)
 	}
 	if ask, ok := u.asking[key]; ok {
-		s.pmu.Lock()
-		ask.op.calls++
-		s.pmu.Unlock()
+		s.startWaiting(ask.op, now)
 		return ask, nil
 	}
 	if r.CallerKind == policy.Agent && in.reason == "" {
@@ -155,7 +153,7 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest, in intent) (*useAsk, err
 		return nil, fmt.Errorf("%w: nobody can approve here yet (sudo vakhter setup)", proxy.ErrCannotAsk)
 	}
 	facts := askOf(r, in)
-	p, err := s.addPending(&pendingOp{text: facts.Text(), ask: &facts, accepts: kinds, calls: 1}, s.cfg.AskWait)
+	p, err := s.addPending(&pendingOp{text: facts.Text(), ask: &facts, accepts: kinds, calls: 1, tried: now}, s.cfg.AskWait)
 	if err != nil {
 		return nil, err
 	}
@@ -167,10 +165,27 @@ func (s *Server) askFor(key useKey, r proxy.UseRequest, in intent) (*useAsk, err
 	return ask, nil
 }
 
+// startWaiting and stopWaiting count the calls that wait on an open request. They
+// wake the pulls of the apps only when the first one comes or the last one leaves,
+// because the owner sees no other change. They send no notice: each retry would
+// light up the phone. The caller may hold uses.mu, and must not hold pmu.
+func (s *Server) startWaiting(p *pendingOp, now time.Time) {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	p.calls++
+	p.tried = now
+	if p.calls == 1 {
+		s.apps.wake()
+	}
+}
+
 func (s *Server) stopWaiting(p *pendingOp) {
 	s.pmu.Lock()
 	defer s.pmu.Unlock()
 	p.calls--
+	if p.calls == 0 {
+		s.apps.wake()
+	}
 }
 
 // finishAsk waits for the proof or the end of the request, and then records the

@@ -81,7 +81,8 @@ class Model {
     var book: Book?
     private(set) var problem: String?
     var reach: [String: Reach] = [:]
-    private var requests: [String: [AppRequest]] = [:] // by gateway name
+    private var requests: [String: [AppRequest]] = [:] { didSet { dropAtEnd() } } // by gateway name
+    @ObservationIgnored private var nextEnd: Task<Void, Never>?
     private var policies: [String: GatewayPolicy] = [:] // by gateway name
     private var programs: [String: ProgramState] = [:] // by gateway name
     private var accesses: [String: Result<[Access], any Error>] = [:] // by gateway name
@@ -112,8 +113,20 @@ class Model {
     }
 
     var waiting: [Waiting] {
-        (book?.roster.gateways ?? []).flatMap { g in (requests[g.name] ?? []).map { Waiting(gateway: g, request: $0) } }
+        (book?.roster.gateways ?? []).flatMap { g in (requests[g.name] ?? []).waiting(at: .now).map { Waiting(gateway: g, request: $0) } }
             .sorted { $0.request.expires < $1.request.expires }
+    }
+
+    /// Takes a request off the list at its end. `waiting` leaves it out by itself, but
+    /// a view draws again only when the model changes. After a time in the background
+    /// this runs at once.
+    private func dropAtEnd() {
+        nextEnd?.cancel()
+        guard let end = requests.values.joined().map(\.ends).min() else { return }
+        nextEnd = Task {
+            try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow))
+            if !Task.isCancelled { requests = requests.mapValues { $0.waiting(at: .now) } }
+        }
     }
 
     static var biometry: String {
@@ -354,7 +367,7 @@ class Model {
     }
 
     private func watch(_ g: Roster.Gateway) async {
-        var showing: [AppRequest] = [] // a new watch shows all again
+        var showing = Shown() // a new watch shows all again
         while !Task.isCancelled {
             guard let book else { return }
             do {
@@ -362,22 +375,22 @@ class Model {
                 // A gateway answers at once when the app says that it has nothing. So
                 // the first call shows quickly if the gateway is there.
                 let has = reach[g.name] == .online ? book.chain.newest.hash : nil
-                let answer = try await client.pull(has: has, policy: policies[g.name]?.tag, showing: showing.map(\.nonce), ends: ends)
+                let answer = try await client.pull(has: has, policy: policies[g.name]?.tag, showing: showing, ends: ends)
                 if Task.isCancelled { return }
-                showing = answer.requests
+                showing = Shown(answer)
                 if let p = answer.policy { policies[g.name] = p }
                 programs[g.name] = answer.program
-                requests[g.name] = showing
+                requests[g.name] = answer.requests
                 await answered(g, answer, client)
                 let met = try await meet(answer.roster ?? [], client, g)
                 await settlePolicy(g, client)
                 if met { continue }
             } catch is Refused {
                 if Task.isCancelled { return }
-                (reach[g.name], requests[g.name], showing) = (.refused, [], [])
+                (reach[g.name], requests[g.name], showing) = (.refused, [], Shown())
             } catch {
                 if Task.isCancelled { return }
-                (reach[g.name], requests[g.name], showing) = (.failed(error.localizedDescription), [], [])
+                (reach[g.name], requests[g.name], showing) = (.failed(error.localizedDescription), [], Shown())
             }
             try? await Task.sleep(for: .seconds(3))
         }

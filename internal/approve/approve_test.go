@@ -332,6 +332,30 @@ func TestOpPageCarriesTheChallengeAndCredentials(t *testing.T) {
 	}
 }
 
+func TestThePagesSayIfACommandWaits(t *testing.T) {
+	f, h := setup()
+	ago := func(d time.Duration) int64 { return time.Now().Add(-d).Unix() }
+	const none = "No command waits now. Your tap lets the next try in. The last try was "
+	for _, c := range []struct {
+		wait *RequestWait
+		want string
+	}{
+		{&RequestWait{Calls: 2, Tried: ago(time.Hour)}, "A command waits for you now."},
+		{&RequestWait{Tried: ago(5 * time.Second)}, none + "less than a minute ago."},
+		{&RequestWait{Tried: ago(65 * time.Second)}, none + "1 minute ago."},
+		{&RequestWait{Tried: ago(4*time.Minute + 5*time.Second)}, none + "4 minutes ago."},
+		{nil, ""},
+	} {
+		f.pending[0].Wait = c.wait
+		for _, path := range []string{"/", "/op/" + f.pending[0].Nonce} {
+			page := do(h, "GET", path, phone, "", "").Body.String()
+			if c.want == "" && strings.Contains(page, "command waits") || !strings.Contains(page, c.want) {
+				t.Errorf("%s with %+v: %s", path, c.wait, page)
+			}
+		}
+	}
+}
+
 func TestAssetsAreServed(t *testing.T) {
 	_, h := setup()
 	if w := do(h, "GET", "/app.js", phone, "", ""); w.Code != 200 || !strings.Contains(w.Body.String(), "navigator.credentials.get") {

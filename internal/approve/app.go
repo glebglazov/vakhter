@@ -45,12 +45,18 @@ type PullRequest struct {
 	// Policy is the tag of the newest AppPolicy that the app got from this
 	// gateway; empty: none yet.
 	Policy string `json:"policy,omitempty"`
+	// Waits is the Waits of the last PullAnswer from this gateway. Empty: that
+	// answer had none, or the app is an old one.
+	Waits string `json:"waits,omitempty"`
 }
 
 // PullAnswer is what the app must show now.
 type PullAnswer struct {
 	Roster   []approval.Signed `json:"roster,omitempty"` // the versions after the one that the app has
 	Requests []AppRequest      `json:"requests"`         // all that wait, not only the new ones
+	// Waits is a tag that changes when a RequestWait in Requests says something
+	// else to the owner. Empty: no request has one.
+	Waits string `json:"waits,omitempty"`
 	// Notices: this gateway sends notices through Apple, so it wants the push
 	// address of the app.
 	Notices bool `json:"notices,omitempty"`
@@ -143,6 +149,18 @@ type AppRequest struct {
 	// Release: an iPhone or iPad signs a release with this content. No other
 	// approval counts.
 	Release *ReleaseOffer `json:"release,omitempty"`
+
+	// Wait is nil for an operation that is no approval on use, and from an old
+	// vakhter. The app does not sign it: it changes while the request is open.
+	Wait *RequestWait `json:"wait,omitempty"`
+}
+
+// RequestWait says if the tap of the owner lets a command go on now, or only the
+// next try. The request of an approval on use stays open after its call got
+// the 403.
+type RequestWait struct {
+	Calls int   `json:"calls"` // the calls that wait now
+	Tried int64 `json:"tried"` // when the last call came, in Unix seconds
 }
 
 // How a request ended.

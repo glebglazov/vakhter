@@ -220,6 +220,11 @@ call goes through. When you do not, the call gets 403, and the request stays
 open on the phone for 10 minutes. A retry in that time sends no new request,
 and a retry after you approve goes through.
 
+The request says if a command waits for you now. When none waits, it says so and
+shows the time of the last try: your tap then lets the next try in. The apps
+change this line by themselves. The approval page shows it as it was when the
+page loaded.
+
 With the mark `command`, the request ends when its command ends, because an
 approval lets no other command through. The gateway sees the end about one
 second later. When it cannot see the command, the request ends after the last

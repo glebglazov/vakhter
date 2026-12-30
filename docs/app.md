@@ -219,17 +219,20 @@ its link. A tap there changes the policy of that gateway only.
 A request is a card, with the most important fact first:
 
 1. The program that asks and the computer, and the time that is left.
-2. The name of the work, from `VAKHTER_LABEL` or `VAKHTER_LABEL_COMMAND`.
-3. The access: the title of the secret, and below it the exact name and the call.
-4. The reason, in quotation marks.
-5. The whole command, with its lines, and its folder. When it is longer than 4,000
+2. For an approval on use: if a command waits for you now. When none waits, your
+   tap lets the next try in, and the card shows the time of the last try.
+3. The name of the work, from `VAKHTER_LABEL` or `VAKHTER_LABEL_COMMAND`.
+4. The access: the title of the secret, and below it the exact name and the call.
+5. The reason, in quotation marks.
+6. The whole command, with its lines, and its folder. When it is longer than 4,000
    characters, a line says how many are missing.
-6. A line that says which of these facts nobody checked.
-7. **Details**: the caller in the policy, the session and the ask rule.
-8. What an approval gives, and for how long.
+7. A line that says which of these facts nobody checked.
+8. **Details**: the caller in the policy, the session and the ask rule.
+9. What an approval gives, and for how long.
 
 The app writes the card from the facts that it gets, and your approval signs the
-same facts.
+same facts. It does not sign if a command waits, because this changes while you
+read. The card goes away when its time ends.
 
 ## Close an open access
 

@@ -12,7 +12,7 @@
 </head>
 <body><main>
 <h1>Waiting for you</h1>
-{{range .Pending}}<a class="card" href="/op/{{.Nonce}}"><div class="text">{{.Text}}</div><p class="muted">{{.Left}}</p></a>
+{{range .Pending}}<a class="card" href="/op/{{.Nonce}}"><div class="text">{{.Text}}</div>{{with .Wait}}<p>{{.}}</p>{{end}}<p class="muted">{{.Left}}</p></a>
 {{else}}<p class="muted">Nothing is waiting.</p>
 {{end}}
 <section id="notices" data-vapid="{{.VAPID}}"{{if not .VAPID}} hidden{{end}}>

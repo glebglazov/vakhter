@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,10 @@ const (
 	// pullWait is how long a pull stays open with nothing new. It is below
 	// the time that the approval page gives one answer.
 	pullWait = 25 * time.Second
+	// waitsPause is how long a pull stays open at least, when only who waits
+	// changes. Without it, a command that calls and leaves again and again would
+	// make each app pull as fast as the network lets it.
+	waitsPause = time.Second
 )
 
 // appCalls is what the calls of apps share.
@@ -180,7 +185,9 @@ func (s *Server) pull(ctx context.Context, by approval.KeyID, body json.RawMessa
 	s.apps.mu.Unlock()
 	timer := time.NewTimer(s.cfg.PullWait)
 	defer timer.Stop()
-	for waited := false; ; {
+	pause := time.NewTimer(waitsPause)
+	defer pause.Stop()
+	for waited, paused := false, false; ; {
 		// Taken before the look, so that a change after the look ends the wait.
 		changed := s.apps.next()
 		held := s.rosters.held.Load()
@@ -188,6 +195,7 @@ func (s *Server) pull(ctx context.Context, by approval.KeyID, body json.RawMessa
 			return approve.PullAnswer{}, errNotOnRoster
 		}
 		out := approve.PullAnswer{Roster: held.after(has.Roster), Requests: s.appRequests(), Notices: s.apple.ready(), NoticeKey: s.wantsNoticeKey(), Welcome: welcome, Program: s.programState()}
+		out.Waits = waitsTag(out.Requests)
 		p, err := s.appPolicy()
 		if err != nil {
 			s.logf("app: the policy: %v", err)
@@ -199,20 +207,40 @@ func (s *Server) pull(ctx context.Context, by approval.KeyID, body json.RawMessa
 			nonces = append(nonces, r.Nonce)
 		}
 		slices.Sort(nonces)
-		// An app from before policy versions gives no tag, and would ask again
-		// at once if that ended the wait.
+		// An old app gives no tag for the policy or for who waits, and would ask
+		// again at once if that ended the wait.
 		newPolicy := has.Policy != "" && out.Policy != nil
-		if waited || newPolicy || len(out.Roster) > 0 || !slices.Equal(nonces, has.Requests) {
+		newWaits := has.Waits != "" && out.Waits != has.Waits && paused
+		if waited || newPolicy || newWaits || len(out.Roster) > 0 || !slices.Equal(nonces, has.Requests) {
 			return out, nil
 		}
 		select {
 		case <-changed:
+		case <-pause.C:
+			paused = true
 		case <-timer.C:
 			waited = true
 		case <-ctx.Done():
 			return approve.PullAnswer{}, ctx.Err()
 		}
 	}
+}
+
+// waitsTag gives the PullAnswer.Waits of these requests. It needs no nonces,
+// because a pull compares those too. With a call that waits, the owner sees
+// neither the number nor the last try, so these do not count.
+func waitsTag(requests []approve.AppRequest) string {
+	var tag []string
+	for _, r := range requests {
+		switch {
+		case r.Wait == nil:
+		case r.Wait.Calls > 0:
+			tag = append(tag, "now")
+		default:
+			tag = append(tag, strconv.FormatInt(r.Wait.Tried, 10))
+		}
+	}
+	return strings.Join(tag, " ")
 }
 
 // after gives the versions that come after the one with this hash: all of them
@@ -230,7 +258,7 @@ func (s *Server) appRequests() []approve.AppRequest {
 	out := []approve.AppRequest{}
 	for _, p := range s.pending {
 		if !p.isProven && now.Before(p.expires) && slices.Contains(p.accepts, policy.App) {
-			out = append(out, approve.AppRequest{Nonce: p.nonce, Text: p.text, Expires: p.expires.Unix(), Policy: p.offer, Release: p.release, Ask: p.ask})
+			out = append(out, approve.AppRequest{Nonce: p.nonce, Text: p.text, Expires: p.expires.Unix(), Policy: p.offer, Release: p.release, Ask: p.ask, Wait: p.wait()})
 		}
 	}
 	slices.SortFunc(out, func(a, b approve.AppRequest) int {

@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
@@ -29,6 +30,7 @@ type Pending struct {
 	Nonce   string // base64url of the challenge
 	Text    string // the gateway's own words
 	Expires time.Time
+	Wait    *RequestWait // nil: the operation is no approval on use
 }
 
 // Enrollment is an open invitation to enroll a passkey.
@@ -252,6 +254,7 @@ func b64All(in [][]byte) []string {
 type view struct {
 	Pending     []pendingView
 	Text        string
+	Wait        string // empty: the operation is no approval on use
 	Nonce       string
 	ID          string
 	Party       string
@@ -264,7 +267,7 @@ type view struct {
 }
 
 type pendingView struct {
-	Nonce, Text, Left string
+	Nonce, Text, Wait, Left string
 }
 
 func (s *server) render(w http.ResponseWriter, name string, v view) {
@@ -286,6 +289,26 @@ func timeLeft(t time.Time) string {
 	return d.Truncate(time.Minute).String() + " left"
 }
 
+// waitText says if a command waits at the time of the load. The last try is an age
+// and not a clock time, because the gateway can be in another time zone than the
+// phone.
+func waitText(r *RequestWait) string {
+	switch {
+	case r == nil:
+		return ""
+	case r.Calls > 0:
+		return "A command waits for you now."
+	}
+	ago := "less than a minute"
+	switch m := int(time.Since(time.Unix(r.Tried, 0)) / time.Minute); {
+	case m == 1:
+		ago = "1 minute"
+	case m > 1:
+		ago = strconv.Itoa(m) + " minutes"
+	}
+	return "No command waits now. Your tap lets the next try in. The last try was " + ago + " ago."
+}
+
 func timeoutMs(t time.Time) int {
 	ms := int(time.Until(t) / time.Millisecond)
 	return max(ms, 1000)
@@ -294,7 +317,7 @@ func timeoutMs(t time.Time) int {
 func (s *server) list(w http.ResponseWriter, r *http.Request) {
 	v := view{VAPID: b64(s.b.VAPIDPublic())}
 	for _, p := range s.b.Pending() {
-		v.Pending = append(v.Pending, pendingView{p.Nonce, p.Text, timeLeft(p.Expires)})
+		v.Pending = append(v.Pending, pendingView{p.Nonce, p.Text, waitText(p.Wait), timeLeft(p.Expires)})
 	}
 	s.render(w, "list.html", v)
 }
@@ -320,7 +343,7 @@ func (s *server) op(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, "op.html", view{
-		Text: p.Text, Nonce: p.Nonce, Party: s.b.Party().ID,
+		Text: p.Text, Wait: waitText(p.Wait), Nonce: p.Nonce, Party: s.b.Party().ID,
 		Challenge: b64(challenge), Timeout: timeoutMs(p.Expires),
 		Credentials: b64All(s.b.Credentials()),
 	})
