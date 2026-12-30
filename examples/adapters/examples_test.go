@@ -4,6 +4,8 @@ package adapters
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
@@ -13,6 +15,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"math/big"
 	"net/http"
 	"net/url"
 	"os"
@@ -126,6 +129,87 @@ func TestGitHubAppExchangesASignedJWTForAnInstallationToken(t *testing.T) {
 	}
 }
 
+func TestAppStoreConnectSignsAShortJWTForEachCall(t *testing.T) {
+	prog := compile(t, "app-store-connect")
+	b64 := base64.RawURLEncoding.EncodeToString
+	unsigned := b64([]byte(`{"alg":"ES256","typ":"JWT","kid":"vakhter"}`)) + "." + b64([]byte(`{"exp":1700003600,"gateway_token":"vkt_abc~i7f3a#team"}`)) + ".AA"
+	find := func(auth string) (string, bool) {
+		t.Helper()
+		req := &adapter.Request{Method: "GET", Host: "api.appstoreconnect.apple.com", Path: "/v1/apps", Header: http.Header{"Authorization": {auth}}}
+		token, ok, err := prog.FindToken(context.Background(), req, clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token, ok
+	}
+	for _, auth := range []string{"Bearer " + unsigned, "Bearer vkt_abc~i7f3a#team"} {
+		if token, ok := find(auth); !ok || token != "vkt_abc~i7f3a#team" {
+			t.Fatalf("%q gave the token %q %v", auth, token, ok)
+		}
+	}
+	// A real JWT of another key holds no gateway token.
+	for _, auth := range []string{"Basic abc", "Bearer " + b64([]byte(`{}`)) + "." + b64([]byte(`{"iss":"x"}`)) + ".AA"} {
+		if token, ok := find(auth); ok {
+			t.Fatalf("%q gave the token %q", auth, token)
+		}
+	}
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := adapter.Secret{
+		Value:  string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
+		Values: map[string]string{"key_id": "KEYID12345", "issuer_id": "11111111-2222-3333-4444-555555555555"},
+	}
+	req := &adapter.Request{Method: "POST", Host: "api.appstoreconnect.apple.com", Path: "/v1/buildUploads", Header: http.Header{"Authorization": {"Bearer " + unsigned}}}
+	written, err := prog.Apply(context.Background(), req, secret, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := req.Header.Get("Authorization")
+	for _, want := range []string{auth, strings.TrimPrefix(auth, "Bearer ")} {
+		if !slices.Contains(written, want) {
+			t.Fatalf("the scrub list lacks %q", want)
+		}
+	}
+	parts := strings.Split(strings.TrimPrefix(auth, "Bearer "), ".")
+	if len(parts) != 3 {
+		t.Fatalf("Authorization %q", auth)
+	}
+	decode := func(part string) map[string]any {
+		t.Helper()
+		raw, err := base64.RawURLEncoding.DecodeString(part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	if h := decode(parts[0]); h["alg"] != "ES256" || h["kid"] != "KEYID12345" || h["typ"] != "JWT" {
+		t.Fatalf("header %v", h)
+	}
+	c := decode(parts[1])
+	if len(c) != 4 || c["iss"] != secret.Values["issuer_id"] || c["aud"] != "appstoreconnect-v1" || c["iat"] != float64(1_700_000_000) || c["exp"] != float64(1_700_000_120) {
+		t.Fatalf("claims %v", c)
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil || len(sig) != 64 {
+		t.Fatalf("signature of %d bytes: %v", len(sig), err)
+	}
+	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	if !ecdsa.Verify(&key.PublicKey, sum[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
+		t.Fatal("the JWT does not verify")
+	}
+}
+
 func TestTheExamplesLoadAsAdaptersOfAPolicy(t *testing.T) {
 	doc := `tools:
   exchange:
@@ -144,21 +228,31 @@ func TestTheExamplesLoadAsAdaptersOfAPolicy(t *testing.T) {
         with:
           app_id: op://Gateway/github-app/app-id
           installation_id: op://Gateway/github-app/installation-id
+  app-store-connect:
+    hosts: [api.appstoreconnect.apple.com]
+    adapter: app-store-connect
+    secrets:
+      team:
+        reference: op://Gateway/app-store-connect/private-key
+        with:
+          key_id: op://Gateway/app-store-connect/key-id
+          issuer_id: op://Gateway/app-store-connect/issuer-id
 callers:
-  gleb: {kind: human, grants: {exchange: you, github-app: you}}
+  gleb: {kind: human, grants: {exchange: you, github-app: you, app-store-connect: team}, ask: {app-store-connect/team: command}}
 `
 	p, err := policy.LoadFiles(map[string][]byte{
-		"all.yaml":                 []byte(doc),
-		"adapters/hmac-query.star": source(t, "hmac-query"),
-		"adapters/github-app.star": source(t, "github-app"),
+		"all.yaml":                        []byte(doc),
+		"adapters/hmac-query.star":        source(t, "hmac-query"),
+		"adapters/github-app.star":        source(t, "github-app"),
+		"adapters/app-store-connect.star": source(t, "app-store-connect"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Adapters) != 2 {
+	if len(p.Adapters) != 3 {
 		t.Fatalf("adapters %+v", p.Adapters)
 	}
-	for _, name := range []string{"hmac-query", "github-app"} {
+	for _, name := range []string{"hmac-query", "github-app", "app-store-connect"} {
 		if a, ok := p.Adapter(name); !ok || a.Program == nil {
 			t.Fatalf("adapter %s did not load", name)
 		}
