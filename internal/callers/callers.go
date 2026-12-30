@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"time"
 )
@@ -22,6 +23,15 @@ var (
 )
 
 const tokenPrefix = "vkt_"
+
+var tokenText = regexp.MustCompile(tokenPrefix + `[A-Za-z0-9_-]+`)
+
+// Redact makes the words of a caller safe to log: a shell puts the token of a
+// variable in the command line, as in curl -H "Authorization: Bearer $TOKEN".
+// Each gateway token in text, also one that was cut, becomes vkt_[vakhter].
+func Redact(text string) string {
+	return tokenText.ReplaceAllLiteralString(text, tokenPrefix+"[vakhter]")
+}
 
 // slideStep is how far a sliding token's end must move before the store
 // writes it to the file: a token in use costs at most one write a minute.

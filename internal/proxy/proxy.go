@@ -434,8 +434,9 @@ type denial struct {
 // loaded secret, and ask for an approval when the grant is marked for one.
 // The forward proxy, the AWS credentials endpoint and the SSH sign endpoint
 // call it (the last in its two steps, identify and useGrant), so they cannot
-// differ. It fills the caller, secret, outcome and reason of entry. The call
-// asks for approval as method, host and path.
+// differ. It fills the caller, secret, outcome and reason of entry,
+// and the command of a call that used an approval. The call asks for approval
+// as method, host and path.
 func (g *Gateway) authorize(r *http.Request, state State, tool policy.Tool, word tokenWord, host, path string, entry *audit.Entry) (grant, *denial) {
 	h, denied := g.identify(state, word.Token, entry)
 	if denied != nil {
@@ -534,8 +535,10 @@ func (g *Gateway) useGrant(ctx context.Context, state State, h holder, tool poli
 		r.Approval = approval
 		asks = append(asks, r)
 	}
+	var use Use // each ask of the call has the same intent, so the same use
 	for _, r := range asks {
-		if err := g.requireApproval(ctx, r); err != nil {
+		var err error
+		if use, err = g.requireApproval(ctx, r); err != nil {
 			entry.Outcome, entry.Status = audit.Refused, http.StatusForbidden
 			var body string
 			entry.Reason, body = approvalRefusal(err, r)
@@ -544,6 +547,7 @@ func (g *Gateway) useGrant(ctx context.Context, state State, h holder, tool poli
 	}
 	if len(asks) > 0 {
 		entry.Reason = "approval on use"
+		entry.Command, entry.Because = use.Command, use.Reason
 		if asks[0].Rule != "" {
 			entry.Reason += " for ask rule " + asks[0].Rule
 		}
@@ -551,9 +555,9 @@ func (g *Gateway) useGrant(ctx context.Context, state State, h holder, tool poli
 	return grant{who: who, id: id, secret: held}, nil
 }
 
-func (g *Gateway) requireApproval(ctx context.Context, r UseRequest) error {
+func (g *Gateway) requireApproval(ctx context.Context, r UseRequest) (Use, error) {
 	if g.Approver == nil {
-		return ErrCannotAsk
+		return Use{}, ErrCannotAsk
 	}
 	return g.Approver.Require(ctx, r)
 }

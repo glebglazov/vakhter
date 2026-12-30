@@ -94,7 +94,7 @@ func TestResetTakesTheAppsAwayAndKeepsThePolicy(t *testing.T) {
 		t.Errorf("the old roster came back: %v", err)
 	}
 	// Nobody can approve, and a new phone can pair.
-	if err := r.srv.Require(context.Background(), useRequest("tok-aaaa", policy.ApprovalFor(time.Minute))); err == nil || !strings.Contains(err.Error(), "nobody can approve") {
+	if err := requireErr(r.srv, context.Background(), useRequest("tok-aaaa", policy.ApprovalFor(time.Minute))); err == nil || !strings.Contains(err.Error(), "nobody can approve") {
 		t.Errorf("a call after the reset: %v", err)
 	}
 	b := newApp(p)

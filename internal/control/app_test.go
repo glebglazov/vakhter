@@ -272,7 +272,7 @@ func TestAnAppApprovesACallWithNoPasskey(t *testing.T) {
 	}
 	used := make(chan error, 1)
 	go func() {
-		used <- r.srv.Require(context.Background(), useRequest("tok-aaaa", policy.ApprovalFor(10*time.Minute)))
+		used <- requireErr(r.srv, context.Background(), useRequest("tok-aaaa", policy.ApprovalFor(10*time.Minute)))
 	}()
 	got := <-pulled
 	if len(got.Requests) != 1 || !strings.Contains(got.Requests[0].Text, "coding asks for openai/work") {

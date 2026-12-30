@@ -41,11 +41,15 @@ const IntentHeader = "Vakhter-Intent"
 // vakhter aws credentials send it when they register the intent.
 const ReasonVar = "VAKHTER_REASON"
 
-// Approver decides whether a token may use a marked grant now. It returns nil
-// when the token holds a live approval or gets one while it waits, and one of
-// the errors below otherwise. It never returns after ctx ends.
+// Use is what the command of an approved call said about itself, for the audit
+// entry of the call. It is empty when the call carries no intent.
+type Use struct{ Command, Reason string }
+
+// Approver decides whether a token may use a marked grant now. It returns the
+// use when the token holds a live approval or gets one while it waits, and one
+// of the errors below otherwise. It never returns after ctx ends.
 type Approver interface {
-	Require(ctx context.Context, r UseRequest) error
+	Require(ctx context.Context, r UseRequest) (Use, error)
 }
 
 var (

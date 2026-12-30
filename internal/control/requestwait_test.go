@@ -28,7 +28,7 @@ func TestAnAppHearsIfACommandWaits(t *testing.T) {
 	p, r, url, a := pairedMac(t, longPull, func(c *Config) { c.UseWait = 1500 * time.Millisecond })
 	mac, use := p.macKey.Public(), useRequest("tok-aaaa", policy.ApprovalFor(time.Hour))
 	got := make(chan error, 1)
-	call := func() { got <- r.srv.Require(context.Background(), use) }
+	call := func() { got <- requireErr(r.srv, context.Background(), use) }
 	// next is the answer that comes when the app shows what the last one said.
 	last := approve.PullAnswer{}
 	next := func() approve.AppRequest {
@@ -138,7 +138,7 @@ func TestAChangeOfWhoWaitsSendsNoNotice(t *testing.T) {
 	h := newAppleHub(t, noPasskey, func(c *Config) { c.UseWait, c.AskWait = 50*time.Millisecond, time.Minute })
 	use := useRequest("tok-aaaa", policy.ApprovalFor(time.Hour))
 	for range 3 {
-		if err := h.mac.srv.Require(context.Background(), use); !errors.Is(err, proxy.ErrWaiting) {
+		if err := requireErr(h.mac.srv, context.Background(), use); !errors.Is(err, proxy.ErrWaiting) {
 			t.Fatal(err)
 		}
 	}
@@ -158,7 +158,7 @@ func TestTheApprovalPageSaysIfACommandWaits(t *testing.T) {
 	ctx, leave := context.WithCancel(context.Background())
 	defer leave()
 	done := make(chan error, 1)
-	go func() { done <- r.srv.Require(ctx, useRequest("tok-aaaa", policy.ApprovalFor(time.Hour))) }()
+	go func() { done <- requireErr(r.srv, ctx, useRequest("tok-aaaa", policy.ApprovalFor(time.Hour))) }()
 	nonce := r.onePending().Nonce
 	says := func(want string) {
 		t.Helper()

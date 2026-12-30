@@ -16,7 +16,7 @@ func TestTheHoldOfAnAskRuleCoversOnlyThatRule(t *testing.T) {
 	ruleA := useRequest("tok-aaaa", policy.ApprovalFor(10*time.Minute))
 	ruleA.Rule, ruleA.Path = "POST /orgs/*/repos", "/orgs/x/repos"
 	done := make(chan error, 1)
-	go func() { done <- r.srv.Require(context.Background(), ruleA) }()
+	go func() { done <- requireErr(r.srv, context.Background(), ruleA) }()
 	p := r.onePending()
 	for _, want := range []string{"Call: POST api.openai.com/orgs/x/repos\nAsk rule: POST /orgs/*/repos\n", "may use openai/work for the calls of this rule for 10m."} {
 		if !strings.Contains(p.Text, want) {
@@ -27,13 +27,13 @@ func TestTheHoldOfAnAskRuleCoversOnlyThatRule(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if err := r.srv.Require(context.Background(), ruleA); err != nil {
+	if err := requireErr(r.srv, context.Background(), ruleA); err != nil {
 		t.Fatalf("rule A again: %v", err)
 	}
 
 	ruleB := ruleA
 	ruleB.Rule = "POST /user/repos"
-	go func() { done <- r.srv.Require(context.Background(), ruleB) }()
+	go func() { done <- requireErr(r.srv, context.Background(), ruleB) }()
 	r.approveOnPhone(r.onePending())
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestTheHoldOfAnAskRuleCoversOnlyThatRule(t *testing.T) {
 
 	whole := ruleA
 	whole.Rule = ""
-	go func() { done <- r.srv.Require(context.Background(), whole) }()
+	go func() { done <- requireErr(r.srv, context.Background(), whole) }()
 	r.onePending()
 
 	log := r.auditText()

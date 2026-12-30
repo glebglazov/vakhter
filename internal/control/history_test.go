@@ -55,7 +55,7 @@ func TestTheHistoryTellsWhoApprovedAndWhatEnded(t *testing.T) {
 		t.Helper()
 		used := make(chan error, 1)
 		go func() {
-			used <- r.srv.Require(context.Background(), useRequest(token, policy.ApprovalFor(10*time.Minute)))
+			used <- requireErr(r.srv, context.Background(), useRequest(token, policy.ApprovalFor(10*time.Minute)))
 		}()
 		got := a.pull(url, mac, approve.PullRequest{Roster: a.now.Hash()})
 		if len(got.Requests) != 1 {

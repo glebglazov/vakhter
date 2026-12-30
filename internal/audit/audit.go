@@ -1,7 +1,8 @@
 // Package audit owns the audit log: one JSON line for each API call and each
 // SSH signature, and one for each policy reload, token issue and token revoke, and for each
 // request on the control socket, with the peer's uid and pid. An Entry has no field
-// for a header value, so a secret or a gateway token cannot get in.
+// for a header value, so no secret or gateway token of a call gets in. The
+// words of a caller can hold a gateway token, so Write takes it out of them.
 package audit
 
 import (
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/glebglazov/vakhter/internal/callers"
 	"github.com/glebglazov/vakhter/internal/policy"
 )
 
@@ -52,8 +54,8 @@ type Entry struct {
 	Method     string
 	Path       string // without the query string
 	Namespace  string // the sshsig namespace of an SSH signature, such as git
-	Command    string // of an approval on use: the command line of the intent
-	Because    string // of an approval on use: the reason that the caller gave, not checked
+	Command    string // of an approval on use, and of a call that used one: the command line of the intent
+	Because    string // beside Command: the reason that the caller gave, not checked
 	Status     int
 	Outcome    Outcome
 	Reason     string
@@ -108,7 +110,7 @@ func Open(path string) (*Log, error) {
 func (l *Log) Write(e Entry) {
 	out := line{
 		Time: e.Time.UTC(), Caller: e.Caller, CallerKind: e.CallerKind, Secret: e.Secret, Token: e.Token, Session: e.Session, Tool: e.Tool,
-		Host: e.Host, Method: e.Method, Path: e.Path, Namespace: e.Namespace, Command: e.Command, Because: e.Because, Status: e.Status,
+		Host: e.Host, Method: e.Method, Path: e.Path, Namespace: e.Namespace, Command: callers.Redact(e.Command), Because: callers.Redact(e.Because), Status: e.Status,
 		Outcome: e.Outcome, Reason: e.Reason, DurationMS: e.Duration.Milliseconds(), Changes: e.Changes,
 		Peer: e.Peer, Op: e.Op,
 	}

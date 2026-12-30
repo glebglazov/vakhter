@@ -24,6 +24,12 @@ func useRequest(token string, window policy.Approval) proxy.UseRequest {
 	}
 }
 
+// requireErr is Require for a test that looks only at whether the call goes on.
+func requireErr(s *Server, ctx context.Context, q proxy.UseRequest) error {
+	_, err := s.Require(ctx, q)
+	return err
+}
+
 // onePending waits for exactly one operation on the approval page.
 func (r *rig) onePending() approve.Pending {
 	r.t.Helper()
@@ -49,7 +55,7 @@ func TestACallHoldsUntilThePhoneApprovesAndThenTheTokenHoldsTheGrant(t *testing.
 	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
 	req := useRequest("tok-aaaa", policy.ApprovalFor(10*time.Minute))
 	got := make(chan error, 1)
-	go func() { got <- r.srv.Require(context.Background(), req) }()
+	go func() { got <- requireErr(r.srv, context.Background(), req) }()
 
 	p := r.onePending()
 	for _, want := range []string{"coding asks for openai/work", "Session: 5f1c-b2", "POST api.openai.com/v1/responses", "for 10m"} {
@@ -68,7 +74,7 @@ func TestACallHoldsUntilThePhoneApprovesAndThenTheTokenHoldsTheGrant(t *testing.
 	}
 
 	// The token holds the grant now: no new request, no wait.
-	if err := r.srv.Require(context.Background(), req); err != nil {
+	if err := requireErr(r.srv, context.Background(), req); err != nil {
 		t.Fatalf("second call: %v", err)
 	}
 	if n := len(r.srv.Pending()); n != 0 {
@@ -77,7 +83,7 @@ func TestACallHoldsUntilThePhoneApprovesAndThenTheTokenHoldsTheGrant(t *testing.
 	// Another token has no approval.
 	other := make(chan error, 1)
 	go func() {
-		other <- r.srv.Require(context.Background(), useRequest("tok-bbbb", policy.ApprovalFor(10*time.Minute)))
+		other <- requireErr(r.srv, context.Background(), useRequest("tok-bbbb", policy.ApprovalFor(10*time.Minute)))
 	}()
 	r.onePending()
 
@@ -93,13 +99,13 @@ func TestAnApprovalEndsWhenItsWindowEnds(t *testing.T) {
 	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
 	req := useRequest("tok-aaaa", policy.ApprovalFor(150*time.Millisecond))
 	done := make(chan error, 1)
-	go func() { done <- r.srv.Require(context.Background(), req) }()
+	go func() { done <- requireErr(r.srv, context.Background(), req) }()
 	r.approveOnPhone(r.onePending())
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(200 * time.Millisecond)
-	go func() { done <- r.srv.Require(context.Background(), req) }()
+	go func() { done <- requireErr(r.srv, context.Background(), req) }()
 	r.onePending() // asked again
 }
 
@@ -108,27 +114,27 @@ func TestTheSessionWindowEndsWithTheToken(t *testing.T) {
 	req := useRequest("tok-aaaa", policy.ApprovalSession)
 	req.TokenEnds = time.Now().Add(200 * time.Millisecond)
 	done := make(chan error, 1)
-	go func() { done <- r.srv.Require(context.Background(), req) }()
+	go func() { done <- requireErr(r.srv, context.Background(), req) }()
 	r.approveOnPhone(r.onePending())
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if err := r.srv.Require(context.Background(), req); err != nil {
+	if err := requireErr(r.srv, context.Background(), req); err != nil {
 		t.Fatalf("before the token ends: %v", err)
 	}
 	time.Sleep(250 * time.Millisecond)
-	go func() { done <- r.srv.Require(context.Background(), req) }()
+	go func() { done <- requireErr(r.srv, context.Background(), req) }()
 	r.onePending()
 }
 
 func TestACallThatTimesOutLeavesTheRequestOpenForTheRetry(t *testing.T) {
 	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 80 * time.Millisecond; c.AskWait = 2 * time.Second })
 	req := useRequest("tok-aaaa", policy.ApprovalFor(time.Hour))
-	if err := r.srv.Require(context.Background(), req); !errors.Is(err, proxy.ErrWaiting) {
+	if err := requireErr(r.srv, context.Background(), req); !errors.Is(err, proxy.ErrWaiting) {
 		t.Fatalf("err = %v", err)
 	}
 	p := r.onePending() // still there after the call gave up
-	if err := r.srv.Require(context.Background(), req); !errors.Is(err, proxy.ErrWaiting) {
+	if err := requireErr(r.srv, context.Background(), req); !errors.Is(err, proxy.ErrWaiting) {
 		t.Fatalf("retry before the approval: %v", err)
 	}
 	if n := len(r.srv.Pending()); n != 1 {
@@ -138,7 +144,7 @@ func TestACallThatTimesOutLeavesTheRequestOpenForTheRetry(t *testing.T) {
 	// The approval is recorded by the request, not by a call that waits.
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		err := r.srv.Require(context.Background(), req)
+		err := requireErr(r.srv, context.Background(), req)
 		if err == nil {
 			break
 		}
@@ -155,7 +161,7 @@ func TestCallsOfOneTokenAndGrantShareOneRequest(t *testing.T) {
 	errs := make(chan error, 5)
 	for range 5 {
 		wg.Add(1)
-		go func() { defer wg.Done(); errs <- r.srv.Require(context.Background(), req) }()
+		go func() { defer wg.Done(); errs <- requireErr(r.srv, context.Background(), req) }()
 	}
 	p := r.onePending()
 	time.Sleep(100 * time.Millisecond)
@@ -178,7 +184,7 @@ func TestCallsOfOneTokenAndGrantShareOneRequest(t *testing.T) {
 func TestAnUnansweredRequestEndsAtItsOwnExpiryAndTheNextCallAsksAgain(t *testing.T) {
 	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 5 * time.Second; c.AskWait = 150 * time.Millisecond })
 	req := useRequest("tok-aaaa", policy.ApprovalFor(time.Hour))
-	if err := r.srv.Require(context.Background(), req); !errors.Is(err, proxy.ErrExpired) {
+	if err := requireErr(r.srv, context.Background(), req); !errors.Is(err, proxy.ErrExpired) {
 		t.Fatalf("err = %v", err)
 	}
 	r.waitPendingEmpty()
@@ -191,7 +197,7 @@ func TestAnUnansweredRequestEndsAtItsOwnExpiryAndTheNextCallAsksAgain(t *testing
 
 func TestNoApprovalCanBeAskedWithoutThePage(t *testing.T) {
 	r := newRig(t, defaultFiles(), func(c *Config) { c.Party = proofPartyOff() })
-	err := r.srv.Require(context.Background(), useRequest("tok-aaaa", policy.ApprovalFor(time.Hour)))
+	err := requireErr(r.srv, context.Background(), useRequest("tok-aaaa", policy.ApprovalFor(time.Hour)))
 	if !errors.Is(err, proxy.ErrCannotAsk) {
 		t.Fatalf("err = %v", err)
 	}
@@ -225,7 +231,7 @@ func agentRequest(token string) proxy.UseRequest {
 
 func TestAnAgentThatGivesNoReasonIsRefusedAndThePhoneGetsNothing(t *testing.T) {
 	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
-	err := r.srv.Require(context.Background(), agentRequest("tok-aaaa"))
+	err := requireErr(r.srv, context.Background(), agentRequest("tok-aaaa"))
 	if !errors.Is(err, proxy.ErrNoReason) {
 		t.Fatalf("err = %v, want ErrNoReason", err)
 	}
@@ -298,7 +304,7 @@ func TestAnIntentOfAnotherTokenGivesNoReason(t *testing.T) {
 	id, _ := r.srv.intents.add(intent{token: "tok-bbbb", reason: "not mine"}, time.Now())
 	req := agentRequest("tok-aaaa")
 	req.Intent = id
-	if err := r.srv.Require(context.Background(), req); !errors.Is(err, proxy.ErrNoReason) {
+	if err := requireErr(r.srv, context.Background(), req); !errors.Is(err, proxy.ErrNoReason) {
 		t.Fatalf("err = %v, want ErrNoReason", err)
 	}
 }
@@ -385,6 +391,30 @@ func TestTheCommandLineShowsAllThatAShellWouldTake(t *testing.T) {
 	}
 }
 
+func TestAUseOfAnOpenApprovalNamesItsOwnCommand(t *testing.T) {
+	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
+	first, _ := r.srv.intents.add(intent{token: "tok-aaaa", command: "ssh workbench df -h", reason: "Check the disk"}, time.Now())
+	next, _ := r.srv.intents.add(intent{token: "tok-aaaa", command: "ssh workbench du -sh /var", reason: "check the  disk"}, time.Now())
+	req := agentRequest("tok-aaaa")
+	req.Approval, req.Intent = policy.ApprovalForReason(30*time.Minute), first
+	done := make(chan proxy.Use, 1)
+	go func() {
+		use, err := r.srv.Require(context.Background(), req)
+		if err != nil {
+			t.Error(err)
+		}
+		done <- use
+	}()
+	r.approveOnPhone(r.onePending())
+	if use := <-done; use != (proxy.Use{Command: "ssh workbench df -h", Reason: "Check the disk"}) {
+		t.Errorf("the approved call: %+v", use)
+	}
+	req.Intent = next
+	if use, err := r.srv.Require(context.Background(), req); err != nil || use != (proxy.Use{Command: "ssh workbench du -sh /var", Reason: "check the  disk"}) {
+		t.Errorf("the next call: %+v, %v", use, err)
+	}
+}
+
 func TestACommandApprovalLetsOnlyThatCommandThrough(t *testing.T) {
 	r := newRig(t, defaultFiles(), func(c *Config) { c.UseWait = 3 * time.Second })
 	first, _ := r.srv.intents.add(intent{token: "tok-aaaa", command: "kubectl get ns", reason: "list namespaces"}, time.Now())
@@ -393,7 +423,7 @@ func TestACommandApprovalLetsOnlyThatCommandThrough(t *testing.T) {
 	req.Approval, req.Intent = policy.ApprovalCommand, first
 
 	done := make(chan error, 1)
-	go func() { done <- r.srv.Require(context.Background(), req) }()
+	go func() { done <- requireErr(r.srv, context.Background(), req) }()
 	p := r.onePending()
 	if !strings.Contains(p.Text, "this command may use openai/work until it ends") {
 		t.Errorf("text: %q", p.Text)
@@ -403,12 +433,12 @@ func TestACommandApprovalLetsOnlyThatCommandThrough(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A later call of the same command needs no new tap.
-	if err := r.srv.Require(context.Background(), req); err != nil {
+	if err := requireErr(r.srv, context.Background(), req); err != nil {
 		t.Fatalf("second call of the command: %v", err)
 	}
 	// Another command of the same token asks again, with its own reason.
 	req.Intent = next
-	go func() { done <- r.srv.Require(context.Background(), req) }()
+	go func() { done <- requireErr(r.srv, context.Background(), req) }()
 	if p := r.onePending(); !strings.Contains(p.Text, "clean up") {
 		t.Fatalf("text: %q", p.Text)
 	}
@@ -430,13 +460,13 @@ func TestACommandApprovalEndsWithTheCommand(t *testing.T) {
 	req.Intent, _ = r.srv.intents.add(intent{token: "tok-aaaa", command: "deploy", reason: "ship it", process: process}, time.Now())
 
 	done := make(chan error, 1)
-	ask := func() { done <- r.srv.Require(context.Background(), req) }
+	ask := func() { done <- requireErr(r.srv, context.Background(), req) }
 	go ask()
 	r.approveOnPhone(r.onePending())
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if err := r.srv.Require(context.Background(), req); err != nil {
+	if err := requireErr(r.srv, context.Background(), req); err != nil {
 		t.Fatalf("a second call while the command runs: %v", err)
 	}
 	cmd.Process.Kill()
@@ -464,7 +494,7 @@ func TestRetriesWithTheSameReasonShareOneRequest(t *testing.T) {
 		req := agentRequest("tok-aaaa")
 		req.Approval = policy.ApprovalForReason(30 * time.Minute)
 		req.Intent, _ = r.srv.intents.add(intent{token: "tok-aaaa", command: "ssh server uptime", reason: "check the server"}, time.Now())
-		return r.srv.Require(context.Background(), req)
+		return requireErr(r.srv, context.Background(), req)
 	}
 	for range 5 {
 		err := try()
@@ -498,7 +528,7 @@ func TestACommandRequestEndsWithItsCommand(t *testing.T) {
 	req := agentRequest("tok-aaaa")
 	req.Approval = policy.ApprovalCommand
 	req.Intent, _ = r.srv.intents.add(intent{token: "tok-aaaa", command: "deploy", reason: "ship it", process: process}, time.Now())
-	if err := r.srv.Require(context.Background(), req); !errors.Is(err, proxy.ErrWaiting) {
+	if err := requireErr(r.srv, context.Background(), req); !errors.Is(err, proxy.ErrWaiting) {
 		t.Fatal(err)
 	}
 	// The command runs on after its call got the 403, so a retry of it can still use a tap.
@@ -524,9 +554,9 @@ func TestARequestOfACommandThatTheGatewayCannotSeeEndsWithItsLastCall(t *testing
 	second, leaveToo := context.WithCancel(context.Background())
 	defer leaveToo()
 	done := make(chan error, 2)
-	go func() { done <- r.srv.Require(first, req) }()
+	go func() { done <- requireErr(r.srv, first, req) }()
 	r.onePending()
-	go func() { done <- r.srv.Require(second, req) }()
+	go func() { done <- requireErr(r.srv, second, req) }()
 	time.Sleep(100 * time.Millisecond) // the second call joins
 	leave()
 	<-done
@@ -555,12 +585,12 @@ func TestACommandApprovalWithNoIntentHoldsForNoLaterCall(t *testing.T) {
 	req := useRequest("tok-aaaa", policy.ApprovalCommand)
 	req.CallerKind, req.Session = policy.Human, ""
 	done := make(chan error, 1)
-	go func() { done <- r.srv.Require(context.Background(), req) }()
+	go func() { done <- requireErr(r.srv, context.Background(), req) }()
 	r.approveOnPhone(r.onePending())
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	go func() { done <- r.srv.Require(context.Background(), req) }()
+	go func() { done <- requireErr(r.srv, context.Background(), req) }()
 	r.onePending()
 }
 
@@ -577,7 +607,7 @@ func TestAReasonApprovalLetsThroughEachCommandWithTheSameReason(t *testing.T) {
 	req.Approval, req.Intent = policy.ApprovalForReason(30*time.Minute), add("kubectl get pods", "Debug the payments worker")
 
 	done := make(chan error, 1)
-	go func() { done <- r.srv.Require(context.Background(), req) }()
+	go func() { done <- requireErr(r.srv, context.Background(), req) }()
 	p := r.onePending()
 	if !strings.Contains(p.Text, "each command of this session that gives this reason may use openai/work for 30m") {
 		t.Errorf("text: %q", p.Text)
@@ -589,12 +619,12 @@ func TestAReasonApprovalLetsThroughEachCommandWithTheSameReason(t *testing.T) {
 	// Another command with the same reason, in other case and spaces, needs no
 	// new tap.
 	req.Intent = add("kubectl logs worker-1", "debug the  payments worker")
-	if err := r.srv.Require(context.Background(), req); err != nil {
+	if err := requireErr(r.srv, context.Background(), req); err != nil {
 		t.Fatalf("a command with the same reason: %v", err)
 	}
 	// A command with another reason asks again and shows that reason.
 	req.Intent = add("kubectl delete pod worker-1", "Restart the payments worker")
-	go func() { done <- r.srv.Require(context.Background(), req) }()
+	go func() { done <- requireErr(r.srv, context.Background(), req) }()
 	if p := r.onePending(); !strings.Contains(p.Text, "Restart the payments worker") {
 		t.Fatalf("text: %q", p.Text)
 	}
@@ -616,16 +646,16 @@ func TestAReasonApprovalEndsWhenItsHoldEnds(t *testing.T) {
 	req.Approval = policy.ApprovalForReason(150 * time.Millisecond)
 	req.Intent, _ = r.srv.intents.add(intent{token: "tok-aaaa", reason: "find the logs"}, time.Now())
 	done := make(chan error, 1)
-	go func() { done <- r.srv.Require(context.Background(), req) }()
+	go func() { done <- requireErr(r.srv, context.Background(), req) }()
 	r.approveOnPhone(r.onePending())
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if err := r.srv.Require(context.Background(), req); err != nil {
+	if err := requireErr(r.srv, context.Background(), req); err != nil {
 		t.Fatalf("within the hold: %v", err)
 	}
 	time.Sleep(200 * time.Millisecond)
-	go func() { done <- r.srv.Require(context.Background(), req) }()
+	go func() { done <- requireErr(r.srv, context.Background(), req) }()
 	r.onePending()
 }
 
@@ -634,11 +664,11 @@ func TestAReasonApprovalWithNoReasonHoldsForNoLaterCall(t *testing.T) {
 	req := useRequest("tok-aaaa", policy.ApprovalForReason(time.Hour))
 	req.CallerKind, req.Session = policy.Human, ""
 	done := make(chan error, 1)
-	go func() { done <- r.srv.Require(context.Background(), req) }()
+	go func() { done <- requireErr(r.srv, context.Background(), req) }()
 	r.approveOnPhone(r.onePending())
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	go func() { done <- r.srv.Require(context.Background(), req) }()
+	go func() { done <- requireErr(r.srv, context.Background(), req) }()
 	r.onePending()
 }

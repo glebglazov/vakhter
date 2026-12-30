@@ -76,7 +76,7 @@ func TestAMacAppJoinsAndApprovesThroughTheControlSocket(t *testing.T) {
 
 	used := make(chan error, 1)
 	go func() {
-		used <- r.srv.Require(context.Background(), useRequest("tok-aaaa", policy.ApprovalFor(10*time.Minute)))
+		used <- requireErr(r.srv, context.Background(), useRequest("tok-aaaa", policy.ApprovalFor(10*time.Minute)))
 	}()
 	got := m.pullOverSocket(r, gw, approve.PullRequest{Roster: a.now.Hash()})
 	if len(got.Requests) != 1 {

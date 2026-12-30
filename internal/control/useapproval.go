@@ -85,10 +85,18 @@ func (u *useApprovals) forget() {
 // Require implements proxy.Approver. It holds the call for UseWait. The
 // request outlives that wait, for AskWait, so an approval that comes late still
 // serves the retry. With the mark command it ends with its command, for then no
-// retry can use it.
-func (s *Server) Require(ctx context.Context, r proxy.UseRequest) error {
-	key := useKey{token: r.Token, secret: r.Secret, rule: r.Rule}
+// retry can use it. The use names the command of this call, which can be another
+// one than the command that the owner approved.
+func (s *Server) Require(ctx context.Context, r proxy.UseRequest) (proxy.Use, error) {
 	in, ok := s.intents.get(r.Intent, r.Token, s.cfg.Now())
+	if err := s.require(ctx, r, in, ok); err != nil {
+		return proxy.Use{}, err
+	}
+	return proxy.Use{Command: in.command, Reason: in.reason}, nil
+}
+
+func (s *Server) require(ctx context.Context, r proxy.UseRequest, in intent, ok bool) error {
+	key := useKey{token: r.Token, secret: r.Secret, rule: r.Rule}
 	switch r.Approval.Scope() {
 	case policy.ScopeCommand:
 		// A process that the command left behind is not the command. Its call
