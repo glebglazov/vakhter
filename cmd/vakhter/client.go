@@ -306,6 +306,9 @@ func (c *cli) stagePolicy(ctx context.Context, args []string) error {
 		fmt.Fprintln(c.out, "these files run: nothing waits")
 		return nil
 	}
+	if res.SameRights {
+		fmt.Fprintln(c.out, "this change gives and takes no right: only the text of the files changes")
+	}
 	printDiff(c.out, "waiting:", res.Additions)
 	fmt.Fprintln(c.out, "run vakhter policy approve to apply what waits")
 	return nil
@@ -335,7 +338,9 @@ func (c *cli) showPolicy(ctx context.Context, args []string) error {
 	if *as != "" {
 		return showPolicyAs(shown.Running, *as, c.out)
 	}
-	printPolicy(shown.Running, c.out)
+	if err := printPolicy(shown.Running, c.out); err != nil {
+		return err
+	}
 	fmt.Fprintf(c.out, "policy version: %s\n", policyVersionLine(shown.Version))
 	printDiff(c.out, "waiting for approval:", shown.Waiting)
 	return nil

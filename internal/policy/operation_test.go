@@ -7,22 +7,20 @@ import (
 
 func TestADenyRuleThatCannotBeReadIsAPolicyError(t *testing.T) {
 	deny := func(rules string) string {
-		return edit(t, base, "grants: {github: agent}}", "grants: {github: agent}, deny: {github/agent: ["+rules+"]}}")
+		return edit(t, base, "grants: {github/agent: free}}", "grants: {github/agent: {default: free, "+rules+"}}}")
 	}
 	for _, c := range []struct{ doc, want string }{
-		{deny("post /user/repos"), `rule "post /user/repos": the method must be an HTTP method in capitals`},
-		{deny("POST"), `rule "POST" must be "METHOD /path" or "METHOD /path field"`},
-		{deny("POST /a b c"), `must be "METHOD /path"`},
-		{deny("POST user/repos"), `rule "POST user/repos": the path must start with /`},
-		{deny("POST /orgs/o*/repos"), "each part of the path must be a name or a whole *"},
-		{deny("POST /orgs//repos"), "each part of the path must be a name or a whole *"},
-		{deny(`"POST /user/repos?x=1"`), "each part of the path must be a name or a whole *"},
-		{deny("POST /graphql create-repository"), `"create-repository" is not a GraphQL field name`},
-		{deny(""), "deny lists no rule"},
-		{deny("POST /user/repos, POST /user/repos"), `rule "POST /user/repos" is listed twice`},
-		{edit(t, base, "grants: {github: agent}}", "grants: {github: agent}, deny: {github/work: [POST /user/repos]}}"), "deny: github/work is not a grant of this caller"},
-		{edit(t, base, "grants: {github: agent}}", "grants: {github: agent}, operations: {github/agent: {deny: [POST /user/repos]}}}"), "field operations not found"},
-		{edit(t, withAWS, "agent2: {kind: human, grants: {aws: tds}}", "agent2: {kind: human, grants: {aws: tds}, deny: {aws/tds: [POST /]}}"), "tool aws is of kind aws, and operation rules are for http tools only"},
+		{deny("post /user/repos: deny"), `rule "post /user/repos": the method must be an HTTP method in capitals`},
+		{deny("POST: deny"), `rule "POST" must be "METHOD /path" or "METHOD /path field"`},
+		{deny("POST /a b c: deny"), `must be "METHOD /path"`},
+		{deny("POST user/repos: deny"), `rule "POST user/repos": the path must start with /`},
+		{deny("POST /orgs/o*/repos: deny"), "each part of the path must be a name or a whole *"},
+		{deny("POST /orgs//repos: deny"), "each part of the path must be a name or a whole *"},
+		{deny(`"POST /user/repos?x=1": deny`), "each part of the path must be a name or a whole *"},
+		{deny("POST /graphql create-repository: deny"), `"create-repository" is not a GraphQL field name`},
+		{deny("POST /user/repos: deny, POST  /user/repos: command"), `rule "POST /user/repos" is listed twice`},
+		{edit(t, base, "grants: {github/agent: free}}", "grants: {github/agent: free}, operations: {github/agent: {deny: [POST /user/repos]}}}"), "field operations not found"},
+		{edit(t, withAWS, "agent2: {kind: human, grants: {aws/tds: free}}", "agent2: {kind: human, grants: {aws/tds: {default: free, POST /: deny}}}"), "tool aws is of kind aws, and rules are for http tools only"},
 	} {
 		_, err := LoadFiles(map[string][]byte{"p.yaml": []byte(c.doc)})
 		if err == nil || !strings.Contains(err.Error(), c.want) {

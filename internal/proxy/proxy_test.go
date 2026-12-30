@@ -79,28 +79,25 @@ tools:
 callers:
   gleb:
     kind: human
-    grants: {github: you, todoist: default, aws: [tds, user]}
+    grants: {github/you: free, todoist/default: free, aws/tds: free, aws/user: free}
   awsagent:
     kind: agent
-    grants: {aws: [agent, scoped]}
-    ask: {aws/agent: session}
+    grants: {aws/agent: session, aws/scoped: free}
   tfagent:
     kind: agent
-    grants: {aws: agent}
+    grants: {aws/agent: free}
   coding:
     kind: agent
-    grants: {github: agent}
+    grants: {github/agent: free}
   ops:
     kind: human
-    grants: {github: [you, agent]}
+    grants: {github/you: free, github/agent: free}
   metered:
     kind: agent
-    grants: {github: agent}
-    ask: {github/agent: 15m}
+    grants: {github/agent: 15m}
   owner:
     kind: human
-    grants: {aws: admin}
-    ask: {aws/admin: 15m}
+    grants: {aws/admin: 15m}
 `
 
 // resolve is the 1Password double. It fails the test when the gateway loads
@@ -838,7 +835,7 @@ tools:
     connect: ` + connect + `
     secrets: {default: op://Gateway/github-you/token}
 callers:
-  gleb: {kind: human, grants: {right: default, wrong: default}}
+  gleb: {kind: human, grants: {right/default: free, wrong/default: free}}
 `
 	r = newRigWith(t, doc, resolve(t), echoHandler)
 	roots := x509.NewCertPool()

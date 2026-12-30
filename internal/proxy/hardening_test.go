@@ -112,7 +112,7 @@ tools:
 callers:
   gleb:
     kind: human
-    grants: {drive: you}
+    grants: {drive/you: free}
 `
 
 func TestAClientCredentialsExchangeNeverUsesAReturnedRefreshTokenAsTheSecret(t *testing.T) {

@@ -108,41 +108,13 @@ func Files(p Policy) (map[string][]byte, error) {
 		if c.Proof != ProofNone {
 			fc.Proof = string(c.Proof)
 		}
-		if len(c.Grants) > 0 {
-			fc.Grants = map[string]grantNames{}
-			for _, id := range c.SecretIDs() {
-				fc.Grants[id.Tool] = append(fc.Grants[id.Tool], id.Name)
-			}
-		}
 		for id, g := range c.Grants {
 			if g.Approval.Needed() && len(g.AskRules) > 0 {
-				// One file holds one form of an ask, so nothing can write this.
-				return nil, fmt.Errorf("write policy: caller %s: %s has a mark for the whole grant and ask rules", c.Name, id)
-			}
-			if g.Approval.Needed() || len(g.AskRules) > 0 {
-				if fc.Ask == nil {
-					fc.Ask = map[string]fileAsk{}
-				}
-				fa := fileAsk{ByRule: len(g.AskRules) > 0}
-				if !fa.ByRule {
-					fa.Mark = g.Approval.String()
-				}
-				for _, r := range g.AskRules {
-					fa.Rules = append(fa.Rules, fileAskRule{Rule: r.Rule.String(), Mark: r.Approval.String()})
-				}
-				fc.Ask[id.String()] = fa
-			}
-			if len(g.Deny) > 0 {
-				if fc.Deny == nil {
-					fc.Deny = map[string][]string{}
-				}
-				texts := make([]string, len(g.Deny))
-				for i, r := range g.Deny {
-					texts[i] = r.String()
-				}
-				fc.Deny[id.String()] = texts
+				// No file can say this, so nothing can write it.
+				return nil, fmt.Errorf("write policy: caller %s: %s has a mark for every call and ask rules", c.Name, id)
 			}
 		}
+		fc.Grants = grantsNode(c)
 		f := at(c.File)
 		if f.Callers == nil {
 			f.Callers = map[string]fileCaller{}

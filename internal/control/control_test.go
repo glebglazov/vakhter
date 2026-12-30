@@ -44,11 +44,11 @@ const baseCallers = `
 callers:
   gleb:
     kind: human
-    grants: {github: you}
+    grants: {github/you: free}
   coding:
     kind: agent
     session_ttl: 12h
-    grants: {github: agent}
+    grants: {github/agent: free}
 `
 
 const basePolicy = baseTools + baseCallers
@@ -354,7 +354,7 @@ var importable = func() ExportedKey {
 
 func provedOps() []provedOp {
 	withStaged := func(t *testing.T, r *rig) {
-		r.stage(map[string]string{"all.yaml": strings.Replace(basePolicy, "grants: {github: agent}", "grants: {github: [agent, you]}", 1)})
+		r.stage(map[string]string{"all.yaml": strings.Replace(basePolicy, "grants: {github/agent: free}", "grants: {github/agent: free, github/you: free}", 1)})
 	}
 	return []provedOp{
 		{name: "token.issue for a human", op: "token.issue", args: IssueArgs{As: "gleb"}, uid: ownerUID,
@@ -555,17 +555,17 @@ func TestAnAgentTokenNeedsNoProofAndARevokeNeedsNone(t *testing.T) {
 
 func TestStageAppliesARemovalAtOnceOnlyWhenTheOwnerAsks(t *testing.T) {
 	r := newRig(t, defaultFiles())
-	next := strings.Replace(basePolicy, "    grants: {github: you}\n", "    grants: {github: you}\n  guest:\n    kind: human\n    grants: {github: you}\n", 1)
+	next := strings.Replace(basePolicy, "    grants: {github/you: free}\n", "    grants: {github/you: free}\n  guest:\n    kind: human\n    grants: {github/you: free}\n", 1)
 	if res := r.stage(map[string]string{"all.yaml": next}); res.Applied || len(res.Additions) == 0 {
 		t.Fatalf("%+v", res)
 	}
 	// Now remove gleb's grant and the new caller: the removal waits like an addition.
-	removed := strings.Replace(basePolicy, "    grants: {github: you}\n", "    grants: {}\n", 1)
-	if res := r.stage(map[string]string{"all.yaml": removed}); res.Applied || !hasLines(res.Additions, "-        - you") || r.policyFile(t) != basePolicy {
+	removed := strings.Replace(basePolicy, "    grants: {github/you: free}\n", "    grants: {}\n", 1)
+	if res := r.stage(map[string]string{"all.yaml": removed}); res.Applied || !hasLines(res.Additions, "-      github/you: free") || r.policyFile(t) != basePolicy {
 		t.Fatalf("%+v", res)
 	}
 	res := r.removeNow(map[string]string{"all.yaml": removed})
-	if !res.Applied || !hasLines(res.Removals, "-    grants:", "-      github:", "-        - you") || hasPlus(res.Removals) {
+	if !res.Applied || !hasLines(res.Removals, "-    grants:", "-      github/you: free") || hasPlus(res.Removals) {
 		t.Fatalf("%+v", res)
 	}
 	if r.policyFile(t) != removed {
@@ -580,7 +580,7 @@ func TestStageAppliesARemovalAtOnceOnlyWhenTheOwnerAsks(t *testing.T) {
 
 func TestStageHoldsBackEachAdditionAndRemovalsNowAppliesTheRemovalsAmongThem(t *testing.T) {
 	additions := map[string]string{
-		"a grant":     strings.Replace(basePolicy, "grants: {github: agent}", "grants: {github: [agent, you]}", 1),
+		"a grant":     strings.Replace(basePolicy, "grants: {github/agent: free}", "grants: {github/agent: free, github/you: free}", 1),
 		"a host":      strings.Replace(basePolicy, "hosts: [api.github.com]", "hosts: [api.github.com, uploads.github.com]", 1),
 		"a reference": strings.Replace(basePolicy, "agent: op://Gateway/github-agent/token", "agent: op://Gateway/github-you/token", 1),
 	}
@@ -602,10 +602,10 @@ func TestStageHoldsBackEachAdditionAndRemovalsNowAppliesTheRemovalsAmongThem(t *
 	}
 	t.Run("with a removal in the same stage", func(t *testing.T) {
 		r := newRig(t, defaultFiles())
-		next := strings.Replace(basePolicy, "grants: {github: you}", "grants: {}", 1)
-		next = strings.Replace(next, "grants: {github: agent}", "grants: {github: [agent, you]}", 1)
+		next := strings.Replace(basePolicy, "grants: {github/you: free}", "grants: {}", 1)
+		next = strings.Replace(next, "grants: {github/agent: free}", "grants: {github/agent: free, github/you: free}", 1)
 		res := r.removeNow(map[string]string{"all.yaml": next})
-		if res.Applied || !hasLines(res.Removals, "-        - you") || hasPlus(res.Removals) || !hasLines(res.Additions, "+        - you") {
+		if res.Applied || !hasLines(res.Removals, "-      github/you: free") || hasPlus(res.Removals) || !hasLines(res.Additions, "+      github/you: free") {
 			t.Fatalf("%+v", res)
 		}
 		gleb, _ := r.show().Running.Caller("gleb")
@@ -630,7 +630,7 @@ func TestStageRefusesAnInvalidPolicyAndPathsOutsideTheFolder(t *testing.T) {
 	for name, files := range map[string]map[string][]byte{
 		"bad yaml":            {"all.yaml": []byte("tools: [")},
 		"no files":            {"all.txt": []byte(basePolicy)},
-		"a grant for nothing": {"all.yaml": []byte(strings.Replace(basePolicy, "github: you", "github: nobody", 1))},
+		"a grant for nothing": {"all.yaml": []byte(strings.Replace(basePolicy, "github/you", "github/nobody", 1))},
 		"outside":             {"../all.yaml": []byte(basePolicy)},
 		"absolute":            {"/etc/all.yaml": []byte(basePolicy)},
 	} {
@@ -646,7 +646,7 @@ func TestStageRefusesAnInvalidPolicyAndPathsOutsideTheFolder(t *testing.T) {
 
 func TestASecondStageReplacesTheWaitingAdditions(t *testing.T) {
 	r := newRig(t, defaultFiles())
-	first := strings.Replace(basePolicy, "grants: {github: agent}", "grants: {github: [agent, you]}", 1)
+	first := strings.Replace(basePolicy, "grants: {github/agent: free}", "grants: {github/agent: free, github/you: free}", 1)
 	second := strings.Replace(basePolicy, "hosts: [api.github.com]", "hosts: [api.github.com, uploads.github.com]", 1)
 	r.stage(map[string]string{"all.yaml": first})
 	res := r.stage(map[string]string{"all.yaml": second})
@@ -670,12 +670,12 @@ func TestASecondStageReplacesTheWaitingAdditions(t *testing.T) {
 
 func TestApproveAppliesTheBytesReadAtPrepare(t *testing.T) {
 	r := newRig(t, defaultFiles())
-	first := strings.Replace(basePolicy, "grants: {github: agent}", "grants: {github: [agent, you]}", 1)
+	first := strings.Replace(basePolicy, "grants: {github/agent: free}", "grants: {github/agent: free, github/you: free}", 1)
 	second := strings.Replace(first, "session_ttl: 12h", "session_ttl: 24h", 1)
 	r.stage(map[string]string{"all.yaml": first})
 	s := r.open(r.owner, "policy.approve", nil)
 	ch := s.challenge()
-	if !strings.Contains(ch.Text, "         - agent\n+        - you\n") {
+	if !strings.Contains(ch.Text, "       github/agent: free\n+      github/you: free\n") {
 		t.Fatalf("the text does not list the addition: %q", ch.Text)
 	}
 	// The staged folder changes after the prepare step.

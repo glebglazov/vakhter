@@ -35,7 +35,7 @@ tools:
 callers:
   gleb:
     kind: human
-    grants: {signed: you}
+    grants: {signed/you: free}
 `
 }
 

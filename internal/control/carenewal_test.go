@@ -90,7 +90,7 @@ func TestTheApproveTextNamesTheNewCAOnlyWhenTheChangeNeedsOne(t *testing.T) {
 	}
 
 	r = newRig(t, defaultFiles())
-	r.stage(map[string]string{"all.yaml": strings.Replace(basePolicy, "grants: {github: agent}", "grants: {github: [agent, you]}", 1)})
+	r.stage(map[string]string{"all.yaml": strings.Replace(basePolicy, "grants: {github/agent: free}", "grants: {github/agent: free, github/you: free}", 1)})
 	if text := r.open(r.owner, "policy.approve", nil).challenge().Text; strings.Contains(text, "gateway-ca") {
 		t.Fatalf("a change with no new host names a CA:\n%s", text)
 	}
@@ -117,7 +117,7 @@ func TestANewCAWaitsBesideTheOldOneUntilTheOwnerTrustsIt(t *testing.T) {
 	if err := r.srv.Load(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	r.stage(map[string]string{"all.yaml": strings.Replace(newHostPolicy, "grants: {github: agent}", "grants: {github: [agent, you]}", 1)})
+	r.stage(map[string]string{"all.yaml": strings.Replace(newHostPolicy, "grants: {github/agent: free}", "grants: {github/agent: free, github/you: free}", 1)})
 	if res, _ := r.approve(t, ApproveArgs{}); !res.Applied || res.CA != nil {
 		t.Fatalf("%+v", res)
 	}

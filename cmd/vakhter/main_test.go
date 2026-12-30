@@ -37,11 +37,11 @@ tools:
 callers:
   gleb:
     kind: human
-    grants: {github: you}
+    grants: {github/you: free}
   coding:
     kind: agent
     session_ttl: 12h
-    grants: {github: agent}
+    grants: {github/agent: free}
 `
 
 type fakeKeychain struct {
@@ -195,7 +195,7 @@ func run0(t *testing.T, args ...string) (string, string, error) {
 }
 
 func TestPolicyShowPrintsThePolicyWithFilesAndWhatEachHostGets(t *testing.T) {
-	g := startGateway(t, map[string]string{"all.yaml": testPolicy + "  ops:\n    kind: human\n    grants: {github: [you, agent]}\n  other:\n    kind: human\n"})
+	g := startGateway(t, map[string]string{"all.yaml": testPolicy + "  ops:\n    kind: human\n    grants: {github/you: free, github/agent: free}\n  other:\n    kind: human\n"})
 	out, _, err := g.vk("", "policy", "show")
 	if err != nil {
 		t.Fatal(err)
@@ -226,7 +226,7 @@ func TestPolicyShowPrintsThePolicyWithFilesAndWhatEachHostGets(t *testing.T) {
 func TestPolicyStageAppliesARemovalOnlyWhenTheOwnerAsks(t *testing.T) {
 	g := startGateway(t, map[string]string{"all.yaml": testPolicy})
 	dir := t.TempDir()
-	smaller := strings.Replace(testPolicy, "  coding:\n    kind: agent\n    session_ttl: 12h\n    grants: {github: agent}\n", "", 1)
+	smaller := strings.Replace(testPolicy, "  coding:\n    kind: agent\n    session_ttl: 12h\n    grants: {github/agent: free}\n", "", 1)
 	os.WriteFile(filepath.Join(dir, "all.yaml"), []byte(smaller), 0o600)
 	if out, _, err := g.vk("", "policy", "stage", dir); err != nil || !strings.Contains(out, "waiting:\n") {
 		t.Fatalf("%q %v", out, err)
@@ -257,6 +257,26 @@ func TestPolicyStageSaysWhatWaitsForApproval(t *testing.T) {
 	}
 	if shown, _, _ := g.vk("", "policy", "show"); !strings.Contains(shown, "waiting for approval:\n--- a/all.yaml\n") {
 		t.Fatalf("%s", shown)
+	}
+}
+
+func TestPolicyStageSaysThatAChangeOfTheTextOnlyChangesNoRight(t *testing.T) {
+	g := startGateway(t, map[string]string{"all.yaml": testPolicy})
+	const line = "this change gives and takes no right: only the text of the files changes\nwaiting:\n--- a/all.yaml\n"
+	dir := t.TempDir()
+	stage := func(text string) string {
+		os.WriteFile(filepath.Join(dir, "all.yaml"), []byte(text), 0o600)
+		out, _, err := g.vk("", "policy", "stage", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := stage(testPolicy + "# a comment\n"); !strings.HasPrefix(out, line) {
+		t.Fatalf("a comment:\n%s", out)
+	}
+	if out := stage(strings.Replace(testPolicy, "github/agent: free", "github/agent: 15m", 1)); strings.Contains(out, "no right") {
+		t.Fatalf("a mark:\n%s", out)
 	}
 }
 

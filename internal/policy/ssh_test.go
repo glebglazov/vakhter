@@ -52,7 +52,7 @@ func sshDoc(t *testing.T) string {
         public_key: ` + signing + `
         namespaces: [git]
 `
-	return edit(t, base, "callers:", tool+"callers:", "grants: {github: [agent, work]}}", "grants: {github: [agent, work], ssh: [github, signing]}}")
+	return edit(t, base, "callers:", tool+"callers:", "grants: {github/agent: free, github/work: free}}", "grants: {github/agent: free, github/work: free, ssh/github: free, ssh/signing: free}}")
 }
 
 func sshPairs(t *testing.T) []pair {
@@ -80,7 +80,7 @@ func sshPairs(t *testing.T) []pair {
 		{name: "ssh namespace added", old: doc, next: edit(t, doc, "[git]", "[file, git]"),
 			adds: true},
 		{name: "ssh login limit becomes a namespace limit", old: doc,
-			next:    edit(t, doc, "        hosts:\n          github.com: [\""+host+"\"]\n          gitlab.com: [\""+mustKey(11)+"\"]\n", "        namespaces: [git]\n", "grants: {github: [agent, work], ssh: [github, signing]}}", "grants: {github: [agent, work], ssh: github}}"),
+			next:    edit(t, doc, "        hosts:\n          github.com: [\""+host+"\"]\n          gitlab.com: [\""+mustKey(11)+"\"]\n", "        namespaces: [git]\n", "grants: {github/agent: free, github/work: free, ssh/github: free, ssh/signing: free}}", "grants: {github/agent: free, github/work: free, ssh/github: free}}"),
 			removes: true,
 			adds:    true},
 		{name: "ssh key rotated", old: doc, next: edit(t, doc, signing, rotated),

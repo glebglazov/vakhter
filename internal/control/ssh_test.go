@@ -41,7 +41,7 @@ tools:
       a: {reference: op://Private/a/private_key, public_key: ` + pubA + `}
       b: {reference: op://Private/b/private_key, public_key: ` + pubB + `}
 callers:
-  gleb: {kind: human, grants: {ssh: [a, b]}}
+  gleb: {kind: human, grants: {ssh/a: free, ssh/b: free}}
 `
 	r := newRig(t, map[string]string{"all.yaml": pol}, func(c *Config) { c.Resolve = (&readLog{}).resolve })
 	res, _ := r.load(t, LoadArgs{Values: []LoadValue{

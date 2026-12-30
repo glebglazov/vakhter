@@ -10,16 +10,16 @@ import (
 // denyPolicy gives the agents coding and metered the deny rules that stop
 // them from making a GitHub repository, and gives gleb none.
 var denyPolicy = strings.NewReplacer(
-	"  coding:\n    kind: agent\n    grants: {github: agent}\n", `  coding:
+	"  coding:\n    kind: agent\n    grants: {github/agent: free}\n", `  coding:
     kind: agent
-    grants: {github: agent}
-    deny:
+    grants:
       github/agent:
-          - POST /orgs/*/repos
-          - POST /user/repos
-          - POST /graphql createRepository
+        default: free
+        POST /orgs/*/repos: deny
+        POST /user/repos: deny
+        POST /graphql createRepository: deny
 `,
-	"    ask: {github/agent: 15m}\n", "    ask: {github/agent: 15m}\n    deny: {github/agent: [POST /orgs/*/repos]}\n",
+	"grants: {github/agent: 15m}", "grants: {github/agent: {default: 15m, POST /orgs/*/repos: deny}}",
 ).Replace(policyFile)
 
 // bodyEcho answers with the body that it got, so a test sees that a checked

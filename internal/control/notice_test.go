@@ -306,7 +306,7 @@ func TestAGatewayThatStartsWithOwnerSecretsNotLoadedTellsThePhoneOnceWithCountsO
 		}
 	}
 	// A change of the policy later sends no second notice.
-	narrow := strings.Replace(sourcesPolicy, "grants: {github: [agent, you], pagerduty: account}", "grants: {github: you, pagerduty: account}", 1)
+	narrow := strings.Replace(sourcesPolicy, "grants: {github/agent: free, github/you: free, pagerduty/account: free}", "grants: {github/you: free, pagerduty/account: free}", 1)
 	r.stage(map[string]string{"all.yaml": narrow})
 	svc.noneWithin(t, 700*time.Millisecond)
 }

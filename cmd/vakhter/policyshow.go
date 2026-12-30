@@ -11,7 +11,7 @@ import (
 
 // printPolicy writes the policy with the file each entry came from. A
 // reference is a pointer, not a secret, so it may be printed.
-func printPolicy(pol policy.Policy, stdout io.Writer) {
+func printPolicy(pol policy.Policy, stdout io.Writer) error {
 	if pol.Gateway.NoticesTo != "" {
 		fmt.Fprintf(stdout, "notices of every gateway to: %s\n", pol.Gateway.NoticesTo)
 	}
@@ -89,42 +89,16 @@ func printPolicy(pol policy.Policy, stdout io.Writer) {
 		if c.Kind == policy.Agent {
 			fmt.Fprintf(stdout, "    session_ttl: %s\n", c.SessionTTL)
 		}
-		fmt.Fprintf(stdout, "    proof: %s\n    grants:\n", c.Proof)
-		ids := c.SecretIDs()
-		byTool := map[string][]string{}
-		for _, id := range ids {
-			byTool[id.Tool] = append(byTool[id.Tool], id.Name)
+		fmt.Fprintf(stdout, "    proof: %s\n", c.Proof)
+		grants, err := policy.GrantsText(c)
+		if err != nil {
+			return err
 		}
-		for _, tool := range sortedKeys(byTool) {
-			fmt.Fprintf(stdout, "      %s: %s\n", tool, strings.Join(byTool[tool], ", "))
-		}
-		var marks, asks, denies strings.Builder
-		for _, id := range ids {
-			g := c.Grants[id]
-			if g.Approval.Needed() {
-				fmt.Fprintf(&marks, "      %s: %s\n", id, g.Approval)
-			}
-			showRules(&asks, id, g.AskRules)
-			showRules(&denies, id, g.Deny)
-		}
-		if marks.Len()+asks.Len() > 0 {
-			fmt.Fprint(stdout, "    ask:\n", marks.String(), asks.String())
-		}
-		if denies.Len() > 0 {
-			fmt.Fprint(stdout, "    deny:\n", denies.String())
+		for line := range strings.Lines(grants) {
+			fmt.Fprint(stdout, "    ", line)
 		}
 	}
-}
-
-// showRules prints the rules of one grant under its name, or nothing.
-func showRules[R fmt.Stringer](w io.Writer, id policy.SecretID, rules []R) {
-	if len(rules) == 0 {
-		return
-	}
-	fmt.Fprintf(w, "      %s:\n", id)
-	for _, r := range rules {
-		fmt.Fprintf(w, "        %s\n", r)
-	}
+	return nil
 }
 
 // showPolicyAs prints what a call of one caller gets at each host.

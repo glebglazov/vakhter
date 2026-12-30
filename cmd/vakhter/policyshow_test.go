@@ -12,12 +12,10 @@ import (
 
 const awsPolicy = testPolicy + `  awshuman:
     kind: human
-    grants: {aws: [tds, other, user]}
-    ask: {aws/tds: session}
+    grants: {aws/tds: session, aws/other: free, aws/user: free}
   awsagent:
     kind: agent
-    grants: {aws: [agent, scoped]}
-    ask: {aws/agent: session}
+    grants: {aws/agent: session, aws/scoped: free}
   none:
     kind: human
 `
@@ -113,7 +111,7 @@ func TestPolicyShowNamesTheMFADeviceAndItsSeedReference(t *testing.T) {
           serial: arn:aws:iam::412041701469:mfa/1Password
           reference: op://TDS/aws-mfa/one-time password
 callers:
-  gleb: {kind: human, grants: {aws-admin: tds}, ask: {aws-admin/tds: 15m}}
+  gleb: {kind: human, grants: {aws-admin/tds: 15m}}
 `)})
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +137,7 @@ func TestPolicyShowNamesTheGatewaysOfASecret(t *testing.T) {
     secrets:
       you: {reference: op://Gateway/github-you/token, gateways: [macbook-tds-1]}
 callers:
-  gleb: {kind: human, grants: {github: you}}
+  gleb: {kind: human, grants: {github/you: free}}
 `)})
 	if err != nil {
 		t.Fatal(err)
@@ -162,8 +160,7 @@ func TestPolicyShowPrintsTheKeyAndTheLimitsOfAnSSHTool(t *testing.T) {
 	github, signing, host := pub(1), pub(2), pub(3)
 	doc := strings.Replace(testPolicy+`  sshuser:
     kind: human
-    grants: {ssh: [github, signing]}
-    ask: {ssh/signing: 15m}
+    grants: {ssh/github: free, ssh/signing: 15m}
 `, "callers:", `  ssh:
     kind: ssh
     secrets:
@@ -210,8 +207,8 @@ func TestPolicyShowNamesTheQueryParameterOfAQueryTool(t *testing.T) {
     token: {query: api_key}
     secrets: {you: op://Gateway/weather/key, work: op://Gateway/weather/work}
 callers:
-  gleb: {kind: human, grants: {weather: [you, work]}}
-  coding: {kind: agent, grants: {weather: you}}
+  gleb: {kind: human, grants: {weather/you: free, weather/work: free}}
+  coding: {kind: agent, grants: {weather/you: free}}
 `)})
 	if err != nil {
 		t.Fatal(err)
@@ -242,7 +239,7 @@ func TestPolicyShowNamesTheExchangeAndTheWithValuesOfASecret(t *testing.T) {
     secrets:
       you: {reference: op://Gateway/drive/refresh, with: {client_id: op://Gateway/drive/id}}
 callers:
-  gleb: {kind: human, grants: {drive: you}}
+  gleb: {kind: human, grants: {drive/you: free}}
 `)})
 	if err != nil {
 		t.Fatal(err)
@@ -272,7 +269,7 @@ func TestPolicyShowNamesTheAdapterOfATool(t *testing.T) {
     adapter_body: true
     secrets: {you: op://Gateway/signed/key}
 callers:
-  gleb: {kind: human, grants: {signed: you}}
+  gleb: {kind: human, grants: {signed/you: free}}
 `),
 		"adapters/sig.star": []byte("def find_token(req):\n    return None\ndef apply(req, secret):\n    pass\n"),
 	})
@@ -310,14 +307,14 @@ func TestPolicyShowNamesTheConnectAddressOnTheHostsLine(t *testing.T) {
 }
 
 func TestPolicyShowListsTheDenyRulesOfAGrant(t *testing.T) {
-	doc := strings.Replace(testPolicy, "    grants: {github: agent}\n", "    grants: {github: agent}\n    deny:\n      github/agent: [POST /user/repos, POST /graphql createRepository, POST /orgs/*/repos]\n", 1)
+	doc := strings.Replace(testPolicy, "    grants: {github/agent: free}\n", "    grants: {github/agent: {default: free, POST /user/repos: deny, POST /graphql createRepository: deny, POST /orgs/*/repos: deny}}\n", 1)
 	p, err := policy.LoadFiles(map[string][]byte{"all.yaml": []byte(doc)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var all, as bytes.Buffer
 	printPolicy(p, &all)
-	if want := "    deny:\n      github/agent:\n        POST /graphql createRepository\n        POST /orgs/*/repos\n        POST /user/repos\n"; !strings.Contains(all.String(), want) {
+	if want := "    grants:\n      github/agent:\n        default: free\n        POST /graphql createRepository: deny\n        POST /orgs/*/repos: deny\n        POST /user/repos: deny\n"; !strings.Contains(all.String(), want) {
 		t.Fatalf("policy show:\n%s\nwant\n%s", all.String(), want)
 	}
 	if err := showPolicyAs(p, "coding", &as); err != nil {
@@ -334,14 +331,14 @@ func TestPolicyShowListsTheDenyRulesOfAGrant(t *testing.T) {
 }
 
 func TestPolicyShowListsTheAskRulesOfAGrant(t *testing.T) {
-	doc := strings.Replace(testPolicy, "    grants: {github: agent}\n", "    grants: {github: agent}\n    ask:\n      github/agent: {POST /orgs/*/repos: command, POST /graphql createRepository: reason 30m}\n    deny:\n      github/agent: [POST /repos/*/*/transfer]\n", 1)
+	doc := strings.Replace(testPolicy, "    grants: {github/agent: free}\n", "    grants: {github/agent: {default: free, POST /orgs/*/repos: command, POST /graphql createRepository: reason 30m, POST /repos/*/*/transfer: deny}}\n", 1)
 	p, err := policy.LoadFiles(map[string][]byte{"all.yaml": []byte(doc)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var all, as bytes.Buffer
 	printPolicy(p, &all)
-	if want := "    ask:\n      github/agent:\n        POST /graphql createRepository: reason 30m\n        POST /orgs/*/repos: command\n    deny:\n"; !strings.Contains(all.String(), want) {
+	if want := "    grants:\n      github/agent:\n        default: free\n        POST /graphql createRepository: reason 30m\n        POST /orgs/*/repos: command\n        POST /repos/*/*/transfer: deny\n"; !strings.Contains(all.String(), want) {
 		t.Fatalf("policy show:\n%s\nwant\n%s", all.String(), want)
 	}
 	if err := showPolicyAs(p, "coding", &as); err != nil {

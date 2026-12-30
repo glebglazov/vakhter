@@ -28,7 +28,7 @@ tools:
 callers:
   gleb:
     kind: human
-    grants: {weather: [you, work]}
+    grants: {weather/you: free, weather/work: free}
 `
 
 func weatherRig(t *testing.T) *rig {

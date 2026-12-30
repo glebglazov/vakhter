@@ -323,8 +323,9 @@ Give yourself a grant for it, in `callers/alex.yaml`:
 
 <!-- journey: edit ~/Library/Application Support/vakhter/policy.d/callers/alex.yaml -->
 ```diff
--    grants: { github: you }
-+    grants: { github: you, example: you }
+     grants:
+       github/you: free
++      example/you: free
 ```
 
 Stage the change. An addition of rights waits for a proof. vakhter prints
@@ -339,8 +340,7 @@ waiting:
 --- a/callers/alex.yaml
 +++ b/callers/alex.yaml
 ...
-+      example:
-+        - you
++      example/you: free
 ...
 --- /dev/null
 +++ b/tools/example.yaml

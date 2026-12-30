@@ -9,18 +9,16 @@ import (
 // askPolicy gives coding the ask rules that hold the making of a GitHub
 // repository for the phone, and a deny rule for the transfer of one.
 var askPolicy = strings.NewReplacer(
-	"  coding:\n    kind: agent\n    grants: {github: agent}\n", `  coding:
+	"  coding:\n    kind: agent\n    grants: {github/agent: free}\n", `  coding:
     kind: agent
-    grants: {github: agent}
-    ask:
+    grants:
       github/agent:
+        default: free
         POST /orgs/*/repos: command
         POST /repos/*/*/forks: 15m
         POST /graphql createRepository: command
         POST /*/*/*/*: reason
-    deny:
-      github/agent:
-        - POST /repos/*/*/transfer
+        POST /repos/*/*/transfer: deny
 `,
 ).Replace(policyFile)
 

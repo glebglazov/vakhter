@@ -42,7 +42,7 @@ type openRig struct {
 
 func newOpenRig(t *testing.T) *openRig {
 	p := newSignedPair(t)
-	p.before = strings.Replace(p.next, "grants: {aws-state: agent}", "grants: {aws-state: agent}, ask: {aws-state/agent: command}", 1)
+	p.before = strings.Replace(p.next, "grants: {aws-state/agent: free}", "grants: {aws-state/agent: command}", 1)
 	r, url := p.startWithApps("macbook-tds-1", noPasskey, func(c *Config) { c.UseWait = 3 * time.Second })
 	a := newApp(p)
 	a.sign(p.listed("macbook-tds-1"))

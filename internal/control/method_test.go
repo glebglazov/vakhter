@@ -9,7 +9,7 @@ import (
 
 // An upgrade must not stop a gateway: only the next stage asks for the repair.
 func TestARuleWithAnUnknownMethodRunsWhenApprovedButDoesNotStage(t *testing.T) {
-	doc := strings.Replace(basePolicy, "grants: {github: agent}", "grants: {github: agent}\n    deny: {github/agent: [PSOT /user/repos]}", 1)
+	doc := strings.Replace(basePolicy, "grants: {github/agent: free}", "grants: {github/agent: {default: free, PSOT /user/repos: deny}}", 1)
 	r := newRig(t, map[string]string{"all.yaml": doc})
 	if coding, _ := r.show().Running.Caller("coding"); len(coding.Grants[secrets.ID{Tool: "github", Name: "agent"}].Deny) != 1 {
 		t.Fatalf("the approved policy does not run: %+v", coding)

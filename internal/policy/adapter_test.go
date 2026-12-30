@@ -10,7 +10,7 @@ const script = "def find_token(req):\n    return None\ndef apply(req, secret):\n
 
 func adapterDoc(extra string) string {
 	return "tools:\n  signed:\n    hosts: [api.signed.example]\n    adapter: sig\n" + extra + "    secrets: {you: op://Gateway/signed/key}\n" +
-		"callers:\n  me: {kind: human, grants: {signed: you}}\n"
+		"callers:\n  me: {kind: human, grants: {signed/you: free}}\n"
 }
 
 func starFiles(doc, src string) map[string][]byte {

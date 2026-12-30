@@ -99,7 +99,7 @@ tools:
         public_key: ` + signingPub + `
         namespaces: [git]
 callers:
-  gleb: {kind: human, grants: {ssh: [login, signing]}}
+  gleb: {kind: human, grants: {ssh/login: free, ssh/signing: free}}
 `
 	pol, err := policy.LoadFiles(map[string][]byte{"p.yaml": []byte(doc)})
 	if err != nil {

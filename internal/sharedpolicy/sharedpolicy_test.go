@@ -280,7 +280,7 @@ callers:
 	out := []textExample{
 		{Name: "nothing changed", Old: one(old), New: one(old)},
 		{Name: "all files, with no version before", New: map[string]string{"b.yaml": "b: 1\n", "a/c.yaml": "c: 1\nd: 2\n"}},
-		{Name: "a grant added and a caller removed", Old: one(old), New: one(strings.Replace(strings.Replace(old, "gleb: {kind: human}", "gleb: {kind: human, grants: {github: agent}}", 1), "  macro: {kind: agent}\n", "", 1))},
+		{Name: "a grant added and a caller removed", Old: one(old), New: one(strings.Replace(strings.Replace(old, "gleb: {kind: human}", "gleb: {kind: human, grants: {github/agent: free}}", 1), "  macro: {kind: agent}\n", "", 1))},
 		{Name: "a file removed and a file added", Old: map[string]string{"a.yaml": "a: 1\n", "b.yaml": "b: 1\n"}, New: map[string]string{"b.yaml": "b: 1\n", "c.yaml": "c: 1\n"}},
 		{Name: "near changes share a hunk and far ones do not", Old: one(long("old")), New: one(long("new"))},
 		{Name: "no new line at the end", Old: one("a: 1\nb: 2"), New: one("a: 1\nb: 3\n")},

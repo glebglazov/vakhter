@@ -21,7 +21,7 @@ func grantsOf(t *testing.T, r *rig, caller string) map[string][]string {
 
 func TestARemovalCannotComeBackWithNoProof(t *testing.T) {
 	r := newRig(t, defaultFiles())
-	both := strings.NewReplacer("grants: {github: you}", "grants: {}", "hosts: [api.github.com]", "hosts: [api.github.com, uploads.github.com]").Replace(basePolicy)
+	both := strings.NewReplacer("grants: {github/you: free}", "grants: {}", "hosts: [api.github.com]", "hosts: [api.github.com, uploads.github.com]").Replace(basePolicy)
 	if r.stage(map[string]string{"all.yaml": both}); len(grantsOf(t, r, "gleb")) == 0 {
 		t.Fatal("a removal applied with no approval and no flag")
 	}
@@ -30,7 +30,7 @@ func TestARemovalCannotComeBackWithNoProof(t *testing.T) {
 		t.Fatalf("the removal did not apply: %v", g)
 	}
 	res := r.stage(map[string]string{"all.yaml": basePolicy})
-	if res.Applied || !strings.Contains(strings.Join(res.Additions, "\n"), "   gleb:\n     kind: human\n+    grants:\n+      github:\n+        - you") {
+	if res.Applied || !strings.Contains(strings.Join(res.Additions, "\n"), "   gleb:\n     kind: human\n+    grants:\n+      github/you: free") {
 		t.Fatalf("staging the old policy again gave the grant back with no proof: %+v", res)
 	}
 	if g := grantsOf(t, r, "gleb"); len(g) != 0 {
@@ -40,11 +40,11 @@ func TestARemovalCannotComeBackWithNoProof(t *testing.T) {
 
 func TestAnApproveFailsWhenTheRunningPolicyChangedAfterItsText(t *testing.T) {
 	r := newRig(t, defaultFiles())
-	added := strings.Replace(basePolicy, "grants: {github: agent}", "grants: {github: [agent, you]}", 1)
+	added := strings.Replace(basePolicy, "grants: {github/agent: free}", "grants: {github/agent: free, github/you: free}", 1)
 	r.stage(map[string]string{"all.yaml": added})
 	s := r.open(r.owner, "policy.approve", nil)
 	ch := s.challenge()
-	r.removeNow(map[string]string{"all.yaml": strings.Replace(added, "grants: {github: you}", "grants: {}", 1)})
+	r.removeNow(map[string]string{"all.yaml": strings.Replace(added, "grants: {github/you: free}", "grants: {}", 1)})
 	if err := r.srv.Prove(ch.Nonce, r.assertion(ch.Nonce)); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestAnApproveFailsWhenTheRunningPolicyChangedAfterItsText(t *testing.T) {
 // any other operation.
 func TestAPolicyChangeWaitsLongerForItsProof(t *testing.T) {
 	r := newRig(t, defaultFiles(), func(c *Config) { c.ProofWait = 50 * time.Millisecond; c.PolicyWait = 5 * time.Second })
-	r.stage(map[string]string{"all.yaml": strings.Replace(basePolicy, "grants: {github: agent}", "grants: {github: [agent, you]}", 1)})
+	r.stage(map[string]string{"all.yaml": strings.Replace(basePolicy, "grants: {github/agent: free}", "grants: {github/agent: free, github/you: free}", 1)})
 	s := r.open(r.owner, "policy.approve", nil)
 	ch := s.challenge()
 	time.Sleep(200 * time.Millisecond)

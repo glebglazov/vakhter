@@ -260,21 +260,22 @@ func runGuide(j *Journey, md string) error {
 		case b.do.edit != "":
 			var old, new []string
 			for _, l := range strings.Split(b.body, "\n") {
-				switch {
-				case strings.HasPrefix(l, "-"):
-					old = append(old, strings.TrimSpace(l[1:]))
-				case strings.HasPrefix(l, "+"):
-					new = append(new, strings.TrimSpace(l[1:]))
+				if l == "" {
+					continue
+				}
+				if l[0] != '+' {
+					old = append(old, l[1:])
+				}
+				if l[0] != '-' {
+					new = append(new, l[1:])
 				}
 			}
-			if len(old) == 0 || len(old) != len(new) {
-				return fmt.Errorf("guide line %d: an edit needs a + line for each - line", b.line)
+			if len(old) == 0 {
+				return fmt.Errorf("guide line %d: an edit needs a line that the file has", b.line)
 			}
 			for _, m := range on {
 				j.On(m)
-				for k := range old {
-					j.Edit(b.do.edit, old[k], new[k])
-				}
+				j.Edit(b.do.edit, strings.Join(old, "\n"), strings.Join(new, "\n"))
 			}
 		case b.do != guideDirective{} && !b.do.skip:
 			return fmt.Errorf("guide line %d: a directive on a %s block", b.line, b.info)

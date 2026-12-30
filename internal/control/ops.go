@@ -331,7 +331,7 @@ func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 			c.entry.Outcome = audit.Reloaded
 		}
 		return StageResult{
-			Applied: !v.hasStaged(), Removals: changes, Additions: v.waiting(), Deprecations: policy.Deprecations(files),
+			Applied: !v.hasStaged(), Removals: changes, Additions: v.waiting(), SameRights: v.sameRights, Deprecations: policy.Deprecations(files),
 			Earlier: shared.earlier(files), Version: s.runs.Load(),
 		}, nil
 	})

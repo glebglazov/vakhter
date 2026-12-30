@@ -34,11 +34,13 @@ tools:
     secrets:
       you: { source: personal, reference: "op://Private/GitHub/token" }
 `,
-	filepath.Join("callers", "HUMAN.yaml"): `# You, in your own shell.
+	filepath.Join("callers", "HUMAN.yaml"): `# You, in your own shell. Each secret that you may use has one line in
+# grants: free lets each call through with no approval.
 callers:
   HUMAN:
     kind: human
-    grants: { github: you }
+    grants:
+      github/you: free
 `,
 	filepath.Join("callers", "coding.yaml"): `# Your coding agents. Each agent session gets its own token, which ends
 # after session_ttl with no call. A call that uses github/you waits for your
@@ -47,8 +49,7 @@ callers:
   coding:
     kind: agent
     session_ttl: 8h
-    grants: { github: you }
-    ask:
+    grants:
       github/you: 15m
 `,
 }
