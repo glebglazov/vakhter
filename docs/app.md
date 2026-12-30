@@ -122,7 +122,7 @@ and use the same `apple/Local.xcconfig`. Then run this in the vakhter
 repository on that Mac:
 
 ```sh
-make mac-app
+make install-mac
 ```
 
 It builds the app, puts it in `/Applications` and opens it. Later,

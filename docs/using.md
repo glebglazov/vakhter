@@ -398,7 +398,7 @@ Release 4 is signed. Each computer installs it now:
 
 Each Mac that has the vakhter app gets the new one too, when both have the same
 Apple team and app ID. The app closes and opens again. With another app ID, the
-result line says so and the old app stays: run `make mac-app` once on that Mac
+result line says so and the old app stays: run `make install-mac` once on that Mac
 with the `apple/Local.xcconfig` of the Mac that builds, and pair it again. To
 leave the app out, add `--no-app`.
 

@@ -62,7 +62,7 @@ func (b *builder) signAsHere(ctx context.Context) (appSigner, error) {
 		return signer, err
 	}
 	if !signerForm.MatchString(signer.Team) || !signerForm.MatchString(signer.ID) {
-		return signer, errors.New("the app on this Mac has no Apple team in its signature: install it once with make mac-app")
+		return signer, errors.New("the app on this Mac has no Apple team in its signature: install it once with make install-mac")
 	}
 	config := fmt.Sprintf("DEVELOPMENT_TEAM = %s\nPRODUCT_BUNDLE_IDENTIFIER = %s\n", signer.Team, signer.ID)
 	return signer, os.WriteFile(filepath.Join(b.source(), "apple", "Local.xcconfig"), []byte(config), 0o600)
@@ -117,7 +117,7 @@ func (b *builder) testFlight(ctx context.Context) error {
 	return nil
 }
 
-// xcodeSigning lets Xcode renew the Apple profile, as make mac-app does.
+// xcodeSigning lets Xcode renew the Apple profile, as make install-mac does.
 var xcodeSigning = []string{"-allowProvisioningUpdates"}
 
 // checkMacApp refuses an app that is broken, or that could not read the keys of
@@ -131,7 +131,7 @@ func checkMacApp(ctx context.Context, app string, now appSigner) error {
 		return err
 	}
 	if got != now {
-		return fmt.Errorf("the Mac app here is %s, and the one of the release is %s, so it would lose its keys: install the new one once with make mac-app, and pair it again", now, got)
+		return fmt.Errorf("the Mac app here is %s, and the one of the release is %s, so it would lose its keys: install the new one once with make install-mac, and pair it again", now, got)
 	}
 	return nil
 }
