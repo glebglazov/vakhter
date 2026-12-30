@@ -12,7 +12,11 @@ func grantsOf(t *testing.T, r *rig, caller string) map[string][]string {
 	if !ok {
 		t.Fatalf("no caller %s", caller)
 	}
-	return c.Grants
+	grants := map[string][]string{}
+	for _, id := range c.SecretIDs() {
+		grants[id.Tool] = append(grants[id.Tool], id.Name)
+	}
+	return grants
 }
 
 func TestARemovalCannotComeBackWithNoProof(t *testing.T) {

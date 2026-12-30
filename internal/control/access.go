@@ -87,10 +87,11 @@ func (s *Server) openAccesses() (approve.OpenAnswer, error) {
 // markOf is the mark that a call like r has in the policy p now.
 func markOf(p policy.Policy, r proxy.UseRequest) policy.Approval {
 	caller, _ := p.Caller(r.Caller)
+	grant := caller.Grants[r.Secret]
 	if r.Rule == "" {
-		return caller.Approvals[r.Secret]
+		return grant.Approval
 	}
-	for _, rule := range caller.AskRules[r.Secret] {
+	for _, rule := range grant.AskRules {
 		if rule.Rule.String() == r.Rule {
 			return rule.Approval
 		}

@@ -610,7 +610,7 @@ func TestStageHoldsBackEachAdditionAndRemovalsNowAppliesTheRemovalsAmongThem(t *
 		}
 		gleb, _ := r.show().Running.Caller("gleb")
 		coding, _ := r.show().Running.Caller("coding")
-		if len(gleb.Grants) != 0 || len(coding.Grants["github"]) != 1 {
+		if len(gleb.Grants) != 0 || len(coding.SecretNames("github")) != 1 {
 			t.Fatalf("gleb %+v coding %+v", gleb.Grants, coding.Grants)
 		}
 	})
@@ -688,7 +688,7 @@ func TestApproveAppliesTheBytesReadAtPrepare(t *testing.T) {
 		t.Fatalf("the approved folder holds %q", r.policyFile(t))
 	}
 	coding, _ := r.show().Running.Caller("coding")
-	if len(coding.Grants["github"]) != 2 {
+	if len(coding.SecretNames("github")) != 2 {
 		t.Fatalf("the approved grant does not run: %+v (%+v)", coding.Grants, res)
 	}
 	// What was staged later waits, as it did before.

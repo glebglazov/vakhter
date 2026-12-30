@@ -356,11 +356,9 @@ func assertNothingNew(t *testing.T, old, m Policy) {
 		if !ok {
 			t.Errorf("meet has caller %s that old lacks", c.Name)
 		}
-		for tool, names := range c.Grants {
-			for _, name := range names {
-				if !slices.Contains(oc.Grants[tool], name) {
-					t.Errorf("meet grants %s/%s to %s, old does not", tool, name, c.Name)
-				}
+		for id := range c.Grants {
+			if _, ok := oc.Grants[id]; !ok {
+				t.Errorf("meet grants %s to %s, old does not", id, c.Name)
 			}
 		}
 	}
@@ -370,15 +368,13 @@ func assertNothingNew(t *testing.T, old, m Policy) {
 func assertGrantsServable(t *testing.T, m Policy) {
 	t.Helper()
 	for _, c := range m.Callers {
-		for tool, names := range c.Grants {
-			mt, ok := m.Tool(tool)
+		for id := range c.Grants {
+			mt, ok := m.Tool(id.Tool)
 			if !ok {
-				t.Errorf("caller %s has a grant to missing tool %s", c.Name, tool)
+				t.Errorf("caller %s has a grant to missing tool %s", c.Name, id.Tool)
 			}
-			for _, name := range names {
-				if _, ok := mt.Secrets[name]; !ok {
-					t.Errorf("caller %s has a grant to missing secret %s/%s", c.Name, tool, name)
-				}
+			if _, ok := mt.Secrets[id.Name]; !ok {
+				t.Errorf("caller %s has a grant to missing secret %s", c.Name, id)
 			}
 		}
 	}
@@ -446,8 +442,8 @@ func TestMeetKeepsTheStricterApprovalOnUse(t *testing.T) {
 		{"one command", parse(t, edit(t, base, "grants: {github: [agent, work]}}", "grants: {github: [agent, work]}, ask: {github/work: command}}")), parse(t, edit(t, base, "grants: {github: [agent, work]}}", "grants: {github: [agent, work]}, ask: {github/work: reason 1h}}")), ApprovalCommand},
 	} {
 		got, _ := Meet(c.old, c.next).Caller("gleb")
-		if got.Approvals[id] != c.want {
-			t.Errorf("%s: meet has %v, want %v", c.name, got.Approvals[id], c.want)
+		if got.Grants[id].Approval != c.want {
+			t.Errorf("%s: meet has %v, want %v", c.name, got.Grants[id].Approval, c.want)
 		}
 	}
 }

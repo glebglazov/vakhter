@@ -41,11 +41,11 @@ func TestAnAskMapAsksWithAMarkForEachRule(t *testing.T) {
 	p := parse(t, askDoc(t, "ask", "{github/agent: {POST /orgs/*/repos: command, POST /graphql createRepository: reason 30m}}"))
 	c, _ := p.Caller("coding")
 	id := SecretID{Tool: "github", Name: "agent"}
-	if c.Approvals[id].Needed() {
-		t.Fatalf("a grant with ask rules asks before each call: %v", c.Approvals[id])
+	if c.Grants[id].Approval.Needed() {
+		t.Fatalf("a grant with ask rules asks before each call: %v", c.Grants[id].Approval)
 	}
 	var got []string
-	for _, r := range c.AskRules[id] {
+	for _, r := range c.Grants[id].AskRules {
 		got = append(got, r.String())
 	}
 	want := []string{"POST /graphql createRepository: reason 30m", "POST /orgs/*/repos: command"}

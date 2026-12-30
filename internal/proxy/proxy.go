@@ -498,9 +498,10 @@ func (g *Gateway) useGrant(ctx context.Context, state State, h holder, tool poli
 		return grant{}, &denial{http.StatusForbidden, refusalMessage(refusal, caller, tool, pick)}
 	}
 	entry.Secret = id.Name
+	rule := caller.Grants[id]
 	// A denied call never asks the phone, and never gets the secret.
-	if rules := caller.Deny[id]; len(rules) > 0 && call.req != nil {
-		if why, denied := deniedBy(call.req, rules); denied {
+	if len(rule.Deny) > 0 && call.req != nil {
+		if why, denied := deniedBy(call.req, rule.Deny); denied {
 			entry.Outcome, entry.Reason, entry.Status = audit.Refused, why, http.StatusForbidden
 			return grant{}, &denial{http.StatusForbidden, "vakhter: caller " + who.Name + " may not use " + id.String() + " for this call: " + why}
 		}
@@ -523,16 +524,16 @@ func (g *Gateway) useGrant(ctx context.Context, state State, h holder, tool poli
 		Secret: id, Kind: tool.Kind, Title: tool.Titles[id.Name],
 		Method: call.Method, Host: call.Host, Path: call.Path, Intent: call.Intent,
 	}
-	if rules := caller.AskRules[id]; len(rules) > 0 && call.req != nil {
-		if rule, asked := askedBy(call.req, rules); asked {
+	if len(rule.AskRules) > 0 && call.req != nil {
+		if by, asked := askedBy(call.req, rule.AskRules); asked {
 			r := ask
-			r.Approval, r.Rule = rule.Approval, rule.Rule.String()
+			r.Approval, r.Rule = by.Approval, by.Rule.String()
 			asks = append(asks, r)
 		}
 	}
-	if approval := caller.Approvals[id]; approval.Needed() {
+	if rule.Approval.Needed() {
 		r := ask
-		r.Approval = approval
+		r.Approval = rule.Approval
 		asks = append(asks, r)
 	}
 	var use Use // each ask of the call has the same intent, so the same use
@@ -613,9 +614,9 @@ func refusalMessage(r policy.Refusal, caller policy.Caller, tool policy.Tool, pi
 	case r == policy.PickNotGranted:
 		return "vakhter: this caller has no grant for secret " + pick + " of tool " + tool.Name
 	case r == policy.PickRequired && tool.Kind == policy.ToolAWS:
-		return "vakhter: this caller may use several secrets of tool " + tool.Name + "; name one: " + tool.Name + "/" + strings.Join(caller.Grants[tool.Name], " or "+tool.Name+"/")
+		return "vakhter: this caller may use several secrets of tool " + tool.Name + "; name one: " + tool.Name + "/" + strings.Join(caller.SecretNames(tool.Name), " or "+tool.Name+"/")
 	case r == policy.PickRequired:
-		return "vakhter: this caller may use several secrets of tool " + tool.Name + "; add one to the gateway token: #" + strings.Join(caller.Grants[tool.Name], " or #")
+		return "vakhter: this caller may use several secrets of tool " + tool.Name + "; add one to the gateway token: #" + strings.Join(caller.SecretNames(tool.Name), " or #")
 	}
 	return "vakhter: this caller has no grant for this tool"
 }

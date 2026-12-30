@@ -452,6 +452,17 @@ callers:
     ask: {openai/work: 15m, openai/spare: session, openai/once: command, openai/task: reason 30m, openai/job: reason}
 `
 
+// approvalsOf is the mark of each grant of c that has one.
+func approvalsOf(c Caller) map[SecretID]Approval {
+	out := map[SecretID]Approval{}
+	for id, g := range c.Grants {
+		if g.Approval.Needed() {
+			out[id] = g.Approval
+		}
+	}
+	return out
+}
+
 func TestApprovalsOnUseLoadAndRoundTrip(t *testing.T) {
 	p, err := LoadFiles(map[string][]byte{"p.yaml": []byte(markedPolicy)})
 	if err != nil {
@@ -465,8 +476,8 @@ func TestApprovalsOnUseLoadAndRoundTrip(t *testing.T) {
 		{Tool: "openai", Name: "task"}:  ApprovalForReason(30 * time.Minute),
 		{Tool: "openai", Name: "job"}:   ApprovalForReason(0),
 	}
-	if !reflect.DeepEqual(c.Approvals, want) {
-		t.Fatalf("approvals = %v", c.Approvals)
+	if !reflect.DeepEqual(approvalsOf(c), want) {
+		t.Fatalf("approvals = %v", approvalsOf(c))
 	}
 	files, err := Files(p)
 	if err != nil {
@@ -511,8 +522,8 @@ func TestAnApprovedPolicyOfAnOlderVersionHasNoApprovalsAndStagingThemTakesEffect
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c, _ := old.Caller("coding"); len(c.Approvals) != 0 {
-		t.Fatalf("an older policy has approvals: %v", c.Approvals)
+	if c, _ := old.Caller("coding"); len(approvalsOf(c)) != 0 {
+		t.Fatalf("an older policy has approvals: %v", approvalsOf(c))
 	}
 	next := parse(t, markedPolicy)
 	if d := waits(t, old, next); len(d) != 0 || len(applied(t, old, next)) == 0 {

@@ -32,8 +32,8 @@ func TestASecretLoadsOnlyOnTheGatewaysThatItLists(t *testing.T) {
 		t.Fatalf("github on hetzner-workbench: %+v", gh.Secrets)
 	}
 	agent2, _ := hz.Caller("agent2")
-	if !slices.Equal(agent2.Grants["github"], []string{"work"}) || len(agent2.Grants) != 1 || len(agent2.Approvals) != 0 {
-		t.Fatalf("agent2 on hetzner-workbench: grants %v approvals %v", agent2.Grants, agent2.Approvals)
+	if !slices.Equal(agent2.SecretNames("github"), []string{"work"}) || len(agent2.Grants) != 1 || len(approvalsOf(agent2)) != 0 {
+		t.Fatalf("agent2 on hetzner-workbench: grants %v approvals %v", agent2.Grants, approvalsOf(agent2))
 	}
 	if other := p.OnGateway("zavod"); func() bool { gh, _ := other.Tool("github"); _, ok := gh.Secrets["work"]; return ok }() {
 		t.Fatal("a gateway that no list names got github/work")

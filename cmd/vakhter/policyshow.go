@@ -90,56 +90,41 @@ func printPolicy(pol policy.Policy, stdout io.Writer) {
 			fmt.Fprintf(stdout, "    session_ttl: %s\n", c.SessionTTL)
 		}
 		fmt.Fprintf(stdout, "    proof: %s\n    grants:\n", c.Proof)
-		for _, tool := range sortedKeys(c.Grants) {
-			fmt.Fprintf(stdout, "      %s: %s\n", tool, strings.Join(c.Grants[tool], ", "))
+		ids := c.SecretIDs()
+		byTool := map[string][]string{}
+		for _, id := range ids {
+			byTool[id.Tool] = append(byTool[id.Tool], id.Name)
 		}
-		if len(c.Approvals) > 0 || len(c.AskRules) > 0 {
-			fmt.Fprintln(stdout, "    ask:")
-			marks, rules := approvalNames(c.Approvals), askRules(c.AskRules)
-			for _, id := range sortedKeys(marks) {
-				fmt.Fprintf(stdout, "      %s: %s\n", id, marks[id])
-			}
-			for _, id := range sortedKeys(rules) {
-				fmt.Fprintf(stdout, "      %s:\n", id)
-				for _, r := range rules[id] {
-					fmt.Fprintf(stdout, "        %s\n", r)
-				}
-			}
+		for _, tool := range sortedKeys(byTool) {
+			fmt.Fprintf(stdout, "      %s: %s\n", tool, strings.Join(byTool[tool], ", "))
 		}
-		if len(c.Deny) > 0 {
-			fmt.Fprintln(stdout, "    deny:")
-			for _, id := range sortedKeys(denyRules(c.Deny)) {
-				fmt.Fprintf(stdout, "      %s:\n", id)
-				for _, r := range denyRules(c.Deny)[id] {
-					fmt.Fprintf(stdout, "        %s\n", r)
-				}
+		var marks, asks, denies strings.Builder
+		for _, id := range ids {
+			g := c.Grants[id]
+			if g.Approval.Needed() {
+				fmt.Fprintf(&marks, "      %s: %s\n", id, g.Approval)
 			}
+			showRules(&asks, id, g.AskRules)
+			showRules(&denies, id, g.Deny)
+		}
+		if marks.Len()+asks.Len() > 0 {
+			fmt.Fprint(stdout, "    ask:\n", marks.String(), asks.String())
+		}
+		if denies.Len() > 0 {
+			fmt.Fprint(stdout, "    deny:\n", denies.String())
 		}
 	}
 }
 
-func approvalNames(m map[policy.SecretID]policy.Approval) map[string]string {
-	out := make(map[string]string, len(m))
-	for id, a := range m {
-		out[id.String()] = a.String()
+// showRules prints the rules of one grant under its name, or nothing.
+func showRules[R fmt.Stringer](w io.Writer, id policy.SecretID, rules []R) {
+	if len(rules) == 0 {
+		return
 	}
-	return out
-}
-
-func askRules(m map[policy.SecretID][]policy.AskRule) map[string][]policy.AskRule {
-	out := make(map[string][]policy.AskRule, len(m))
-	for id, rules := range m {
-		out[id.String()] = rules
+	fmt.Fprintf(w, "      %s:\n", id)
+	for _, r := range rules {
+		fmt.Fprintf(w, "        %s\n", r)
 	}
-	return out
-}
-
-func denyRules(m map[policy.SecretID][]policy.Rule) map[string][]policy.Rule {
-	out := make(map[string][]policy.Rule, len(m))
-	for id, rules := range m {
-		out[id.String()] = rules
-	}
-	return out
 }
 
 // showPolicyAs prints what a call of one caller gets at each host.
@@ -149,7 +134,7 @@ func showPolicyAs(pol policy.Policy, name string, stdout io.Writer) error {
 		return fmt.Errorf("--as: the policy has no caller %q", name)
 	}
 	for _, t := range pol.Tools {
-		names, ok := caller.Grants[t.Name]
+		names := caller.SecretNames(t.Name)
 		switch t.Kind {
 		case policy.ToolAWS:
 			showAWSAs(t, caller, names, stdout)
@@ -160,9 +145,9 @@ func showPolicyAs(pol policy.Policy, name string, stdout io.Writer) error {
 		}
 		hosts := strings.Join(t.Hosts, ", ") + connectText(t)
 		switch {
-		case ok && len(names) == 1:
+		case len(names) == 1:
 			fmt.Fprintf(stdout, "%s: gateway token %s → %s/%s%s%s\n", hosts, placeText(t.Token), t.Name, names[0], exchangeText(t), needsApproval(caller, t.Name, names[:1])+denyText(caller, t.Name, names[:1]))
-		case ok:
+		case len(names) > 1:
 			fmt.Fprintf(stdout, "%s: gateway token %s → %s/<pick>, pick #%s%s%s\n", hosts, placeText(t.Token), t.Name, strings.Join(names, " or #"), exchangeText(t), needsApproval(caller, t.Name, names)+denyText(caller, t.Name, names))
 		default:
 			fmt.Fprintf(stdout, "%s: 403, no grant\n", hosts)
@@ -252,11 +237,11 @@ func stsCallText(key policy.AWSKey) string {
 func needsApproval(c policy.Caller, tool string, names []string) string {
 	var marks []string
 	for _, n := range names {
-		id := policy.SecretID{Tool: tool, Name: n}
-		if a := c.Approvals[id]; a.Needed() {
+		g := c.Grants[policy.SecretID{Tool: tool, Name: n}]
+		if a := g.Approval; a.Needed() {
 			marks = append(marks, fmt.Sprintf("%s (%s)", n, a))
 		}
-		if rules := c.AskRules[id]; len(rules) > 0 {
+		if rules := g.AskRules; len(rules) > 0 {
 			texts := make([]string, len(rules))
 			for i, r := range rules {
 				texts[i] = fmt.Sprintf("%s (%s)", r.Rule, r.Approval)
@@ -274,7 +259,7 @@ func needsApproval(c policy.Caller, tool string, names []string) string {
 func denyText(c policy.Caller, tool string, names []string) string {
 	var parts []string
 	for _, n := range names {
-		rules := c.Deny[policy.SecretID{Tool: tool, Name: n}]
+		rules := c.Grants[policy.SecretID{Tool: tool, Name: n}].Deny
 		if len(rules) == 0 {
 			continue
 		}
