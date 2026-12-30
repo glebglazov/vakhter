@@ -9,4 +9,3 @@ To set up vakhter for a person, follow `docs/getting-started.md` and loop on `va
 
 - `go test ./...` runs every test. `go vet ./...` must pass.
 - No secret and no gateway token in a log line, an error, or the audit log.
-- Work on the checked-out branch. Do not create branches.
