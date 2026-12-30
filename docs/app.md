@@ -21,11 +21,19 @@ DEVELOPMENT_TEAM = ABCDE12345
 PRODUCT_BUNDLE_IDENTIFIER = com.example.vakhter
 ```
 
-Then open the project, choose your device and press Run:
+Pair the device with your Mac once: connect it with a cable and trust the Mac.
+Then run:
 
 ```sh
-open apple/Vakhter.xcodeproj
+make install-ios
 ```
+
+It lists the paired devices, asks which one, builds the app, installs it and
+opens it. `make install-ios DEVICE=<id, name or all>` does not ask.
+
+**On a device that has the app from TestFlight, this build takes its place.** Its
+notices then need an Apple key for **Sandbox**. The TestFlight app needs one for
+**Production**. [Notices](#notices) says how to make the key.
 
 The app stops when its Apple profile ends, after one year or less. The app and
 `vakhter doctor` warn 30 days before. Install it again before that day: the
@@ -70,7 +78,7 @@ On each device, install the TestFlight app and open vakhter in it. **Turn off
 Automatic Updates** for vakhter there, and install only a build that you
 uploaded. [Security](../SECURITY.md#the-iphone-app-and-your-apple-account) says why.
 
-If the device has the app from Xcode, TestFlight takes its place. Do one device at
+If the device has the app from `make install-ios`, TestFlight takes its place. Do one device at
 a time, and check that it can still approve before you do the next one.
 
 The Mac app does not come through TestFlight, because Apple takes only apps in
@@ -260,7 +268,7 @@ open.
 
 1. On [the Keys page of your Apple account](https://developer.apple.com/account/resources/authkeys/list),
    make a key for the Apple Push Notifications service. Choose the environment
-   **Sandbox** for an app that Xcode installs, and **Production** for
+   **Sandbox** for an app from `make install-ios` or Xcode, and **Production** for
    TestFlight. Apple gives you the `.p8` file once, so keep it in 1Password.
 2. Give the key to the hub. The team ID and the key ID are on the same page:
 
@@ -350,7 +358,8 @@ new version do not read each other's signed policy. Until then, the old policy
 runs on. [`vakhter upgrade`](using.md#upgrade-vakhter-you-iphone-or-ipad)
 updates every gateway and every Mac app with one approval on your iPhone or
 iPad. It also uploads a changed iPhone app to TestFlight, and you install that
-one in the TestFlight app. With no TestFlight, install it from Xcode.
+one in the TestFlight app. With no TestFlight, run
+`make install-ios`.
 
 To see which gateway you forgot, run this on any one of them:
 

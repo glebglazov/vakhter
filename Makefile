@@ -56,12 +56,14 @@ install-mac:
 	ditto $(MAC_BUILD)/Build/Products/Release/Vakhter.app /Applications/Vakhter.app
 	open /Applications/Vakhter.app
 
-# The iPhone and iPad app through TestFlight, with your own Apple team: docs/app.md.
+# The iPhone and iPad app, with your own Apple team: docs/app.md.
+#   make install-ios           build, and install on a paired device. It replaces a TestFlight app
 #   make testflight            build and upload the next version
 #   make testflight UPLOAD=0   build only
 #   make testflight-cut        close the version, so that the next upload gets the next one
 IOS_PROJECT := apple/Vakhter.xcodeproj
 IOS_SCHEME  := Vakhter
+include scripts/ios-install.mk
 include scripts/ios-testflight.mk
 
 app-test:
