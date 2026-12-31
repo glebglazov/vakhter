@@ -48,6 +48,28 @@ func TestAGatewayAsksTheOthersOfItsRosterWhatTheyRun(t *testing.T) {
 	}
 }
 
+func TestAGatewayTellsTheOthersThatANewCAWaitsAndNotForWhichHosts(t *testing.T) {
+	p := newPairedPair(t, func(c *Config) { c.CAWaits = c.Name == "hetzner-workbench" })
+	v1 := p.mustApprove(1, p.next)
+	if got := gatewaysSeenFrom(t, p.mac); *got["macbook-tds-1"].CAWaits || *got["hetzner-workbench"].CAWaits {
+		t.Fatalf("no policy has a new host yet: %+v", got)
+	}
+	p.mustApprove(2, strings.Replace(p.next, "tools:\n", "tools:\n  github:\n    hosts: [api.github.com]\n    header: Authorization\n    secrets:\n      agent: {reference: op://TDS/github/token, gateways: [macbook-tds-1, hetzner-workbench]}\n", 1), v1)
+	got := gatewaysSeenFrom(t, p.mac)
+	if *got["macbook-tds-1"].CAWaits || !*got["hetzner-workbench"].CAWaits {
+		t.Errorf("%+v", got)
+	}
+	if b, _ := json.Marshal(got); strings.Contains(string(b), "github.com") {
+		t.Errorf("the state tells the policy: %s", b)
+	}
+
+	n := result[Status](t, p.hz.open(p.hz.owner, "status", nil)).NextCA
+	result[CARenewResult](t, p.hz.open(p.hz.owner, "ca.trust", CATrustArgs{SHA1: n.SHA1}))
+	if *gatewaysSeenFrom(t, p.mac)["hetzner-workbench"].CAWaits {
+		t.Error("the CA waits after the switch")
+	}
+}
+
 func TestAGatewayThatDoesNotAnswerGetsItsReasonAndNoState(t *testing.T) {
 	for _, c := range []struct {
 		name string

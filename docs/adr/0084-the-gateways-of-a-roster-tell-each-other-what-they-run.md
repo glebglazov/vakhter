@@ -6,7 +6,7 @@
 
 **`vakhter status` asks each other gateway of the roster.** For each one it shows the program, the policy version and the roster version, and what is old. The gateways are asked at the same time, for 5 seconds at most, so a laptop that sleeps does not hold the command.
 
-**Ask and answer are signed with the gateway keys.** The answer names the nonce of the ask, so an older answer does not count. A gateway answers only a gateway that it knows. The answer has versions and short hashes, and no line of the policy.
+**Ask and answer are signed with the gateway keys.** The answer names the nonce of the ask, so an older answer does not count. A gateway answers only a gateway that it knows. The answer has versions and short hashes, and no line of the policy. It also says if a new gateway CA waits there ([ADR 0080](0080-a-new-gateway-ca-waits-beside-the-old-one.md)), and does not name the hosts.
 
 **The program is the commit that it was built from, with the time of the commit.** Go writes both into the binary. The hash of the file differs between two kinds of processor, so it cannot compare a Mac with a Linux server.
 

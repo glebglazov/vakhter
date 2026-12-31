@@ -245,7 +245,7 @@ The signed list of the approvers and the gateways of one owner, with their publi
 _Avoid_: device list, trust store, member list
 
 **Gateway state**:
-What a gateway says about itself to another gateway of the roster: the commit of its program, its policy version, its roster version and how its last upgrade ended. It is signed, but only that gateway vouches for it (ADR 0084). `vakhter status` compares the states and names what is old.
+What a gateway says about itself to another gateway of the roster: the commit of its program, its policy version, its roster version, if a new gateway CA waits there and how its last upgrade ended. It is signed, but only that gateway vouches for it (ADR 0084). `vakhter status` compares the states and names what is old.
 _Avoid_: health, inventory, attestation
 
 **Release**:
