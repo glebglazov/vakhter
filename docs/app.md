@@ -451,6 +451,7 @@ It asks each gateway on the list what it runs:
 ```text
 gateways:
   mac     up to date (commit 1a2b3c4 of 2026-12-27 16:00:00, policy version 5, no gateway CA waits)
+  book    secrets differ from mac: run vakhter secrets load --refresh and vakhter secrets sync on mac
   mini    a new gateway CA waits, and calls to its new hosts fail: run vakhter ca trust there
   studio  3 secrets are not loaded: run vakhter doctor there; the approval certificate ends in 9 days: run sudo vakhter doctor --fix there
   laptop  unknown: no answer in 5s
@@ -460,6 +461,14 @@ gateways:
 A line also says when a staged policy waits for approval on that computer. For
 secrets it gives only their number: `vakhter status` on that computer names them.
 An approval certificate shows when it has less than 14 days left.
+
+For a computer with `secrets_from` in the policy, the line also says if it holds
+the same secrets as the computer that sends them: "secrets in sync with mac", or
+"secrets differ from mac" after you rotated a secret. It says nothing when one of
+the two is off, reads its secrets now, lacks one of them or has an older vakhter.
+vakhter does not read 1Password for this: it does not find a secret that you
+rotated there and loaded on no computer
+([ADR 0101](adr/0101-a-receiving-gateway-asks-its-source-if-both-hold-the-same-secrets.md)).
 
 "The newest" is the newest program among your gateways and the command that you
 type. vakhter does not look for a newer one on the internet. The list does not

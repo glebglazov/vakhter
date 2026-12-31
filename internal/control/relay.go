@@ -69,6 +69,7 @@ type relayMessage struct {
 	Notice   *notice          `json:"notice,omitempty"`
 	Policy   *signedPolicy    `json:"policy,omitempty"`
 	State    *GatewayState    `json:"state,omitempty"`
+	Compare  *secretsCompare  `json:"compare,omitempty"`
 	Release  *release.Bundle  `json:"release,omitempty"`
 	Part     *releasePart     `json:"part,omitempty"`
 	// Lacks is the answer to the two: the files that are not whole, each with
@@ -146,7 +147,9 @@ func describeValues(values []HandoffValue) string {
 type relayState struct {
 	sends map[string]*relaySend // on the source, by asker
 	asks  map[string]openAsk    // on the asker: open asks, by nonce
-	seen  map[string]time.Time  // on a notice hub: used nonces, until when a message with them is too old
+	// compareKeys are on the source, by their public half.
+	compareKeys map[[32]byte]openAsk
+	seen        map[string]time.Time // on a notice hub: used nonces, until when a message with them is too old
 }
 
 // openRelay checks a message of another gateway: it is for this gateway, of

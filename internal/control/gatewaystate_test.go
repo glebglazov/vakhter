@@ -136,11 +136,15 @@ func TestAGatewayThatDoesNotAnswerGetsItsReasonAndNoState(t *testing.T) {
 }
 
 func (p *pairedPair) answerInPlaceOfHetzner(t *testing.T, h http.HandlerFunc) {
+	p.answerInPlaceOf(t, "hetzner-workbench", h)
+}
+
+func (p *pairedPair) answerInPlaceOf(t *testing.T, name string, h http.HandlerFunc) {
 	srv := httptest.NewTLSServer(h)
 	t.Cleanup(srv.Close)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.urls["hetzner-workbench"] = srv.URL
+	p.urls[name] = srv.URL
 }
 
 // A program that takes the address of a gateway cannot speak for it, and an old
@@ -187,8 +191,11 @@ func TestAGatewayTellsItsStateOnlyToAGatewayThatSignedTheAsk(t *testing.T) {
 	if _, err := p.mac.srv.TellState(p.macKey.Sign(ask)); err == nil {
 		t.Error("it told a caller with another key")
 	}
+	if _, err := p.mac.srv.TellState(p.hzKey.Sign(ask)); err == nil {
+		t.Error("a recorded ask worked again")
+	}
 	log, _ := os.ReadFile(filepath.Join(p.mac.state, "audit.log"))
-	if n := strings.Count(string(log), `"state.tell"`); n != 1 {
-		t.Errorf("%d audit lines, want one for the refusal only", n)
+	if n := strings.Count(string(log), `"state.tell"`); n != 2 {
+		t.Errorf("%d audit lines, want one for each refusal", n)
 	}
 }

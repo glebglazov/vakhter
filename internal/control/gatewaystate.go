@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"runtime"
 	"runtime/debug"
@@ -131,57 +130,45 @@ func (s *Server) programState() *approve.ProgramState {
 // line, because it gives no secret and changes nothing.
 func (s *Server) TellState(signed gatewaykey.Signed) (gatewaykey.Signed, error) {
 	msg, err := s.openRelay(signed, stateAskKind, func(_, _ policy.Member) bool { return true })
+	if err == nil {
+		// Each ask makes this gateway ask its source, so a recorded one must not.
+		err = s.firstUse(msg)
+	}
 	if err != nil {
 		s.cfg.Audit.Write(audit.Entry{Time: s.cfg.Now(), Op: "state.tell", Outcome: audit.Refused, Reason: err.Error()})
 		s.logf("state: %v", err)
 		return gatewaykey.Signed{}, err
 	}
 	state := s.gatewayState()
-	payload, err := json.Marshal(relayMessage{Kind: stateKind, From: s.cfg.Name, To: msg.From, Nonce: msg.Nonce, Time: s.cfg.Now(), State: &state})
-	if err != nil {
-		return gatewaykey.Signed{}, err
-	}
-	return s.key.Sign(payload), nil
+	state.SecretsFrom, state.SecretsSame = s.compareWithSource(context.Background())
+	return s.answerGateway(msg, relayMessage{Kind: stateKind, State: &state})
 }
 
-// askState asks the gateway to what it runs. The nonce ties the answer to this
-// ask, so an old answer does not count.
-func (s *Server) askState(ctx context.Context, to string) (GatewayState, error) {
+// newNonce ties an answer to one ask.
+func newNonce() (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
-		return GatewayState{}, err
+		return "", err
 	}
-	nonce := base64.RawURLEncoding.EncodeToString(raw)
-	payload, err := json.Marshal(relayMessage{Kind: stateAskKind, From: s.cfg.Name, To: to, Nonce: nonce, Time: s.cfg.Now()})
+	return base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+// askState asks the gateway to what it runs.
+func (s *Server) askState(ctx context.Context, to string) (GatewayState, error) {
+	nonce, err := newNonce()
 	if err != nil {
 		return GatewayState{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, stateWait)
 	defer cancel()
-	res, err := s.callGateway(ctx, to, StatePath, s.key.Sign(payload))
+	msg, err := s.askGateway(ctx, StatePath, relayMessage{Kind: stateAskKind, To: to, Nonce: nonce}, stateKind)
 	if err != nil {
 		if ctx.Err() != nil {
 			return GatewayState{}, fmt.Errorf("no answer in %s", stateWait)
 		}
 		return GatewayState{}, err
 	}
-	defer res.Body.Close()
-	switch res.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotFound:
-		return GatewayState{}, errOldGateway
-	default:
-		return GatewayState{}, fmt.Errorf("it refused to say (HTTP %d); its log says why", res.StatusCode)
-	}
-	var signed gatewaykey.Signed
-	if err := decodeAnswer(res.Body, &signed); err != nil {
-		return GatewayState{}, err
-	}
-	msg, err := s.openRelay(signed, stateKind, func(_, _ policy.Member) bool { return true })
-	if err != nil {
-		return GatewayState{}, err
-	}
-	if msg.From != to || msg.Nonce != nonce || msg.State == nil {
+	if msg.State == nil {
 		return GatewayState{}, errors.New("an answer to another question")
 	}
 	msg.State.Name = to
@@ -212,6 +199,11 @@ func prepareGateways(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 			}
 		}
 		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			out[0].SecretsFrom, out[0].SecretsSame = s.compareWithSource(c.ctx)
+		}()
 		for i := range out[1:] {
 			g := &out[i+1]
 			wg.Add(1)
@@ -221,6 +213,11 @@ func prepareGateways(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 				if err != nil {
 					g.Error, g.Old = err.Error(), errors.Is(err, errOldGateway)
 					return
+				}
+				// The owner reads the name in a command, so it comes from the
+				// policy here and not from the other gateway.
+				if m, _ := s.gateway(g.Name); m.links.SecretsFrom != state.SecretsFrom {
+					state.SecretsFrom, state.SecretsSame = "", nil
 				}
 				*g = state
 			}()

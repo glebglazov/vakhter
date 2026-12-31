@@ -371,9 +371,13 @@ type GatewayState struct {
 	// runs vakhter ca trust. The state does not name the hosts. nil: an older
 	// vakhter, which does not say.
 	CAWaits *bool `json:"ca_waits,omitempty"`
-	// The state gives the number of secrets and does not name them. Like the two
-	// fields after it, it is absent when all is well and from an older vakhter.
+	// The state gives the number of secrets and does not name them. Like
+	// PolicyWaits and PageCertEnds, it is absent when all is well and from an older vakhter.
 	NotLoaded int `json:"not_loaded,omitempty"`
+	// SecretsFrom is the gateway that sends it its owner secrets, and
+	// SecretsSame if both hold the same values. nil: nobody could compare them.
+	SecretsFrom string `json:"secrets_from,omitempty"`
+	SecretsSame *bool  `json:"secrets_same,omitempty"`
 	// PolicyWaits: a staged policy waits for an approval there.
 	PolicyWaits bool `json:"policy_waits,omitempty"`
 	// PageCertEnds is when the certificate of its approval page ends.
