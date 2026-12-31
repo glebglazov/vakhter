@@ -493,23 +493,6 @@ func TestAVersionOfARemovedAppCountsOnlyWhenTheRosterNamesIt(t *testing.T) {
 	}
 }
 
-// A gateway that was off gets a version that an older vakhter signed. Its files
-// are in the form from before ADR 0100, and the signature covers their bytes.
-func TestASignedVersionInTheOldFormStillApplies(t *testing.T) {
-	p := newPairedPair(t)
-	doc := strings.NewReplacer("grants: {aws-state/agent: free}", "grants: {aws-state: agent}").Replace(p.next)
-	if doc == p.next {
-		t.Fatal("the policy has no grant to write in the old form")
-	}
-	one := p.phone.version(1, files(doc))
-	if _, _, err := p.hz.srv.takeShared(context.Background(), []approval.Signed{one}, files(doc)); err != nil {
-		t.Fatal(err)
-	}
-	if !hasCaller(p.hz, "coding") || p.hz.policyFile(t) != doc {
-		t.Fatalf("the approved file:\n%s", p.hz.policyFile(t))
-	}
-}
-
 // T6: the owner lost each phone, resets the gateway, and pairs a new one.
 func TestThePolicyRunsOnAfterAResetAndANewAppTakesItOver(t *testing.T) {
 	p := newPairedPair(t)

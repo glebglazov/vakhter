@@ -515,14 +515,11 @@ func TestApprovalsOnUseRejects(t *testing.T) {
 	}
 }
 
-func TestAnApprovedPolicyOfAnOlderVersionHasNoApprovalsAndStagingThemTakesEffectAtOnce(t *testing.T) {
-	older := strings.Replace(markedPolicy, "{openai/work: 15m, openai/spare: session, openai/once: command, openai/task: reason 30m, openai/job: reason}", "{openai: [work, spare, once, task, job]}", 1)
-	old, err := LoadApprovedFiles(map[string][]byte{"p.yaml": []byte(older)})
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestStagingMarksOnFreeGrantsTakesEffectAtOnce(t *testing.T) {
+	free := strings.Replace(markedPolicy, "{openai/work: 15m, openai/spare: session, openai/once: command, openai/task: reason 30m, openai/job: reason}", "{openai/work: free, openai/spare: free, openai/once: free, openai/task: free, openai/job: free}", 1)
+	old := parse(t, free)
 	if c, _ := old.Caller("coding"); len(approvalsOf(c)) != 0 {
-		t.Fatalf("an older policy has approvals: %v", approvalsOf(c))
+		t.Fatalf("a free grant has an approval: %v", approvalsOf(c))
 	}
 	next := parse(t, markedPolicy)
 	if d := waits(t, old, next); len(d) != 0 || len(applied(t, old, next)) == 0 {

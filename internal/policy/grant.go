@@ -21,8 +21,8 @@ const (
 )
 
 // GrantsText is the grants of c as a policy file writes them, from the
-// "grants:" line on. The files that the gateway writes, policy show and the
-// refusal of the old form all use this one form.
+// "grants:" line on. The files that the gateway writes and policy show both use
+// this one form.
 func GrantsText(c Caller) (string, error) {
 	n := grantsNode(c)
 	if n.IsZero() {

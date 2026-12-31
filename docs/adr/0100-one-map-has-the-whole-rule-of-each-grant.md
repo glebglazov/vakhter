@@ -24,13 +24,13 @@ grants:
 
 **`policy show` prints the same map.** The text that it prints can go into a policy file.
 
-**The old form is read only in a policy that is already approved.** So an upgrade does not stop a gateway. `policy stage` refuses the old form and prints the new `grants` of each caller, ready to paste. When a staged change gives and takes no right, stage says so.
+**One version of vakhter read the old form, only in a policy that was already approved.** So the upgrade did not stop a gateway. Its `policy stage` refused the old form and printed the new `grants` of each caller, ready to paste. Later versions do not read the old form at all. When a staged change gives and takes no right, stage says so.
 
 ## Consequences
 
 - Each owner changes their caller files and approves once.
 - An older vakhter cannot read an approved policy in the new form. Upgrade every gateway before the stage. A gateway that goes back to an older version after the approval does not start.
-- The reader of the old form goes away in a later version. A gateway must have an approved policy in the new form before it gets that version.
+- A gateway whose approved policy has the old form does not start on a later version. It must first run commit `08ce459` and get an approved policy in the new form.
 - When a removal at once adds a deny rule for a call that has an ask rule, the ask rule goes, because one rule has one line. The deny rule came first already, so no call changes.
 
 ## Considered Options

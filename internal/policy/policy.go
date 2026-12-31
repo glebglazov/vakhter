@@ -328,8 +328,7 @@ type fileCaller struct {
 	SessionTTL string `yaml:"session_ttl,omitempty"`
 	Proof      string `yaml:"proof,omitempty"`
 	// Grants has one entry for each secret (see readGrants).
-	Grants   yaml.Node `yaml:"grants,omitempty"`
-	oldRules `yaml:",inline"`
+	Grants yaml.Node `yaml:"grants,omitempty"`
 }
 
 type fileGateway struct {
@@ -393,10 +392,10 @@ func Load(dir string) (Policy, error) {
 func LoadFiles(files map[string][]byte) (Policy, error) { return loadFiles(files, false) }
 
 // LoadApprovedFiles is LoadFiles for the approved policy that the gateway
-// keeps on disk, or that an approver signed. A policy that an older version
-// approved has no read_by on its sources, and the gateway was then the only
-// reader, so a source with none reads as read_by: gateway. Its callers may
-// have the old form of the grants (ADR 0100). A staged policy never gets this.
+// keeps on disk. A policy that an older version approved has no read_by on its
+// sources, and the gateway was then the only reader, so a source with none
+// reads as read_by: gateway. A staged policy never gets this: it names the
+// reader of each source.
 func LoadApprovedFiles(files map[string][]byte) (Policy, error) { return loadFiles(files, true) }
 
 func loadFiles(files map[string][]byte, approved bool) (Policy, error) {
@@ -414,7 +413,6 @@ func loadFiles(files map[string][]byte, approved bool) (Policy, error) {
 	sourceFile := map[string]string{}
 	toolFile := map[string]string{}
 	callerFile := map[string]string{}
-	var oldForm []Caller
 	memberFile := map[string]string{}
 	hostOwner := map[string]*Tool{}
 	for _, path := range paths {
@@ -476,13 +474,7 @@ func loadFiles(files map[string][]byte, approved bool) (Policy, error) {
 				return Policy{}, err
 			}
 			p.Callers = append(p.Callers, c)
-			if fc.isOld() {
-				oldForm = append(oldForm, c)
-			}
 		}
-	}
-	if len(oldForm) > 0 && !approved {
-		return Policy{}, oldFormError(oldForm)
 	}
 	sortMembers(p.Members)
 	if err := p.checkMembers(); err != nil {
@@ -944,14 +936,8 @@ func checkCaller(name string, fc fileCaller, path string) (Caller, error) {
 	default:
 		return Caller{}, fmt.Errorf("policy %s: caller %s: kind must be human or agent, got %q", path, name, fc.Kind)
 	}
-	read := readGrants
-	if fc.isOld() {
-		read = fc.readOldGrants
-	} else if fc.Ask != nil || fc.Approvals != nil || fc.Deny != nil {
-		return Caller{}, fmt.Errorf("policy %s: caller %s: ask, deny and approvals are gone: write each mark and each rule at its secret in grants", path, name)
-	}
 	var err error
-	if c.Grants, err = read(&fc.Grants); err != nil {
+	if c.Grants, err = readGrants(&fc.Grants); err != nil {
 		return Caller{}, fmt.Errorf("policy %s: caller %s: grants: %w", path, name, err)
 	}
 	switch c.Proof {
