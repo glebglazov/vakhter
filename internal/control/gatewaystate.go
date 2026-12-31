@@ -68,9 +68,7 @@ func (s *Server) gatewayState() GatewayState {
 	if r := s.rosterNow(); r.Version > 0 {
 		out.Roster, out.RosterHash = r.Version, r.Hash().String()[:12]
 	}
-	s.mu.Lock()
-	waits := s.nextCA != nil
-	s.mu.Unlock()
+	waits := s.nextCA.Load() != nil
 	out.CAWaits = &waits
 	out.Upgrade = s.lastUpgrade()
 	return out

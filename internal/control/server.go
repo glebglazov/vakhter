@@ -132,7 +132,9 @@ type Server struct {
 	cur     proxy.State
 	haveCur bool
 	view    atomic.Pointer[view]
-	nextCA  *gatewayca.CA // waits for vakhter ca trust; nil: none does
+	// nextCA waits for vakhter ca trust; nil: none does. It changes only under mu.
+	// The gateway state reads it without mu, which a slow read of secrets holds.
+	nextCA atomic.Pointer[gatewayca.CA]
 
 	pmu     sync.Mutex // the pending proofs and registrations
 	pending map[string]*pendingOp

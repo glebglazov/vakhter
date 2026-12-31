@@ -70,6 +70,16 @@ func TestAGatewayTellsTheOthersThatANewCAWaitsAndNotForWhichHosts(t *testing.T) 
 	}
 }
 
+// A gateway holds mu while it reads secrets, and 1Password can be slow.
+func TestAGatewayTellsItsStateWhileItReadsSecrets(t *testing.T) {
+	p := newStatePair(t)
+	p.hz.srv.mu.Lock()
+	defer p.hz.srv.mu.Unlock()
+	if g := gatewaysSeenFrom(t, p.mac)["hetzner-workbench"]; g.Error != "" || g.CAWaits == nil {
+		t.Errorf("%+v", g)
+	}
+}
+
 func TestAGatewayThatDoesNotAnswerGetsItsReasonAndNoState(t *testing.T) {
 	for _, c := range []struct {
 		name string
