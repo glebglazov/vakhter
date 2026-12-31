@@ -52,6 +52,8 @@ type Config struct {
 	Audit   *audit.Log
 	Resolve secrets.Resolver
 	Party   proof.Party // zero Origin: the approval page does not run, and no passkey can prove
+	// PageCert is the certificate file of the approval page. Empty: no page.
+	PageCert string
 	// Name is the gateway name, the tailnet machine name such as
 	// macbook-tds-1. A secret whose gateways do not list it is not loaded
 	// here. Empty: only the secrets with no gateways load.

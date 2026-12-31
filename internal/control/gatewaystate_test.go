@@ -2,6 +2,7 @@ package control
 
 import (
 	"encoding/json"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -67,6 +68,38 @@ func TestAGatewayTellsTheOthersThatANewCAWaitsAndNotForWhichHosts(t *testing.T) 
 	result[CARenewResult](t, p.hz.open(p.hz.owner, "ca.trust", CATrustArgs{SHA1: n.SHA1}))
 	if *gatewaysSeenFrom(t, p.mac)["hetzner-workbench"].CAWaits {
 		t.Error("the CA waits after the switch")
+	}
+}
+
+func TestAGatewayTellsTheOthersWhatNeedsItsOwnerAndNamesNoSecret(t *testing.T) {
+	page := httptest.NewTLSServer(http.NotFoundHandler())
+	defer page.Close()
+	cert := filepath.Join(t.TempDir(), "approve.crt")
+	p := newPairedPair(t, func(c *Config) {
+		if c.Name == "hetzner-workbench" {
+			c.PageCert = cert
+		}
+	})
+	p.mustApprove(1, p.next)
+	// Nobody ran vakhter secrets load, so the secrets of the owner are missing.
+	missing := len(result[Status](t, p.hz.open(p.hz.owner, "status", nil)).NotLoaded)
+	if g := gatewaysSeenFrom(t, p.mac)["hetzner-workbench"]; missing == 0 || g.NotLoaded != missing || g.PolicyWaits || !g.PageCertEnds.IsZero() {
+		t.Fatalf("%d secrets are missing: %+v", missing, g)
+	}
+
+	// The renewal job writes the certificate while the daemon runs.
+	leaf := page.Certificate()
+	os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw}), 0o600)
+	p.hz.stage(map[string]string{"all.yaml": strings.Replace(p.next, "duration: 1h", "duration: 3h", 1)})
+	got := gatewaysSeenFrom(t, p.mac)
+	if g := got["hetzner-workbench"]; !g.PolicyWaits || !g.PageCertEnds.Equal(leaf.NotAfter) {
+		t.Errorf("%+v", g)
+	}
+	if g := got["macbook-tds-1"]; g.PolicyWaits || !g.PageCertEnds.IsZero() {
+		t.Errorf("only the other gateway has these: %+v", g)
+	}
+	if b, _ := json.Marshal(got); strings.Contains(string(b), "op://") || strings.Contains(string(b), "duration") {
+		t.Errorf("the state tells the policy: %s", b)
 	}
 }
 

@@ -15,16 +15,17 @@ import (
 func (c *cli) printGateways(states []control.GatewayState) {
 	fmt.Fprintln(c.out, "gateways:")
 	w := tabwriter.NewWriter(c.out, 0, 0, 2, ' ', 0)
-	for i, line := range compareGateways(states, control.ThisProgram()) {
+	for i, line := range compareGateways(states, control.ThisProgram(), time.Now()) {
 		fmt.Fprintf(w, "  %s\t%s\n", states[i].Name, line)
 	}
 	w.Flush()
 }
 
-// compareGateways tells for each gateway if it is up to date, or what is old.
+// compareGateways tells for each gateway if it is up to date, or what is old
+// and what waits for the owner there.
 // The newest program is that of the latest commit, among the gateways and the
 // command that the owner runs now. Nobody asks the internet for a newer one.
-func compareGateways(states []control.GatewayState, cli control.Program) []string {
+func compareGateways(states []control.GatewayState, cli control.Program, now time.Time) []string {
 	newest := cli
 	var top control.GatewayState
 	for _, g := range states {
@@ -85,6 +86,22 @@ func compareGateways(states []control.GatewayState, cli control.Program) []strin
 		}
 		if g.CAWaits != nil && *g.CAWaits {
 			news = append(news, "a new gateway CA waits, and calls to its new hosts fail: run vakhter ca trust there")
+		}
+		switch n := g.NotLoaded; {
+		case n == 1:
+			news = append(news, "1 secret is not loaded: run vakhter doctor there")
+		case n > 1:
+			news = append(news, fmt.Sprintf("%d secrets are not loaded: run vakhter doctor there", n))
+		}
+		if g.PolicyWaits {
+			news = append(news, "a policy change waits for approval: run vakhter policy approve there")
+		}
+		if left := g.PageCertEnds.Sub(now); !g.PageCertEnds.IsZero() && left < minCertDays*24*time.Hour {
+			ends := fmt.Sprintf("ends in %d days", int(left/(24*time.Hour)))
+			if left <= 0 {
+				ends = "ended"
+			}
+			news = append(news, "the approval certificate "+ends+": run "+doctorFixCommand+" there")
 		}
 		news = append(news, upgraderNews(g)...)
 		good := fmt.Sprintf("%s, policy version %d", programLine(g.Program), g.Policy)

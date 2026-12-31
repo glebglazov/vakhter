@@ -13,6 +13,7 @@ func TestCompareGateways(t *testing.T) {
 	old := control.Program{Commit: "aaaaaaaaaa", Time: day(1)}
 	newer := control.Program{Commit: "bbbbbbbbbb", Time: day(2)}
 	dirty := control.Program{Commit: "cccccccccc", Time: day(3), Modified: true}
+	now := day(10)
 	good := control.GatewayState{Program: newer, Policy: 5, PolicyFiles: "p5", Roster: 3, RosterHash: "r3"}
 	with := func(change func(*control.GatewayState)) control.GatewayState {
 		g := good
@@ -45,10 +46,21 @@ func TestCompareGateways(t *testing.T) {
 			[]string{"up to date", "old roster (version 2, the newest is 3)"}},
 		{"a gateway CA that waits", []control.GatewayState{with(func(g *control.GatewayState) { g.CAWaits = new(false) }), with(func(g *control.GatewayState) { g.CAWaits = new(true) }), good}, newer,
 			[]string{upToDate + ", no gateway CA waits)", "a new gateway CA waits", upToDate + ")"}},
+		{"secrets that are not loaded", []control.GatewayState{with(func(g *control.GatewayState) { g.NotLoaded = 1 }), with(func(g *control.GatewayState) { g.NotLoaded = 3 })}, newer,
+			[]string{"1 secret is not loaded: run vakhter doctor there", "3 secrets are not loaded: run vakhter doctor there"}},
+		{"a policy that waits", []control.GatewayState{good, with(func(g *control.GatewayState) { g.PolicyWaits = true })}, newer,
+			[]string{"up to date", "a policy change waits for approval: run vakhter policy approve there"}},
+		{"a certificate of the approval page", []control.GatewayState{
+			with(func(g *control.GatewayState) { g.PageCertEnds = now.Add(14 * 24 * time.Hour) }),
+			with(func(g *control.GatewayState) { g.PageCertEnds = now.Add(9*24*time.Hour + time.Hour) }),
+			with(func(g *control.GatewayState) { g.PageCertEnds = now.Add(-time.Hour) })}, newer,
+			[]string{"up to date", "the approval certificate ends in 9 days: run sudo vakhter doctor --fix there", "the approval certificate ended: run sudo"}},
+		{"two problems", []control.GatewayState{with(func(g *control.GatewayState) { g.NotLoaded, g.PolicyWaits = 2, true })}, newer,
+			[]string{"2 secrets are not loaded: run vakhter doctor there; a policy change waits"}},
 		{"no answer", []control.GatewayState{good, {Error: "no answer in 5s"}, {Error: "too old", Old: true}}, newer,
 			[]string{"up to date", "unknown: no answer in 5s", "old program: too old"}},
 	} {
-		got := compareGateways(c.states, c.cli)
+		got := compareGateways(c.states, c.cli, now)
 		for i, want := range c.want {
 			if !strings.HasPrefix(got[i], want) {
 				t.Errorf("%s, gateway %d: %q, want %q", c.name, i, got[i], want)
