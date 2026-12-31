@@ -3,12 +3,15 @@ package control
 import (
 	"context"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"runtime"
 	"runtime/debug"
 	"sync"
@@ -60,7 +63,7 @@ func ThisProgram() Program {
 }
 
 // gatewayState is what this gateway tells about itself. It has no line of the
-// policy, only its version.
+// policy, only its version and what needs the owner.
 func (s *Server) gatewayState() GatewayState {
 	out := GatewayState{Name: s.cfg.Name, Program: s.cfg.Program, Target: release.Target(runtime.GOOS + "/" + runtime.GOARCH)}
 	v := s.policyVersion()
@@ -70,8 +73,33 @@ func (s *Server) gatewayState() GatewayState {
 	}
 	waits := s.nextCA.Load() != nil
 	out.CAWaits = &waits
+	view := s.view.Load()
+	out.NotLoaded, out.PolicyWaits = len(view.notLoaded), len(view.waiting()) > 0
+	out.PageCertEnds = s.pageCertEnds()
 	out.Upgrade = s.lastUpgrade()
 	return out
+}
+
+// pageCertEnds reads the certificate file, which the renewal job replaces while
+// the daemon runs. It is zero with no approval page, and before the first
+// certificate: keepApprove logs why the page does not run.
+func (s *Server) pageCertEnds() time.Time {
+	if s.cfg.PageCert == "" {
+		return time.Time{}
+	}
+	b, err := os.ReadFile(s.cfg.PageCert)
+	if err != nil {
+		return time.Time{}
+	}
+	block, _ := pem.Decode(b) // the first one is the leaf
+	if block == nil {
+		return time.Time{}
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return time.Time{}
+	}
+	return leaf.NotAfter
 }
 
 // lastUpgrade is nil when this computer has no upgrader.

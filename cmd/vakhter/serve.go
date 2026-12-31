@@ -72,6 +72,11 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 		return err
 	}
 
+	var pageCert string
+	if approveCfg.addr != "" {
+		pageCert = approveCfg.certFile
+	}
+
 	resolve := c.resolve
 	if resolve == nil {
 		resolve = secrets.ServiceAccounts(filepath.Join(*state, "secret-zeros"), filepath.Join(*state, "op-home"))
@@ -98,7 +103,7 @@ func (c *cli) serve(ctx context.Context, args []string) error {
 		// On Linux, vakhter run gives the programs the CA file, so the new CA
 		// needs no trust of the owner.
 		CAWaits: layout.Manager == install.ManagerLaunchd,
-		Resolve: resolve, Peer: socketPeer, Party: approveCfg.party, Name: approveCfg.gateway, Log: c.out,
+		Resolve: resolve, Peer: socketPeer, Party: approveCfg.party, PageCert: pageCert, Name: approveCfg.gateway, Log: c.out,
 		RelayClient: relayClient, AppleClient: appleClient,
 	})
 	if err != nil {
