@@ -93,6 +93,11 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 		case n > 1:
 			news = append(news, fmt.Sprintf("%d secrets are not loaded: run vakhter doctor there", n))
 		}
+		if g.SecretsSame != nil && !*g.SecretsSame {
+			// A load on the receiver can have the newer value, so the source
+			// reads its own again before it sends them.
+			news = append(news, fmt.Sprintf("secrets differ from %s: run vakhter secrets load --refresh and vakhter secrets sync on %s", g.SecretsFrom, g.SecretsFrom))
+		}
 		if g.PolicyWaits {
 			news = append(news, "a policy change waits for approval: run vakhter policy approve there")
 		}
@@ -107,6 +112,9 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 		good := fmt.Sprintf("%s, policy version %d", programLine(g.Program), g.Policy)
 		if g.CAWaits != nil {
 			good += ", no gateway CA waits"
+		}
+		if g.SecretsSame != nil {
+			good += ", secrets in sync with " + g.SecretsFrom
 		}
 		out[i] = cmp.Or(strings.Join(news, "; "), "up to date ("+good+")")
 	}

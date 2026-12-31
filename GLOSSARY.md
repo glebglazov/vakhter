@@ -299,6 +299,10 @@ _Avoid_: replication, mirror, and sync for the relay itself
 The order of the owner, `vakhter secrets sync` on the sending gateway, that makes each receiving gateway start a relay now, also when it misses no secret. It carries no secret. Each send still needs its own approval, and an agent cannot run the command.
 _Avoid_: push, refresh (a refresh reads the source again)
 
+**Secrets compare**:
+The question of a receiving gateway to its sending gateway if both hold the same owner secrets. It carries one code over all of them together, made with a new random number, and no value. `vakhter status` shows the answer (ADR 0101).
+_Avoid_: checksum, fingerprint, secrets sync (a sync changes values)
+
 **Ask key**:
 The X25519 key pair that a receiving gateway makes for one relay ask. The ask carries its public half, signed with the gateway key. The sending gateway seals the values to it, so only the process that made the ask can open them. The private half stays only in memory, and goes when the ask closes or the gateway restarts.
 _Avoid_: encryption key, session key, relay key

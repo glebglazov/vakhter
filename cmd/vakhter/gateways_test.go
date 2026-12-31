@@ -48,6 +48,11 @@ func TestCompareGateways(t *testing.T) {
 			[]string{upToDate + ", no gateway CA waits)", "a new gateway CA waits", upToDate + ")"}},
 		{"secrets that are not loaded", []control.GatewayState{with(func(g *control.GatewayState) { g.NotLoaded = 1 }), with(func(g *control.GatewayState) { g.NotLoaded = 3 })}, newer,
 			[]string{"1 secret is not loaded: run vakhter doctor there", "3 secrets are not loaded: run vakhter doctor there"}},
+		{"secrets of a source", []control.GatewayState{
+			with(func(g *control.GatewayState) { g.SecretsFrom, g.SecretsSame = "mac", new(true) }),
+			with(func(g *control.GatewayState) { g.SecretsFrom, g.SecretsSame = "mac", new(false) }),
+			with(func(g *control.GatewayState) { g.SecretsFrom = "mac" })}, newer,
+			[]string{upToDate + ", secrets in sync with mac)", "secrets differ from mac: run vakhter secrets load --refresh and vakhter secrets sync on mac", upToDate + ")"}},
 		{"a policy that waits", []control.GatewayState{good, with(func(g *control.GatewayState) { g.PolicyWaits = true })}, newer,
 			[]string{"up to date", "a policy change waits for approval: run vakhter policy approve there"}},
 		{"a certificate of the approval page", []control.GatewayState{

@@ -100,6 +100,9 @@ type Backend interface {
 	// TellState says what this gateway runs to another gateway that signed the
 	// ask. The answer is signed with the key of this one.
 	TellState(m gatewaykey.Signed) (gatewaykey.Signed, error)
+	// CompareSecrets says to a gateway that gets its owner secrets from this
+	// one if both hold the same values.
+	CompareSecrets(m gatewaykey.Signed) (gatewaykey.Signed, error)
 }
 
 // Tailnet is the address space of a tailnet: the IPv4 range of Tailscale and
@@ -170,6 +173,7 @@ func Handler(b Backend) http.Handler {
 		return s.gate(onTailnet, answer(limit, func(_ context.Context, m gatewaykey.Signed) (gatewaykey.Signed, error) { return take(m) }))
 	}
 	mux.HandleFunc("POST /relay/state", signed(maxBody, s.b.TellState))
+	mux.HandleFunc("POST /relay/compare", signed(maxBody, s.b.CompareSecrets))
 	mux.HandleFunc("POST /relay/release", signed(maxRelayBody, s.b.TakeRelease))
 	mux.HandleFunc("POST /relay/release-part", signed(maxPolicyBody, s.b.TakeReleasePart))
 	mux.HandleFunc("POST /relay/policy", s.gate(onTailnet, s.relay(maxPolicyBody, s.b.SignedPolicy)))

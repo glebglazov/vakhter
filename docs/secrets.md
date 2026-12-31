@@ -141,6 +141,9 @@ when a gateway approves with passkeys, or runs an older vakhter
 
 An agent cannot run `vakhter secrets sync`.
 
+`vakhter status` says for each receiving gateway if its secrets are in sync with
+the sending gateway.
+
 ## Keep a secret on some gateways only
 
 The gateway with the least protection decides how safe a secret is. Give a
