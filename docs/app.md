@@ -450,14 +450,16 @@ It asks each gateway on the list what it runs:
 
 ```text
 gateways:
-  mac     up to date (commit 1a2b3c4 of 2026-12-27 16:00:00, policy version 5)
+  mac     up to date (commit 1a2b3c4 of 2026-12-27 16:00:00, policy version 5, no gateway CA waits)
+  mini    a new gateway CA waits, and calls to its new hosts fail: run vakhter ca trust there
   laptop  unknown: no answer in 5s
   server  old program (commit 9f8e7d6 of 2026-12-20 10:00:00, the newest is commit 1a2b3c4 of 2026-12-27 16:00:00); old policy (version 4, the newest is 5)
 ```
 
 "The newest" is the newest program among your gateways and the command that you
 type. vakhter does not look for a newer one on the internet. The list does not
-show the versions of the apps.
+show the versions of the apps. It also does not check that macOS trusts the
+gateway CA that runs: run `vakhter doctor` on that Mac for this.
 
 The app shows the version of each computer too, under **Computers**, and says
 when the last release did not start there.

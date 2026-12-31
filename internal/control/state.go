@@ -209,7 +209,7 @@ func (s *Server) loadNextCA(p policy.Policy) error {
 		}
 	}
 	if len(missing) > 0 {
-		s.nextCA = next
+		s.nextCA.Store(next)
 	}
 	return nil
 }
@@ -238,7 +238,7 @@ func (s *Server) dropNextCA() error {
 func (s *Server) caRenewal(p policy.Policy) (hosts, missing []string) {
 	need := p.OnGateway(s.cfg.Name).Hosts()
 	missing = s.cur.CA.Uncovered(need)
-	if len(missing) == 0 || s.nextCA != nil && len(s.nextCA.Uncovered(need)) == 0 {
+	if next := s.nextCA.Load(); len(missing) == 0 || next != nil && len(next.Uncovered(need)) == 0 {
 		return nil, nil
 	}
 	return s.hostsOf(s.view.Load().approved, p), missing
@@ -303,7 +303,7 @@ func (s *Server) renewed(l *load) *CARenewResult {
 // them, but none when a CA that covers them waits. The proxy then refuses the
 // calls to the hosts that are new.
 func (s *Server) runningCAHosts(l *load, hosts []string) []string {
-	next := s.nextCA
+	next := s.nextCA.Load()
 	if l.nextCA != nil {
 		next = l.nextCA
 	}
@@ -491,7 +491,7 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles, sharedF
 		if err := s.keepNextCA(l.nextCA); err != nil {
 			return nil, nil, fmt.Errorf("write the gateway CA for the new hosts: %w", err)
 		}
-		s.nextCA = l.nextCA
+		s.nextCA.Store(l.nextCA)
 	}
 	if !sameFiles(v.approvedFiles, before.approvedFiles) {
 		if err := replaceFolder(s.policyDir(), v.approvedFiles); err != nil {
@@ -504,9 +504,9 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles, sharedF
 		}
 	}
 	s.commit(v, state)
-	if s.nextCA != nil && len(state.CA.Uncovered(v.approved.OnGateway(s.cfg.Name).Hosts())) == 0 {
+	if s.nextCA.Load() != nil && len(state.CA.Uncovered(v.approved.OnGateway(s.cfg.Name).Hosts())) == 0 {
 		// The CA that runs covers all hosts, so nothing waits for the other.
-		s.nextCA = nil
+		s.nextCA.Store(nil)
 		if err := s.dropNextCA(); err != nil {
 			s.logf("remove the gateway CA that waited: %v", err)
 		}

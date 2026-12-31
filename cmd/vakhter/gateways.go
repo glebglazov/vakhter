@@ -83,8 +83,15 @@ func compareGateways(states []control.GatewayState, cli control.Program) []strin
 		case rosterSplit:
 			news = append(news, fmt.Sprintf("another roster with the same version %d as a different gateway: repair it in the vakhter app", g.Roster))
 		}
+		if g.CAWaits != nil && *g.CAWaits {
+			news = append(news, "a new gateway CA waits, and calls to its new hosts fail: run vakhter ca trust there")
+		}
 		news = append(news, upgraderNews(g)...)
-		out[i] = cmp.Or(strings.Join(news, "; "), fmt.Sprintf("up to date (%s, policy version %d)", programLine(g.Program), g.Policy))
+		good := fmt.Sprintf("%s, policy version %d", programLine(g.Program), g.Policy)
+		if g.CAWaits != nil {
+			good += ", no gateway CA waits"
+		}
+		out[i] = cmp.Or(strings.Join(news, "; "), "up to date ("+good+")")
 	}
 	return out
 }

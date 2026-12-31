@@ -146,8 +146,8 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		s.mu.Lock()
 		sha := s.cur.CA.SHA1()
 		var next *NextCA
-		if s.nextCA != nil {
-			next = &NextCA{CertPath: s.nextCA.CertPath(), SHA1: s.nextCA.SHA1(), Hosts: s.cur.CA.Uncovered(s.nextCA.Hosts())}
+		if ca := s.nextCA.Load(); ca != nil {
+			next = &NextCA{CertPath: ca.CertPath(), SHA1: ca.SHA1(), Hosts: s.cur.CA.Uncovered(ca.Hosts())}
 		}
 		s.mu.Unlock()
 		devices, err := s.approvers.Load()
@@ -498,14 +498,15 @@ func prepareCATrust(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
 	return immediate(func(c *call) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.nextCA == nil {
+		next := s.nextCA.Load()
+		if next == nil {
 			return nil, errors.New("no gateway CA waits")
 		}
-		if s.nextCA.SHA1() != a.SHA1 {
+		if next.SHA1() != a.SHA1 {
 			return nil, errors.New("another gateway CA waits now: run vakhter ca trust again")
 		}
-		old, hosts := s.caNow(), s.nextCA.Hosts()
-		l := &load{newCA: s.nextCA.In(s.cfg.State, s.cfg.Public)}
+		old, hosts := s.caNow(), next.Hosts()
+		l := &load{newCA: next.In(s.cfg.State, s.cfg.Public)}
 		now := s.view.Load()
 		if _, _, err := s.settle(c.ctx, now.approvedFiles, now.stagedFiles, s.shared.Load().files, l); err != nil {
 			return nil, err

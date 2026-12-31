@@ -367,6 +367,10 @@ type GatewayState struct {
 	PolicyLocal bool           `json:"policy_local,omitempty"`
 	Roster      uint64         `json:"roster"`
 	RosterHash  string         `json:"roster_hash,omitempty"`
+	// CAWaits: calls to the new hosts of its policy fail there until its owner
+	// runs vakhter ca trust. The state does not name the hosts. nil: an older
+	// vakhter, which does not say.
+	CAWaits *bool `json:"ca_waits,omitempty"`
 	// Upgrade is what the upgrader of its computer said last. nil: it has none.
 	Upgrade *upgrade.Result `json:"upgrade,omitempty"`
 	Error   string          `json:"error,omitempty"`

@@ -11,38 +11,41 @@ import (
 func TestCompareGateways(t *testing.T) {
 	day := func(d int) time.Time { return time.Date(2026, 12, d, 12, 0, 0, 0, time.UTC) }
 	old := control.Program{Commit: "aaaaaaaaaa", Time: day(1)}
-	new := control.Program{Commit: "bbbbbbbbbb", Time: day(2)}
+	newer := control.Program{Commit: "bbbbbbbbbb", Time: day(2)}
 	dirty := control.Program{Commit: "cccccccccc", Time: day(3), Modified: true}
-	good := control.GatewayState{Program: new, Policy: 5, PolicyFiles: "p5", Roster: 3, RosterHash: "r3"}
+	good := control.GatewayState{Program: newer, Policy: 5, PolicyFiles: "p5", Roster: 3, RosterHash: "r3"}
 	with := func(change func(*control.GatewayState)) control.GatewayState {
 		g := good
 		change(&g)
 		return g
 	}
+	upToDate := "up to date (commit bbbbbbb of " + newer.Time.Local().Format(time.DateTime) + ", policy version 5"
 	for _, c := range []struct {
 		name   string
 		states []control.GatewayState
 		cli    control.Program
 		want   []string // the start of each line
 	}{
-		{"all new", []control.GatewayState{good, good}, new, []string{"up to date (commit bbbbbbb", "up to date"}},
+		{"all new", []control.GatewayState{good, good}, newer, []string{"up to date (commit bbbbbbb", "up to date"}},
 		{"an old program", []control.GatewayState{good, with(func(g *control.GatewayState) { g.Program = old })}, old,
 			[]string{"up to date", "old program (commit aaaaaaa"}},
-		{"the command is newer than every gateway", []control.GatewayState{with(func(g *control.GatewayState) { g.Program = old })}, new,
+		{"the command is newer than every gateway", []control.GatewayState{with(func(g *control.GatewayState) { g.Program = old })}, newer,
 			[]string{"old program"}},
 		{"changes in no commit make nobody old", []control.GatewayState{with(func(g *control.GatewayState) { g.Program = dirty }), good}, dirty,
 			[]string{"a program with changes that are in no commit", "up to date"}},
 		{"a build outside git", []control.GatewayState{with(func(g *control.GatewayState) { g.Program = control.Program{} })}, control.Program{},
 			[]string{"a program with no commit in it"}},
-		{"an old policy", []control.GatewayState{good, with(func(g *control.GatewayState) { g.Policy, g.PolicyFiles = 4, "p4" })}, new,
+		{"an old policy", []control.GatewayState{good, with(func(g *control.GatewayState) { g.Policy, g.PolicyFiles = 4, "p4" })}, newer,
 			[]string{"up to date", "old policy (version 4, the newest is 5)"}},
-		{"a split policy", []control.GatewayState{good, with(func(g *control.GatewayState) { g.PolicyFiles = "other" })}, new,
+		{"a split policy", []control.GatewayState{good, with(func(g *control.GatewayState) { g.PolicyFiles = "other" })}, newer,
 			[]string{"another policy with the same version 5", "another policy with the same version 5"}},
-		{"changes on one gateway", []control.GatewayState{good, with(func(g *control.GatewayState) { g.PolicyLocal = true })}, new,
+		{"changes on one gateway", []control.GatewayState{good, with(func(g *control.GatewayState) { g.PolicyLocal = true })}, newer,
 			[]string{"up to date", "policy changes that run only there"}},
-		{"an old roster", []control.GatewayState{good, with(func(g *control.GatewayState) { g.Roster, g.RosterHash = 2, "r2" })}, new,
+		{"an old roster", []control.GatewayState{good, with(func(g *control.GatewayState) { g.Roster, g.RosterHash = 2, "r2" })}, newer,
 			[]string{"up to date", "old roster (version 2, the newest is 3)"}},
-		{"no answer", []control.GatewayState{good, {Error: "no answer in 5s"}, {Error: "too old", Old: true}}, new,
+		{"a gateway CA that waits", []control.GatewayState{with(func(g *control.GatewayState) { g.CAWaits = new(false) }), with(func(g *control.GatewayState) { g.CAWaits = new(true) }), good}, newer,
+			[]string{upToDate + ", no gateway CA waits)", "a new gateway CA waits", upToDate + ")"}},
+		{"no answer", []control.GatewayState{good, {Error: "no answer in 5s"}, {Error: "too old", Old: true}}, newer,
 			[]string{"up to date", "unknown: no answer in 5s", "old program: too old"}},
 	} {
 		got := compareGateways(c.states, c.cli)
