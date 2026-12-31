@@ -77,9 +77,10 @@ func TestAGrantThatCannotBeReadIsAPolicyError(t *testing.T) {
 		{ruleDoc(t, "{default: free, post /user/repos: command}"), "the method must be an HTTP method in capitals"},
 		{coding("grants: {github/agent: free, github/agent: 15m}"), "github/agent is listed twice"},
 		{coding("grants: {github/agent: free, github: agent}"), `"github" is not a secret: write tool/secret`},
+		{coding("grants: {github: agent}"), `"github" is not a secret: write tool/secret`},
 		{coding("grants: [github/agent]"), "grants: must be a map from TOOL/SECRET to its rule"},
-		{coding("grants: {github/agent: free}, ask: {github/agent: 15m}"), "ask, deny and approvals are gone"},
-		{coding("grants: {github/agent: free}, deny: {}"), "ask, deny and approvals are gone"},
+		{coding("grants: {github/agent: free}, ask: {github/agent: 15m}"), "field ask not found"},
+		{coding("grants: {github/agent: free}, deny: {}"), "field deny not found"},
 		{edit(t, withAWS, "aws/tds: free", "aws/tds: {default: free, POST /: command}"), "tool aws is of kind aws, and rules are for http tools only; give the secret one mark, such as aws/tds: 15m"},
 	} {
 		for name, load := range map[string]func(map[string][]byte) (Policy, error){"staged": LoadFiles, "approved": LoadApprovedFiles} {

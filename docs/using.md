@@ -292,20 +292,6 @@ way to do the same thing, add a rule for it too
 ([ADR 0069](adr/0069-a-grant-may-deny-listed-operations.md),
 [ADR 0070](adr/0070-a-grant-may-ask-before-the-calls-that-its-rules-name.md)).
 
-### Policy files from before this form
-
-Before [ADR 0100](adr/0100-one-map-has-the-whole-rule-of-each-grant.md), a
-caller had `grants: { github: [you, work] }` and the keys `ask`, `deny` and
-`approvals`. `vakhter policy stage` refuses these files, and prints the new
-`grants` of each caller. To change your files:
-
-1. Upgrade vakhter on each gateway. An older vakhter cannot read the new form.
-   A gateway that runs an approved policy in the old form keeps it.
-2. Run `vakhter policy stage`. For each caller that it names, put the printed
-   block in place of `grants`, `ask`, `deny` and `approvals`.
-3. Stage again. vakhter says that the change gives and takes no right.
-4. Run `vakhter policy approve`.
-
 ## Change the policy (agent, you: phone)
 
 The policy source is the folder that `vakhter init` wrote,
