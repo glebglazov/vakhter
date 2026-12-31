@@ -33,9 +33,10 @@ const (
 	// compareWait is below stateWait: another gateway can wait for the state
 	// of this one while this one waits for its source.
 	compareWait = 2 * time.Second
-	// compareKeyWait is how long the source keeps a compare key.
-	compareKeyWait = time.Minute
 )
+
+// compareKeyWait is how long the source keeps a compare key. A test makes it short.
+var compareKeyWait = time.Minute
 
 // secretsCompare is what the two send each other. An ask with no Key gets a
 // new Key. An ask with that Key and Sealed gets Same.
@@ -201,7 +202,7 @@ func (s *Server) sameAs(msg relayMessage, code secretsCode) (*bool, error) {
 }
 
 // newCompareKey makes a key pair and keeps the private half, only in memory,
-// for one code. It forgets the ones that are too old.
+// for one code, for compareKeyWait at most.
 func (s *Server) newCompareKey() ([]byte, error) {
 	pub, key, err := box.GenerateKey(rand.Reader)
 	if err != nil {
@@ -209,30 +210,36 @@ func (s *Server) newCompareKey() ([]byte, error) {
 	}
 	s.rmu.Lock()
 	defer s.rmu.Unlock()
-	now := s.cfg.Now()
-	for old, k := range s.relay.compareKeys {
-		if !now.Before(k.until) {
+	s.relay.compareKeys[*pub] = openAsk{until: s.cfg.Now().Add(compareKeyWait), pub: pub, key: key}
+	time.AfterFunc(compareKeyWait, func() {
+		if k, ok := s.takeCompareKey(*pub); ok {
 			clear(k.key[:])
-			delete(s.relay.compareKeys, old)
 		}
-	}
-	s.relay.compareKeys[*pub] = openAsk{until: now.Add(compareKeyWait), pub: pub, key: key}
+	})
 	return pub[:], nil
+}
+
+// takeCompareKey gives a key to one caller only, which clears it.
+func (s *Server) takeCompareKey(pub [32]byte) (openAsk, bool) {
+	s.rmu.Lock()
+	defer s.rmu.Unlock()
+	k, ok := s.relay.compareKeys[pub]
+	delete(s.relay.compareKeys, pub)
+	return k, ok
 }
 
 func (s *Server) openCode(c secretsCompare) (secretsCode, error) {
 	if len(c.Key) != 32 {
 		return secretsCode{}, errors.New("a compare key of the wrong size")
 	}
-	pub := [32]byte(c.Key)
-	s.rmu.Lock()
-	k, ok := s.relay.compareKeys[pub]
-	delete(s.relay.compareKeys, pub)
-	s.rmu.Unlock()
-	if !ok || !s.cfg.Now().Before(k.until) {
+	k, ok := s.takeCompareKey([32]byte(c.Key))
+	if !ok {
 		return secretsCode{}, errors.New("a code for no open compare key of this gateway")
 	}
 	defer clear(k.key[:])
+	if !s.cfg.Now().Before(k.until) {
+		return secretsCode{}, errors.New("a code for a compare key that is too old")
+	}
 	b, ok := box.OpenAnonymous(nil, c.Sealed, k.pub, k.key)
 	if !ok {
 		return secretsCode{}, errors.New("a code that its compare key does not open")

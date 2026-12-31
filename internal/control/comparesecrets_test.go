@@ -103,6 +103,21 @@ func TestOnlyAReceiverMayCompareAndACompareKeyWorksOnce(t *testing.T) {
 	}
 }
 
+func TestTheSourceForgetsACompareKeyThatNobodyUsed(t *testing.T) {
+	p := newSyncPair(t)
+	old := compareKeyWait
+	compareKeyWait = 20 * time.Millisecond
+	defer func() { compareKeyWait = old }()
+	if _, err := p.mac.srv.CompareSecrets(compareAsk(p.hzKey, "hetzner-workbench", "macbook-tds-1", "n", secretsCompare{})); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the key is gone", func() bool {
+		p.mac.srv.rmu.Lock()
+		defer p.mac.srv.rmu.Unlock()
+		return len(p.mac.srv.relay.compareKeys) == 0
+	})
+}
+
 func TestTheSourceComparesOnlyWhatItSendsThere(t *testing.T) {
 	p := newSyncPair(t)
 	held := p.hz.srv.relayValues("hetzner-workbench")
@@ -128,8 +143,8 @@ func TestTheSourceComparesOnlyWhatItSendsThere(t *testing.T) {
 }
 
 // A proxy that ends the TLS connection reads each message. It sees no value, no
-// name of a secret and no code.
-func TestAProxyLearnsNothingFromACompare(t *testing.T) {
+// name of a secret and no code, only the answer.
+func TestAProxySeesNoValueNameOrCodeInACompare(t *testing.T) {
 	p := newSyncPair(t)
 	var seen []string
 	page := approve.Handler(p.mac.srv)

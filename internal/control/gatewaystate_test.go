@@ -191,8 +191,11 @@ func TestAGatewayTellsItsStateOnlyToAGatewayThatSignedTheAsk(t *testing.T) {
 	if _, err := p.mac.srv.TellState(p.macKey.Sign(ask)); err == nil {
 		t.Error("it told a caller with another key")
 	}
+	if _, err := p.mac.srv.TellState(p.hzKey.Sign(ask)); err == nil {
+		t.Error("a recorded ask worked again")
+	}
 	log, _ := os.ReadFile(filepath.Join(p.mac.state, "audit.log"))
-	if n := strings.Count(string(log), `"state.tell"`); n != 1 {
-		t.Errorf("%d audit lines, want one for the refusal only", n)
+	if n := strings.Count(string(log), `"state.tell"`); n != 2 {
+		t.Errorf("%d audit lines, want one for each refusal", n)
 	}
 }

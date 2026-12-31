@@ -130,6 +130,10 @@ func (s *Server) programState() *approve.ProgramState {
 // line, because it gives no secret and changes nothing.
 func (s *Server) TellState(signed gatewaykey.Signed) (gatewaykey.Signed, error) {
 	msg, err := s.openRelay(signed, stateAskKind, func(_, _ policy.Member) bool { return true })
+	if err == nil {
+		// Each ask makes this gateway ask its source, so a recorded one must not.
+		err = s.firstUse(msg)
+	}
 	if err != nil {
 		s.cfg.Audit.Write(audit.Entry{Time: s.cfg.Now(), Op: "state.tell", Outcome: audit.Refused, Reason: err.Error()})
 		s.logf("state: %v", err)
