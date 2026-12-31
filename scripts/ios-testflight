@@ -1,5 +1,5 @@
 #!/bin/bash
-# ios-testflight 3 - a copy of muxify-dev/muxify-mobile scripts/ios-testflight @ b401136; fix it there, then run scripts/ios-scripts update.
+# ios-testflight 4 - a copy of muxify-dev/muxify-mobile scripts/ios-testflight @ 44c372f; fix it there, then run scripts/shared-scripts update.
 #
 # Archives the app of this repo and uploads it to App Store Connect, where TestFlight shows it after Apple processed
 # it. A repo gives its settings in its Makefile and includes scripts/ios-testflight.mk, so everyone runs:
@@ -68,7 +68,7 @@ check_settings() {
 
 # Writes a line "<app ID> <UUID>" to $TMP/profiles for each app that has an App Store profile on this Mac. Of two for one
 # app, the newest counts. The profiles that Xcode manages do not count, because they belong to a certificate that only
-# the account in Xcode can use.
+# the account in Xcode can use. $TMP/teams gets the teams of all profiles that count.
 read_profiles() {
   local file plist=$TMP/profile.plist id now
   now=$(date -u +%FT%TZ)
@@ -81,6 +81,7 @@ read_profiles() {
     [[ "$(get ExpirationDate)" > "$now" ]] || continue
     id=$(get Entitlements.application-identifier)
     [ -z "$TEAM" ] || [ "${id%%.*}" = "$TEAM" ] || continue
+    printf '%s\n' "${id%%.*}" >>"$TMP/teams"
     printf '%s %s %s\n' "$(get CreationDate)" "${id#*.}" "$(get UUID)"
   done < <(find "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" \
     "$HOME/Library/MobileDevice/Provisioning Profiles" -name '*.mobileprovision' -print0 2>/dev/null) |
@@ -98,10 +99,14 @@ profile_of() { awk -v id="$1" '$1 == id { print $2 }' "$TMP/profiles"; }
 # profile gets a setting with the app ID in its name, and each target looks up its own. A framework finds none, and
 # takes none.
 manual_signing() {
-  local id uuid
+  local id uuid team
   settings+=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Apple Distribution"
     'PROVISIONING_PROFILE_SPECIFIER=$(IOS_PROFILE_$(PRODUCT_BUNDLE_IDENTIFIER:c99extidentifier))')
   while read -r id uuid; do settings+=("IOS_PROFILE_${id//[^A-Za-z0-9]/_}=$uuid"); done <"$TMP/profiles"
+  # Xcode signs the resources of a Swift package too, and stops when they have no team. The project cannot give them
+  # one, but a setting on the command line can. With profiles of more teams, only TEAM can say which one it is.
+  team=$(sort -u "$TMP/teams")
+  [ -n "$TEAM" ] || [[ "$team" == *$'\n'* ]] || settings+=("DEVELOPMENT_TEAM=$team")
 }
 
 # Apple reads each part as a whole number, so 0.01 would become 0.1.

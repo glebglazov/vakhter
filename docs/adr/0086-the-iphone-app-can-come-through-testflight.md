@@ -6,7 +6,7 @@ The app came to an iPhone or iPad only from Xcode, on a Mac that is paired with 
 
 ## What is decided
 
-**`make testflight` uploads the app.** Its script, `scripts/ios-testflight`, is a copy. The original is in muxify-dev/muxify-mobile, and more apps use it. `scripts/ios-scripts check` says when a copy is old. The build number is the commit count, so it names one commit.
+**`make testflight` uploads the app.** Its script, `scripts/ios-testflight`, is a copy. The original is in muxify-dev/muxify-mobile, and more apps use it. `scripts/shared-scripts check ios-testflight` says when a copy is old. The build number is the commit count, so it names one commit.
 
 **`vakhter upgrade` runs it when the code of the iPhone app changed** since the oldest version that a computer has. The Mac app on that Mac gives the team and the app ID. `--no-testflight` leaves the upload out.
 

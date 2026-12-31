@@ -1,5 +1,5 @@
 #!/bin/bash
-# ios-install 1 - a copy of muxify-dev/muxify-mobile scripts/ios-install @ b9c3a16; fix it there, then run scripts/ios-scripts update.
+# ios-install 1 - a copy of muxify-dev/muxify-mobile scripts/ios-install @ 44c372f; fix it there, then run scripts/shared-scripts update.
 #
 # Builds the app of this repo once and installs it on a paired iPhone or iPad, then opens it. A repo gives its
 # settings in its Makefile and includes scripts/ios-install.mk, so everyone runs `make install-ios`.
