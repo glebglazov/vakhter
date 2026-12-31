@@ -1,5 +1,5 @@
 #!/bin/bash
-# ios-testflight 2 - a copy of muxify-dev/muxify-mobile scripts/ios-testflight @ 7b9dd2c; fix it there, then run scripts/ios-scripts update.
+# ios-testflight 3 - a copy of muxify-dev/muxify-mobile scripts/ios-testflight @ b401136; fix it there, then run scripts/ios-scripts update.
 #
 # Archives the app of this repo and uploads it to App Store Connect, where TestFlight shows it after Apple processed
 # it. A repo gives its settings in its Makefile and includes scripts/ios-testflight.mk, so everyone runs:
@@ -16,9 +16,16 @@
 # The build number is the commit count, so it grows with every release and names one commit. That needs a clean tree.
 # The build setting TESTFLIGHT_ENDS holds the day when Apple stops the build, such as 2027-03-27. An app that wants to
 # warn before that day puts $(TESTFLIGHT_ENDS) into its Info.plist. In a build from Xcode it is empty.
-# The upload uses the account of Xcode > Settings > Accounts. The app needs a record in App Store Connect first.
+# The app needs a record in App Store Connect first. Two ways lead there, and IOS_TESTFLIGHT_UPLOAD chooses one:
+#
+#   xcode (the default)  the account of Xcode > Settings > Accounts signs and uploads
+#   asc                  no account in Xcode: the build is signed with an Apple Distribution certificate of the keychain
+#                        and an App Store profile for the app and for each extension, from the folders where Xcode keeps
+#                        profiles. The asc command (https://asccli.sh) uploads it with its own App Store Connect key.
 #
 # Settings: the ones of scripts/ios-install: IOS_PROJECT or IOS_WORKSPACE, IOS_SCHEME, and IOS_PREPARE.
+#           IOS_TESTFLIGHT_RUN: a program that make testflight starts this script through. It gets the script as its
+#           arguments, and can ask for an approval or set the credentials of asc.
 # Options:  UPLOAD=1|0 (1), NEXT=<x.y.z> for a cut, TEAM=<Apple team id> to sign with your own team.
 #
 # Exit: 0 done; 2 a setting or option is missing or wrong; 3 git cannot give the version or the build number, or cannot
@@ -29,6 +36,7 @@ set -o pipefail
 
 cd "$(dirname "$0")/.." || exit 1
 UPLOAD=${UPLOAD:-1}
+WAY=${IOS_TESTFLIGHT_UPLOAD:-xcode}
 BUILD_DIR=build/ios-testflight
 TMP=$(mktemp -d) || exit 1
 trap 'rm -rf "$TMP"' EXIT
@@ -51,6 +59,49 @@ check_settings() {
     exit 2
   fi
   case "$UPLOAD" in 0 | 1) ;; *) say "ios-testflight: UPLOAD is 1 or 0."; exit 2 ;; esac
+  case "$WAY" in xcode | asc) ;; *) say "ios-testflight: IOS_TESTFLIGHT_UPLOAD is xcode or asc."; exit 2 ;; esac
+  if [ "$WAY" = asc ] && [ "$UPLOAD" = 1 ] && ! command -v asc >/dev/null; then
+    say "ios-testflight: IOS_TESTFLIGHT_UPLOAD=asc needs the asc command: brew install asc."
+    exit 2
+  fi
+}
+
+# Writes a line "<app ID> <UUID>" to $TMP/profiles for each app that has an App Store profile on this Mac. Of two for one
+# app, the newest counts. The profiles that Xcode manages do not count, because they belong to a certificate that only
+# the account in Xcode can use.
+read_profiles() {
+  local file plist=$TMP/profile.plist id now
+  now=$(date -u +%FT%TZ)
+  get() { plutil -extract "$1" raw -o - "$plist" 2>/dev/null; }
+  while IFS= read -r -d '' file; do
+    openssl smime -inform DER -verify -noverify -in "$file" -out "$plist" 2>/dev/null || continue
+    [ "$(get IsXcodeManaged)" != true ] || continue
+    # A profile for development or for chosen devices lists the devices, and one for a company allows all.
+    ! get ProvisionedDevices >/dev/null && [ "$(get ProvisionsAllDevices)" != true ] || continue
+    [[ "$(get ExpirationDate)" > "$now" ]] || continue
+    id=$(get Entitlements.application-identifier)
+    [ -z "$TEAM" ] || [ "${id%%.*}" = "$TEAM" ] || continue
+    printf '%s %s %s\n' "$(get CreationDate)" "${id#*.}" "$(get UUID)"
+  done < <(find "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" \
+    "$HOME/Library/MobileDevice/Provisioning Profiles" -name '*.mobileprovision' -print0 2>/dev/null) |
+    sort -r | awk '!seen[$2]++ { print $2, $3 }' >"$TMP/profiles"
+  if [ ! -s "$TMP/profiles" ]; then
+    say "ios-testflight: this Mac has no App Store profile that is still good. Make one for the app and one for each"
+    say "extension at https://developer.apple.com/account/resources/profiles/add, and open them on this Mac."
+    exit 2
+  fi
+}
+
+profile_of() { awk -v id="$1" '$1 == id { print $2 }' "$TMP/profiles"; }
+
+# A setting on the command line is the same for every target, but each app and extension needs its own profile. So each
+# profile gets a setting with the app ID in its name, and each target looks up its own. A framework finds none, and
+# takes none.
+manual_signing() {
+  local id uuid
+  settings+=(CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Apple Distribution"
+    'PROVISIONING_PROFILE_SPECIFIER=$(IOS_PROFILE_$(PRODUCT_BUNDLE_IDENTIFIER:c99extidentifier))')
+  while read -r id uuid; do settings+=("IOS_PROFILE_${id//[^A-Za-z0-9]/_}=$uuid"); done <"$TMP/profiles"
 }
 
 # Apple reads each part as a whole number, so 0.01 would become 0.1.
@@ -130,16 +181,40 @@ check_tree() {
 }
 
 export_options() {
-  local plist=$TMP/ExportOptions.plist destination=export
-  [ "$UPLOAD" = 1 ] && destination=upload
+  local plist=$TMP/ExportOptions.plist destination=export style=automatic
+  [ "$UPLOAD" = 1 ] && [ "$WAY" = xcode ] && destination=upload
+  [ "$WAY" = asc ] && style=manual
   # Without manageAppVersionAndBuildNumber=false, Xcode may upload another build number than the commit count.
   plutil -create xml1 "$plist" &&
     plutil -insert method -string app-store-connect "$plist" &&
     plutil -insert destination -string "$destination" "$plist" &&
-    plutil -insert signingStyle -string automatic "$plist" &&
+    plutil -insert signingStyle -string "$style" "$plist" &&
     plutil -insert uploadSymbols -bool true "$plist" &&
     plutil -insert manageAppVersionAndBuildNumber -bool false "$plist" || return
   if [ -n "$TEAM" ]; then plutil -insert teamID -string "$TEAM" "$plist" || return; fi
+  [ "$WAY" = asc ] || return 0
+  plutil -insert signingCertificate -string "Apple Distribution" "$plist" &&
+    plutil -insert provisioningProfiles -dictionary "$plist" || return
+  local bundle id uuid
+  while IFS= read -r -d '' bundle; do
+    id=$(plutil -extract CFBundleIdentifier raw -o - "$bundle/Info.plist") || return
+    uuid=$(profile_of "$id")
+    if [ -z "$uuid" ]; then
+      say "ios-testflight: ${bundle##*/} has no App Store profile for $id on this Mac."
+      return 2
+    fi
+    # A dot in a key would be a path for plutil.
+    plutil -insert "provisioningProfiles.${id//./\\.}" -string "$uuid" "$plist" || return
+  done < <(bundles)
+}
+
+bundles() { find "$ARCHIVE/Products/Applications" -type d \( -name '*.app' -o -name '*.appex' \) -print0; }
+
+# Sends the .ipa of the export. After a break in the network, a new run finds the build that Apple has and sends nothing.
+upload_with_asc() {
+  local ipas=("$1"/*.ipa) app
+  app=$(plutil -extract ApplicationProperties.CFBundleIdentifier raw -o - "$ARCHIVE/Info.plist") || return
+  asc builds upload --app "$app" --ipa "${ipas[0]}" --if-exists skip --output table
 }
 
 # Apple refuses an app whose extensions carry another version. A project that writes the numbers into an Info.plist
@@ -153,7 +228,7 @@ check_archive() {
       say "ios-testflight: ${bundle##*/} is $version ($number), and not $VERSION ($BUILD)."
       failed=4
     fi
-  done < <(find "$ARCHIVE/Products/Applications" -type d \( -name '*.app' -o -name '*.appex' \) -print0)
+  done < <(bundles)
   if [ "$failed" != 0 ]; then
     say "Its Info.plist must say \$(MARKETING_VERSION) and \$(CURRENT_PROJECT_VERSION)."
   fi
@@ -172,6 +247,7 @@ main() {
     say "ios-testflight: this clone does not have all commits, so it cannot count them. Run git fetch --unshallow."
     exit 3
   fi
+  [ "$WAY" = asc ] && read_profiles
   BUILD=$(git rev-list --count HEAD) || exit 3
   read_version
   ARCHIVE=$TMP/app.xcarchive
@@ -187,10 +263,21 @@ main() {
   # A setting on the command line applies to every target, so the extensions get the numbers of the app.
   local settings=("MARKETING_VERSION=$VERSION" "CURRENT_PROJECT_VERSION=$BUILD" "TESTFLIGHT_ENDS=$(date -u -v+90d +%F)")
   [ -n "$TEAM" ] && settings+=("DEVELOPMENT_TEAM=$TEAM")
+  # Only an account in Xcode can make a missing certificate or profile.
+  local account=(-allowProvisioningUpdates)
+  if [ "$WAY" = asc ]; then account=() && manual_signing; fi
   say "Archiving $IOS_SCHEME $VERSION ($BUILD)..."
   xcodebuild "${container[@]}" -scheme "$IOS_SCHEME" -configuration Release -destination generic/platform=iOS \
-    -derivedDataPath "$BUILD_DIR/DerivedData" -archivePath "$ARCHIVE" -allowProvisioningUpdates -quiet \
-    "${settings[@]}" archive || exit
+    -derivedDataPath "$BUILD_DIR/DerivedData" -archivePath "$ARCHIVE" ${account[@]+"${account[@]}"} -quiet \
+    "${settings[@]}" archive
+  local status=$?
+  if [ "$status" != 0 ]; then
+    if [ "$WAY" = asc ]; then
+      say "ios-testflight: the archive failed. If it names a provisioning profile, that app or extension has none here."
+      say "This Mac has App Store profiles for: $(awk '{ printf "%s ", $1 }' "$TMP/profiles")"
+    fi
+    exit "$status"
+  fi
   check_archive || exit
 
   local out=$BUILD_DIR/$IOS_SCHEME-$VERSION-$BUILD
@@ -198,10 +285,15 @@ main() {
   if [ "$UPLOAD" = 1 ]; then say "Uploading $IOS_SCHEME $VERSION ($BUILD)..."
   else say "Exporting $IOS_SCHEME $VERSION ($BUILD)..."; fi
   xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportOptionsPlist "$TMP/ExportOptions.plist" \
-    -exportPath "$out" -allowProvisioningUpdates
-  local status=$?
+    -exportPath "$out" ${account[@]+"${account[@]}"}
+  status=$?
+  if [ "$status" = 0 ] && [ "$UPLOAD" = 1 ] && [ "$WAY" = asc ]; then upload_with_asc "$out"; status=$?; fi
   if [ "$status" != 0 ]; then
-    say "ios-testflight: that failed. If it names accounts, sign in again in Xcode > Settings > Accounts."
+    if [ "$WAY" = asc ]; then
+      say "ios-testflight: that failed. If it names the access, look at the key that asc uses."
+    else
+      say "ios-testflight: that failed. If it names accounts, sign in again in Xcode > Settings > Accounts."
+    fi
     say "If it names the app, make its record in App Store Connect first."
     exit "$status"
   fi

@@ -52,6 +52,8 @@ Do this once:
 2. In its TestFlight tab, make an internal group and add yourself. A build for an
    internal group needs no review by Apple.
 3. Sign in to your Apple account in Xcode, in **Settings**, **Accounts**.
+   To upload with no account there, see
+   [below](#with-a-key-that-vakhter-holds-and-no-account-in-xcode).
 
 Then, for each upload, commit your changes and run:
 
@@ -83,6 +85,73 @@ a time, and check that it can still approve before you do the next one.
 
 The Mac app does not come through TestFlight, because Apple takes only apps in
 its sandbox there.
+
+#### With a key that vakhter holds, and no account in Xcode
+
+The account in Xcode can sign out without a warning, and while it is good, an
+agent on that Mac can upload. With this way, each upload asks you.
+
+1. In App Store Connect, open **Users and Access**, **Integrations**, and make a
+   **team key** with the role **Developer**. Apple gives you the `.p8` file once:
+   put it in your secret source, then delete the downloaded file. Your Apple
+   account needs access to Certificates, Identifiers & Profiles.
+2. Give the key to vakhter with the
+   [example adapter](../examples/adapters/app-store-connect.star), which shows
+   the policy. Give its grant the mark `command`.
+3. On [developer.apple.com](https://developer.apple.com/account/resources/certificates),
+   make an **Apple Distribution** certificate and open it on this Mac. Then make
+   two **App Store Connect** profiles: one for your app ID, and one for the same
+   app ID with `.NoticeWords` at the end. Open both on this Mac.
+4. Install the `asc` command. It takes only a token that looks like a JWT, so
+   save this program as `asc-gateway-token` in a folder of your `PATH`, and make
+   it executable. It puts the gateway token in the form that the adapter reads:
+
+   ```python
+   #!/usr/bin/env python3
+   import base64, json, os, time
+
+   def part(value):
+       return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+   print(part({"alg": "ES256", "typ": "JWT", "kid": "vakhter"}),
+         part({"exp": int(time.time()) + 43200, "gateway_token": os.environ["ASC_GATEWAY_TOKEN"]}),
+         "AA", sep=".")
+   ```
+
+   Then set this in the environment of the Mac:
+
+   ```sh
+   export IOS_TESTFLIGHT_UPLOAD=asc
+   export IOS_TESTFLIGHT_RUN='vakhter run --'
+   export ASC_GATEWAY_TOKEN='vakhter://app-store-connect#team'
+   export ASC_BEARER_TOKEN_COMMAND=asc-gateway-token
+   export ASC_TIMEOUT=60s
+   ```
+
+   `vakhter run` fills the token reference. The time limit of `asc` must be longer
+   than the 30 seconds for which vakhter holds a call.
+5. Sign out of the account in Xcode. While it is there, an agent can still upload
+   with it. `make install-ios` and the build of the Mac app can need the account
+   again when a profile ends.
+
+Then, for each upload, give the reason with the command:
+
+```sh
+VAKHTER_REASON='TestFlight upload of vakhter' make testflight
+```
+
+The reason joins all calls of the upload, so you approve once. With no reason,
+vakhter asks you for each call, and refuses an agent.
+
+The request comes after the build, when `asc` makes its first call. With no
+approval in 30 seconds the upload fails, and you run the command again. To
+approve before the build, name a program of your own in `IOS_TESTFLIGHT_RUN`. It
+makes one small call to App Store Connect under `vakhter run`, with the reason,
+repeats it until you approve, and then starts its arguments.
+
+One approval covers one command, so a command that uploads two builds asks once.
+Read the command in the request, and compare the build number in TestFlight.
+The certificate and the profiles end after one year.
 
 ## Pair a computer
 
