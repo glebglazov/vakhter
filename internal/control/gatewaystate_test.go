@@ -136,11 +136,15 @@ func TestAGatewayThatDoesNotAnswerGetsItsReasonAndNoState(t *testing.T) {
 }
 
 func (p *pairedPair) answerInPlaceOfHetzner(t *testing.T, h http.HandlerFunc) {
+	p.answerInPlaceOf(t, "hetzner-workbench", h)
+}
+
+func (p *pairedPair) answerInPlaceOf(t *testing.T, name string, h http.HandlerFunc) {
 	srv := httptest.NewTLSServer(h)
 	t.Cleanup(srv.Close)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.urls["hetzner-workbench"] = srv.URL
+	p.urls[name] = srv.URL
 }
 
 // A program that takes the address of a gateway cannot speak for it, and an old

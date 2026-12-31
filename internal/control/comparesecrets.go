@@ -3,24 +3,28 @@ package control
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/secrets"
+	"golang.org/x/crypto/nacl/box"
 )
 
 // A receiving gateway keeps an old value after the owner rotated a secret on
 // its source, and neither misses a secret. So the receiver asks its source if
 // both hold the same values. It sends no value: it sends one code over all of
-// them together, with the nonce of this ask as the key. Only the source gets
-// the code, and the policy lets the source hold each of these secrets.
+// them together. It first asks the source for a compare key, which is good for
+// one code, and seals the code to it. Thus only the process of the source reads
+// the code, whatever ends the TLS connection.
 
 const (
 	compareAskKind = "vakhter/secrets-compare-ask/1"
@@ -29,27 +33,42 @@ const (
 	// compareWait is below stateWait: another gateway can wait for the state
 	// of this one while this one waits for its source.
 	compareWait = 2 * time.Second
+	// compareKeyWait is how long the source keeps a compare key.
+	compareKeyWait = time.Minute
 )
 
-// secretsCompare is an ask with Secrets and Code, and an answer with Same.
+// secretsCompare is what the two send each other. An ask with no Key gets a
+// new Key. An ask with that Key and Sealed gets Same.
 type secretsCompare struct {
-	Secrets map[string]secrets.Reference `json:"secrets,omitempty"` // by tool/secret: what Code covers
-	Code    []byte                       `json:"code,omitempty"`
+	Key    []byte `json:"key,omitempty"`    // the public half of the compare key
+	Sealed []byte `json:"sealed,omitempty"` // a secretsCode, sealed to Key
 	// Same is nil when the source cannot tell, because it lacks one of them.
 	Same *bool `json:"same,omitempty"`
 }
 
-// secretsCode is one HMAC over all values together. The nonce is new for each
-// ask, so two codes do not show if a value changed between them.
-func secretsCode(nonce string, values []HandoffValue) ([]byte, error) {
-	plain, err := json.Marshal(values)
-	if err != nil {
-		return nil, err
+// secretsCode is one HMAC over all values together. Its key is the nonce of
+// the ask, so two codes do not show if a value changed between them.
+type secretsCode struct {
+	Secrets map[string]secrets.Reference `json:"secrets"` // by tool/secret: what Code covers
+	Code    []byte                       `json:"code"`
+}
+
+func codeOf(nonce string, values []HandoffValue) (secretsCode, error) {
+	out := secretsCode{Secrets: map[string]secrets.Reference{}}
+	plain := slices.Clone(values)
+	for i := range plain {
+		plain[i].Source = "" // the owner can rename a source, and the value stays
+		out.Secrets[plain[i].ID] = plain[i].Reference
 	}
-	defer clear(plain)
+	b, err := json.Marshal(plain)
+	if err != nil {
+		return secretsCode{}, err
+	}
+	defer clear(b)
 	mac := hmac.New(sha256.New, []byte("vakhter/secrets-code/1\n"+nonce))
-	mac.Write(plain)
-	return mac.Sum(nil), nil
+	mac.Write(b)
+	out.Code = mac.Sum(nil)
+	return out, nil
 }
 
 // compareWithSource gives the source of this gateway, and if both hold the
@@ -82,25 +101,49 @@ func (s *Server) askCompare(ctx context.Context, me policy.Member) (*bool, error
 	if len(values) == 0 {
 		return nil, nil
 	}
-	nonce, err := newNonce()
+	ask := func(nonce string, c secretsCompare) (secretsCompare, error) {
+		msg, err := s.askGateway(ctx, comparePath, relayMessage{Kind: compareAskKind, To: me.SecretsFrom, Nonce: nonce, Compare: &c}, compareKind)
+		if err != nil {
+			return secretsCompare{}, err
+		}
+		if msg.Compare == nil {
+			return secretsCompare{}, errors.New("an answer to another question")
+		}
+		return *msg.Compare, nil
+	}
+	first, err := newNonce()
 	if err != nil {
 		return nil, err
 	}
-	ask := &secretsCompare{Secrets: map[string]secrets.Reference{}}
-	for _, v := range values {
-		ask.Secrets[v.ID] = v.Reference
-	}
-	if ask.Code, err = secretsCode(nonce, values); err != nil {
-		return nil, err
-	}
-	msg, err := s.askGateway(ctx, comparePath, relayMessage{Kind: compareAskKind, To: me.SecretsFrom, Nonce: nonce, Compare: ask}, compareKind)
+	second, err := newNonce()
 	if err != nil {
 		return nil, err
 	}
-	if msg.Compare == nil {
-		return nil, errors.New("an answer to another question")
+	got, err := ask(first, secretsCompare{})
+	if err != nil {
+		return nil, err
 	}
-	return msg.Compare.Same, nil
+	sealed, err := sealCode(second, values, got.Key)
+	if err != nil {
+		return nil, err
+	}
+	got, err = ask(second, secretsCompare{Key: got.Key, Sealed: sealed})
+	return got.Same, err
+}
+
+func sealCode(nonce string, values []HandoffValue, key []byte) ([]byte, error) {
+	if len(key) != 32 {
+		return nil, errors.New("an answer with no compare key")
+	}
+	code, err := codeOf(nonce, values)
+	if err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(code)
+	if err != nil {
+		return nil, err
+	}
+	return box.SealAnonymous(nil, b, (*[32]byte)(key), rand.Reader)
 }
 
 // CompareSecrets is the source side. It says only yes, no or that it cannot
@@ -110,10 +153,19 @@ func (s *Server) CompareSecrets(signed gatewaykey.Signed) (gatewaykey.Signed, er
 	entry := audit.Entry{Time: s.cfg.Now(), Op: "secrets.compare"}
 	msg, err := s.openRelay(signed, compareAskKind, func(from, me policy.Member) bool { return from.SecretsFrom == me.Name })
 	if err == nil && msg.Compare == nil {
-		err = fmt.Errorf("a compare ask from %s with no code", msg.From)
+		err = fmt.Errorf("a compare ask from %s with no question", msg.From)
 	}
 	if err == nil {
 		err = s.firstUse(msg)
+	}
+	var answer secretsCompare
+	if err == nil && len(msg.Compare.Key) == 0 {
+		answer.Key, err = s.newCompareKey()
+	} else if err == nil {
+		var code secretsCode
+		if code, err = s.openCode(*msg.Compare); err == nil {
+			answer.Same, err = s.sameAs(msg, code)
+		}
 	}
 	if err != nil {
 		entry.Outcome, entry.Reason = audit.Refused, err.Error()
@@ -121,26 +173,75 @@ func (s *Server) CompareSecrets(signed gatewaykey.Signed) (gatewaykey.Signed, er
 		s.logf("relay: %v", err)
 		return gatewaykey.Signed{}, err
 	}
-	answer := &secretsCompare{}
+	if answer.Same != nil && !*answer.Same {
+		entry.Outcome, entry.Reason = audit.Done, fmt.Sprintf("%s holds other values", msg.From)
+		s.cfg.Audit.Write(entry)
+	}
+	return s.answerGateway(msg, relayMessage{Kind: compareKind, Compare: &answer})
+}
+
+// sameAs says if code is the code of the values that this gateway sends to the
+// asker. nil: this gateway cannot tell.
+func (s *Server) sameAs(msg relayMessage, code secretsCode) (*bool, error) {
 	var both []HandoffValue
 	for _, v := range s.relayValues(msg.From) {
-		if at, ok := msg.Compare.Secrets[v.ID]; ok && at == v.Reference {
+		if at, ok := code.Secrets[v.ID]; ok && at == v.Reference {
 			both = append(both, v)
 		}
 	}
-	if len(both) > 0 && len(both) == len(msg.Compare.Secrets) {
-		code, err := secretsCode(msg.Nonce, both)
-		if err != nil {
-			return gatewaykey.Signed{}, err
-		}
-		same := hmac.Equal(code, msg.Compare.Code)
-		answer.Same = &same
-		if !same {
-			entry.Outcome, entry.Reason = audit.Done, fmt.Sprintf("%s holds other values: %d secrets compared", msg.From, len(both))
-			s.cfg.Audit.Write(entry)
+	if len(both) == 0 || len(both) != len(code.Secrets) {
+		return nil, nil
+	}
+	mine, err := codeOf(msg.Nonce, both)
+	if err != nil {
+		return nil, err
+	}
+	same := hmac.Equal(mine.Code, code.Code)
+	return &same, nil
+}
+
+// newCompareKey makes a key pair and keeps the private half, only in memory,
+// for one code. It forgets the ones that are too old.
+func (s *Server) newCompareKey() ([]byte, error) {
+	pub, key, err := box.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	s.rmu.Lock()
+	defer s.rmu.Unlock()
+	now := s.cfg.Now()
+	for old, k := range s.relay.compareKeys {
+		if !now.Before(k.until) {
+			clear(k.key[:])
+			delete(s.relay.compareKeys, old)
 		}
 	}
-	return s.answerGateway(msg, relayMessage{Kind: compareKind, Compare: answer})
+	s.relay.compareKeys[*pub] = openAsk{until: now.Add(compareKeyWait), pub: pub, key: key}
+	return pub[:], nil
+}
+
+func (s *Server) openCode(c secretsCompare) (secretsCode, error) {
+	if len(c.Key) != 32 {
+		return secretsCode{}, errors.New("a compare key of the wrong size")
+	}
+	pub := [32]byte(c.Key)
+	s.rmu.Lock()
+	k, ok := s.relay.compareKeys[pub]
+	delete(s.relay.compareKeys, pub)
+	s.rmu.Unlock()
+	if !ok || !s.cfg.Now().Before(k.until) {
+		return secretsCode{}, errors.New("a code for no open compare key of this gateway")
+	}
+	defer clear(k.key[:])
+	b, ok := box.OpenAnonymous(nil, c.Sealed, k.pub, k.key)
+	if !ok {
+		return secretsCode{}, errors.New("a code that its compare key does not open")
+	}
+	var code secretsCode
+	if err := json.Unmarshal(b, &code); err != nil {
+		return secretsCode{}, errors.New("a sealed code that is not JSON")
+	}
+	return code, nil
 }
 
 // askGateway signs ask, posts it, and gives the answer of the gateway ask.To.

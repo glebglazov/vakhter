@@ -210,6 +210,11 @@ func prepareGateways(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 					g.Error, g.Old = err.Error(), errors.Is(err, errOldGateway)
 					return
 				}
+				// The owner reads the name in a command, so it comes from the
+				// policy here and not from the other gateway.
+				if m, _ := s.gateway(g.Name); m.links.SecretsFrom != state.SecretsFrom {
+					state.SecretsFrom, state.SecretsSame = "", nil
+				}
 				*g = state
 			}()
 		}

@@ -228,7 +228,7 @@ func New(cfg Config) (*Server, error) {
 		pending:   map[string]*pendingOp{}, enrolls: map[string]*enrollment{}, links: map[string]*deviceLink{}, waiting: map[string]*registration{},
 		uses:    newUseApprovals(),
 		intents: newIntents(),
-		relay:   relayState{sends: map[string]*relaySend{}, asks: map[string]openAsk{}, seen: map[string]time.Time{}},
+		relay:   relayState{sends: map[string]*relaySend{}, asks: map[string]openAsk{}, seen: map[string]time.Time{}, compareKeys: map[[32]byte]openAsk{}},
 		carry:   make(chan struct{}, 1),
 		apps:    newAppCalls(),
 	}

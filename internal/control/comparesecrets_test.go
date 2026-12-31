@@ -1,17 +1,17 @@
 package control
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
-	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
 func TestTheStateSaysIfAReceiverHoldsTheValuesOfItsSource(t *testing.T) {
@@ -43,104 +43,143 @@ func TestTheStateSaysIfAReceiverHoldsTheValuesOfItsSource(t *testing.T) {
 			t.Error("the audit log has a value")
 		}
 	}
-	if got := lastReason(t, p.mac, "secrets.compare"); got != "hetzner-workbench holds other values: 2 secrets compared" {
+	if got := lastReason(t, p.mac, "secrets.compare"); got != "hetzner-workbench holds other values" {
 		t.Errorf("audit: %q", got)
 	}
 }
 
-// compareAsk is what key signs as from for the Mac, over these values.
-func compareAsk(t *testing.T, key gatewaykey.Key, from, to, nonce string, values []HandoffValue) gatewaykey.Signed {
-	t.Helper()
-	code, err := secretsCode(nonce, values)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ask := &secretsCompare{Secrets: map[string]secrets.Reference{}, Code: code}
-	for _, v := range values {
-		ask.Secrets[v.ID] = v.Reference
-	}
-	b, _ := json.Marshal(relayMessage{Kind: compareAskKind, From: from, To: to, Nonce: nonce, Time: time.Now(), Compare: ask})
+// compareAsk is what key signs as from.
+func compareAsk(key gatewaykey.Key, from, to, nonce string, c secretsCompare) gatewaykey.Signed {
+	b, _ := json.Marshal(relayMessage{Kind: compareAskKind, From: from, To: to, Nonce: nonce, Time: time.Now(), Compare: &c})
 	return key.Sign(b)
 }
 
-func TestOnlyAReceiverMayCompareAndOnlyOnceForEachAsk(t *testing.T) {
+// compareOnMac does both steps on the Mac as hetzner-workbench, over values.
+func (p *pairedPair) compareOnMac(nonce string, values []HandoffValue) (key []byte, same *bool, err error) {
+	p.t.Helper()
+	step := func(nonce string, c secretsCompare) (secretsCompare, error) {
+		signed, err := p.mac.srv.CompareSecrets(compareAsk(p.hzKey, "hetzner-workbench", "macbook-tds-1", nonce, c))
+		var m relayMessage
+		if err == nil {
+			json.Unmarshal(signed.Payload, &m)
+			return *m.Compare, nil
+		}
+		return secretsCompare{}, err
+	}
+	got, err := step(nonce+"-key", secretsCompare{})
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	key = got.Key
+	sealed, err := sealCode(nonce, values, key)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	got, err = step(nonce, secretsCompare{Key: key, Sealed: sealed})
+	return key, got.Same, err
+}
+
+func TestOnlyAReceiverMayCompareAndACompareKeyWorksOnce(t *testing.T) {
 	p := newSyncPair(t)
 	values := p.hz.srv.relayValues("hetzner-workbench")
-	good := compareAsk(t, p.hzKey, "hetzner-workbench", "macbook-tds-1", "n1", values)
-	if _, err := p.mac.srv.CompareSecrets(good); err != nil {
-		t.Fatal(err)
+	key, same, err := p.compareOnMac("n1", values)
+	if err != nil || same == nil || !*same {
+		t.Fatalf("%v %v", same, err)
 	}
-	if _, err := p.mac.srv.CompareSecrets(good); err == nil {
-		t.Error("a recorded ask worked again")
-	}
-	if _, err := p.mac.srv.CompareSecrets(compareAsk(t, p.macKey, "hetzner-workbench", "macbook-tds-1", "n2", values)); err == nil {
-		t.Error("an ask with another key worked")
-	}
-	if _, err := p.hz.srv.CompareSecrets(compareAsk(t, p.macKey, "macbook-tds-1", "hetzner-workbench", "n3", values)); err == nil {
-		t.Error("a gateway that is no receiver compared")
+	sealed, _ := sealCode("n2", values, key)
+	for name, c := range map[string]struct {
+		at  *rig
+		ask gatewaykey.Signed
+	}{
+		"a key that was used":         {p.mac, compareAsk(p.hzKey, "hetzner-workbench", "macbook-tds-1", "n2", secretsCompare{Key: key, Sealed: sealed})},
+		"a nonce that was used":       {p.mac, compareAsk(p.hzKey, "hetzner-workbench", "macbook-tds-1", "n1", secretsCompare{})},
+		"a key of the wrong size":     {p.mac, compareAsk(p.hzKey, "hetzner-workbench", "macbook-tds-1", "n3", secretsCompare{Key: []byte("short")})},
+		"signed by another gateway":   {p.mac, compareAsk(p.macKey, "hetzner-workbench", "macbook-tds-1", "n4", secretsCompare{})},
+		"a gateway that gets nothing": {p.hz, compareAsk(p.macKey, "macbook-tds-1", "hetzner-workbench", "n5", secretsCompare{})},
+	} {
+		if _, err := c.at.srv.CompareSecrets(c.ask); err == nil {
+			t.Errorf("%s worked", name)
+		}
 	}
 }
 
-func TestTheSourceDoesNotCompareASecretThatItDoesNotSendThere(t *testing.T) {
+func TestTheSourceComparesOnlyWhatItSendsThere(t *testing.T) {
 	p := newSyncPair(t)
 	held := p.hz.srv.relayValues("hetzner-workbench")
-	for name, values := range map[string][]HandoffValue{
-		"none":              nil,
-		"an unknown secret": append(held[:len(held):len(held)], HandoffValue{ID: "other/secret", Reference: held[0].Reference}),
-		"another reference": {{ID: held[0].ID, Reference: "op://Other/item/field", Value: held[0].Value}},
+	yes, no := true, false
+	renamed := []HandoffValue{held[0]}
+	renamed[0].Source = "a new name of the source"
+	for name, c := range map[string]struct {
+		values []HandoffValue
+		want   *bool
+	}{
+		"nothing":           {nil, nil},
+		"an unknown secret": {append(held[:len(held):len(held)], HandoffValue{ID: "other/secret", Reference: held[0].Reference}), nil},
+		"another reference": {[]HandoffValue{{ID: held[0].ID, Reference: "op://Other/item/field", Value: held[0].Value}}, nil},
+		"a part of them":    {held[:1], &yes},
+		"a renamed source":  {renamed, &yes},
+		"another value":     {[]HandoffValue{{ID: held[0].ID, Reference: held[0].Reference, Value: "old"}}, &no},
 	} {
-		signed, err := p.mac.srv.CompareSecrets(compareAsk(t, p.hzKey, "hetzner-workbench", "macbook-tds-1", name, values))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var answer relayMessage
-		json.Unmarshal(signed.Payload, &answer)
-		if answer.Compare == nil || answer.Compare.Same != nil {
-			t.Errorf("%s: %s", name, signed.Payload)
+		_, same, err := p.compareOnMac(name, c.values)
+		if err != nil || (same == nil) != (c.want == nil) || same != nil && *same != *c.want {
+			t.Errorf("%s: %v %v", name, same, err)
 		}
 	}
 }
 
-// An ask holds no value, and two asks over the same values have other codes.
-func TestTheAskOfACompareHoldsNoValue(t *testing.T) {
+// A proxy that ends the TLS connection reads each message. It sees no value, no
+// name of a secret and no code.
+func TestAProxyLearnsNothingFromACompare(t *testing.T) {
 	p := newSyncPair(t)
-	var bodies []string
-	p.mu.Lock()
-	mac := p.urls["macbook-tds-1"]
-	p.mu.Unlock()
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var seen []string
+	page := approve.Handler(p.mac.srv)
+	p.answerInPlaceOf(t, "macbook-tds-1", func(w http.ResponseWriter, r *http.Request) {
+		var in, out gatewaykey.Signed
+		body, _ := io.ReadAll(r.Body)
+		json.Unmarshal(body, &in)
+		r.Body, r.RemoteAddr = io.NopCloser(bytes.NewReader(body)), "100.100.1.2:40000"
+		rec := httptest.NewRecorder()
+		page.ServeHTTP(rec, r)
+		json.Unmarshal(rec.Body.Bytes(), &out)
+		seen = append(seen, string(in.Payload), string(out.Payload))
+		w.WriteHeader(rec.Code)
+		w.Write(rec.Body.Bytes())
+	})
+	me, _ := p.hz.srv.self()
+	if same, err := p.hz.srv.askCompare(t.Context(), me); err != nil || same == nil || !*same {
+		t.Fatalf("%v %v", same, err)
+	}
+	if len(seen) != 4 {
+		t.Fatalf("%d messages, want two asks and two answers", len(seen))
+	}
+	for _, m := range seen {
+		for _, secret := range []string{"owner-you-token", "github", "op://", `"code"`} {
+			if strings.Contains(m, secret) {
+				t.Errorf("a message shows %s: %s", secret, m)
+			}
+		}
+	}
+
+	p.answerInPlaceOf(t, "macbook-tds-1", http.NotFound)
+	if same, err := p.hz.srv.askCompare(t.Context(), me); same != nil || err != errOldGateway {
+		t.Errorf("a source with an older vakhter: %v %v", same, err)
+	}
+}
+
+// The name of the source goes into a command that the owner may copy.
+func TestAGatewayCannotPutItsOwnWordsInPlaceOfItsSource(t *testing.T) {
+	p := newSyncPair(t)
+	p.answerInPlaceOf(t, "hetzner-workbench", func(w http.ResponseWriter, r *http.Request) {
 		var in gatewaykey.Signed
 		json.NewDecoder(r.Body).Decode(&in)
-		bodies = append(bodies, string(in.Payload))
-		http.NotFound(w, r) // as an older vakhter
-	}))
-	defer srv.Close()
-	p.mu.Lock()
-	p.urls["macbook-tds-1"] = srv.URL
-	p.mu.Unlock()
-	me, _ := p.hz.srv.self()
-	for range 2 {
-		if same, err := p.hz.srv.askCompare(t.Context(), me); same != nil || err != errOldGateway {
-			t.Errorf("an older source: %v %v", same, err)
-		}
-	}
-	p.mu.Lock()
-	p.urls["macbook-tds-1"] = mac
-	p.mu.Unlock()
-	var codes [2]string
-	for i, b := range bodies {
-		if strings.Contains(b, "owner-you-token") {
-			t.Errorf("the ask has a value: %s", b)
-		}
-		var m relayMessage
-		json.Unmarshal([]byte(b), &m)
-		codes[i] = string(m.Compare.Code)
-	}
-	if codes[0] == "" || codes[0] == codes[1] {
-		t.Error("two asks have the same code")
-	}
-	if log, _ := os.ReadFile(filepath.Join(p.hz.state, "audit.log")); strings.Contains(string(log), "owner-you-token") {
-		t.Error("the audit log has a value")
+		var ask relayMessage
+		json.Unmarshal(in.Payload, &ask)
+		b, _ := json.Marshal(relayMessage{Kind: stateKind, From: "hetzner-workbench", To: "macbook-tds-1", Nonce: ask.Nonce, Time: time.Now(),
+			State: &GatewayState{SecretsFrom: "x; rm -rf ~", SecretsSame: new(false)}})
+		json.NewEncoder(w).Encode(p.hzKey.Sign(b))
+	})
+	if g := gatewaysSeenFrom(t, p.mac)["hetzner-workbench"]; g.Error != "" || g.SecretsFrom != "" || g.SecretsSame != nil {
+		t.Errorf("%+v", g)
 	}
 }
 

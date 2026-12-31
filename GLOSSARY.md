@@ -300,7 +300,7 @@ The order of the owner, `vakhter secrets sync` on the sending gateway, that make
 _Avoid_: push, refresh (a refresh reads the source again)
 
 **Secrets compare**:
-The question of a receiving gateway to its sending gateway if both hold the same owner secrets. It carries one code over all of them together, made with a new random number, and no value. `vakhter status` shows the answer (ADR 0101).
+The question of a receiving gateway to its sending gateway if both hold the same owner secrets. It carries one code over all of them together, made with a new random number and sealed to a key that the source makes for it, and no value. `vakhter status` shows the answer (ADR 0101).
 _Avoid_: checksum, fingerprint, secrets sync (a sync changes values)
 
 **Ask key**:
