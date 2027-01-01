@@ -442,7 +442,7 @@ func (c *cli) trustCA(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	asked, err := c.trustRoots(ctx, f, st)
+	asked, refused, err := c.trustRoots(ctx, f, st)
 	if err != nil {
 		return err
 	}
@@ -454,6 +454,9 @@ func (c *cli) trustCA(ctx context.Context, args []string) error {
 		if st.CABy != "" && st.CASHA1 != before {
 			fmt.Fprintf(c.out, "the gateway CA that %s signed runs now\n%s\n", st.CABy, restartPrograms)
 		}
+	}
+	if len(refused) > 0 {
+		return fmt.Errorf("not trusted: the root of %s", strings.Join(refused, ", "))
 	}
 	if st.NextCA == nil {
 		if !asked {
@@ -476,8 +479,9 @@ func (c *cli) trustCA(ctx context.Context, args []string) error {
 // trustRoots makes this user trust the root of each iPhone and iPad on the roster,
 // and ends the trust in those that left. asked is false when there is nothing
 // to do. The new roots come first, so that the CA that runs can change before its
-// old root goes.
-func (c *cli) trustRoots(ctx context.Context, f socketFlags, st control.Status) (asked bool, err error) {
+// old root goes. A no to one device is no answer about the others, so each one is
+// asked about, and refused has the names.
+func (c *cli) trustRoots(ctx context.Context, f socketFlags, st control.Status) (asked bool, refused []string, err error) {
 	for _, r := range st.Roots {
 		if r.State == control.RootGone {
 			// The gateway refuses while the CA that runs is under it.
@@ -495,26 +499,27 @@ func (c *cli) trustRoots(ctx context.Context, f socketFlags, st control.Status) 
 		}
 		path, done, err := rootFile(r)
 		if err != nil {
-			return asked, err
+			return asked, refused, err
 		}
 		defer done()
 		if r.State == control.RootTrusted && userKeychain.Verify(path) == nil {
 			continue
 		}
-		fmt.Fprintf(c.errOut, "%s signs the gateway CAs. The vakhter app on it shows a code under “Devices that approve”.\nDoes it show %s? [y/N] ", r.Name, groupCode(r.Code))
+		fmt.Fprintf(c.errOut, "Trust %[1]s on this computer? Then it can sign the gateway CA here.\nOpen the vakhter app on %[1]s. Its code is below “Devices that approve”.\nDoes %[1]s show %[2]s? y trusts it, n skips it [y/N] ", r.Name, groupCode(r.Code))
 		if !c.saysYes() {
-			return asked, fmt.Errorf("the root of %s is not trusted", r.Name)
+			refused = append(refused, r.Name)
+			continue
 		}
 		if err := userKeychain.Trust(path); err != nil {
-			return asked, err
+			return asked, refused, err
 		}
 		fmt.Fprintf(c.out, "the root of %s is trusted in %s\n", r.Name, userKeychain.Where())
 		if _, err := ask[struct{}](ctx, c, f, "ca.roots", control.CARootsArgs{Trusted: r.SHA1}); err != nil {
-			return asked, err
+			return asked, refused, err
 		}
 		asked = true
 	}
-	return asked, nil
+	return asked, refused, nil
 }
 
 // rootFile writes the root where security(1) reads it.

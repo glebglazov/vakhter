@@ -371,15 +371,45 @@ func TestCATrustTrustsARootOnlyWhenTheDeviceShowsItsCode(t *testing.T) {
 		err := run(context.Background(), []string{"ca", "trust", "--socket", g.socket}, &cli{in: strings.NewReader(answer), out: &out, errOut: &out})
 		return out.String(), err
 	}
-	if out, err := trust("n\n"); err == nil || !strings.Contains(out, "0123 4567 89ab cdef") || len(k.trusted) != 0 || len(asked) != 0 {
+	if out, err := trust("n\n"); err == nil || !strings.Contains(out, "0123 4567 89ab cdef") || len(k.trusted) != 0 || !slices.Equal(asked, []string{`ca.roots {"removed":"B"}`}) {
 		t.Fatalf("%q %v %v %v", out, err, k.trusted, asked)
 	}
+	asked, k.removed = nil, nil
 	out, err := trust("y\n")
 	if err != nil || !slices.Equal(asked, []string{`ca.roots {"trusted":"A"}`, `ca.roots {"removed":"B"}`}) || !slices.Equal(k.removed, []string{"B"}) || !strings.Contains(out, "restart each program") {
 		t.Fatalf("%q %v %v %v", out, err, asked, k.removed)
 	}
 	if out, err := trust(""); err != nil || !strings.Contains(out, "no gateway CA waits") || len(k.trusted) != 1 {
 		t.Fatalf("%q %v", out, err)
+	}
+}
+
+func TestANoToOneDeviceStillAsksAboutTheNext(t *testing.T) {
+	k := &fakeKeychain{}
+	useKeychain(t, k)
+	st := control.Status{CASHA1: "OWN", Roots: []control.RootStatus{
+		{Name: "iPad", SHA1: "A", Code: "aaaa", Cert: []byte("a"), State: control.RootWaits},
+		{Name: "iPhone", SHA1: "B", Code: "bbbb", Cert: []byte("b"), State: control.RootWaits},
+	}}
+	var asked []string
+	g := startFakeGateway(t, func(req control.Request) []control.Reply {
+		if req.Op == "status" {
+			return []control.Reply{result(st)}
+		}
+		asked = append(asked, req.Op+" "+string(req.Args))
+		st.CABy, st.CASHA1 = "iPhone", "NEW"
+		return []control.Reply{result(struct{}{})}
+	})
+	var out bytes.Buffer
+	err := run(context.Background(), []string{"ca", "trust", "--socket", g.socket}, &cli{in: strings.NewReader("n\ny\n"), out: &out, errOut: &out})
+	if err == nil || !strings.Contains(err.Error(), "iPad") || strings.Contains(err.Error(), "iPhone") {
+		t.Errorf("the error must name only the device that got a no: %v", err)
+	}
+	if !slices.Equal(asked, []string{`ca.roots {"trusted":"B"}`}) || len(k.trusted) != 1 {
+		t.Errorf("%v %v", asked, k.trusted)
+	}
+	if !strings.Contains(out.String(), "the gateway CA that iPhone signed runs now") {
+		t.Errorf("%s", out.String())
 	}
 }
 
