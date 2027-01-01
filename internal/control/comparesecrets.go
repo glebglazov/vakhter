@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
@@ -43,7 +44,7 @@ var compareKeyWait = time.Minute
 type secretsCompare struct {
 	Key    []byte `json:"key,omitempty"`    // the public half of the compare key
 	Sealed []byte `json:"sealed,omitempty"` // a secretsCode, sealed to Key
-	// Same is nil when the source cannot tell, because it lacks one of them.
+	// Same is nil when the source cannot tell: one of the two lacks a secret.
 	Same *bool `json:"same,omitempty"`
 }
 
@@ -148,8 +149,8 @@ func sealCode(nonce string, values []HandoffValue, key []byte) ([]byte, error) {
 }
 
 // CompareSecrets is the source side. It says only yes, no or that it cannot
-// tell. A no goes to the audit log, because a receiver that somebody took over
-// could test guesses here.
+// tell. Each yes and no goes to the audit log, because somebody with the gateway
+// key of the receiver could test guesses here.
 func (s *Server) CompareSecrets(signed gatewaykey.Signed) (gatewaykey.Signed, error) {
 	entry := audit.Entry{Time: s.cfg.Now(), Op: "secrets.compare"}
 	msg, err := s.openRelay(signed, compareAskKind, func(from, me policy.Member) bool { return from.SecretsFrom == me.Name })
@@ -167,6 +168,12 @@ func (s *Server) CompareSecrets(signed gatewaykey.Signed) (gatewaykey.Signed, er
 		if code, err = s.openCode(*msg.Compare); err == nil {
 			answer.Same, err = s.sameAs(msg, code)
 		}
+		if err == nil && answer.Same != nil {
+			err = s.countCode(msg.From, *answer.Same)
+		}
+	}
+	if errors.Is(err, errManyWrongCodes) {
+		return gatewaykey.Signed{}, err // countCode told the owner, and not for each code
 	}
 	if err != nil {
 		entry.Outcome, entry.Reason = audit.Refused, err.Error()
@@ -174,28 +181,31 @@ func (s *Server) CompareSecrets(signed gatewaykey.Signed) (gatewaykey.Signed, er
 		s.logf("relay: %v", err)
 		return gatewaykey.Signed{}, err
 	}
-	if answer.Same != nil && !*answer.Same {
+	if answer.Same != nil {
 		entry.Outcome, entry.Reason = audit.Done, fmt.Sprintf("%s holds other values", msg.From)
+		if *answer.Same {
+			entry.Reason = fmt.Sprintf("%s holds the same values", msg.From)
+		}
 		s.cfg.Audit.Write(entry)
 	}
 	return s.answerGateway(msg, relayMessage{Kind: compareKind, Compare: &answer})
 }
 
 // sameAs says if code is the code of the values that this gateway sends to the
-// asker. nil: this gateway cannot tell.
+// asker. nil: this gateway cannot tell. The code must be of all of them. With a
+// code of one weak secret alone, somebody could guess it, and with a strong one
+// beside it nobody can.
 func (s *Server) sameAs(msg relayMessage, code secretsCode) (*bool, error) {
-	var both []HandoffValue
-	for _, v := range s.relayValues(msg.From) {
-		if at, ok := code.Secrets[v.ID]; ok && at == v.Reference {
-			both = append(both, v)
-		}
-	}
-	if len(both) == 0 || len(both) != len(code.Secrets) {
+	values, all := s.relaySet(msg.From)
+	if !all || len(values) == 0 {
 		return nil, nil
 	}
-	mine, err := codeOf(msg.Nonce, both)
+	mine, err := codeOf(msg.Nonce, values)
 	if err != nil {
 		return nil, err
+	}
+	if !maps.Equal(mine.Secrets, code.Secrets) {
+		return nil, nil
 	}
 	same := hmac.Equal(mine.Code, code.Code)
 	return &same, nil

@@ -144,6 +144,29 @@ An agent cannot run `vakhter secrets sync`.
 `vakhter status` says for each receiving gateway if its secrets are in sync with
 the sending gateway.
 
+### Many wrong codes
+
+For that line, the receiving gateway sends a code made from all its secrets, and
+the sending gateway says if it is right. It is wrong after you rotated a secret,
+until the sync. But somebody who stole the gateway key of the receiving gateway
+can also send codes, to guess your secrets. So the sending gateway stops its
+answers after 10 wrong codes in a minute. It warns you then, and after 100 in a
+day, with a notice on the phone and a line in `vakhter status` for 7 days.
+
+When you get the warning:
+
+1. Think if a script ran `vakhter status` again and again while the secrets were
+   not in sync. If so, run `vakhter secrets sync`. Nothing else is wrong.
+2. If not, take the receiving gateway for one that somebody took over, and do
+   what [Security](../SECURITY.md) says under "A server was taken over".
+   First replace each secret that is short or that a person chose. Nobody can
+   guess a long random token.
+3. If you find no attack, it is a bug in vakhter. The lines with
+   `secrets.compare` in the audit log of the sending gateway show when the
+   codes came.
+
+([ADR 0103](adr/0103-a-source-answers-few-wrong-codes-and-warns-the-owner.md))
+
 ## Keep a secret on some gateways only
 
 The gateway with the least protection decides how safe a secret is. Give a
@@ -409,7 +432,7 @@ the approvals and a lost device.
 | Root on a gateway whose source is `read_by: owner` | The values that are loaded in memory now. | A value after the next restart, until you load again. Your 1Password session outside a load. |
 | Root on the receiving gateway | The values that its policy grants it, in memory. | The secrets that `gateways` keeps on other gateways. Your 1Password session. The pages of what waits on `mac`, which answer only approver devices ([ADR 0053](adr/0053-only-an-approver-device-reads-the-pages-of-what-waits.md)). |
 | Root on the sending gateway | The values in its memory: its own secrets, and the owner secrets that it holds for the receiving gateway. It can put other values into a send that you approve, and into the secrets that the receiving gateway misses. | The secrets that no policy grants to either gateway. |
-| A backup of the disk | The secret zero of each `read_by: gateway` source. | Any owner value: it is never on a disk. |
+| A backup of the disk | The secret zero of each `read_by: gateway` source. The gateway key. With it and access to your tailnet, it can guess the owner values at the sending gateway, 10 times a minute. This works only when all of them are weak, and it warns you. | Any owner value: it is never on a disk. |
 | A recording of the relay traffic, and later a gateway key | Nothing: the ask key is gone after the send. | |
 
 In short: `read_by: owner` keeps nothing at rest, and costs a tap after each

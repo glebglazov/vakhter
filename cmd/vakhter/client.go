@@ -173,11 +173,20 @@ func (c *cli) status(ctx context.Context, args []string) error {
 			c.printGateways(states)
 		}
 	}
+	for _, w := range st.CompareWarnings {
+		fmt.Fprintln(c.out, compareWarningLine(w))
+	}
 	printDiff(c.out, "waiting for approval:", st.Waiting)
 	for _, n := range st.NotLoaded {
 		fmt.Fprintf(c.out, "secret not loaded: %s\n", n)
 	}
 	return nil
+}
+
+func compareWarningLine(w control.CompareWarning) string {
+	at := func(t time.Time) string { return t.Local().Format(time.DateTime) }
+	return fmt.Sprintf("warning: %s sent %d wrong codes of its secrets in one day (%s to %s). Somebody may have its gateway key and guess them, or vakhter has a bug: see \"Many wrong codes\" in docs/secrets.md",
+		w.Gateway, w.Wrong, at(w.First), at(w.Last))
 }
 
 func (c *cli) issueToken(ctx context.Context, args []string) error {

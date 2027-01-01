@@ -307,8 +307,16 @@ The order of the owner, `vakhter secrets sync` on the sending gateway, that make
 _Avoid_: push, refresh (a refresh reads the source again)
 
 **Secrets compare**:
-The question of a receiving gateway to its sending gateway if both hold the same owner secrets. It carries one code over all of them together, made with a new random number and sealed to a key that the source makes for it, and no value. `vakhter status` shows the answer (ADR 0101).
+The question of a receiving gateway to its sending gateway if both hold the same owner secrets. It carries one code over all of them together, made with a new random number and sealed to a key that the source makes for it, and no value. `vakhter status` shows the answer (ADR 0101). The source answers only when the code is of all the secrets that it sends there.
 _Avoid_: checksum, fingerprint, secrets sync (a sync changes values)
+
+**Wrong code**:
+A code of a secrets compare that is not the code of the values on the source. It comes after a rotation, and also from somebody who has the gateway key of the receiver and guesses. After 10 in a minute the source gives that receiver no answer.
+_Avoid_: failed login, mismatch
+
+**Compare warning**:
+What the source tells the owner when one receiver sends many wrong codes: a notice, and a line in `vakhter status` for 7 days. It can be an attack or a bug (ADR 0103).
+_Avoid_: alert, report, incident
 
 **Ask key**:
 The X25519 key pair that a receiving gateway makes for one relay ask. The ask carries its public half, signed with the gateway key. The sending gateway seals the values to it, so only the process that made the ask can open them. The private half stays only in memory, and goes when the ask closes or the gateway restarts.

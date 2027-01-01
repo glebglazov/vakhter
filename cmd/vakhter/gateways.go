@@ -104,6 +104,9 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 			// reads its own again before it sends them.
 			news = append(news, fmt.Sprintf("secrets differ from %s: run vakhter secrets load --refresh and vakhter secrets sync on %s", g.SecretsFrom, g.SecretsFrom))
 		}
+		if g.CompareWarnings > 0 {
+			news = append(news, "somebody may guess secrets there: run vakhter status there")
+		}
 		if g.PolicyWaits {
 			news = append(news, "a policy change waits for approval: run vakhter policy approve there")
 		}

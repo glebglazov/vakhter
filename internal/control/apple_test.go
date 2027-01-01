@@ -182,9 +182,10 @@ func TestTheOwnerLearnsOfAVersionThatNobodyAskedFor(t *testing.T) {
 
 func TestNoticesAboutSecretsSayNumbersAndGatewaysOnly(t *testing.T) {
 	for want, n := range map[string]appNotice{
-		"2 secrets are not loaded.":                                    {Kind: secretsMissing, Count: 2},
-		"1 secret is not loaded. It asked macbook-tds-1 for them.":     {Kind: secretsMissing, Count: 1, Source: "macbook-tds-1"},
-		"It waits for its secrets, and macbook-tds-1 does not answer.": {Kind: sourceQuiet, Source: "macbook-tds-1"},
+		"2 secrets are not loaded.":                                                                {Kind: secretsMissing, Count: 2},
+		"1 secret is not loaded. It asked macbook-tds-1 for them.":                                 {Kind: secretsMissing, Count: 1, Source: "macbook-tds-1"},
+		"It waits for its secrets, and macbook-tds-1 does not answer.":                             {Kind: sourceQuiet, Source: "macbook-tds-1"},
+		"book sent many wrong codes of its secrets: an attack, or a bug. Run vakhter status here.": {Kind: wrongCodesCame, Source: "book"},
 	} {
 		if err := n.check(); err != nil || n.words("hetzner-workbench") != want {
 			t.Errorf("%v %q, want %q", err, n.words("hetzner-workbench"), want)

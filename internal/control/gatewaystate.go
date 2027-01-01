@@ -77,6 +77,7 @@ func (s *Server) gatewayState() GatewayState {
 	out.CALacks = !waits && s.roots.lacks.Load()
 	view := s.view.Load()
 	out.NotLoaded, out.PolicyWaits = len(view.notLoaded), len(view.waiting()) > 0
+	out.CompareWarnings = len(s.compareWarnings())
 	out.PageCertEnds = s.pageCertEnds()
 	out.Upgrade = s.lastUpgrade()
 	return out

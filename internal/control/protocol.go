@@ -373,6 +373,8 @@ type Status struct {
 	// from, in hex. A build number cannot say this: a dirty build has the
 	// same number as the last clean one.
 	BinarySHA256 string `json:"binary_sha256,omitempty"`
+	// CompareWarnings are of the last days, for gateways that get their secrets here.
+	CompareWarnings []CompareWarning `json:"compare_warnings,omitempty"`
 	// Roster is nil while the gateway is not paired.
 	Roster *RosterStatus `json:"roster,omitempty"`
 }
@@ -412,6 +414,8 @@ type GatewayState struct {
 	// SecretsSame if both hold the same values. nil: nobody could compare them.
 	SecretsFrom string `json:"secrets_from,omitempty"`
 	SecretsSame *bool  `json:"secrets_same,omitempty"`
+	// CompareWarnings is the number of them. Its own status names the gateways.
+	CompareWarnings int `json:"compare_warnings,omitempty"`
 	// PolicyWaits: a staged policy waits for an approval there.
 	PolicyWaits bool `json:"policy_waits,omitempty"`
 	// PageCertEnds is when the certificate of its approval page ends.

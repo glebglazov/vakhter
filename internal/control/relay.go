@@ -269,18 +269,29 @@ func (s *Server) RelayAsk(signed gatewaykey.Signed) error {
 // relayValues are the held values of the owner secrets of the gateway to,
 // sorted by secret.
 func (s *Server) relayValues(to string) []HandoffValue {
+	values, _ := s.relaySet(to)
+	return values
+}
+
+// relaySet also says if they are all of them: this gateway lacks none.
+func (s *Server) relaySet(to string) ([]HandoffValue, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []HandoffValue
+	all := true
 	for id, loc := range s.view.Load().approved.OnGateway(to).GrantedLocations() {
+		if loc.Source.ReadBy != secrets.ByOwner {
+			continue
+		}
 		held, ok := s.cur.Vault[id]
-		if !ok || loc.Source.ReadBy != secrets.ByOwner {
+		if !ok {
+			all = false
 			continue
 		}
 		out = append(out, HandoffValue{ID: id.String(), Source: loc.Source.Name, Reference: loc.Reference, Value: held.Value()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out
+	return out, all
 }
 
 // finishSend waits for the proof of one send, then sends the values that the
