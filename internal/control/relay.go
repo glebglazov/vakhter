@@ -66,14 +66,17 @@ type relayMessage struct {
 	Sealed []byte    `json:"sealed,omitempty"` // a send: the values, sealed to the ask key
 	// Approval is what the app of the owner signed for this send. The asker
 	// checks it itself before a value takes the place of a held one.
-	Approval *approval.Signed  `json:"approval,omitempty"`
-	Notice   *notice           `json:"notice,omitempty"`
-	Policy   *signedPolicy     `json:"policy,omitempty"`
-	State    *GatewayState     `json:"state,omitempty"`
-	Compare  *secretsCompare   `json:"compare,omitempty"`
-	Release  *release.Bundle   `json:"release,omitempty"`
-	Part     *releasePart      `json:"part,omitempty"`
-	CAs      *phoneroot.Bundle `json:"cas,omitempty"`
+	Approval *approval.Signed `json:"approval,omitempty"`
+	Notice   *notice          `json:"notice,omitempty"`
+	Policy   *signedPolicy    `json:"policy,omitempty"`
+	State    *GatewayState    `json:"state,omitempty"`
+	Compare  *secretsCompare  `json:"compare,omitempty"`
+	// Secrets: a person wants to know if the secrets are those of the source. It
+	// goes with a state ask, and then with the compare ask that it starts.
+	Secrets bool              `json:"secrets,omitempty"`
+	Release *release.Bundle   `json:"release,omitempty"`
+	Part    *releasePart      `json:"part,omitempty"`
+	CAs     *phoneroot.Bundle `json:"cas,omitempty"`
 	// Lacks is the answer to release and part: the files that are not whole, each with
 	// the number of bytes that are there.
 	Lacks map[release.Target]int64 `json:"lacks,omitempty"`
@@ -269,18 +272,29 @@ func (s *Server) RelayAsk(signed gatewaykey.Signed) error {
 // relayValues are the held values of the owner secrets of the gateway to,
 // sorted by secret.
 func (s *Server) relayValues(to string) []HandoffValue {
+	values, _ := s.relaySet(to)
+	return values
+}
+
+// relaySet also says if they are all of them: this gateway lacks none.
+func (s *Server) relaySet(to string) ([]HandoffValue, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []HandoffValue
+	all := true
 	for id, loc := range s.view.Load().approved.OnGateway(to).GrantedLocations() {
+		if loc.Source.ReadBy != secrets.ByOwner {
+			continue
+		}
 		held, ok := s.cur.Vault[id]
-		if !ok || loc.Source.ReadBy != secrets.ByOwner {
+		if !ok {
+			all = false
 			continue
 		}
 		out = append(out, HandoffValue{ID: id.String(), Source: loc.Source.Name, Reference: loc.Reference, Value: held.Value()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out
+	return out, all
 }
 
 // finishSend waits for the proof of one send, then sends the values that the

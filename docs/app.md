@@ -374,6 +374,7 @@ Apple said last.
 | A policy version is approved | the version. The hub sends it when it first gets a version with the signature of your device. If you did not approve it, see "You lost a device" |
 | Secrets are not loaded | how many |
 | A secret source does not answer | its name |
+| A gateway sent many wrong codes of its secrets | its name. See [Many wrong codes](secrets.md#many-wrong-codes) |
 
 Apple can read a notice, except whose work asks and for which access. The
 gateway that asks encrypts those words for each device, so neither Apple nor the
@@ -461,6 +462,8 @@ gateways:
 A line also says when a staged policy waits for approval on that computer. For
 secrets it gives only their number: `vakhter status` on that computer names them.
 An approval certificate shows when it has less than 14 days left.
+"Somebody may guess secrets there" comes after
+[many wrong codes](secrets.md#many-wrong-codes).
 
 For a computer with `secrets_from` in the policy, the line also says if it holds
 the same secrets as the computer that sends them: "secrets in sync with mac", or

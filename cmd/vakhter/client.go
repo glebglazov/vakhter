@@ -166,18 +166,27 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	fmt.Fprintf(c.out, "roster: %s\n", rosterLine(st.Roster))
 	fmt.Fprintf(c.out, "policy version: %s\n", policyVersionLine(st.PolicyVersion))
 	if st.Roster != nil {
-		states, err := ask[[]control.GatewayState](ctx, c, f, "gateways", nil)
+		states, err := ask[[]control.GatewayState](ctx, c, f, "gateways", control.GatewaysArgs{Secrets: true})
 		if err != nil {
 			fmt.Fprintf(c.out, "gateways: cannot ask them: %v\n", err)
 		} else {
 			c.printGateways(states)
 		}
 	}
+	for _, w := range st.CompareWarnings {
+		fmt.Fprintln(c.out, compareWarningLine(w))
+	}
 	printDiff(c.out, "waiting for approval:", st.Waiting)
 	for _, n := range st.NotLoaded {
 		fmt.Fprintf(c.out, "secret not loaded: %s\n", n)
 	}
 	return nil
+}
+
+func compareWarningLine(w control.CompareWarning) string {
+	at := func(t time.Time) string { return t.Local().Format(time.DateTime) }
+	return fmt.Sprintf("warning: %s sent many wrong codes of its secrets from %s to %s, up to %d in one day. Somebody may have its gateway key and guess them, or vakhter has a bug: see \"Many wrong codes\" in docs/secrets.md",
+		w.Gateway, at(w.First), at(w.Last), w.Wrong)
 }
 
 func (c *cli) issueToken(ctx context.Context, args []string) error {

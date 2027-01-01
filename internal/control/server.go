@@ -166,6 +166,7 @@ type Server struct {
 	rosters rosters // the roster of this gateway, and an open pairing
 	apps    appCalls
 	history history // what the owner was asked, for the apps
+	wrong   wrongCodes
 }
 
 // New reads the owner's uid that install wrote into the state folder.
@@ -230,6 +231,7 @@ func New(cfg Config) (*Server, error) {
 		uses:    newUseApprovals(),
 		intents: newIntents(),
 		relay:   relayState{sends: map[string]*relaySend{}, asks: map[string]openAsk{}, seen: map[string]time.Time{}, compareKeys: map[[32]byte]openAsk{}},
+		wrong:   wrongCodes{at: map[string][]time.Time{}},
 		carry:   make(chan struct{}, 1),
 		apps:    newAppCalls(),
 	}
@@ -241,6 +243,7 @@ func New(cfg Config) (*Server, error) {
 		s.logf("notices: the keys of the apps: %v", err)
 	}
 	s.loadHistory()
+	s.loadCompareWarnings()
 	s.loadRelease()
 	if err := s.loadRoster(); err != nil {
 		return nil, fmt.Errorf("roster: %w", err)

@@ -424,6 +424,19 @@ func replacedWords(n int, source string) string {
 	return fmt.Sprintf("%d loaded secrets have new values from %s", n, source)
 }
 
+// noticeWrongCodes tells the phones that from may be in the hands of somebody
+// who guesses its secrets.
+func (s *Server) noticeWrongCodes(from string) {
+	s.tell(notice{
+		Title: "vakhter got many wrong codes", Body: wrongCodesWords(from), TTL: ttlSeconds(policyNoticeTTL),
+		App: &appNotice{Kind: wrongCodesCame, Source: from},
+	})
+}
+
+func wrongCodesWords(from string) string {
+	return from + " sent many wrong codes of its secrets: an attack, or a bug. Run vakhter status here"
+}
+
 // push sends one payload to every phone with a subscription. It returns at
 // once: each send runs in its own goroutine, and an error only goes to the log.
 func (s *Server) push(payload []byte, ttl time.Duration) {

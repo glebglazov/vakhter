@@ -20,7 +20,7 @@ func newStatePair(t *testing.T) *pairedPair {
 func gatewaysSeenFrom(t *testing.T, r *rig) map[string]GatewayState {
 	t.Helper()
 	out := map[string]GatewayState{}
-	for _, g := range result[[]GatewayState](t, r.open(r.owner, "gateways", nil)) {
+	for _, g := range result[[]GatewayState](t, r.open(r.owner, "gateways", GatewaysArgs{Secrets: true})) {
 		out[g.Name] = g
 	}
 	return out

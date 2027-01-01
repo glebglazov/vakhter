@@ -177,7 +177,7 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 			Name: s.cfg.Name, GatewayKey: s.key.Public().String(), PasskeyAddress: s.cfg.Party.ID,
 			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", PageAddress: strings.TrimPrefix(s.cfg.Party.Origin, "https://"), Passkeys: usable, Devices: len(devices), OtherAddress: otherAddress, Notices: s.Notices(),
 			Waiting: v.waiting(), PolicyVersion: s.policyVersion(), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha, NextCA: next, CALacks: lacks, CABy: s.caBy(), Roots: s.rootStatus(),
-			BinarySHA256: s.cfg.BinarySHA256, Roster: s.rosterStatus(),
+			BinarySHA256: s.cfg.BinarySHA256, Roster: s.rosterStatus(), CompareWarnings: s.compareWarnings(),
 		}, nil
 	})
 }

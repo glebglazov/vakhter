@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -43,14 +44,14 @@ func TestTheStateSaysIfAReceiverHoldsTheValuesOfItsSource(t *testing.T) {
 			t.Error("the audit log has a value")
 		}
 	}
-	if got := lastReason(t, p.mac, "secrets.compare"); got != "hetzner-workbench holds other values" {
-		t.Errorf("audit: %q", got)
+	if compareLines(t, p.mac, "hetzner-workbench holds other values") == 0 || compareLines(t, p.mac, "hetzner-workbench holds the same values") == 0 {
+		t.Error("the audit log lacks an answer")
 	}
 }
 
-// compareAsk is what key signs as from.
+// compareAsk is what key signs as from, for a person who asked.
 func compareAsk(key gatewaykey.Key, from, to, nonce string, c secretsCompare) gatewaykey.Signed {
-	b, _ := json.Marshal(relayMessage{Kind: compareAskKind, From: from, To: to, Nonce: nonce, Time: time.Now(), Compare: &c})
+	b, _ := json.Marshal(relayMessage{Kind: compareAskKind, From: from, To: to, Nonce: nonce, Time: time.Now(), Secrets: true, Compare: &c})
 	return key.Sign(b)
 }
 
@@ -122,23 +123,41 @@ func TestTheSourceComparesOnlyWhatItSendsThere(t *testing.T) {
 	p := newSyncPair(t)
 	held := p.hz.srv.relayValues("hetzner-workbench")
 	yes, no := true, false
-	renamed := []HandoffValue{held[0]}
-	renamed[0].Source = "a new name of the source"
+	if len(held) < 2 {
+		t.Fatal("the test needs two secrets")
+	}
+	with := func(change func(*HandoffValue)) []HandoffValue {
+		out := slices.Clone(held)
+		change(&out[0])
+		return out
+	}
 	for name, c := range map[string]struct {
 		values []HandoffValue
 		want   *bool
 	}{
 		"nothing":           {nil, nil},
 		"an unknown secret": {append(held[:len(held):len(held)], HandoffValue{ID: "other/secret", Reference: held[0].Reference}), nil},
-		"another reference": {[]HandoffValue{{ID: held[0].ID, Reference: "op://Other/item/field", Value: held[0].Value}}, nil},
-		"a part of them":    {held[:1], &yes},
-		"a renamed source":  {renamed, &yes},
-		"another value":     {[]HandoffValue{{ID: held[0].ID, Reference: held[0].Reference, Value: "old"}}, &no},
+		"another reference": {with(func(v *HandoffValue) { v.Reference = "op://Other/item/field" }), nil},
+		"a part of them":    {held[:1], nil},
+		"a renamed source":  {with(func(v *HandoffValue) { v.Source = "a new name of the source" }), &yes},
+		"another value":     {with(func(v *HandoffValue) { v.Value = "old" }), &no},
 	} {
 		_, same, err := p.compareOnMac(name, c.values)
 		if err != nil || (same == nil) != (c.want == nil) || same != nil && *same != *c.want {
 			t.Errorf("%s: %v %v", name, same, err)
 		}
+	}
+
+	// A source that lacks the strong secret must not answer about the weak one.
+	p.mac.srv.mu.Lock()
+	for id := range p.mac.srv.cur.Vault {
+		if id.String() == held[1].ID {
+			delete(p.mac.srv.cur.Vault, id)
+		}
+	}
+	p.mac.srv.mu.Unlock()
+	if _, same, err := p.compareOnMac("the source lacks one", held[:1]); err != nil || same != nil {
+		t.Errorf("the source lacks one: %v %v", same, err)
 	}
 }
 
