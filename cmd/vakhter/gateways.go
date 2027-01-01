@@ -80,7 +80,7 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 			good = append(good, fmt.Sprintf("policy version %d", g.Policy))
 		}
 		if g.PolicyLocal {
-			news = append(news, "policy changes that run only there")
+			news = append(news, fmt.Sprintf("policy changes that run only there, on top of version %d", g.Policy))
 		}
 		switch {
 		case g.Roster < top.Roster:

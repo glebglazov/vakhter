@@ -41,7 +41,7 @@ func TestCompareGateways(t *testing.T) {
 		{"a split policy", []control.GatewayState{good, with(func(g *control.GatewayState) { g.PolicyFiles = "other" })}, newer,
 			[]string{"another policy with the same version 5", "another policy with the same version 5"}},
 		{"changes on one gateway", []control.GatewayState{good, with(func(g *control.GatewayState) { g.PolicyLocal = true })}, newer,
-			[]string{"up to date", "policy changes that run only there"}},
+			[]string{"up to date", "policy changes that run only there, on top of version 5; the rest is up to date (commit bbbbbbb"}},
 		{"an old roster", []control.GatewayState{good, with(func(g *control.GatewayState) { g.Roster, g.RosterHash = 2, "r2" })}, newer,
 			[]string{"up to date", "old roster (version 2, the newest is 3)"}},
 		{"a gateway CA that waits", []control.GatewayState{with(func(g *control.GatewayState) { g.CAWaits = new(false) }), with(func(g *control.GatewayState) { g.CAWaits = new(true) }), good}, newer,
