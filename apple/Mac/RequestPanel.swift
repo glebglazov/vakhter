@@ -75,7 +75,7 @@ struct RequestsView: View {
             }
             .padding(16)
             // The lines of a policy file are longer than those of a request.
-            .frame(width: all.contains { $0.request.policy != nil } ? 680 : 440, alignment: .leading)
+            .frame(width: all.contains { $0.request.policyOffer != nil } ? 680 : 440, alignment: .leading)
         }
         // The list has the first to end at its start. A request that comes later
         // must not take the place of the one that the owner reads.
@@ -114,11 +114,11 @@ private struct RequestPage: View {
 
     var body: some View {
         switch Result(catching: { try model.change(for: waiting) }) {
-        case .success(.release(let change)):
+        case .success(let change?) where change.hasRelease:
             // A program on this Mac could then give each computer a program for root.
-            RequestText(waiting: waiting, change: .release(change))
+            RequestText(waiting: waiting, change: change)
             Label("Approve this on your iPhone or iPad. A Mac cannot.", systemImage: "iphone")
-        case .success(let change) where !(waiting.request.policy?.cas ?? []).isEmpty:
+        case .success(let change) where !(waiting.request.policyOffer?.cas ?? []).isEmpty:
             // The root of a Mac app would be trust for a key that no other Mac knows.
             RequestText(waiting: waiting, change: change)
             Label("This change has a new host. Approve it on your iPhone or iPad. A Mac cannot.", systemImage: "iphone")

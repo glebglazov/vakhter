@@ -95,6 +95,9 @@ puts a new vakhter there when an iPhone or iPad on the roster signed the
 - `vakhter upgrade` builds the release on your computer. An agent there that
   changes the build before you approve gets its program signed, for the code in
   the terminal and in the app is then the same.
+- `vakhter up` puts the release, the policy and the send of secrets in one
+  approval. The app signs each of them on its own, and the gateway does nothing
+  when one signature is bad. Read each part: one touch gives all of it.
 - To use only passkeys, or to pair with no app, means no upgrades of this kind:
   the job then installs nothing.
 

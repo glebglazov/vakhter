@@ -52,6 +52,8 @@ run in them. `one` and `two` are the vakhter of each gateway:
 - `one status`, `one token list` and `one audit` work too.
 - `one secrets load` and `one secrets sync` work with `LEADS=1`. They read a fake
   value in place of 1Password.
+- `one up` stages nothing and builds nothing, and does the rest with one approval.
+  Use it with `LEADS=1`, after `one policy stage DIR`.
 - `one off` stops a gateway, and it loses its secrets. `one on` starts it again.
 - `two` is the notice hub, and `three` with `LEADS=1`. Pair it too, and the simulator shows a notice for
   each request while the app is closed. The sandbox plays Apple and prints each

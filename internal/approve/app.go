@@ -16,6 +16,8 @@ import (
 const (
 	AppPull    = "/app/pull"
 	AppApprove = "/app/approve"
+	// AppApproveBatch takes a BatchApproval.
+	AppApproveBatch = "/app/approve-batch"
 	// AppCAs takes a CABundle, before the AppApprove of a policy change that
 	// needs it.
 	AppCAs = "/app/cas"
@@ -186,6 +188,10 @@ type AppRequest struct {
 	// Send: the app signs these sends of secrets. No other approval counts.
 	Send *approval.Send `json:"send,omitempty"`
 
+	// Batch: the app signs each part of it with one touch, and posts them
+	// together to AppApproveBatch. No other approval counts.
+	Batch *BatchOffer `json:"batch,omitempty"`
+
 	// Wait is nil for an operation that is no approval on use, and from an old
 	// vakhter. The app does not sign it: it changes while the request is open.
 	Wait *RequestWait `json:"wait,omitempty"`
@@ -278,9 +284,9 @@ type AppBackend interface {
 // itself by its signature. A refusal is a 403 with no detail.
 func (s *server) appRoutes(mux *http.ServeMux) {
 	b := s.b
-	for _, route := range []string{AppPull, AppApprove, AppCAs, AppPush, AppNoticeKey, AppWelcome, AppHistory, AppOpen, AppClose} {
+	for _, route := range []string{AppPull, AppApprove, AppApproveBatch, AppCAs, AppPush, AppNoticeKey, AppWelcome, AppHistory, AppOpen, AppClose} {
 		limit := int64(maxRelayBody)
-		if route == AppApprove || route == AppCAs {
+		if route == AppApprove || route == AppApproveBatch || route == AppCAs {
 			limit = maxPolicyBody
 		}
 		mux.HandleFunc("POST "+route, s.gate(onTailnet, answer(limit, func(ctx context.Context, c approval.SignedCall) (gatewaykey.Signed, error) {

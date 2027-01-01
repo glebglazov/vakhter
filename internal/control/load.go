@@ -44,16 +44,16 @@ func wants(p policy.Policy, held secrets.Vault, names []string, refresh bool) ([
 
 // stagedWants lists the secrets of the staged policy that a policy.approve
 // can take values for: the granted ones of sources that the owner reads, that
-// the gateway does not hold at that reference. It is sorted by secret. The
-// caller holds s.mu.
-func (s *Server) stagedWants(v *view) []want {
+// the gateway does not hold at that reference, or all of them with refresh. It is
+// sorted by secret. The caller holds s.mu.
+func (s *Server) stagedWants(v *view, refresh bool) []want {
 	running := s.cur.Policy.GrantedLocations()
 	var out []want
 	for id, loc := range v.staged.GrantedLocations() {
 		if loc.Source.ReadBy != secrets.ByOwner {
 			continue
 		}
-		if _, ok := s.cur.Vault[id]; ok && running[id] == loc {
+		if _, ok := s.cur.Vault[id]; ok && running[id] == loc && !refresh {
 			continue
 		}
 		out = append(out, want{id, loc})
@@ -90,14 +90,14 @@ func prepareSecretsNeeds(s *Server, _ Peer, args json.RawMessage) (prepared, err
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if a.Staged {
-			if len(a.Sources) > 0 || a.Refresh {
-				return nil, errors.New("staged takes no sources and no refresh")
+			if len(a.Sources) > 0 {
+				return nil, errors.New("staged takes no sources")
 			}
 			v := s.view.Load()
 			if !v.hasStaged() {
 				return nil, errors.New("no policy change waits")
 			}
-			return groupNeeds(s.stagedWants(v)), nil
+			return groupNeeds(s.stagedWants(v, a.Refresh)), nil
 		}
 		ws, err := wants(s.view.Load().approved, s.cur.Vault, a.Sources, a.Refresh)
 		if err != nil {
@@ -120,6 +120,10 @@ func prepareSecretsLoad(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 	if err != nil {
 		return prepared{}, err
 	}
+	return s.loadApproval(a)
+}
+
+func (s *Server) loadApproval(a LoadArgs) (prepared, error) {
 	s.mu.Lock()
 	v := s.view.Load()
 	ws, err := wants(v.approved, s.cur.Vault, a.Sources, a.Refresh)

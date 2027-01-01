@@ -97,6 +97,10 @@ func (s *Server) pastAnswer() approve.HistoryAnswer {
 // rememberPending keeps how the operation p ended. An approved policy change or
 // release has the ID of its version, which the other gateways also keep.
 func (s *Server) rememberPending(p *pendingOp, given given, proven bool) {
+	if p.batch != nil && proven {
+		s.rememberBatch(p, given)
+		return
+	}
 	past := approve.Past{ID: p.nonce, Kind: approve.PastRequest, Text: p.text, Asked: p.asked.Unix()}
 	if p.ask != nil {
 		past.Ask, past.Text = p.ask, "" // pastAnswer writes the words again

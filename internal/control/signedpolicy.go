@@ -370,6 +370,7 @@ func (s *Server) carryOnce(ctx context.Context, took map[string]approval.Hash) b
 			continue
 		}
 		took[g.Name] = newest.Hash
+		s.wakeDeliver() // it refuses a send with secrets that its older policy does not name
 	}
 	return all
 }

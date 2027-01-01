@@ -112,6 +112,8 @@ func (s *Server) appCall(ctx context.Context, route string, signed approval.Sign
 		body, err = s.pull(ctx, signed.By, call.Body)
 	case approve.AppApprove:
 		err = s.takeApproval(app, call.Body)
+	case approve.AppApproveBatch:
+		err = s.takeBatch(app, call.Body)
 	case approve.AppCAs:
 		err = s.takeAppCAs(app, call.Body)
 	case approve.AppPush:
@@ -265,7 +267,7 @@ func (s *Server) appRequests() []approve.AppRequest {
 	out := []approve.AppRequest{}
 	for _, p := range s.pending {
 		if !p.isProven && now.Before(p.expires) && slices.Contains(p.accepts, policy.App) {
-			out = append(out, approve.AppRequest{Nonce: p.nonce, Text: p.text, Expires: p.expires.Unix(), Policy: p.offer, Release: p.release, Send: p.send, Ask: p.ask, Wait: p.wait()})
+			out = append(out, approve.AppRequest{Nonce: p.nonce, Text: p.text, Expires: p.expires.Unix(), Policy: p.offer, Release: p.release, Send: p.send, Batch: p.batch, Ask: p.ask, Wait: p.wait()})
 		}
 	}
 	slices.SortFunc(out, func(a, b approve.AppRequest) int {
@@ -315,19 +317,9 @@ func (s *Server) takeApproval(from roster.Approver, body json.RawMessage) error 
 // approver signed must be the facts or the words of the operation, so an app
 // that showed something else approves nothing.
 func (s *Server) approveRequest(signed approval.Signed) (string, error) {
-	who, ok := s.rosterNow().Approver(signed.By)
-	if !ok {
-		return "", errors.New("the signer is not an approver on the roster")
-	}
-	if err := signed.Check(who.Approve); err != nil {
+	r, who, err := s.openRequest(signed)
+	if err != nil {
 		return "", err
-	}
-	var r approval.Request
-	if err := signed.Read(approval.KindRequest, &r); err != nil {
-		return "", err
-	}
-	if !r.Gateway.Equal(s.key.Public()) {
-		return "", errors.New("the approval is for another gateway")
 	}
 	return "approved by " + who.Name, s.markProven(r.Nonce, policy.App, func(p *pendingOp) error {
 		if p.offer != nil {
@@ -338,6 +330,9 @@ func (s *Server) approveRequest(signed approval.Signed) (string, error) {
 		}
 		if p.send != nil {
 			return errors.New("this vakhter app cannot approve this send: install its new version")
+		}
+		if p.batch != nil {
+			return errors.New("this vakhter app cannot approve a batch: install its new version")
 		}
 		switch {
 		case r.Ask == nil:
@@ -357,6 +352,24 @@ func (s *Server) approveRequest(signed approval.Signed) (string, error) {
 	})
 }
 
+// openRequest reads what an approver signed for one operation of this gateway.
+func (s *Server) openRequest(signed approval.Signed) (r approval.Request, who roster.Approver, err error) {
+	who, ok := s.rosterNow().Approver(signed.By)
+	if !ok {
+		return r, who, errors.New("the signer is not an approver on the roster")
+	}
+	if err := signed.Check(who.Approve); err != nil {
+		return r, who, err
+	}
+	if err := signed.Read(approval.KindRequest, &r); err != nil {
+		return r, who, err
+	}
+	if !r.Gateway.Equal(s.key.Public()) {
+		return r, who, errors.New("the approval is for another gateway")
+	}
+	return r, who, nil
+}
+
 // approvePolicy is the proof of an app for the pending policy change: a policy
 // version with the files of that change. The operation takes the version once
 // more when it runs, for another one can come in between.
@@ -366,20 +379,25 @@ func (s *Server) approvePolicy(nonce string, versions []approval.Signed) (string
 		if p.offer == nil {
 			return errors.New("the operation is not a policy change")
 		}
-		if err := s.casSigned(p.offer.CAs); err != nil {
-			return err
-		}
-		next, took, err := s.checkVersions(versions, p.offer.Files)
-		if err == nil && !took {
-			err = errors.New("this gateway has the policy version already")
-		}
-		if err != nil {
-			return err
-		}
-		p.given.versions = versions
-		p.given.by = s.signerName(versions[len(versions)-1].By)
-		reason = fmt.Sprintf("policy version %d", next.newest().Version)
-		return nil
+		var err error
+		p.given, reason, err = s.policyProof(versions, p.offer)
+		return err
 	})
 	return reason, err
+}
+
+// policyProof checks what an app signed for a policy change that waits, and says
+// it in words.
+func (s *Server) policyProof(versions []approval.Signed, offer *approve.PolicyOffer) (given, string, error) {
+	if err := s.casSigned(offer.CAs); err != nil {
+		return given{}, "", err
+	}
+	next, took, err := s.checkVersions(versions, offer.Files)
+	if err == nil && !took {
+		err = errors.New("this gateway has the policy version already")
+	}
+	if err != nil {
+		return given{}, "", err
+	}
+	return given{versions: versions, by: s.signerName(versions[len(versions)-1].By)}, fmt.Sprintf("policy version %d", next.newest().Version), nil
 }

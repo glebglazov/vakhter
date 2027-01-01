@@ -78,7 +78,7 @@ sources:
 
 // sandboxCommands are the commands that stay inside the sandbox. The others
 // look at this computer: its services, keychain, Tailscale or 1Password.
-var sandboxCommands = []string{"status", "token", "policy", "ca", "reset", "audit", "run", "secrets", "help", "off", "on"}
+var sandboxCommands = []string{"status", "token", "policy", "ca", "reset", "audit", "run", "secrets", "up", "help", "off", "on"}
 
 // sandboxGateway is one of them. Its layout is the installed one under a
 // root folder of its own, so each default path of a command is in there too.
@@ -476,10 +476,13 @@ func sandboxDo(ctx context.Context, dir, name string, args []string, c *cli) err
 	if args[0] == "off" || args[0] == "on" {
 		return sandboxPower(ctx, g, args[0] == "on")
 	}
-	if args[0] == "secrets" {
+	if args[0] == "up" {
+		args = append(args, "--no-release") // a release is for the computers and not for a sandbox
+	}
+	if args[0] == "secrets" || args[0] == "up" {
 		// The fake value in place of 1Password, and no look for an agent: nothing
 		// here is a secret, and an agent may try the sandbox.
-		if len(args) < 2 || args[1] != "load" && args[1] != "sync" {
+		if args[0] == "secrets" && (len(args) < 2 || args[1] != "load" && args[1] != "sync") {
 			return errors.New("the sandbox has only secrets load and secrets sync")
 		}
 		readAsOwner = func(context.Context, secrets.Source, secrets.Reference) (string, error) { return sandboxSecret, nil }

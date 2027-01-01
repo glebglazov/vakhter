@@ -1,0 +1,326 @@
+package control
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/glebglazov/vakhter/internal/approval"
+	"github.com/glebglazov/vakhter/internal/approve"
+	"github.com/glebglazov/vakhter/internal/release"
+	"github.com/glebglazov/vakhter/internal/secrets"
+)
+
+var githubBot = secrets.ID{Tool: "github", Name: "bot"}
+
+// withBot gives the server a new secret, and says for each other one who loads it.
+func (p *trio) withBot() string {
+	doc := strings.Replace(p.before, "      you: {", "      bot: {source: personal, reference: op://Private/github-bot/token}\n      you: {", 1)
+	doc = strings.Replace(doc, "github/agent: free,", "github/agent: free, github/bot: free,", 1)
+	all := ", gateways: [" + strings.Join([]string{leadA, leadB, server}, ", ") + "]}"
+	for _, ref := range []string{"github-agent/token", "github-bot/token", "pd/password"} {
+		doc = strings.Replace(doc, ref+"}", ref+all, 1)
+	}
+	return doc
+}
+
+var botValue = LoadValue{Source: "personal", Reference: "op://Private/github-bot/token", Value: "bot-token"}
+
+// offer runs up.offer on a lead and gives the batch that the phone sees.
+func (p *trio) offer(name string, args UpArgs) (*session, approve.AppRequest) {
+	p.t.Helper()
+	r := p.rigs[name]
+	s := r.open(r.owner, "up.offer", args)
+	ch := s.challenge()
+	for _, got := range p.app.pull(p.url(name), p.keys[name].Public(), approve.PullRequest{Roster: p.app.now.Hash()}).Requests {
+		if got.Nonce == ch.Nonce {
+			if got.Batch == nil || got.Policy != nil || got.Release != nil || got.Send != nil {
+				p.t.Fatalf("the phone got %+v", got)
+			}
+			if !strings.Contains(ch.Text, "Code: "+release.CodeGroups(got.Batch.Code())) || strings.Count(ch.Text, "Code: ") != 1 {
+				p.t.Fatalf("the terminal shows another code than the app, or two:\n%s", ch.Text)
+			}
+			return s, got
+		}
+	}
+	p.t.Fatal("the phone got no batch")
+	return nil, approve.AppRequest{}
+}
+
+// signed is one signature under each part, as the app makes them.
+func (p *trio) signed(name string, r approve.AppRequest) approve.BatchApproval {
+	out := approve.BatchApproval{Nonce: r.Nonce}
+	add := func(s approval.Signed) { out.Parts = append(out.Parts, approve.Approval{Signed: s}) }
+	if r.Batch.Release != nil {
+		add(signRelease(p.app.approve, 1, r.Batch.Release.Content))
+	}
+	if r.Batch.Policy != nil {
+		add(p.app.version(1, r.Batch.Policy.Files))
+	}
+	if r.Batch.Send != nil {
+		add(p.app.approve.Sign(approval.KindSend, *r.Batch.Send))
+	}
+	if r.Batch.Load != "" {
+		add(p.app.approve.Sign(approval.KindRequest, approval.Request{Gateway: p.keys[name].Public(), Nonce: r.Nonce, Text: r.Batch.Load}))
+	}
+	return out
+}
+
+func (p *trio) post(name string, a approve.BatchApproval) string {
+	p.t.Helper()
+	ans, status := p.app.call(p.url(name), p.keys[name].Public(), approve.AppApproveBatch, a)
+	if status != 200 {
+		p.t.Fatalf("the route answers %d", status)
+	}
+	return ans.Error
+}
+
+func (p *trio) holdsBot(name string) bool {
+	v, _ := p.rigs[name].held(githubBot)
+	return v == "bot-token"
+}
+
+func TestOneTouchGivesEachGatewayAllThatWaits(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA, leadB, server)
+	p.load(leadA, "you-token")
+	c, files := build("new", 3000)
+	lead := p.rigs[leadA]
+	lead.stage(map[string]string{"all.yaml": p.withBot()})
+	lead.putRelease(c, files)
+
+	s, r := p.offer(leadA, UpArgs{Release: &c, Values: []LoadValue{botValue}})
+	if r.Batch.Release == nil || r.Batch.Policy == nil || r.Batch.Send == nil || r.Batch.Load != "" || r.Batch.AskedBy == "" {
+		t.Fatalf("the batch is %+v", r.Batch)
+	}
+	if got := r.Batch.Send.For(p.keys[server].Public()); !slices.Equal(got, []string{"github/agent", "github/bot", "github/you"}) {
+		t.Fatalf("the server gets %v", got)
+	}
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	res := result[UpResult](t, s)
+	if res.Policy == nil || !res.Policy.Applied || res.Policy.Version != 1 || res.Policy.Loaded["personal"] != 1 || res.Release != 1 || !slices.Equal(res.Sent, []string{server, leadB}) {
+		t.Fatalf("%+v", res)
+	}
+	for _, name := range []string{leadA, leadB, server} {
+		eventually(t, name+" has the policy, the secret and the release", func() bool {
+			return p.rigs[name].show().Version.Runs == 1 && p.holdsBot(name) && holds(p.rigs[name], c, files)
+		})
+	}
+	eventually(t, "the send is over", func() bool { return len(lead.status().SendsLeft) == 0 })
+
+	// The second run finds nothing, and asks for nothing.
+	again := lead.open(lead.owner, "up.offer", UpArgs{})
+	if res := result[UpResult](t, again); res.Policy != nil || res.Sent != nil || res.Release != 0 {
+		t.Fatalf("the second run did %+v", res)
+	}
+
+	// Each part has its own line in the audit log, and no value is in it.
+	log, _ := os.ReadFile(filepath.Join(lead.srv.cfg.State, "audit.log"))
+	for _, op := range []string{"up.offer", "policy.approve", "secrets.sync", "release.offer"} {
+		if !strings.Contains(string(log), op) {
+			t.Errorf("the audit log has no %s", op)
+		}
+	}
+	if strings.Contains(string(log), "bot-token") {
+		t.Error("the audit log has a secret")
+	}
+	var kinds []string
+	for _, past := range lead.srv.pastAnswer().Past {
+		if past.Outcome == approve.PastApproved && past.By != "" {
+			kinds = append(kinds, past.Kind)
+		}
+	}
+	for _, want := range []string{approve.PastPolicy, approve.PastRelease, approve.PastSend} {
+		if !slices.Contains(kinds, want) {
+			t.Errorf("the history has %v and no %s", kinds, want)
+		}
+	}
+}
+
+func TestABatchWithOneBadPartDoesNothing(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA, server)
+	p.load(leadA, "you-token")
+	c, files := build("new", 3000)
+	other, _ := build("other", 3000)
+	lead := p.rigs[leadA]
+	lead.stage(map[string]string{"all.yaml": p.withBot()})
+	lead.putRelease(c, files)
+	_, r := p.offer(leadA, UpArgs{Release: &c, Values: []LoadValue{botValue}})
+	good := p.signed(leadA, r)
+	change := func(f func(a *approve.BatchApproval)) approve.BatchApproval {
+		a := approve.BatchApproval{Nonce: good.Nonce, Parts: slices.Clone(good.Parts)}
+		f(&a)
+		return a
+	}
+	send := *r.Batch.Send
+	send.Ends++
+	for name, a := range map[string]approve.BatchApproval{
+		"a part is missing": change(func(a *approve.BatchApproval) { a.Parts = a.Parts[:2] }),
+		"no part":           change(func(a *approve.BatchApproval) { a.Parts = nil }),
+		"a part two times":  change(func(a *approve.BatchApproval) { a.Parts = append(a.Parts, a.Parts[0]) }),
+		"another release":   change(func(a *approve.BatchApproval) { a.Parts[0].Signed = signRelease(p.app.approve, 1, other) }),
+		"another policy": change(func(a *approve.BatchApproval) {
+			a.Parts[1].Signed = p.app.version(1, map[string][]byte{"all.yaml": []byte(p.before)})
+		}),
+		"another send": change(func(a *approve.BatchApproval) { a.Parts[2].Signed = p.app.approve.Sign(approval.KindSend, send) }),
+		"a part it did not ask": change(func(a *approve.BatchApproval) {
+			a.Parts = append(a.Parts, approve.Approval{Signed: p.app.approve.Sign(approval.KindRequest, approval.Request{Gateway: p.keys[leadA].Public(), Nonce: r.Nonce, Text: r.Text})})
+		}),
+		"the key of calls": change(func(a *approve.BatchApproval) { a.Parts[2].Signed = p.app.read.Sign(approval.KindSend, *r.Batch.Send) }),
+	} {
+		if refused := p.post(leadA, a); refused == "" {
+			t.Fatalf("%s: the gateway took it", name)
+		}
+	}
+	// The routes of one approval take no part alone, nor the words of the batch.
+	words := p.app.approve.Sign(approval.KindRequest, approval.Request{Gateway: p.keys[leadA].Public(), Nonce: r.Nonce, Text: r.Text})
+	for _, one := range append(slices.Clone(good.Parts), approve.Approval{Signed: words}) {
+		one.Nonce = r.Nonce
+		if refused := p.tryApprove(leadA, r.Nonce, one.Signed); refused == "" {
+			t.Fatalf("%s alone approved the batch", one.Signed.Kind)
+		}
+	}
+	if refused := p.tryApprove(leadA, r.Nonce, words); !strings.Contains(refused, "install its new version") {
+		t.Errorf("an old app reads %q", refused)
+	}
+	if v := lead.show().Version.Runs; v != 0 || p.holdsBot(leadA) || lead.srv.releases.held.Load().content.Hash() == c.Hash() {
+		t.Error("a part ran")
+	}
+	if refused := p.post(leadA, good); refused != "" { // it still waits
+		t.Fatal(refused)
+	}
+	if refused := p.post(leadA, good); refused == "" {
+		t.Error("one approval worked two times")
+	}
+}
+
+// Somebody who puts a request beside the one of the owner gets another code.
+func TestTwoBatchesWithTheSameWordsHaveTwoCodes(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA)
+	values := []LoadValue{ownerValues[0], ownerValues[1]}
+	_, one := p.offer(leadA, UpArgs{Values: values})
+	_, two := p.offer(leadA, UpArgs{Values: values})
+	if one.Batch.Load != two.Batch.Load || one.Batch.Code() == two.Batch.Code() {
+		t.Fatalf("the codes are %s and %s", one.Batch.Code(), two.Batch.Code())
+	}
+}
+
+// With no policy change, a lead loads what it lacks and sends it on.
+func TestABatchLoadsAfterARestart(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA, server)
+	values := []LoadValue{ownerValues[0], ownerValues[1]}
+	s, r := p.offer(leadA, UpArgs{Values: values, Behind: map[string]int{server: 2}})
+	if r.Batch.Load == "" || r.Batch.Send == nil || r.Batch.Policy != nil || strings.Contains(r.Text, ownerValues[0].Value) {
+		t.Fatalf("the batch is %+v", r.Batch)
+	}
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	if res := result[UpResult](t, s); res.Load == nil || res.Load.Loaded["personal"] != 2 || !slices.Equal(res.Sent, []string{server}) {
+		t.Fatalf("%+v", res)
+	}
+	p.has(server, ownerValues[1].Value)
+}
+
+// A send that the owner approved already, for a gateway that is off, asks no
+// second time. A refresh does.
+func TestABatchDoesNotAskAgainForASendOnItsWay(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA, leadB)
+	p.load(leadA, "you-token")
+	s, r := p.offer(leadA, UpArgs{Behind: map[string]int{server: 2}})
+	p.post(leadA, p.signed(leadA, r))
+	result[UpResult](t, s)
+	lead := p.rigs[leadA]
+	if left := lead.status().SendsLeft; !slices.Equal(left, []string{server}) {
+		t.Fatalf("status names %v", left)
+	}
+	if res := result[UpResult](t, lead.open(lead.owner, "up.offer", UpArgs{Behind: map[string]int{server: 2}})); res.Sent != nil {
+		t.Fatalf("%+v", res)
+	}
+	values := []LoadValue{ownerValues[0], {Source: "personal", Reference: ownerValues[1].Reference, Value: "rotated"}}
+	s, r = p.offer(leadA, UpArgs{Values: values, Refresh: true})
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	if res := result[UpResult](t, s); !slices.Equal(res.Sent, []string{server, leadB}) {
+		t.Fatalf("%+v", res)
+	}
+	p.has(leadB, "rotated")
+	p.up(server)
+	p.has(server, "rotated")
+}
+
+// The server asked the lead already. One touch is for that too.
+func TestABatchAnswersARequestThatWaits(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA)
+	p.load(leadA, "you-token")
+	p.up(server)
+	p.send(leadA)
+	s, r := p.offer(leadA, UpArgs{Behind: map[string]int{server: 2}})
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	result[UpResult](t, s)
+	p.has(server, "you-token")
+	eventually(t, "the older request went away", func() bool { return len(p.sends(leadA)) == 0 })
+}
+
+// A batch names no secret that the lead will not have: it brings a send whole
+// or not at all.
+func TestABatchLeavesOutASecretWithNoValue(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA, server)
+	p.load(leadA, "you-token")
+	p.rigs[leadA].stage(map[string]string{"all.yaml": p.withBot()})
+	s, r := p.offer(leadA, UpArgs{Behind: map[string]int{server: 2}})
+	if got := r.Batch.Send.For(p.keys[server].Public()); !slices.Equal(got, []string{"github/agent", "github/you"}) {
+		t.Fatalf("the send names %v", got)
+	}
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	result[UpResult](t, s)
+	p.has(server, "you-token")
+	eventually(t, "the server runs the policy and lacks the new secret", func() bool {
+		g := p.rigs[server].srv.gatewayState()
+		return g.Policy == 1 && g.OwnerNotLoaded == 1
+	})
+	// The server still lacks it, and so does the lead: no approval can help.
+	lead := p.rigs[leadA]
+	if res := result[UpResult](t, lead.open(lead.owner, "up.offer", UpArgs{Behind: map[string]int{server: 1}})); res.Sent != nil {
+		t.Fatalf("it asked again, and sent %+v", res)
+	}
+}
+
+// What ran before a part that fails has its result.
+func TestABatchTellsWhatItDidBeforeAPartFailed(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA, server)
+	p.load(leadA, "you-token")
+	c, files := build("new", 3000)
+	lead := p.rigs[leadA]
+	lead.stage(map[string]string{"all.yaml": p.withBot()})
+	lead.putRelease(c, files)
+	s, r := p.offer(leadA, UpArgs{Release: &c, Values: []LoadValue{botValue}})
+	for _, f := range c.Files {
+		if err := os.Remove(lead.srv.releases.files.Path(f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	res := result[UpResult](t, s)
+	if res.Policy == nil || !slices.Equal(res.Sent, []string{server, leadB}) || res.Release != 0 || !strings.Contains(res.Failed, "a new vakhter") {
+		t.Fatalf("%+v", res)
+	}
+}

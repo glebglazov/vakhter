@@ -176,6 +176,9 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	for _, w := range st.CompareWarnings {
 		fmt.Fprintln(c.out, compareWarningLine(w))
 	}
+	if len(st.SendsLeft) > 0 {
+		fmt.Fprintf(c.out, "approved secrets still on their way to: %s\n", strings.Join(st.SendsLeft, ", "))
+	}
 	printDiff(c.out, "waiting for approval:", st.Waiting)
 	for _, n := range st.NotLoaded {
 		fmt.Fprintf(c.out, "secret not loaded: %s\n", n)
