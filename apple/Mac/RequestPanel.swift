@@ -64,17 +64,19 @@ struct RequestsView: View {
     var body: some View {
         let all = model.waiting
         let at = all.firstIndex { $0.id == state.request } ?? 0
-        VStack(alignment: .leading, spacing: 12) {
-            if all.isEmpty {
-                Text("No request waits.").foregroundStyle(.secondary)
-            } else {
-                if all.count > 1 { pages(all, at) }
-                RequestPage(waiting: all[at], isOpen: state.isOpen)
+        WholePoints {
+            VStack(alignment: .leading, spacing: 12) {
+                if all.isEmpty {
+                    Text("No request waits.").foregroundStyle(.secondary)
+                } else {
+                    if all.count > 1 { pages(all, at) }
+                    RequestPage(waiting: all[at], isOpen: state.isOpen)
+                }
             }
+            .padding(16)
+            // The lines of a policy file are longer than those of a request.
+            .frame(width: all.contains { $0.request.policy != nil } ? 680 : 440, alignment: .leading)
         }
-        .padding(16)
-        // The lines of a policy file are longer than those of a request.
-        .frame(width: all.contains { $0.request.policy != nil } ? 680 : 440, alignment: .leading)
         // The list has the first to end at its start. A request that comes later
         // must not take the place of the one that the owner reads.
         .onChange(of: all.isEmpty ? nil : all[at].id, initial: true) { state.request = $1 }
@@ -88,6 +90,20 @@ struct RequestsView: View {
             Button("Next request", systemImage: "chevron.right") { state.request = all[at + 1].id }.disabled(at == all.count - 1)
         }
         .labelStyle(.iconOnly)
+    }
+}
+
+/// Rounds the size of its content up to whole points. The panel takes its size from
+/// its content, but a window has only whole points: with a half point more, the two
+/// changed each other's size without end, and macOS ended the app.
+private struct WholePoints: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        let size = subviews.first?.sizeThatFits(proposal) ?? .zero
+        return CGSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: proposal)
     }
 }
 
