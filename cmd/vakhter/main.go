@@ -51,7 +51,7 @@ const usage = `usage:
   vakhter proof export [--name NAME] | proof import [FILE]   (export prints the public half of each passkey; import on another gateway of the same passkey address reads it)
   vakhter notices key --team TEAM-ID --key-id KEY-ID   (root; reads the .p8 file of an Apple push key from stdin, so that this gateway sends notices to the vakhter apps)
   vakhter secrets load [SOURCE...] [--refresh]   (reads the secrets of the sources that you read, with your own session, and sends them with one proof)
-  vakhter secrets sync   (sends the loaded secrets to each gateway that gets them from this one; you approve each send in the vakhter app)
+  vakhter secrets sync   (sends the loaded secrets to each gateway that gets them from this one; you approve in the vakhter app: once from a lead gateway, else once for each gateway)
   vakhter audit [-n N]
   vakhter cert renew                 (root; the daily job runs it)
   vakhter source set NAME            (root; reads the secret zero from stdin)

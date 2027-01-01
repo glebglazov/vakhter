@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/glebglazov/vakhter/internal/control"
 )
@@ -15,8 +16,10 @@ var refuseAgent = func() error {
 	return (&ownerAgent{uid: os.Getuid(), procs: kernelProcs{}}).admit(control.Peer{PID: os.Getpid(), UID: os.Getuid()})
 }
 
-// secretsSync is `vakhter secrets sync`. It makes each gateway that gets its
-// owner secrets from this one ask for them now. An agent could else fill the
+// secretsSync is `vakhter secrets sync`. With `secrets_from`, each gateway that
+// gets its owner secrets from this one asks for them now, and each ask is a
+// request. A lead gateway makes one request for all of them, and one that is
+// off gets its secrets when it is back in 24 hours. An agent could else fill the
 // phone with requests that look like the owner's own. The socket cannot tell
 // an agent, so this check stops a mistake and not an attack: the approval of
 // each send is what protects the secrets.
@@ -35,6 +38,10 @@ func (c *cli) secretsSync(ctx context.Context, args []string) error {
 	res, err := ask[control.SyncResult](ctx, c, f, "secrets.sync", nil)
 	if err != nil {
 		return err
+	}
+	if res.Lead && len(res.Waiting) > 0 {
+		fmt.Fprintf(c.out, "✓ approve one request in the vakhter app, for %s\n  A gateway that is off gets its secrets when it is back in 24 hours.\n", strings.Join(res.Waiting, ", "))
+		res.Waiting = nil
 	}
 	for _, name := range res.Waiting {
 		fmt.Fprintf(c.out, "✓ %s: approve the send in the vakhter app\n", name)

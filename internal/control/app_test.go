@@ -34,6 +34,7 @@ type app struct {
 	versions      []approval.Signed
 	now           roster.Roster
 	nonce         atomic.Int64
+	late          *atomic.Int64 // added to its clock; nil: nothing
 }
 
 func newApp(p *signedPair) *app {
@@ -76,7 +77,11 @@ func (a *app) post(url string, v any) (int, []byte) {
 func (a *app) call(url string, gw gatewaykey.PublicKey, route string, body any) (approval.Answer, int) {
 	a.t.Helper()
 	b, _ := json.Marshal(body)
-	c := approval.Call{Gateway: gw, Route: route, Time: time.Now().Unix(), Nonce: fmt.Sprint(a.nonce.Add(1)), Body: b}
+	now := time.Now()
+	if a.late != nil {
+		now = now.Add(time.Duration(a.late.Load()))
+	}
+	c := approval.Call{Gateway: gw, Route: route, Time: now.Unix(), Nonce: fmt.Sprint(a.nonce.Add(1)), Body: b}
 	status, out := a.post(url+route, a.read.Call(c))
 	if status != http.StatusOK {
 		return approval.Answer{}, status

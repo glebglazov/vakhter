@@ -388,24 +388,39 @@ func (s *Server) noticeOnStart(ctx context.Context) {
 	}
 	body := fmt.Sprintf("%d %s not loaded. Run vakhter secrets load", missing, noun)
 	app := &appNotice{Kind: secretsMissing, Count: missing}
-	if me, ok := s.self(); ok && me.SecretsFrom != "" {
-		app.Source = me.SecretsFrom
-		body = fmt.Sprintf("%d %s not loaded. Asked %s for them", missing, noun, me.SecretsFrom)
+	if senders := s.senders(); len(senders) > 0 {
+		app.Source = onlyOne(senders)
+		body = fmt.Sprintf("%d %s not loaded. Asked %s for them", missing, noun, oneOf(senders))
 	}
 	s.tell(notice{Title: "vakhter started", Body: body, TTL: ttlSeconds(startNoticeTTL), App: app})
 }
 
-// noticeQuiet tells the phones that the source of this gateway's owner
-// secrets does not answer, and what the owner may do instead.
-func (s *Server) noticeQuiet(me policy.Member) {
-	body := fmt.Sprintf("%s does not answer. On %s: vakhter secrets load", me.SecretsFrom, me.Name)
-	if me.OwnerLoad == policy.OwnerLoadRefused {
-		body = fmt.Sprintf("%s does not answer. Start it: %s takes its secrets only from it", me.SecretsFrom, me.Name)
+// noticeQuiet tells the phones that nobody sends this gateway its owner
+// secrets, and what the owner may do instead.
+func (s *Server) noticeQuiet(senders []string) {
+	me, _ := s.self()
+	body := fmt.Sprintf("%s does not answer. On %s: vakhter secrets load", oneOf(senders), me.Name)
+	switch {
+	case me.OwnerLoad == policy.OwnerLoadRefused && len(senders) > 1:
+		body = fmt.Sprintf("No lead gateway sends them. Start %s, and run vakhter secrets load there", oneOf(senders))
+	case me.OwnerLoad == policy.OwnerLoadRefused:
+		body = fmt.Sprintf("%s does not answer. Start it: %s takes its secrets only from it", senders[0], me.Name)
 	}
 	s.tell(notice{
 		Title: "vakhter waits for its secrets", Body: body, TTL: ttlSeconds(startNoticeTTL),
-		App: &appNotice{Kind: sourceQuiet, Source: me.SecretsFrom},
+		App: &appNotice{Kind: sourceQuiet, Source: onlyOne(senders)},
 	})
+}
+
+// oneOf is the gateways in words, for a text that fits one of them too.
+func oneOf(names []string) string { return strings.Join(names, " or ") }
+
+// onlyOne is for an appNotice, which has room for one gateway name.
+func onlyOne(names []string) string {
+	if len(names) != 1 {
+		return ""
+	}
+	return names[0]
 }
 
 // noticeReplaced tells the phones that the values of a send took the place of

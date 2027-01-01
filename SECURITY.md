@@ -107,7 +107,7 @@ puts a new vakhter there when an iPhone or iPad on the roster signed the
 | A gateway token for an agent | It has only the grants that you approved in the policy. But each program that runs as you can take a token of **any** agent caller. |
 | Load the secrets with `read_by: gateway` | You approved the policy that names them, and the gateway has its own secret zero |
 | Read the status, the policy, the lists and the audit log | They show no secret and no token |
-| `vakhter secrets sync` | It only makes the other gateways ask for their secrets, and you approve each send. The command refuses an agent. A program that speaks to the socket directly can still make a request appear in the app. |
+| `vakhter secrets sync` | It only starts the request for a send, and you approve it. The command refuses an agent. A program that speaks to the socket directly can still make a request appear in the app. |
 | `vakhter ca trust` | It starts only a CA for the hosts of policies that you approved. For the root of an iPhone or iPad, you compare a code with the one in the app on that device. macOS asks you too. |
 
 ### What gateways do with each other
@@ -118,8 +118,9 @@ on it could use such a right. Gateways only bring things to each other:
 | What a gateway does | Why it needs no approval |
 |---|---|
 | It sends the signed policy and the signed roster to the others | Each one checks your signature, so the sender cannot change them |
-| It asks another gateway for its secrets | It signs the ask with its gateway key, and the secrets go only after you approve. Before a loaded secret gets a new value, the gateway that asks checks the signature of your app itself. |
-| It tells another gateway to ask now (`vakhter secrets sync`) | It signs the message, only the gateway in `secrets_from` can send it, and it carries no secret |
+| It asks another gateway for its secrets | It signs the ask with its gateway key, and the secrets go only after you approve. Before a loaded secret gets a new value, the gateway that asks checks the signature of your app itself. From a lead gateway, it takes no secret at all without that signature. |
+| A lead gateway sends secrets that you approved, also later to a gateway that was off | Your app signed the names of the secrets, the gateway that gets each of them, and an end time at most 24 hours away. Each receiver checks this itself, and takes the send once. |
+| It tells another gateway to ask now (`vakhter secrets sync`) | It signs the message, only a lead gateway or the gateway in `secrets_from` can send it, and it carries no secret |
 | It sends notices | A notice approves nothing |
 
 ## What vakhter does not do
@@ -166,9 +167,12 @@ This is the simplest setup, and the safest one.
   An agent that can type there could pair a phone of its own.
 - Read the six digits on the iPhone and type them yourself.
 - Remember what one approval does: it changes the policy on every gateway.
-- When one Mac sends secrets to the others with `secrets_from`, use only one
-  Mac for this, the one that you protect best. Root on it can choose what the
-  others get.
+- Give `role: lead` only to Macs that you protect well. A lead gateway holds
+  the secrets of all the others in its memory. Your signature names each secret
+  and who gets it, but not its value, so root on a lead gateway can put another
+  value into a send that you approve. With two lead gateways, this is so for both.
+- With `secrets_from` in place of lead gateways, one Mac sends the secrets. The
+  same is true for it. It can also fill a secret that is missing with no approval.
 
 ### Macs and a server
 
@@ -187,8 +191,9 @@ looks at its screen. So give it less:
 
 - **Use narrow secrets there,** for example a GitHub token for some
   repositories. An approval on use does not protect a secret from root.
-- **Let it get its secrets by the relay,** with `secrets_from` and
-  `owner_load: refused`. Then nobody types the 1Password password on it.
+- **Let it get its secrets from a lead gateway,** and do not make it one. Then
+  nobody types the 1Password password on it. With `secrets_from` in place of lead
+  gateways, also set `owner_load: refused`.
 - **Limit it on the tailnet.** It needs TCP 7843 on the other gateways, and
   nothing else of your devices.
 - **It can be the notice hub.** For the notices of the approval page, it sees

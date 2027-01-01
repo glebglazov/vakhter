@@ -15,6 +15,9 @@ import (
 type Member struct {
 	Name string
 	Key  gatewaykey.PublicKey
+	// Role is RoleLead for a gateway that sends each other one its owner
+	// secrets. It takes the place of SecretsFrom: a policy has one of the two.
+	Role Role
 	// SecretsFrom names the gateway that holds this gateway's owner secrets
 	// and sends them after a proof on its own page. Empty: only the owner
 	// loads them, with vakhter secrets load on this gateway.
@@ -32,17 +35,26 @@ type Member struct {
 	File   string
 }
 
+// Role says what a gateway may do for the others.
+type Role string
+
+// RoleLead: this gateway holds the owner secrets of every gateway and sends
+// them, and the owner opens 1Password there.
+const RoleLead Role = "lead"
+
 type OwnerLoad string
 
 const (
 	OwnerLoadAllowed OwnerLoad = "allowed"
-	// OwnerLoadRefused: values reach this gateway only from SecretsFrom, so
-	// the owner never types the 1Password password on it.
+	// OwnerLoadRefused: values reach this gateway only from another gateway, so
+	// the owner never types the 1Password password on it. It is the default of a
+	// gateway that is no lead, when the policy names a lead.
 	OwnerLoadRefused OwnerLoad = "refused"
 )
 
 type fileMember struct {
 	Key         string   `yaml:"key"`
+	Role        string   `yaml:"role,omitempty"`
 	SecretsFrom string   `yaml:"secrets_from,omitempty"`
 	OwnerLoad   string   `yaml:"owner_load,omitempty"`
 	NoticesTo   string   `yaml:"notices_to,omitempty"`
@@ -57,7 +69,7 @@ func checkMember(name string, fm fileMember, path string) (Member, error) {
 	if err != nil {
 		return Member{}, fmt.Errorf("policy %s: gateways: %s: key: %w (vakhter status on that gateway prints it)", path, name, err)
 	}
-	m := Member{Name: name, Key: key, SecretsFrom: fm.SecretsFrom, OwnerLoad: OwnerLoadAllowed, NoticesTo: fm.NoticesTo, File: path}
+	m := Member{Name: name, Key: key, Role: Role(fm.Role), SecretsFrom: fm.SecretsFrom, OwnerLoad: OwnerLoad(fm.OwnerLoad), NoticesTo: fm.NoticesTo, File: path}
 	if fm.Proofs != nil {
 		proofs, err := checkProofs(fm.Proofs)
 		if err != nil {
@@ -65,13 +77,13 @@ func checkMember(name string, fm fileMember, path string) (Member, error) {
 		}
 		m.Proofs = proofs
 	}
-	switch OwnerLoad(fm.OwnerLoad) {
-	case "", OwnerLoadAllowed:
-	case OwnerLoadRefused:
-		if fm.SecretsFrom == "" {
-			return Member{}, fmt.Errorf("policy %s: gateways: %s: owner_load: refused needs secrets_from, or no load can give this gateway its owner secrets", path, name)
-		}
-		m.OwnerLoad = OwnerLoadRefused
+	switch m.Role {
+	case "", RoleLead:
+	default:
+		return Member{}, fmt.Errorf("policy %s: gateways: %s: role must be lead or absent, got %q", path, name, fm.Role)
+	}
+	switch m.OwnerLoad {
+	case "", OwnerLoadAllowed, OwnerLoadRefused: // checkMembers gives the default
 	default:
 		return Member{}, fmt.Errorf("policy %s: gateways: %s: owner_load must be allowed or refused, got %q", path, name, fm.OwnerLoad)
 	}
@@ -86,7 +98,10 @@ func (p Policy) checkMembers() error {
 	if err := p.checkHub(); err != nil {
 		return err
 	}
-	for _, m := range p.Members {
+	for i, m := range p.Members {
+		if leads := p.Leads(); len(leads) > 0 && m.SecretsFrom != "" {
+			return fmt.Errorf("policy %s: gateways: %s: secrets_from does not go with role: lead (%s): each lead gateway sends the secrets already, so remove secrets_from", m.File, m.Name, strings.Join(leads, ", "))
+		}
 		if m.NoticesTo != "" && p.Gateway.NoticesTo != "" {
 			return fmt.Errorf("policy %s: gateways: %s: notices_to is under gateway: too (%s), for every gateway: keep only that one", m.File, m.Name, p.Gateway.File)
 		}
@@ -95,6 +110,16 @@ func (p Policy) checkMembers() error {
 		}
 		if err := p.checkLink(m, "notices_to", m.NoticesTo, func(o Member) string { return o.NoticesTo }, "sends its own notices to"); err != nil {
 			return err
+		}
+		if p.Members[i].OwnerLoad == "" {
+			p.Members[i].OwnerLoad = p.defaultOwnerLoad(m)
+		}
+		switch {
+		case m.OwnerLoad != OwnerLoadRefused:
+		case m.Role == RoleLead:
+			return fmt.Errorf("policy %s: gateways: %s: owner_load: refused does not go with role: lead, because you load the secrets on a lead gateway", m.File, m.Name)
+		case len(p.Senders(m.Name)) == 0:
+			return fmt.Errorf("policy %s: gateways: %s: owner_load: refused needs secrets_from or a gateway with role: lead, or no load can give this gateway its owner secrets", m.File, m.Name)
 		}
 	}
 	return nil
@@ -138,16 +163,46 @@ func (p Policy) Member(name string) (Member, bool) {
 	return p.Members[i], true
 }
 
+// Leads names the gateways with role: lead, sorted.
+func (p Policy) Leads() []string {
+	return p.names(func(m Member) bool { return m.Role == RoleLead })
+}
+
+// SendsTo says if the gateway from sends the owner secrets of the gateway to.
+func (p Policy) SendsTo(from, to string) bool {
+	f, isListed := p.Member(from)
+	t, ok := p.Member(to)
+	return isListed && ok && from != to && (f.Role == RoleLead || t.SecretsFrom == from)
+}
+
 // RelayedTo names the gateways that get their owner secrets from the gateway
 // from, sorted.
 func (p Policy) RelayedTo(from string) []string {
+	return p.names(func(m Member) bool { return p.SendsTo(from, m.Name) })
+}
+
+// Senders names the gateways that send the gateway to its owner secrets, sorted.
+func (p Policy) Senders(to string) []string {
+	return p.names(func(m Member) bool { return p.SendsTo(m.Name, to) })
+}
+
+func (p Policy) names(of func(Member) bool) []string {
 	var out []string
 	for _, m := range p.Members {
-		if m.SecretsFrom == from {
+		if of(m) {
 			out = append(out, m.Name)
 		}
 	}
+	slices.Sort(out)
 	return out
+}
+
+// defaultOwnerLoad: with a lead, the owner opens 1Password only there.
+func (p Policy) defaultOwnerLoad(m Member) OwnerLoad {
+	if m.Role != RoleLead && len(p.Leads()) > 0 {
+		return OwnerLoadRefused
+	}
+	return OwnerLoadAllowed
 }
 
 // NoticeHub names the gateway that sends the notices of the gateway name.
@@ -205,7 +260,9 @@ func (p Policy) CheckGatewayNames() error {
 // says whom this gateway trusts with values or with the text of its notices;
 // one that next takes away is gone. owner_load is refused when either says
 // so. A secrets_from or notices_to whose gateway the meet does not keep is
-// gone too.
+// gone too. A gateway that old lets send keeps that right while next still lets
+// somebody send to the same gateway, because next can name the senders in the
+// other form: secrets_from or role: lead.
 func meetMembers(old, next Policy) []Member {
 	var out []Member
 	for _, om := range old.Members {
@@ -215,7 +272,7 @@ func meetMembers(old, next Policy) []Member {
 		}
 		m := om
 		m.File = nm.File
-		if nm.SecretsFrom == "" {
+		if len(next.Senders(om.Name)) == 0 {
 			m.SecretsFrom = ""
 		}
 		if nm.NoticesTo == "" {
@@ -226,6 +283,7 @@ func meetMembers(old, next Policy) []Member {
 		}
 		out = append(out, m)
 	}
+	meetLeads(out, next)
 	// A source or a hub that next takes out of gateways is gone, so no one
 	// sends.
 	kept := func(name string) bool { return slices.ContainsFunc(out, func(o Member) bool { return o.Name == name }) }
@@ -237,7 +295,29 @@ func meetMembers(old, next Policy) []Member {
 			out[i].NoticesTo = ""
 		}
 	}
+	// With nobody left to send, only the owner can load.
+	met := Policy{Members: out}
+	for i, m := range out {
+		if m.OwnerLoad == OwnerLoadRefused && len(met.Senders(m.Name)) == 0 {
+			out[i].OwnerLoad = OwnerLoadAllowed
+		}
+	}
 	return out
+}
+
+// meetLeads takes the role from each lead of out that sends to nobody in next.
+// When next names only other senders, the leads stay until the owner approves it,
+// as a secrets_from that next changes does.
+func meetLeads(out []Member, next Policy) {
+	stays := func(m Member) bool { return m.Role == RoleLead && len(next.RelayedTo(m.Name)) > 0 }
+	if !slices.ContainsFunc(out, stays) && slices.ContainsFunc(next.Members, func(m Member) bool { return len(next.Senders(m.Name)) > 0 }) {
+		return
+	}
+	for i, m := range out {
+		if !stays(m) {
+			out[i].Role = ""
+		}
+	}
 }
 
 func sortMembers(ms []Member) {

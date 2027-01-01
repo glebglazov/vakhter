@@ -157,9 +157,9 @@ type ReleaseOffer struct {
 // version or a release what a gateway needs to take it.
 type Approval struct {
 	approval.Signed
-	// Nonce names the policy change or the release that the version approves,
-	// whose files the gateway has. Empty: the app brings a policy version with
-	// its Files.
+	// Nonce names the request that the approval is for: a policy change or a
+	// release, whose files the gateway has, or a send. Empty: the app brings a
+	// policy version with its Files.
 	Nonce  string            `json:"nonce,omitempty"`
 	Before []approval.Signed `json:"before,omitempty"` // versions that the gateway may have missed
 	Files  map[string][]byte `json:"files,omitempty"`
@@ -182,6 +182,9 @@ type AppRequest struct {
 	// Release: an iPhone or iPad signs a release with this content. No other
 	// approval counts.
 	Release *ReleaseOffer `json:"release,omitempty"`
+
+	// Send: the app signs these sends of secrets. No other approval counts.
+	Send *approval.Send `json:"send,omitempty"`
 
 	// Wait is nil for an operation that is no approval on use, and from an old
 	// vakhter. The app does not sign it: it changes while the request is open.
@@ -209,6 +212,7 @@ const (
 	PastPolicy  = "policy" // Text ends with a diff
 	PastRoster  = "roster"
 	PastRelease = "release"
+	PastSend    = "send"
 )
 
 // Past is one thing that the owner was asked or signed. It says that somebody

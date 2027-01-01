@@ -195,7 +195,7 @@ func prepareSecretsLoad(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 // password on it.
 func (s *Server) mayTakeOwnerValues(values []LoadValue) error {
 	if me, ok := s.self(); ok && me.OwnerLoad == policy.OwnerLoadRefused && len(values) > 0 {
-		return fmt.Errorf("the policy says owner_load: refused for %s: it takes its owner secrets only from %s", me.Name, me.SecretsFrom)
+		return fmt.Errorf("the policy says owner_load: refused for %s: it takes its owner secrets only from %s", me.Name, oneOf(s.senders()))
 	}
 	return nil
 }

@@ -181,8 +181,7 @@ func TestAProxySeesNoValueNameOrCodeInACompare(t *testing.T) {
 		w.WriteHeader(rec.Code)
 		w.Write(rec.Body.Bytes())
 	})
-	me, _ := p.hz.srv.self()
-	if same, err := p.hz.srv.askCompare(t.Context(), me); err != nil || same == nil || !*same {
+	if same, err := p.hz.srv.askCompare(t.Context(), "macbook-tds-1"); err != nil || same == nil || !*same {
 		t.Fatalf("%v %v", same, err)
 	}
 	if len(seen) != 4 {
@@ -197,7 +196,7 @@ func TestAProxySeesNoValueNameOrCodeInACompare(t *testing.T) {
 	}
 
 	p.answerInPlaceOf(t, "macbook-tds-1", http.NotFound)
-	if same, err := p.hz.srv.askCompare(t.Context(), me); same != nil || err != errOldGateway {
+	if same, err := p.hz.srv.askCompare(t.Context(), "macbook-tds-1"); same != nil || err != errOldGateway {
 		t.Errorf("a source with an older vakhter: %v %v", same, err)
 	}
 }

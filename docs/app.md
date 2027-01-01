@@ -467,10 +467,12 @@ An approval certificate shows when it has less than 14 days left.
 "Somebody may guess secrets there" comes after
 [many wrong codes](secrets.md#many-wrong-codes).
 
-For a computer with `secrets_from` in the policy, the line also says if it holds
+For a computer that gets secrets from another one, the line also says if it holds
 the same secrets as the computer that sends them: "secrets in sync with mac", or
 "secrets differ from mac" after you rotated a secret. It says nothing when one of
 the two is off, reads its secrets now, lacks one of them or has an older vakhter.
+Two [lead gateways](secrets.md#lead-gateways) compare with each other. When they
+differ, run the two commands on one of them.
 vakhter does not read 1Password for this: it does not find a secret that you
 rotated there and loaded on no computer
 ([ADR 0101](adr/0101-a-receiving-gateway-asks-its-source-if-both-hold-the-same-secrets.md)).

@@ -172,7 +172,7 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		me, _ := s.self()
 		hub := s.noticeHub()
 		return Status{
-			SecretsFrom: me.SecretsFrom, OwnerLoadRefused: me.OwnerLoad == policy.OwnerLoadRefused,
+			SecretsFrom: oneOf(s.senders()), OwnerLoadRefused: me.OwnerLoad == policy.OwnerLoadRefused,
 			NoticeHub: hub, NoticeHubLast: s.hub.get(hub), NoticesFor: s.noticesFor(), Apple: s.apple.status(s.rosterNow()),
 			Name: s.cfg.Name, GatewayKey: s.key.Public().String(), PasskeyAddress: s.cfg.Party.ID,
 			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", PageAddress: strings.TrimPrefix(s.cfg.Party.Origin, "https://"), Passkeys: usable, Devices: len(devices), OtherAddress: otherAddress, Notices: s.Notices(),

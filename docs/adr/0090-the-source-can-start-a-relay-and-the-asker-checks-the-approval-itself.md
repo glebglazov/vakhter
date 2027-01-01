@@ -1,6 +1,8 @@
 # The source can start a relay, and the asker checks the approval itself
 
 > **Changes [ADR 0046](0046-one-gateway-sends-another-its-owner-secrets-after-one-proof.md):** the source can start the ask, a new ask replaces the request that waits, and a loaded secret changes only with an approval of the vakhter app.
+>
+> **Changed by [ADR 0104](0104-any-lead-gateway-sends-secrets-and-the-receiver-checks-your-signature.md):** with lead gateways, one approval is for all the receivers, and the receiver takes nothing without it.
 
 A gateway asks its source for owner secrets only when one is missing. After the owner rotated a secret and loaded it on the source, the other gateways kept the old value until their next restart, or until the owner loaded there too.
 

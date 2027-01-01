@@ -330,8 +330,9 @@ type AppleStatus struct {
 type Status struct {
 	Name       string `json:"name,omitempty"` // the gateway name; empty with no approval page
 	GatewayKey string `json:"gateway_key"`    // the public half, as the gateways: key of the policy lists it
-	// SecretsFrom is the gateway that sends this one its owner secrets, as
-	// the policy says. OwnerLoadRefused: only it does.
+	// SecretsFrom names the gateway that sends this one its owner secrets, as
+	// the policy says, or each lead gateway with "or" between them.
+	// OwnerLoadRefused: only they do.
 	SecretsFrom      string `json:"secrets_from,omitempty"`
 	OwnerLoadRefused bool   `json:"owner_load_refused,omitempty"`
 	// NoticeHub is the gateway that sends this one's notices, as the policy
@@ -417,8 +418,8 @@ type GatewayState struct {
 	// The state gives the number of secrets and does not name them. Like
 	// PolicyWaits and PageCertEnds, it is absent when all is well and from an older vakhter.
 	NotLoaded int `json:"not_loaded,omitempty"`
-	// SecretsFrom is the gateway that sends it its owner secrets, and
-	// SecretsSame if both hold the same values. nil: nobody could compare them.
+	// SecretsFrom is the gateway that sends it its owner secrets, or the one of
+	// the lead gateways that SecretsSame is about, and SecretsSame if both hold the same values. nil: nobody could compare them.
 	SecretsFrom string `json:"secrets_from,omitempty"`
 	SecretsSame *bool  `json:"secrets_same,omitempty"`
 	// CompareWarnings is the number of them. Its own status names the gateways.
@@ -516,6 +517,9 @@ type LoadResult struct {
 type SyncResult struct {
 	Waiting []string `json:"waiting,omitempty"`
 	Failed  []string `json:"failed,omitempty"`
+	// Lead: this is a lead gateway, so one request is for all of Waiting, and a
+	// gateway that is off gets its secrets later.
+	Lead bool `json:"lead,omitempty"`
 }
 
 // ReleasePutArgs brings bytes of one file of a release that the owner will be

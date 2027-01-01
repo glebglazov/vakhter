@@ -220,8 +220,7 @@ func TestANewAskTakesTheApprovalOfTheOldOneAway(t *testing.T) {
 	p := newSyncPair(t)
 	p.sync()
 	old := p.waiting("Send ")
-	me, _ := p.hz.srv.self()
-	if err := p.hz.srv.ask(context.Background(), me); err != nil {
+	if err := p.hz.srv.ask(context.Background(), "macbook-tds-1", nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	signed := p.phone.approve.Sign(approval.KindRequest, approval.Request{Gateway: p.macKey.Public(), Nonce: old.Nonce, Text: old.Text})

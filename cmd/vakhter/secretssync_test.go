@@ -28,6 +28,15 @@ func TestSecretsSyncNamesEachGatewayThatWaitsAndEachThatFailed(t *testing.T) {
 	}
 }
 
+func TestSecretsSyncOnALeadAsksForOneApproval(t *testing.T) {
+	fakeRefuseAgent(t, nil)
+	g := syncGateway(t, control.SyncResult{Lead: true, Waiting: []string{"mac", "server"}})
+	out, _, err := runCLI(g, "secrets", "sync")
+	if err != nil || strings.Count(out, "approve") != 1 || !strings.Contains(out, "one request in the vakhter app, for mac, server") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
 func TestAnAgentCannotRunSecretsSync(t *testing.T) {
 	fakeRefuseAgent(t, errors.New("pid 7 is an agent process"))
 	g := syncGateway(t, control.SyncResult{})

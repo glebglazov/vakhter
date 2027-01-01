@@ -106,7 +106,15 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 		if g.SecretsSame != nil && !*g.SecretsSame {
 			// A load on the receiver can have the newer value, so the source
 			// reads its own again before it sends them.
-			news = append(news, fmt.Sprintf("secrets differ from %s: run vakhter secrets load --refresh and vakhter secrets sync on %s", g.SecretsFrom, g.SecretsFrom))
+			on := g.SecretsFrom
+			if slices.ContainsFunc(states, func(o control.GatewayState) bool {
+				return o.Name == g.SecretsFrom && o.SecretsFrom == g.Name && o.SecretsSame != nil && !*o.SecretsSame
+			}) {
+				// Two lead gateways compare with each other. Each line must not send
+				// the owner to the other one.
+				on = "one of the two"
+			}
+			news = append(news, fmt.Sprintf("secrets differ from %s: run vakhter secrets load --refresh and vakhter secrets sync on %s", g.SecretsFrom, on))
 		}
 		if g.CompareWarnings > 0 {
 			news = append(news, "somebody may guess secrets there: run vakhter status there")

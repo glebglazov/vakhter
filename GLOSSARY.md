@@ -298,16 +298,24 @@ _Avoid_: invite (that is the code of a gateway), sync code
 Two tool gateways that `make sandbox` starts apart from the installed one, with fake secrets and a fake API. Only a build with the tag `sandbox` can start them.
 _Avoid_: test mode, dev gateway, demo
 
+**Lead gateway**:
+A tool gateway with `role: lead` in the `gateways:` block. It holds the owner secrets of all the gateways and sends them, and any lead gateway can do it for the others. It uses only its own secrets for calls. It approves nothing (ADR 0104).
+_Avoid_: main gateway, primary, master, source (that is the gateway in `secrets_from`)
+
+**Send**:
+What the vakhter app signs so that a lead gateway may give secrets to other gateways: the names of the secrets for each receiver, and an end time of at most 24 hours. Each receiver checks the signature itself and takes the send once.
+_Avoid_: push, transfer, delivery
+
 **Relay**:
-The send of the owner secrets of one tool gateway by another. `secrets_from` in the `gateways:` block names the sending gateway, for example `hetzner-workbench: {secrets_from: macbook-tds-1}`. The receiving gateway asks the sending one when it has owner secrets that are not loaded. The sending gateway shows a notice, and after one proof it sends the values, sealed to the ask key. The receiving gateway takes a value only for a secret that its policy grants from the same source and reference. A loaded secret gets a new value only when the receiving gateway itself finds the approval of the vakhter app good. The sending gateway loads and holds these secrets, but it never serves them.
+The send of the owner secrets of one tool gateway by another. With lead gateways, each of them can send (see Lead gateway). Without them, `secrets_from` in the `gateways:` block names the sending gateway, for example `hetzner-workbench: {secrets_from: macbook-tds-1}`. The receiving gateway asks the sending one when it has owner secrets that are not loaded. The sending gateway shows a notice, and after one proof it sends the values, sealed to the ask key. The receiving gateway takes a value only for a secret that its policy grants from the same source and reference. A loaded secret gets a new value only when the receiving gateway itself finds the approval of the vakhter app good. The sending gateway loads and holds these secrets, but it never serves them.
 _Avoid_: replication, mirror, and sync for the relay itself
 
 **Secrets sync**:
-The order of the owner, `vakhter secrets sync` on the sending gateway, that makes each receiving gateway start a relay now, also when it misses no secret. It carries no secret. Each send still needs its own approval, and an agent cannot run the command.
+The order of the owner, `vakhter secrets sync` on the sending gateway, that makes each receiving gateway start a relay now, also when it misses no secret. It carries no secret. A lead gateway asks for one approval for all receivers. With `secrets_from`, each send needs its own. An agent cannot run the command.
 _Avoid_: push, refresh (a refresh reads the source again)
 
 **Secrets compare**:
-The question of a receiving gateway to its sending gateway if both hold the same owner secrets. It carries one code over all of them together, made with a new random number and sealed to a key that the source makes for it, and no value. `vakhter status` shows the answer (ADR 0101). The source answers only when the code is of all the secrets that it sends there.
+The question of a receiving gateway to its sending gateway if both hold the same owner secrets. It carries one code over all of them together, made with a new random number and sealed to a key that the source makes for it, and no value. With lead gateways, each gateway asks each lead gateway. `vakhter status` shows the answer (ADR 0101). The source answers only when the code is of all the secrets that it sends there.
 _Avoid_: checksum, fingerprint, secrets sync (a sync changes values)
 
 **Wrong code**:
@@ -323,7 +331,7 @@ The X25519 key pair that a receiving gateway makes for one relay ask. The ask ca
 _Avoid_: encryption key, session key, relay key
 
 **Owner load**:
-A load of owner secrets on the tool gateway that uses them, with `vakhter secrets load`. A gateway with `secrets_from` still allows it, so it can work when the sending gateway is off. `owner_load: refused` in its `gateways:` entry turns this off, and then its owner secrets come only by the relay.
+A load of owner secrets on the tool gateway that uses them, with `vakhter secrets load`. A gateway with `secrets_from` still allows it, so it can work when the sending gateway is off. `owner_load: refused` in its `gateways:` entry turns this off, and then its owner secrets come only by the relay. With lead gateways, `refused` is the default for each gateway that is not one.
 _Avoid_: local load, direct load
 
 **Grant**:

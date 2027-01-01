@@ -419,7 +419,7 @@ vakhter secrets load --refresh
 ```
 
 When other gateways get their secrets from this one, send them the new values
-too. You approve each send in the app:
+too. You approve in the app, once from a [lead gateway](secrets.md#lead-gateways):
 
 ```sh
 vakhter secrets sync

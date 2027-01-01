@@ -89,7 +89,7 @@ struct GatewaySigned: Codable, Hashable {
     let sig: Data
 }
 
-public enum Kind: String, Codable, Sendable { case roster, policy, request, release }
+public enum Kind: String, Codable, Sendable { case roster, policy, request, release, send }
 
 /// One approval of one approver. The signature covers `kind` and `body` as they
 /// are, so Go and Swift never need to write the same JSON.

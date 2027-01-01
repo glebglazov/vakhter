@@ -41,9 +41,29 @@ cannot make one.
 | A [release](../GLOSSARY.md), with its programs | an iPhone or iPad on the list | from the gateway of the computer that built it to the others |
 | A request that waits for you | nobody: it only asks | the device reads it from the gateway that asks |
 | Your approval of a request | the device | only to the gateway that asked |
+| A send of secrets from a [lead gateway](../GLOSSARY.md) | any device on the list | from the device to the lead gateway, and with the secrets to each gateway that the send names |
 | A notice | nobody: it approves nothing | from the notice hub, through Apple. Neither can read what a request is about |
 | The history, and the open accesses | nobody | the app reads them from each gateway |
 | "Close" of an open access | the device, with the key that it reads with | only to the gateway that has it |
+
+## Who does what
+
+You approve once. The gateways do the work, and try again until each gateway has
+it.
+
+| Who | What it does | Tests |
+| --- | --- | --- |
+| You | Approve, on one device and once for all gateways | `TestOneTouchInAnAppChangesThePolicyOfEachGateway`, `TestOneTouchOnThePhoneGivesEachGatewayTheRelease`, `TestOneApprovalOfASyncReachesEachGatewayAlsoOneThatIsOff` |
+| Every gateway | Checks each signature itself, also when a lead gateway brings it | `TestAPolicyVersionThatDoesNotFitChangesNothing`, `TestOnlyASignatureUnderTheReleaseApprovesIt`, `TestTheServerChecksASendItself` |
+| Every gateway | Carries the list, the policy and the releases to the others, also to one that was off | `TestTheRosterReachesTheOtherGatewayAndARemovalCutsIt`, `TestAGatewayThatWasOffGetsTheVersionsThatItMissed`, `TestAGatewayThatJoinsLaterGetsTheRelease` |
+| Every gateway | Asks a lead gateway for the secrets that it misses, and the next one when that one is off | `TestEitherLeadSendsTheSecretsOfTheServer`, `TestTheServerGoesToTheOtherLeadWhenTheFirstGoesOff` |
+| Only a lead gateway | Sends secrets to the others | `TestAGatewayThatIsNoLeadSendsNothing` |
+| Only a lead gateway | Takes the secrets that you read from 1Password, when the policy does not say `owner_load: allowed` for another one | `TestWithALeadTheOwnerLoadsOnlyOnALead` |
+| No gateway | Approves. A lead gateway cannot do it either | `TestOnlyTheAppSignsASend`, `TestTheServerChecksASendItself` |
+
+The rows about a lead gateway are true when your policy has one
+([Secrets](secrets.md#lead-gateways)). Each test in the table must exist:
+`TestEachResponsibilityHasATest` checks this.
 
 ## Follow one change: a new name for a device
 
@@ -100,6 +120,7 @@ key proves which app asks. It cannot approve anything.
 
 | What is off | What happens |
 | --- | --- |
+| A lead gateway | The others ask the other lead gateway for their secrets. A send that you approved waits for up to 24 hours for a gateway that is off |
 | A gateway | The other gateways try again after 30 seconds, and then after longer waits of up to 10 minutes. An open app also brings it what it missed. It gets each missed version, and checks them in order |
 | The app is closed | It gets the changes when you open it. Only [the notices](app.md#notices) reach a closed app, and a change of the list sends none |
 | The notice hub | An open app still shows each request. A closed one gets no notice |
@@ -123,7 +144,9 @@ off. You read it and approve it, as each other change.
   can send some to another one, sealed for it, and only after
   [your approval](secrets.md).
 - **An approval of a request.** The device signs the text, the gateway and a number
-  for one use, so the approval is good nowhere else and only once.
+  for one use, so the approval is good nowhere else and only once. An approval of a
+  send from a lead gateway names the gateways that get the secrets, and each of them
+  takes it once.
 - **The open accesses.** The app reads them from each gateway, and closes one only
   there.
 - **The history.** The app reads it from each gateway and joins it.
@@ -136,4 +159,5 @@ off. You read it and approve it, as each other change.
 - The Mac app: [ADR 0076](adr/0076-the-mac-app-approves-and-never-changes-the-roster.md).
 - The policy: [ADR 0078](adr/0078-the-apps-sign-the-policy-and-its-files-travel-with-the-signature.md).
 - The history: [ADR 0085](adr/0085-each-gateway-keeps-a-history-of-approvals-for-the-apps.md).
+- The lead gateways: [ADR 0104](adr/0104-any-lead-gateway-sends-secrets-and-the-receiver-checks-your-signature.md).
 - The open accesses: [ADR 0092](adr/0092-the-apps-list-the-open-accesses-and-close-them.md).

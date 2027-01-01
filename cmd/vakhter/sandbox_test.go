@@ -28,104 +28,26 @@ import (
 // TestTheSandboxPairsAndApproves runs the sandbox as `make sandbox` does,
 // with a phone of this test in place of the app: pair, call, approve, stop.
 func TestTheSandboxPairsAndApproves(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "vakhter-sandbox")
-	if out, err := exec.Command("go", "build", "-tags", "sandbox", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	var out syncBuf
-	sandbox := exec.Command(bin, "sandbox")
-	sandbox.Stdout, sandbox.Stderr = &out, &out
-	if err := sandbox.Start(); err != nil {
-		t.Fatal(err)
-	}
-	stopped := false
-	defer func() {
-		if !stopped {
-			sandbox.Process.Signal(os.Interrupt) // so that it deletes its folder
-			sandbox.Wait()
-		}
-	}()
-	waitFor(t, "the sandbox is ready", func() bool { return strings.Contains(out.String(), "The sandbox is ready.") })
-	dir := regexp.MustCompile(`/tmp/vks\d+`).FindString(out.String())
-	one := filepath.Join(dir, "one")
-
-	// The shell of an owner with an installed vakhter: none of it is used.
-	env := []string{"PATH=/usr/bin:/bin", "HOME=/nowhere", "VAKHTER_TOKEN=vkt_real", "VAKHTER_SOCKET=/nowhere/s", "HTTPS_PROXY=http://127.0.0.1:1"}
+	box := startSandbox(t)
+	out, dir, phone := box.out, box.dir, box.phone
 	command := func(stdin io.Reader, stderr io.Writer, extra string, args ...string) *exec.Cmd {
-		cmd := exec.Command(one, args...)
-		cmd.Env, cmd.Stdin, cmd.Stderr = append(env, extra), stdin, stderr
+		cmd := box.command("one", args...)
+		cmd.Env, cmd.Stdin, cmd.Stderr = append(cmd.Env, extra), stdin, stderr
 		return cmd
 	}
 	if out, err := command(nil, nil, "", "reset").CombinedOutput(); err == nil {
 		t.Errorf("reset without sudo: %s", out)
 	}
-	for _, args := range [][]string{{"sudo", "setup"}, {"doctor"}, {"secrets", "load"}} {
+	for _, args := range [][]string{{"sudo", "setup"}, {"doctor"}} {
 		if err := command(nil, nil, "", args...).Run(); err == nil {
 			t.Errorf("the sandbox ran %q on this computer", args)
 		}
 	}
 
 	// Pair both: two sends the notices of one.
-	roots := x509.NewCertPool()
-	pem, _ := os.ReadFile(filepath.Join(dir, "ca.pem"))
-	roots.AppendCertsFromPEM(pem)
-	phone := sandboxPhone{
-		t: t, approve: approvaltest.NewKey(t), read: approvaltest.NewKey(t),
-		client: &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}},
-	}
-	now := roster.Roster{
-		Version:   1,
-		Approvers: []roster.Approver{{Name: "iphone", Kind: roster.Phone, Approve: phone.approve.Public(), Read: phone.read.Public()}},
-	}
-	var versions []approval.Signed
-	pair := func(name string) sandboxPhone {
-		t.Helper()
-		command := func(args ...string) *exec.Cmd {
-			cmd := exec.Command(filepath.Join(dir, name), args...)
-			cmd.Env = env
-			return cmd
-		}
-		status, err := command("status").Output()
-		if err != nil {
-			t.Fatalf("status of %s: %v", name, err)
-		}
-		key, err := gatewaykey.ParsePublic(regexp.MustCompile(`gateway key: (\S+)`).FindStringSubmatch(string(status))[1])
-		if err != nil {
-			t.Fatal(err)
-		}
-		var shown syncBuf
-		digits, typed := io.Pipe()
-		defer typed.Close()
-		cmd := command("sudo", "reset", "--with", "app")
-		cmd.Stdin, cmd.Stderr = digits, &shown
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, "a code", func() bool { return strings.Contains(shown.String(), "Waiting for the app") })
-		m := regexp.MustCompile(`computer +(\S+)\n +code +(\S+)`).FindStringSubmatch(shown.String())
-		secret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ReplaceAll(m[2], "-", ""))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(versions) > 0 {
-			now.Version, now.Prev = now.Version+1, []approval.Hash{versions[len(versions)-1].Hash()}
-		}
-		now.Gateways = append(now.Gateways, roster.Gateway{Name: name, Key: key})
-		newest := phone.approve.Sign(approval.KindRoster, now)
-		versions = append(versions, newest)
-		at := phone
-		at.url, at.key = "https://"+m[1], key
-		invite := approval.Invite{Host: m[1], Key: key, Secret: [16]byte(secret)}
-		at.post("/app/pair", approval.Welcome{Roster: versions, Check: invite.WelcomeCheck(versions)})
-		fmt.Fprintln(typed, newest.Hash().Digits())
-		typed.Close() // Wait waits for the end of the input
-		if err := cmd.Wait(); err != nil {
-			t.Fatalf("pair %s: %v\n%s", name, err, shown.String())
-		}
-		return at
-	}
-	atOne := pair("one")
-	atTwo := pair("two")
+	atOne := box.pair("one")
+	atTwo := box.pair("two")
+	versions := box.versions
 	newest := versions[len(versions)-1]
 	atOne.call(approve.AppApprove, newest)
 
@@ -171,13 +93,209 @@ func TestTheSandboxPairsAndApproves(t *testing.T) {
 		t.Errorf("open accesses: %s", got)
 	}
 
-	sandbox.Process.Signal(os.Interrupt)
-	stopped = true
-	if err := sandbox.Wait(); err != nil {
+	if err := box.stop(); err != nil {
 		t.Errorf("stop: %v\n%s", err, out.String())
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("%s is still there: %v", dir, err)
+	}
+}
+
+// sandboxBox is a sandbox that runs, with a phone of this test in place of the
+// app.
+type sandboxBox struct {
+	t        *testing.T
+	proc     *exec.Cmd
+	stopped  bool
+	out      *syncBuf
+	dir      string
+	phone    sandboxPhone
+	now      roster.Roster
+	versions []approval.Signed
+}
+
+func startSandbox(t *testing.T, args ...string) *sandboxBox {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "vakhter-sandbox")
+	if out, err := exec.Command("go", "build", "-tags", "sandbox", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	b := &sandboxBox{t: t, proc: exec.Command(bin, append([]string{"sandbox"}, args...)...), out: &syncBuf{}}
+	b.proc.Stdout, b.proc.Stderr = b.out, b.out
+	if err := b.proc.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { b.stop() })
+	waitFor(t, "the sandbox is ready", func() bool { return strings.Contains(b.out.String(), "The sandbox is ready.") })
+	b.dir = regexp.MustCompile(`/tmp/vks\d+`).FindString(b.out.String())
+	roots := x509.NewCertPool()
+	pem, _ := os.ReadFile(filepath.Join(b.dir, "ca.pem"))
+	roots.AppendCertsFromPEM(pem)
+	b.phone = sandboxPhone{
+		t: t, approve: approvaltest.NewKey(t), read: approvaltest.NewKey(t),
+		client: &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}},
+	}
+	b.now = roster.Roster{
+		Version:   1,
+		Approvers: []roster.Approver{{Name: "iphone", Kind: roster.Phone, Approve: b.phone.approve.Public(), Read: b.phone.read.Public()}},
+	}
+	return b
+}
+
+// stop lets the sandbox delete its folder.
+func (b *sandboxBox) stop() error {
+	if b.stopped {
+		return nil
+	}
+	b.stopped = true
+	b.proc.Process.Signal(os.Interrupt)
+	return b.proc.Wait()
+}
+
+// command has the shell of an owner with an installed vakhter: none of it is
+// used.
+func (b *sandboxBox) command(name string, args ...string) *exec.Cmd {
+	cmd := exec.Command(filepath.Join(b.dir, name), args...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/nowhere", "VAKHTER_TOKEN=vkt_real", "VAKHTER_SOCKET=/nowhere/s", "HTTPS_PROXY=http://127.0.0.1:1"}
+	return cmd
+}
+
+func (b *sandboxBox) run(name string, args ...string) string {
+	b.t.Helper()
+	out, err := b.command(name, args...).CombinedOutput()
+	if err != nil {
+		b.t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
+	}
+	return string(out)
+}
+
+func (b *sandboxBox) pair(name string) sandboxPhone {
+	t := b.t
+	t.Helper()
+	status, err := b.command(name, "status").Output()
+	if err != nil {
+		t.Fatalf("status of %s: %v", name, err)
+	}
+	key, err := gatewaykey.ParsePublic(regexp.MustCompile(`gateway key: (\S+)`).FindStringSubmatch(string(status))[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shown syncBuf
+	digits, typed := io.Pipe()
+	defer typed.Close()
+	cmd := b.command(name, "sudo", "reset", "--with", "app")
+	cmd.Stdin, cmd.Stderr = digits, &shown
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "a code", func() bool { return strings.Contains(shown.String(), "Waiting for the app") })
+	m := regexp.MustCompile(`computer +(\S+)\n +code +(\S+)`).FindStringSubmatch(shown.String())
+	secret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(strings.ReplaceAll(m[2], "-", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.versions) > 0 {
+		b.now.Version, b.now.Prev = b.now.Version+1, []approval.Hash{b.versions[len(b.versions)-1].Hash()}
+	}
+	b.now.Gateways = append(b.now.Gateways, roster.Gateway{Name: name, Key: key})
+	newest := b.phone.approve.Sign(approval.KindRoster, b.now)
+	b.versions = append(b.versions, newest)
+	at := b.phone
+	at.url, at.key = "https://"+m[1], key
+	invite := approval.Invite{Host: m[1], Key: key, Secret: [16]byte(secret)}
+	at.post("/app/pair", approval.Welcome{Roster: b.versions, Check: invite.WelcomeCheck(b.versions)})
+	fmt.Fprintln(typed, newest.Hash().Digits())
+	typed.Close() // Wait waits for the end of the input
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("pair %s: %v\n%s", name, err, shown.String())
+	}
+	return at
+}
+
+func (b *sandboxBox) requests(at sandboxPhone) []approve.AppRequest {
+	b.t.Helper()
+	var waits approve.PullAnswer
+	if err := json.Unmarshal(at.call(approve.AppPull, approve.PullRequest{Roster: b.versions[len(b.versions)-1].Hash()}), &waits); err != nil {
+		b.t.Fatal(err)
+	}
+	return waits.Requests
+}
+
+// Each gateway of this test is a real daemon. A lead gateway goes off, the
+// server restarts, and the other lead gateway sends the secret after one
+// approval. Then one sync reaches a gateway that was off.
+func TestEitherLeadGatewayOfTheSandboxSendsTheSecret(t *testing.T) {
+	b := startSandbox(t, "--leads")
+	at := map[string]sandboxPhone{}
+	for _, name := range []string{"one", "two", "three"} {
+		at[name] = b.pair(name)
+	}
+	at["one"].call(approve.AppApprove, b.versions[len(b.versions)-1])
+	waitFor(t, "each gateway has the roster", func() bool {
+		return strings.Count(b.run("one", "status"), "policy version") > 0 && !strings.Contains(b.run("one", "status"), "old roster")
+	})
+	load := func(name string) {
+		t.Helper()
+		cmd := b.command(name, "secrets", "load")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		approved := false
+		waitFor(t, "the load on "+name, func() bool {
+			for _, r := range b.requests(at[name]) {
+				if r.Send == nil {
+					at[name].call(approve.AppApprove, b.phone.approve.Sign(approval.KindRequest, approval.Request{Gateway: at[name].key, Nonce: r.Nonce, Text: r.Text}))
+					approved = true
+				}
+			}
+			return approved
+		})
+		if err := cmd.Wait(); err != nil {
+			t.Fatalf("load on %s: %v", name, err)
+		}
+	}
+	// send approves the one send that waits on the lead.
+	send := func(name string) {
+		t.Helper()
+		done := false
+		waitFor(t, "a send on "+name, func() bool {
+			for _, r := range b.requests(at[name]) {
+				if r.Send != nil {
+					t.Logf("%s asks:\n%s", name, r.Text)
+					at[name].call(approve.AppApprove, approve.Approval{Nonce: r.Nonce, Signed: b.phone.approve.Sign(approval.KindSend, *r.Send)})
+					done = true
+				}
+			}
+			return done
+		})
+	}
+	works := func() bool {
+		cmd := b.command("three", "run", "--", "true")
+		return cmd.Run() == nil && !strings.Contains(b.run("three", "status"), "not loaded")
+	}
+	load("one")
+	load("two")
+
+	for _, off := range []string{"one", "two"} {
+		on := map[string]string{"one": "two", "two": "one"}[off]
+		b.run(off, "off")
+		b.run("three", "off")
+		b.run("three", "on")
+		send(on)
+		waitFor(t, "three has its secret from "+on, works)
+		b.run(off, "on")
+		load(off)
+	}
+
+	b.run("three", "off")
+	t.Logf("secrets sync:\n%s", b.run("one", "secrets", "sync"))
+	send("one")
+	waitFor(t, "two took the secret again", func() bool { return strings.Contains(b.run("two", "audit"), "received 1 secrets from one") })
+	b.run("three", "on")
+	waitFor(t, "three has its secret with no second approval", works)
+	t.Logf("status of one:\n%s", b.run("one", "status"))
+	if log := b.run("one", "audit"); !strings.Contains(log, "sent 1 secret: mine 1 to three") {
+		t.Errorf("the audit log of one:\n%s", log)
 	}
 }
 
