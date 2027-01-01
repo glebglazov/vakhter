@@ -136,6 +136,10 @@ public struct Request: Codable, Equatable, Sendable {
         (self.gateway, nonce, ask) = (gateway, r.nonce, r.ask)
         text = r.ask == nil ? r.text : nil
     }
+
+    init(gateway: GatewayKey, nonce: String, text: String) {
+        (self.gateway, self.nonce, self.text, ask) = (gateway, nonce, text, nil)
+    }
 }
 
 /// Counts the fields of all objects in valid JSON: the colons outside of strings.

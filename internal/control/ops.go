@@ -42,7 +42,11 @@ type prepared struct {
 	// release is set for a vakhter release. An iPhone or iPad then signs it, and
 	// not the text.
 	release *approve.ReleaseOffer
-	run     func(c *call) (any, error)
+	// batch is set for a batch. An app then signs each of its parts, and not the
+	// text.
+	batch *approve.BatchOffer
+	parts []batchPart // of batch
+	run   func(c *call) (any, error)
 }
 
 // ops is every operation, with its proof rule in its prepare:
@@ -84,6 +88,8 @@ type prepared struct {
 //	             the old daemon to the new one, through its own memory
 //	release.put  no proof: it only keeps bytes that a release may name later
 //	release.offer the signature of an iPhone or iPad under the release
+//	up.offer     the signature of an app under each part of the batch, as each
+//	             part needs it alone; no proof when nothing waits
 //	reset        root (sudo is its proof): removes everybody who can approve
 //	             here, for a lost phone (reset.go)
 var ops = map[string]op{
@@ -123,6 +129,7 @@ var ops = map[string]op{
 	"notices.key":     {prepare: prepareNoticesKey, rootOnly: true},
 	"release.put":     {prepare: prepareReleasePut, quiet: true},
 	"release.offer":   {prepare: prepareReleaseOffer},
+	"up.offer":        {prepare: prepareUpOffer},
 }
 
 // immediate is an operation with no proof.
@@ -177,7 +184,7 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 			Name: s.cfg.Name, GatewayKey: s.key.Public().String(), PasskeyAddress: s.cfg.Party.ID,
 			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", PageAddress: strings.TrimPrefix(s.cfg.Party.Origin, "https://"), Passkeys: usable, Devices: len(devices), OtherAddress: otherAddress, Notices: s.Notices(),
 			Waiting: v.waiting(), PolicyVersion: s.policyVersion(), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha, NextCA: next, CALacks: lacks, CABy: s.caBy(), Roots: s.rootStatus(),
-			BinarySHA256: s.cfg.BinarySHA256, Roster: s.rosterStatus(), CompareWarnings: s.compareWarnings(),
+			BinarySHA256: s.cfg.BinarySHA256, Roster: s.rosterStatus(), CompareWarnings: s.compareWarnings(), SendsLeft: s.sendsLeft(),
 		}, nil
 	})
 }
@@ -361,12 +368,18 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 	if err != nil {
 		return prepared{}, err
 	}
+	return s.policyApproval(a.Values, false)
+}
+
+// policyApproval takes values for what the gateway lacks, and with refresh also for
+// what it holds.
+func (s *Server) policyApproval(values []LoadValue, refresh bool) (prepared, error) {
 	s.mu.Lock()
 	v := s.view.Load()
 	var ws []want
 	var caHosts []string
 	if v.hasStaged() {
-		ws = s.stagedWants(v)
+		ws = s.stagedWants(v, refresh)
 		caHosts, _ = s.caRenewal(v.staged)
 	}
 	caOld := s.caNow()
@@ -374,10 +387,10 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 	if !v.hasStaged() {
 		return prepared{}, errors.New("no policy change waits")
 	}
-	if err := s.mayTakeOwnerValues(a.Values); err != nil {
+	if err := s.mayTakeOwnerValues(values); err != nil {
 		return prepared{}, err
 	}
-	plan, covered, err := planValues(ws, a.Values, false)
+	plan, covered, err := planValues(ws, values, false)
 	if err != nil {
 		return prepared{}, fmt.Errorf("%w; the staged policy changed since secrets.needs, run policy approve again", err)
 	}

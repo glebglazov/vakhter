@@ -400,6 +400,53 @@ eval "$(vakhter shell-init zsh)"
 `vakhter token revoke --as NAME` revokes every token of a caller, with no
 proof.
 
+## Update every computer (you: iPhone or iPad)
+
+One command does all that waits, and you approve it once. First get the newest
+version of your policy files on this computer, for example with `chezmoi update`.
+vakhter does not merge the files of two computers. Stage them if your setup does
+not do it. Then run this as yourself, without sudo, on a Mac that is a
+[lead gateway](secrets.md#lead-gateways):
+
+```sh
+vakhter up
+```
+
+1. It looks what is missing on each computer. It builds the newest vakhter,
+   as [`vakhter upgrade`](#upgrade-vakhter-you-iphone-or-ipad) does, and reads
+   the missing secrets from 1Password.
+2. It prints a code of 16 characters and each part of the approval: the new
+   vakhter, the policy change, and the secrets with the gateways that get them.
+   The app shows the same.
+3. Compare the code, then approve. You approve all the parts or none.
+4. Each computer gets its parts. One that is off gets the policy and the new
+   vakhter when it is back, and the secrets when that is in 24 hours.
+
+When nothing waits, it asks for no approval. When something failed, run it again:
+it asks only for what is left.
+
+After you changed a secret in 1Password, read each one again and send it:
+
+```sh
+vakhter up --refresh
+```
+
+To leave vakhter itself as it is, which also needs no git, Go or Xcode:
+
+```sh
+vakhter up --no-release
+```
+
+- When your policy uses a field that only the new vakhter knows, this gateway
+  refuses to stage it. Run `vakhter up`, stage the policy, and run `vakhter up`
+  again.
+- When `vakhter status` says that another gateway holds other secrets, the command
+  cannot know which value is newer. It tells you to use `--refresh`.
+- A Mac cannot approve a new vakhter or a new host. Without them, the vakhter app
+  on a Mac can approve it.
+- With passkeys and no app, use the commands below. An agent cannot run
+  `vakhter up`.
+
 ## Load the secrets after a restart (you: phone)
 
 A source with `read_by: owner` keeps no secret at rest. After a restart of

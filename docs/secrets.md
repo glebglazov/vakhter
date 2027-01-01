@@ -177,7 +177,8 @@ when a gateway approves with passkeys, or runs an older vakhter
 ([ADR 0090](adr/0090-the-source-can-start-a-relay-and-the-asker-checks-the-approval-itself.md)).
 
 From a lead gateway, the app shows one request for all the gateways, the other
-lead gateways too.
+lead gateways too. There, [`vakhter up --refresh`](using.md#update-every-computer-you-iphone-or-ipad)
+does both commands with one approval.
 
 An agent cannot run `vakhter secrets sync`.
 

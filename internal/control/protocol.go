@@ -376,6 +376,8 @@ type Status struct {
 	BinarySHA256 string `json:"binary_sha256,omitempty"`
 	// CompareWarnings are of the last days, for gateways that get their secrets here.
 	CompareWarnings []CompareWarning `json:"compare_warnings,omitempty"`
+	// SendsLeft names the gateways that did not get what the owner approved yet.
+	SendsLeft []string `json:"sends_left,omitempty"`
 	// Roster is nil while the gateway is not paired.
 	Roster *RosterStatus `json:"roster,omitempty"`
 }
@@ -539,4 +541,24 @@ type ReleasePutResult struct {
 // ReleaseOfferResult is the number of the release that the owner signed.
 type ReleaseOfferResult struct {
 	Number uint64 `json:"number"`
+}
+
+// UpArgs are what the owner's computer knows and the gateway does not. The gateway
+// finds the staged policy and the secrets to send by itself.
+type UpArgs struct {
+	Release *release.Content `json:"release,omitempty"` // its files came with release.put
+	Values  []LoadValue      `json:"values,omitempty"`  // of the staged policy, or else for what is not loaded
+	// Refresh: Values can be for what the gateway holds already, and each other
+	// gateway gets its secrets again.
+	Refresh bool `json:"refresh,omitempty"`
+	// Behind names the gateways that lack a secret.
+	Behind []string `json:"behind,omitempty"`
+}
+
+// UpResult has what the batch did; all nil: nothing waited.
+type UpResult struct {
+	Policy  *StageResult `json:"policy,omitempty"`
+	Load    *LoadResult  `json:"load,omitempty"`
+	Sent    []string     `json:"sent,omitempty"`    // the gateways that the signed send is for
+	Release uint64       `json:"release,omitempty"` // its number
 }

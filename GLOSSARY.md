@@ -306,6 +306,10 @@ _Avoid_: main gateway, primary, master, source (that is the gateway in `secrets_
 What the vakhter app signs so that a lead gateway may give secrets to other gateways: the names of the secrets for each receiver, and an end time of at most 24 hours. Each receiver checks the signature itself and takes the send once.
 _Avoid_: push, transfer, delivery
 
+**Batch**:
+All that waits at one time on a tool gateway, for one approval in the vakhter app: a release, a policy version, a send, and a load with no send. `vakhter up` makes it. It has one code. The app signs each part on its own, and the gateway takes all the parts or none (ADR 0105).
+_Avoid_: list (that is the roster), bundle, transaction
+
 **Relay**:
 The send of the owner secrets of one tool gateway by another. With lead gateways, each of them can send (see Lead gateway). Without them, `secrets_from` in the `gateways:` block names the sending gateway, for example `hetzner-workbench: {secrets_from: macbook-tds-1}`. The receiving gateway asks the sending one when it has owner secrets that are not loaded. The sending gateway shows a notice, and after one proof it sends the values, sealed to the ask key. The receiving gateway takes a value only for a secret that its policy grants from the same source and reference. A loaded secret gets a new value only when the receiving gateway itself finds the approval of the vakhter app good. The sending gateway loads and holds these secrets, but it never serves them.
 _Avoid_: replication, mirror, and sync for the relay itself

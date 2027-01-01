@@ -140,6 +140,9 @@ func (s *Server) cleanReleaseFiles(more ...release.Content) {
 		if p.release != nil {
 			keep = append(keep, p.release.Content)
 		}
+		if p.batch != nil && p.batch.Release != nil {
+			keep = append(keep, p.batch.Release.Content)
+		}
 	}
 	s.pmu.Unlock()
 	if err := s.releases.files.Keep(keep...); err != nil {
@@ -194,6 +197,10 @@ func prepareReleaseOffer(s *Server, _ Peer, args json.RawMessage) (prepared, err
 	if err != nil {
 		return prepared{}, err
 	}
+	return s.releaseApproval(content)
+}
+
+func (s *Server) releaseApproval(content release.Content) (prepared, error) {
 	if err := content.Check(); err != nil {
 		return prepared{}, err
 	}
@@ -263,19 +270,25 @@ func (s *Server) approveRelease(nonce string, offered []approval.Signed) (string
 		if p.release == nil {
 			return errors.New("the operation is not a release")
 		}
-		next, took, err := s.checkRelease(offered, p.release.Content)
-		if err == nil && !took {
-			err = errors.New("this gateway has the release already")
-		}
-		if err != nil {
-			return err
-		}
-		r, _ := next.chain.Newest()
-		p.given.versions, p.given.by = offered, s.signerName(r.Signed.By)
-		reason = fmt.Sprintf("release %d", r.Number)
-		return nil
+		var err error
+		p.given, reason, err = s.releaseProof(offered, p.release)
+		return err
 	})
 	return reason, err
+}
+
+// releaseProof checks what an app signed for a release that waits, and says it
+// in words.
+func (s *Server) releaseProof(offered []approval.Signed, offer *approve.ReleaseOffer) (given, string, error) {
+	next, took, err := s.checkRelease(offered, offer.Content)
+	if err == nil && !took {
+		err = errors.New("this gateway has the release already")
+	}
+	if err != nil {
+		return given{}, "", err
+	}
+	r, _ := next.chain.Newest()
+	return given{versions: offered, by: s.signerName(r.Signed.By)}, fmt.Sprintf("release %d", r.Number), nil
 }
 
 // TakeRelease takes the releases that another gateway carries, and answers with

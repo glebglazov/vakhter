@@ -54,6 +54,7 @@ it.
 | Who | What it does | Tests |
 | --- | --- | --- |
 | You | Approve, on one device and once for all gateways | `TestOneTouchInAnAppChangesThePolicyOfEachGateway`, `TestOneTouchOnThePhoneGivesEachGatewayTheRelease`, `TestOneApprovalOfASyncReachesEachGatewayAlsoOneThatIsOff` |
+| You | Approve all that waits with one touch in the app, also when it is a release, a policy and secrets together. The gateway takes all of it or nothing | `TestOneTouchGivesEachGatewayAllThatWaits`, `TestABatchWithOneBadPartDoesNothing`, `TestUpInTheSandboxDoesItAllWithOneTouch` |
 | Every gateway | Checks each signature itself, also when a lead gateway brings it | `TestAPolicyVersionThatDoesNotFitChangesNothing`, `TestOnlyASignatureUnderTheReleaseApprovesIt`, `TestTheServerChecksASendItself` |
 | Every gateway | Carries the list, the policy and the releases to the others, also to one that was off | `TestTheRosterReachesTheOtherGatewayAndARemovalCutsIt`, `TestAGatewayThatWasOffGetsTheVersionsThatItMissed`, `TestAGatewayThatJoinsLaterGetsTheRelease` |
 | Every gateway | Asks a lead gateway for the secrets that it misses, and the next one when that one is off | `TestEitherLeadSendsTheSecretsOfTheServer`, `TestTheServerGoesToTheOtherLeadWhenTheFirstGoesOff` |

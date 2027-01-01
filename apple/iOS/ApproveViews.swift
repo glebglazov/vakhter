@@ -21,7 +21,7 @@ struct RequestRow: View {
     private func row(_ change: Change?) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             RequestText(waiting: waiting, change: change)
-            if case .policy(let c) = change, !(waiting.request.policy?.cas ?? []).isEmpty {
+            if let c = change?.policy, !(waiting.request.policyOffer?.cas ?? []).isEmpty {
                 switch Result(catching: { try model.caChange(for: waiting, c) }) {
                 case .success(let cas): if let cas { CAText(change: cas) }
                 case .failure(let e): Text(e.localizedDescription).font(.footnote).foregroundStyle(.red)

@@ -62,6 +62,20 @@ type upgradeGateway struct {
 	after  map[string]upgrade.Result
 	files  map[release.Target][]byte
 	offer  *release.Content
+	more   func(control.Request) any // for the other operations
+}
+
+// sign is what the gateways do once the owner approved the release.
+func (g *upgradeGateway) sign(c *release.Content) {
+	g.offer = c
+	for i, s := range g.states {
+		if u, ok := g.after[s.Name]; ok {
+			g.states[i].Upgrade = &u
+			if u.Outcome == upgrade.Installed {
+				g.states[i].Program = control.Program{Commit: c.Commit}
+			}
+		}
+	}
 }
 
 func newUpgradeGateway(t *testing.T, states []control.GatewayState, after map[string]upgrade.Result) *upgradeGateway {
@@ -88,17 +102,13 @@ func newUpgradeGateway(t *testing.T, states []control.GatewayState, after map[st
 			}
 			return []control.Reply{result(control.ReleasePutResult{Has: int64(len(g.files[a.Target]))})}
 		case "release.offer":
-			g.offer = &release.Content{}
-			json.Unmarshal(r.Args, g.offer)
-			for i, s := range g.states {
-				if u, ok := after[s.Name]; ok {
-					g.states[i].Upgrade = &u
-					if u.Outcome == upgrade.Installed {
-						g.states[i].Program = control.Program{Commit: g.offer.Commit}
-					}
-				}
-			}
+			var c release.Content
+			json.Unmarshal(r.Args, &c)
+			g.sign(&c)
 			return []control.Reply{result(control.ReleaseOfferResult{Number: 4})}
+		}
+		if g.more != nil {
+			return []control.Reply{result(g.more(r))}
 		}
 		return []control.Reply{{Error: "unknown operation " + r.Op}}
 	})

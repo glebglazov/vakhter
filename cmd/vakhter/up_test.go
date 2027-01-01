@@ -1,0 +1,139 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/glebglazov/vakhter/internal/control"
+	"github.com/glebglazov/vakhter/internal/secrets"
+	"github.com/glebglazov/vakhter/internal/upgrade"
+)
+
+// upGateway is an upgradeGateway that also has a policy change and secrets to
+// wait for, and that answers a batch with done.
+func upGateway(t *testing.T, states []control.GatewayState, waiting []string, needs control.NeedsResult, done control.UpResult) *upgradeGateway {
+	t.Helper()
+	g := newUpgradeGateway(t, states, map[string]upgrade.Result{"mac": {Release: 4, Outcome: upgrade.Installed}})
+	g.more = func(r control.Request) any {
+		switch r.Op {
+		case "status":
+			return control.Status{Name: "mac", Roster: &control.RosterStatus{}, Waiting: waiting}
+		case "secrets.needs":
+			return needs
+		}
+		var a control.UpArgs
+		json.Unmarshal(r.Args, &a)
+		if a.Release != nil {
+			g.sign(a.Release)
+		}
+		return done
+	}
+	return g
+}
+
+func (g *upgradeGateway) offered(t *testing.T) control.UpArgs {
+	t.Helper()
+	all := g.asked("up.offer")
+	if len(all) != 1 {
+		t.Fatalf("%d offers, want one", len(all))
+	}
+	var a control.UpArgs
+	if err := json.Unmarshal(all[0].Args, &a); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestUpOffersAllThatWaitsInOneBatch(t *testing.T) {
+	repo, commits := newRepository(t, "First", "Second")
+	no := false
+	server := computer("server", commits[0])
+	server.NotLoaded, server.SecretsFrom, server.SecretsSame = 1, "mac", &no
+	other := computer("laptop", commits[0])
+	other.SecretsFrom, other.SecretsSame = "mac", &no
+	g := upGateway(t, []control.GatewayState{computer("mac", commits[0]), server, other}, []string{"+ tool: new"}, twoSources, control.UpResult{
+		Policy: &control.StageResult{Applied: true, Version: 7, Loaded: map[string]int{"personal": 3}}, Sent: []string{"server"}, Release: 4,
+	})
+	asked := fakeOwnerSession(t, map[secrets.Reference]bool{"op://Private/jira/token": true})
+	upgradeWait = 1 // server and laptop do not answer in this test
+	out, errOut, err := runCLI(g.fakeGateway, "up", "--from", repo, "--no-testflight")
+
+	a := g.offered(t)
+	if a.Release == nil || a.Release.Commit != commits[1] || !slices.Equal(a.Behind, []string{"server"}) || a.Refresh {
+		t.Errorf("offered %+v", a)
+	}
+	if len(a.Values) != 1 || a.Values[0].Reference != "op://Gateway/gh/token" {
+		t.Errorf("offered the values of %d references", len(a.Values))
+	}
+	for target, f := range a.Release.Files {
+		if int64(len(g.files[target])) != f.Size {
+			t.Errorf("the gateway lacks the program for %s", target)
+		}
+	}
+	if (*asked)[len(*asked)-1] != "end" {
+		t.Error("the 1Password session stays open")
+	}
+	if err == nil || !strings.Contains(err.Error(), "1 secrets were not read") {
+		t.Errorf("a secret was not read, and the command says: %v", err)
+	}
+	for _, want := range []string{"policy version 7 is signed", "3 secrets loaded", "the secrets go to server", "Release 4 is signed"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	for _, want := range []string{"jira/you", "laptop holds other secrets than mac", "reads source work itself"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("no %q in:\n%s", want, errOut)
+		}
+	}
+	if strings.Contains(out+errOut, "S3CRET") {
+		t.Error("a value is printed")
+	}
+}
+
+func TestUpSaysWhenNothingWaits(t *testing.T) {
+	repo, commits := newRepository(t, "First")
+	g := upGateway(t, []control.GatewayState{computer("mac", commits[0])}, nil, control.NeedsResult{}, control.UpResult{})
+	fakeOwnerSession(t, nil)
+	out, _, err := runCLI(g.fakeGateway, "up", "--from", repo)
+	if a := g.offered(t); err != nil || a.Release != nil || a.Values != nil || !strings.Contains(out, "nothing waits") {
+		t.Errorf("%v %+v\n%s", err, a, out)
+	}
+}
+
+// A computer with no upgrader must not stop the policy and the secrets.
+func TestUpGoesOnWithNoRelease(t *testing.T) {
+	for name, args := range map[string][]string{"no upgrader": {"up"}, "--no-release": {"up", "--no-release", "--refresh"}} {
+		t.Run(name, func(t *testing.T) {
+			state := computer("mac", "")
+			state.Upgrade = nil
+			g := upGateway(t, []control.GatewayState{state}, nil, twoSources, control.UpResult{Load: &control.LoadResult{Loaded: map[string]int{"personal": 3}}})
+			fakeOwnerSession(t, nil)
+			if _, _, err := runCLI(g.fakeGateway, args...); err != nil {
+				t.Fatal(err)
+			}
+			if a := g.offered(t); a.Release != nil || len(a.Values) != 2 || a.Refresh != slices.Contains(args, "--refresh") {
+				t.Errorf("offered %+v", a)
+			}
+		})
+	}
+}
+
+// What fails before the approval asks for none.
+func TestUpAsksNothingWhen(t *testing.T) {
+	g := upGateway(t, []control.GatewayState{computer("mac", "")}, nil, control.NeedsResult{}, control.UpResult{})
+	fakeOwnerSession(t, nil)
+	if _, _, err := runCLI(g.fakeGateway, "up", "--from", t.TempDir()); err == nil || !strings.Contains(err.Error(), "nothing is changed") {
+		t.Errorf("no repository: %v", err)
+	}
+	fakeRefuseAgent(t, errors.New("pid 7 is an agent process"))
+	if _, _, err := runCLI(g.fakeGateway, "up"); err == nil || !strings.Contains(err.Error(), "not an agent") {
+		t.Errorf("an agent: %v", err)
+	}
+	if len(g.asked("up.offer")) != 0 {
+		t.Error("the phone got a request")
+	}
+}

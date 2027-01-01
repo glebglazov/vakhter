@@ -29,12 +29,14 @@ public struct AppRequest: Decodable, Hashable, Sendable {
     public let release: ReleaseOffer?
     /// A lead gateway asks to send secrets, and the app signs this.
     public let send: Send?
+    /// All that waits there, and the app signs each part of it with one touch.
+    public let batch: BatchOffer?
     /// What the text says, for the call of a command.
     public let ask: Ask?
     /// nil: the request is no approval on use, or the gateway has an old vakhter.
     public let wait: RequestWait?
 
-    private enum CodingKeys: CodingKey { case nonce, text, expires, policy, release, send, ask, wait }
+    private enum CodingKeys: CodingKey { case nonce, text, expires, policy, release, send, batch, ask, wait }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -44,11 +46,18 @@ public struct AppRequest: Decodable, Hashable, Sendable {
         policy = try c.decodeIfPresent(PolicyOffer.self, forKey: .policy)
         release = try c.decodeIfPresent(ReleaseOffer.self, forKey: .release)
         send = try c.decodeIfPresent(Send.self, forKey: .send)
+        batch = try c.decodeIfPresent(BatchOffer.self, forKey: .batch)
         ask = Ask.known(in: c, .ask)
         wait = try c.decodeIfPresent(RequestWait.self, forKey: .wait)
     }
 
     public var ends: Date { Date(timeIntervalSince1970: TimeInterval(expires)) }
+
+    /// The policy change of the request, alone or in a batch.
+    public var policyOffer: PolicyOffer? { policy ?? batch?.policy }
+
+    /// The app signs the change itself, and its text does not count.
+    public var isChange: Bool { policy != nil || release != nil || send != nil || batch != nil }
 }
 
 extension Sequence<AppRequest> {
@@ -239,6 +248,29 @@ public struct GatewayClient: Sendable {
     public func approve(_ c: SendChange, nonce: String, key: any SigningKey) async throws {
         let signed = try await Signed.make(.send, c.send, key: key, reason: "Send secrets to \(c.names)")
         let _: Empty? = try await call("/app/approve", VersionApproval(signed, nonce: nonce, before: [], files: nil))
+    }
+
+    private struct BatchApproval: Encodable {
+        let nonce: String
+        let parts: [VersionApproval]
+    }
+
+    /// Signs each part of a batch with one touch, and gives them to the gateway
+    /// together: it takes all of them or none. The same touch signs `cas`, as for a
+    /// policy change alone.
+    public func approve(_ c: BatchChange, with cas: CAChange? = nil, gateway: GatewayKey, nonce: String, key: any SigningKey) async throws {
+        let drafts = try c.drafts(gateway: gateway, nonce: nonce, key: key)
+        let messages = drafts.map(\.signed.message), reason = "Approve all that waits, with the code \(c.code)"
+        let signatures: [Data]
+        if let cas {
+            let (own, bundle) = try await cas.sign(with: messages, key: key, reason: reason)
+            signatures = own
+            let _: Empty? = try await call("/app/cas", bundle)
+        } else {
+            signatures = try await key.sign(messages, reason: reason)
+        }
+        let parts = zip(drafts, signatures).map { VersionApproval($0.signed.with($1), nonce: nil, before: $0.before, files: nil) }
+        let _: Empty? = try await call("/app/approve-batch", BatchApproval(nonce: nonce, parts: parts))
     }
 
     /// Brings a policy that another gateway gave to one that is behind.

@@ -252,18 +252,33 @@ func (s *Server) takeLeadAsk(msg relayMessage, again bool) (string, error) {
 	return fmt.Sprintf("%s asks for %s", msg.From, describeValues(values)), nil
 }
 
+func (s *Server) newSend(to []approval.Receiver) (approval.Send, error) {
+	id := make([]byte, 16)
+	_, err := rand.Read(id)
+	return approval.Send{ID: base64.RawURLEncoding.EncodeToString(id), Ends: s.cfg.Now().Add(approval.SendGood).Unix(), To: to}, err
+}
+
 // openSend asks the owner to sign a Send, in one request. It closes the requests
 // that the new one covers. The caller holds rmu.
 func (s *Server) openSend(to []approval.Receiver, asker string) (*sendRequest, error) {
-	id := make([]byte, 16)
-	if _, err := rand.Read(id); err != nil {
+	send, err := s.newSend(to)
+	if err != nil {
 		return nil, err
 	}
-	send := approval.Send{ID: base64.RawURLEncoding.EncodeToString(id), Ends: s.cfg.Now().Add(approval.SendGood).Unix(), To: to}
 	p, err := s.addPending(&pendingOp{text: s.sendWords(send), send: &send, accepts: []policy.ProofKind{policy.App}}, relayWait)
 	if err != nil {
 		return nil, err
 	}
+	s.closeCovered(send)
+	r := &sendRequest{p: p, asker: asker, closed: make(chan struct{})}
+	s.relay.requests = append(s.relay.requests, r)
+	s.dispatch(p)
+	go s.awaitSend(r)
+	return r, nil
+}
+
+// closeCovered ends the requests that send covers. The caller holds rmu.
+func (s *Server) closeCovered(send approval.Send) {
 	s.relay.requests = slices.DeleteFunc(s.relay.requests, func(r *sendRequest) bool {
 		covered := coveredBy(*r.p.send, send)
 		if covered {
@@ -271,11 +286,6 @@ func (s *Server) openSend(to []approval.Receiver, asker string) (*sendRequest, e
 		}
 		return covered
 	})
-	r := &sendRequest{p: p, asker: asker, closed: make(chan struct{})}
-	s.relay.requests = append(s.relay.requests, r)
-	s.dispatch(p)
-	go s.awaitSend(r)
-	return r, nil
 }
 
 func coveredBy(old, next approval.Send) bool {
@@ -316,7 +326,7 @@ func (s *Server) awaitSend(r *sendRequest) {
 	for {
 		select {
 		case <-r.p.proven:
-			s.keepSigned(r)
+			s.keepSigned(*r.p.given.signed, *r.p.send)
 			return
 		case <-r.closed:
 			return
@@ -326,7 +336,7 @@ func (s *Server) awaitSend(r *sendRequest) {
 			}
 			select {
 			case <-r.p.proven: // it came in the same moment
-				s.keepSigned(r)
+				s.keepSigned(*r.p.given.signed, *r.p.send)
 			default:
 			}
 			return
@@ -343,36 +353,45 @@ func (s *Server) stillAsks(name string) bool {
 
 // approveSend is the signature of the owner under the Send that waits.
 func (s *Server) approveSend(nonce string, signed approval.Signed) (string, error) {
+	reason := ""
+	err := s.markProven(nonce, policy.App, func(p *pendingOp) error {
+		if p.send == nil {
+			return errors.New("the operation is not a send of secrets")
+		}
+		var err error
+		p.given, reason, err = s.sendProof(signed, p.send)
+		return err
+	})
+	return reason, err
+}
+
+// sendProof checks what an app signed for a Send that waits, and says it in
+// words.
+func (s *Server) sendProof(signed approval.Signed, want *approval.Send) (given, string, error) {
 	who, ok := s.rosterNow().Approver(signed.By)
 	if !ok {
-		return "", errors.New("the signer is not an approver on the roster")
+		return given{}, "", errors.New("the signer is not an approver on the roster")
 	}
 	if err := signed.Check(who.Approve); err != nil {
-		return "", err
+		return given{}, "", err
 	}
 	var send approval.Send
 	if err := signed.Read(approval.KindSend, &send); err != nil {
-		return "", err
+		return given{}, "", err
 	}
-	return "approved by " + who.Name, s.markProven(nonce, policy.App, func(p *pendingOp) error {
-		switch {
-		case p.send == nil:
-			return errors.New("the operation is not a send of secrets")
-		case !reflect.DeepEqual(send, *p.send):
-			return errors.New("the app signed another send than the one that waits")
-		case !s.appsReady():
-			return errors.New("this gateway is not on the roster any more")
-		}
-		p.given.by, p.given.signed = who.Name, &signed
-		return nil
-	})
+	switch {
+	case !reflect.DeepEqual(send, *want):
+		return given{}, "", errors.New("the app signed another send than the one that waits")
+	case !s.appsReady():
+		return given{}, "", errors.New("this gateway is not on the roster any more")
+	}
+	return given{by: who.Name, signed: &signed}, "approved by " + who.Name, nil
 }
 
-// keepSigned keeps the signed Send of r, and wakes who delivers it. An older one
-// loses each receiver that the new one covers.
-func (s *Server) keepSigned(r *sendRequest) {
-	send := *r.p.send
-	next := &signedSend{Signed: *r.p.given.signed, send: send}
+// keepSigned keeps a signed Send, and wakes who delivers it. An older one loses
+// each receiver that the new one covers.
+func (s *Server) keepSigned(signed approval.Signed, send approval.Send) {
+	next := &signedSend{Signed: signed, send: send}
 	for _, to := range send.To {
 		next.Left = append(next.Left, s.nameOf(to))
 	}
@@ -388,6 +407,20 @@ func (s *Server) keepSigned(r *sendRequest) {
 	s.relay.Approved = append(s.relay.Approved, next)
 	s.saveSends()
 	s.wakeDeliver()
+}
+
+// sendsLeft names the gateways that did not take a signed Send yet, sorted.
+func (s *Server) sendsLeft() []string {
+	s.rmu.Lock()
+	defer s.rmu.Unlock()
+	var out []string
+	for _, a := range s.relay.Approved {
+		if a.send.Check(s.cfg.Now()) == nil {
+			out = append(out, a.Left...)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func (a *signedSend) took(name string) {

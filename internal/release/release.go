@@ -229,3 +229,12 @@ func Take(c Chain, offered []approval.Signed, on roster.Roster) (next Chain, too
 	}
 	return c.Take(all, func(r Release) error { return r.counts(on) })
 }
+
+// CodeGroups writes a code in groups of 4, as the app shows it.
+func CodeGroups(code string) string {
+	var groups []string
+	for g := range slices.Chunk([]byte(code), 4) {
+		groups = append(groups, string(g))
+	}
+	return strings.Join(groups, " ")
+}

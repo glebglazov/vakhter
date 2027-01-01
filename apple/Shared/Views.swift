@@ -61,17 +61,27 @@ struct PolicyChangeText: View {
     }
 }
 
+/// The code that the terminal shows too.
+struct CodeText: View {
+    let code: String
+
+    var body: some View {
+        LabeledContent("Code") {
+            Text(verbatim: code.split(4)).font(.body.monospaced().bold()).textSelection(.enabled)
+        }
+        Text("Compare the code with the one in the terminal. If it is another one, do not approve.").font(.footnote).foregroundStyle(.secondary)
+    }
+}
+
 /// A release that waits for a signature, in the words of this app.
 struct ReleaseChangeText: View {
     let change: ReleaseChange
+    var showsCode = true // a batch has one code for all its parts
 
     var body: some View {
         let c = change.content
         Text("Install vakhter release \(change.body.number) on every computer").font(.subheadline.bold())
-        LabeledContent("Code") {
-            Text(verbatim: c.code.split(4)).font(.body.monospaced().bold()).textSelection(.enabled)
-        }
-        Text("Compare the code with the one in the terminal. If it is another one, do not approve.").font(.footnote).foregroundStyle(.secondary)
+        if showsCode { CodeText(code: c.code) }
         Text(verbatim: "Commit \(c.commit.prefix(12)) of \(c.date.formatted(date: .abbreviated, time: .shortened))").font(.footnote)
         ForEach(Array(change.changes.enumerated()), id: \.offset) { Text(verbatim: "• " + $1).font(.footnote) }
         ForEach(c.targets, id: \.self) { t in
@@ -223,24 +233,49 @@ struct RequestText: View {
         case .send(let change):
             SendChangeText(change: change)
         case .policy(let change):
-            PolicyChangeText(change: change)
-            if let here = waiting.request.policy?.here, !here.isEmpty {
+            policyText(change)
+        case .batch(let change):
+            Text("One touch approves all of this").font(.headline)
+            CodeText(code: change.code)
+            if let release = change.release {
+                Divider()
+                ReleaseChangeText(change: release, showsCode: false)
+            }
+            if let policy = change.policy {
+                Divider()
+                policyText(policy)
+            }
+            if let send = change.send {
+                Divider()
+                SendChangeText(change: send)
+            }
+            if let load = change.load {
+                Divider()
                 Text("\(waiting.gateway.name) says:").font(.subheadline.bold())
-                DiffText(lines: here)
+                Text(verbatim: load).font(.footnote).textSelection(.enabled)
             }
-            // A removal that applied at once can come back with this version.
-            ForEach(model.book?.roster.gateways.filter { !model.local($0).isEmpty } ?? [], id: \.name) { g in
-                Text("\(g.name) runs this alone now. The files above replace it, so what it took away comes back if they have it:")
-                    .font(.footnote).foregroundStyle(.orange)
-                DiffText(lines: model.local(g))
-            }
+            if let by = waiting.request.batch?.askedBy { Text(verbatim: by).font(.caption).foregroundStyle(.secondary) }
         case nil:
             if let ask = waiting.request.ask {
                 AskCard(ask: ask)
                 Text(ask.gives).font(.footnote)
-            } else if waiting.request.policy == nil, waiting.request.release == nil, waiting.request.send == nil {
+            } else if !waiting.request.isChange {
                 Text(verbatim: waiting.request.text).textSelection(.enabled)
             }
+        }
+    }
+
+    @ViewBuilder private func policyText(_ change: PolicyChange) -> some View {
+        PolicyChangeText(change: change)
+        if let here = waiting.request.policyOffer?.here, !here.isEmpty {
+            Text("\(waiting.gateway.name) says:").font(.subheadline.bold())
+            DiffText(lines: here)
+        }
+        // A removal that applied at once can come back with this version.
+        ForEach(model.book?.roster.gateways.filter { !model.local($0).isEmpty } ?? [], id: \.name) { g in
+            Text("\(g.name) runs this alone now. The files above replace it, so what it took away comes back if they have it:")
+                .font(.footnote).foregroundStyle(.orange)
+            DiffText(lines: model.local(g))
         }
     }
 }

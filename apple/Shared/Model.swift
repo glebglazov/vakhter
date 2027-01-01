@@ -68,6 +68,25 @@ enum Change: Hashable {
     case policy(PolicyChange)
     case release(ReleaseChange)
     case send(SendChange)
+    case batch(BatchChange)
+
+    /// The policy change in it, alone or in a batch.
+    var policy: PolicyChange? {
+        switch self {
+        case .policy(let c): c
+        case .batch(let c): c.policy
+        case .release, .send: nil
+        }
+    }
+
+    /// Only an iPhone or iPad approves a program for each computer.
+    var hasRelease: Bool {
+        switch self {
+        case .release: true
+        case .batch(let c): c.release != nil
+        case .policy, .send: false
+        }
+    }
 }
 
 @MainActor @Observable
@@ -187,8 +206,11 @@ class Model {
         case .policy(let c): try await client.approve(c, with: caChange(for: w, c), nonce: w.request.nonce, key: key)
         case .release(let c): try await client.approve(c, nonce: w.request.nonce, key: key)
         case .send(let c): try await client.approve(c, nonce: w.request.nonce, key: key)
+        case .batch(let c):
+            let cas = try c.policy.flatMap { try caChange(for: w, $0) }
+            try await client.approve(c, with: cas, gateway: w.gateway.key, nonce: w.request.nonce, key: key)
         case nil:
-            guard w.request.policy == nil, w.request.release == nil, w.request.send == nil else { throw Failure("The app has no text of this change.") }
+            guard !w.request.isChange else { throw Failure("The app has no text of this change.") }
             let r = Request(gateway: w.gateway.key, w.request)
             try await client.approve(Signed.make(.request, r, key: key, reason: "Approve the request of \(w.gateway.name)"))
         }
@@ -205,7 +227,7 @@ class Model {
 
     /// The CAs that a policy change needs, which the same touch signs; nil: none.
     func caChange(for w: Waiting, _ c: PolicyChange) throws -> CAChange? {
-        guard let needs = w.request.policy?.cas, !needs.isEmpty else { return nil }
+        guard let needs = w.request.policyOffer?.cas, !needs.isEmpty else { return nil }
         return try caChange(needs, c.files)
     }
 
@@ -327,19 +349,24 @@ class Model {
 
     /// What the owner signs for the request, when it is no call of a command.
     func change(for w: Waiting) throws -> Change? {
-        if let offer = w.request.release { return .release(try ReleaseChange(offer)) }
-        if let send = w.request.send {
-            guard let book else { throw Failure("This device has no list yet.") }
-            return .send(try SendChange(send, roster: book.roster))
+        if let b = w.request.batch {
+            return .batch(try BatchChange(b, release: b.release.map(ReleaseChange.init), policy: policyChange(for: w), send: b.send.map(sendChange)))
         }
+        if let offer = w.request.release { return .release(try ReleaseChange(offer)) }
+        if let send = w.request.send { return .send(try sendChange(send)) }
         return try policyChange(for: w).map(Change.policy)
+    }
+
+    private func sendChange(_ send: Send) throws -> SendChange {
+        guard let book else { throw Failure("This device has no list yet.") }
+        return try SendChange(send, roster: book.roster)
     }
 
     /// The policy version that approves the request, with the text that the owner
     /// reads. A view asks for it each time that it draws, and the text of a large
     /// file takes long, so the model keeps the last ones.
     private func policyChange(for w: Waiting) throws -> PolicyChange? {
-        guard let offer = w.request.policy else { return nil }
+        guard let offer = w.request.policyOffer else { return nil }
         let mine = book?.policy, other = stray(first: w.gateway)
         let id = [w.id, mine?.newest.hash.description ?? "", other?.newest.hash.description ?? "",
                   book?.chain.newest.hash.description ?? ""].joined(separator: " ")

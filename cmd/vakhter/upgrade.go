@@ -71,24 +71,11 @@ func (c *cli) upgrade(ctx context.Context, args []string) error {
 	}
 	defer os.RemoveAll(dir)
 	b := &builder{c: c, dir: dir}
-	content, err := b.clone(ctx, *from, states)
-	if err != nil {
+	content, err := b.offer(ctx, f, *from, states, !*noApp)
+	if err != nil || content == nil {
 		return err
 	}
-	if !slices.ContainsFunc(states, func(g control.GatewayState) bool {
-		return g.Error == "" && (g.Program.Commit != content.Commit || g.Program.Modified)
-	}) {
-		fmt.Fprintf(c.out, "Nothing to do: each computer that answers runs the commit %.7s.\n", content.Commit)
-		return nil
-	}
-	programs, err := b.build(ctx, &content, states, !*noApp)
-	if err != nil {
-		return err
-	}
-	if err := putRelease(ctx, c, f, content, programs); err != nil {
-		return err
-	}
-	fmt.Fprintf(c.errOut, "\nSign it on your iPhone or iPad when the app shows the same code: %s\n\n", codeGroups(content.Code()))
+	fmt.Fprintf(c.errOut, "\nSign it on your iPhone or iPad when the app shows the same code: %s\n\n", release.CodeGroups(content.Code()))
 	signed, err := ask[control.ReleaseOfferResult](ctx, c, f, "release.offer", content)
 	if err != nil {
 		return err
@@ -99,6 +86,26 @@ func (c *cli) upgrade(ctx context.Context, args []string) error {
 		return err
 	}
 	return errors.Join(err, b.testFlight(ctx))
+}
+
+// offer builds the newest commit of from and gives its programs to the gateway,
+// which then can offer the content. nil: each computer that answers has it.
+func (b *builder) offer(ctx context.Context, f socketFlags, from string, states []control.GatewayState, app bool) (*release.Content, error) {
+	content, err := b.clone(ctx, from, states)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.ContainsFunc(states, func(g control.GatewayState) bool {
+		return g.Error == "" && (g.Program.Commit != content.Commit || g.Program.Modified)
+	}) {
+		fmt.Fprintf(b.c.out, "Nothing to do for vakhter itself: each computer that answers runs the commit %.7s.\n", content.Commit)
+		return nil, nil
+	}
+	programs, err := b.build(ctx, &content, states, app)
+	if err != nil {
+		return nil, err
+	}
+	return &content, putRelease(ctx, b.c, f, content, programs)
 }
 
 // whoUpgrades names the gateways to wait for, and tells about each other one.
@@ -297,13 +304,4 @@ func (c *cli) awaitRelease(ctx context.Context, f socketFlags, number uint64, na
 		return fmt.Errorf("the release failed on %d of the computers: see above", failed)
 	}
 	return nil
-}
-
-// codeGroups writes a release code in groups of 4, as the app shows it.
-func codeGroups(code string) string {
-	var groups []string
-	for g := range slices.Chunk([]byte(code), 4) {
-		groups = append(groups, string(g))
-	}
-	return strings.Join(groups, " ")
 }

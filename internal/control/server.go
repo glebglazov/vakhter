@@ -502,6 +502,8 @@ type pendingOp struct {
 	offer     *approve.PolicyOffer  // for a policy change
 	release   *approve.ReleaseOffer // for a release
 	send      *approval.Send        // for a send of a lead gateway
+	batch     *approve.BatchOffer   // for a batch
+	parts     []batchPart           // of batch
 	// noticed gives the hub that took the notice of dispatch, or "", so that
 	// dropPending takes it back: nil when no notice went out.
 	noticed <-chan string
@@ -530,6 +532,8 @@ type given struct {
 	versions []approval.Signed
 	// signed is what an app signed for any other operation.
 	signed *approval.Signed
+	// parts are for a batch: the proof of each part, by what the app signed.
+	parts map[approval.Kind]given
 }
 
 var (
@@ -596,7 +600,13 @@ func (s *Server) awaitProof(ctx context.Context, prep prepared, by string, gone 
 	if prep.release != nil {
 		wait = s.cfg.PolicyWait
 	}
-	p, err := s.addPending(&pendingOp{text: text, accepts: accepts, offer: offer, release: prep.release}, wait)
+	var batch *approve.BatchOffer
+	if prep.batch != nil {
+		wait = s.cfg.PolicyWait
+		b := *prep.batch
+		b.AskedBy, batch = by, &b
+	}
+	p, err := s.addPending(&pendingOp{text: text, accepts: accepts, offer: offer, release: prep.release, batch: batch, parts: prep.parts}, wait)
 	if err != nil {
 		return given{}, err
 	}

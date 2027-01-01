@@ -1,0 +1,328 @@
+[
+  {
+    "name": "all",
+    "batch": {
+      "release": {
+        "content": {
+          "commit": "abababababababababababababababababababab",
+          "time": 1798500000,
+          "changes": [
+            "Show «кириллица»"
+          ],
+          "files": {
+            "linux/amd64": {
+              "hash": "0100000000000000000000000000000000000000000000000000000000000000",
+              "size": 3
+            }
+          }
+        }
+      },
+      "policy": {
+        "files": {
+          "all.yaml": "dG9vbHM6IHt9Cg==",
+          "b.yaml": "IyDDqQo="
+        }
+      },
+      "send": {
+        "id": "AAAAAAAAAAAAAAAAAAAAAA",
+        "ends": 1798600000,
+        "to": [
+          {
+            "gateway": "ed25519:HSaQhChIqcQCzSjl2m9mpDNGHCnvupPji0oZYsVwu0Q=",
+            "secrets": [
+              "github/bot",
+              "github/you"
+            ]
+          }
+        ]
+      },
+      "asked_by": "asked by you"
+    },
+    "code": "4a5b929c1a396eb2"
+  },
+  {
+    "name": "no release",
+    "batch": {
+      "policy": {
+        "files": {
+          "all.yaml": "dG9vbHM6IHt9Cg==",
+          "b.yaml": "IyDDqQo="
+        }
+      },
+      "send": {
+        "id": "AAAAAAAAAAAAAAAAAAAAAA",
+        "ends": 1798600000,
+        "to": [
+          {
+            "gateway": "ed25519:HSaQhChIqcQCzSjl2m9mpDNGHCnvupPji0oZYsVwu0Q=",
+            "secrets": [
+              "github/bot",
+              "github/you"
+            ]
+          }
+        ]
+      },
+      "asked_by": "asked by you"
+    },
+    "code": "d505e2a37c1cfebe"
+  },
+  {
+    "name": "no policy",
+    "batch": {
+      "release": {
+        "content": {
+          "commit": "abababababababababababababababababababab",
+          "time": 1798500000,
+          "changes": [
+            "Show «кириллица»"
+          ],
+          "files": {
+            "linux/amd64": {
+              "hash": "0100000000000000000000000000000000000000000000000000000000000000",
+              "size": 3
+            }
+          }
+        }
+      },
+      "send": {
+        "id": "AAAAAAAAAAAAAAAAAAAAAA",
+        "ends": 1798600000,
+        "to": [
+          {
+            "gateway": "ed25519:HSaQhChIqcQCzSjl2m9mpDNGHCnvupPji0oZYsVwu0Q=",
+            "secrets": [
+              "github/bot",
+              "github/you"
+            ]
+          }
+        ]
+      },
+      "asked_by": "asked by you"
+    },
+    "code": "a2c1fd700449127a"
+  },
+  {
+    "name": "no send",
+    "batch": {
+      "release": {
+        "content": {
+          "commit": "abababababababababababababababababababab",
+          "time": 1798500000,
+          "changes": [
+            "Show «кириллица»"
+          ],
+          "files": {
+            "linux/amd64": {
+              "hash": "0100000000000000000000000000000000000000000000000000000000000000",
+              "size": 3
+            }
+          }
+        }
+      },
+      "policy": {
+        "files": {
+          "all.yaml": "dG9vbHM6IHt9Cg==",
+          "b.yaml": "IyDDqQo="
+        }
+      },
+      "asked_by": "asked by you"
+    },
+    "code": "36f954a00cd30357"
+  },
+  {
+    "name": "a load",
+    "batch": {
+      "release": {
+        "content": {
+          "commit": "abababababababababababababababababababab",
+          "time": 1798500000,
+          "changes": [
+            "Show «кириллица»"
+          ],
+          "files": {
+            "linux/amd64": {
+              "hash": "0100000000000000000000000000000000000000000000000000000000000000",
+              "size": 3
+            }
+          }
+        }
+      },
+      "send": {
+        "id": "AAAAAAAAAAAAAAAAAAAAAA",
+        "ends": 1798600000,
+        "to": [
+          {
+            "gateway": "ed25519:HSaQhChIqcQCzSjl2m9mpDNGHCnvupPji0oZYsVwu0Q=",
+            "secrets": [
+              "github/bot",
+              "github/you"
+            ]
+          }
+        ]
+      },
+      "load": "Load 2 secrets: personal 2.",
+      "asked_by": "asked by you"
+    },
+    "code": "dc0a97a7f809720b"
+  },
+  {
+    "name": "another release",
+    "batch": {
+      "release": {
+        "content": {
+          "commit": "abababababababababababababababababababab",
+          "time": 1798500000,
+          "files": {
+            "linux/amd64": {
+              "hash": "0100000000000000000000000000000000000000000000000000000000000000",
+              "size": 3
+            }
+          }
+        }
+      },
+      "policy": {
+        "files": {
+          "all.yaml": "dG9vbHM6IHt9Cg==",
+          "b.yaml": "IyDDqQo="
+        }
+      },
+      "send": {
+        "id": "AAAAAAAAAAAAAAAAAAAAAA",
+        "ends": 1798600000,
+        "to": [
+          {
+            "gateway": "ed25519:HSaQhChIqcQCzSjl2m9mpDNGHCnvupPji0oZYsVwu0Q=",
+            "secrets": [
+              "github/bot",
+              "github/you"
+            ]
+          }
+        ]
+      },
+      "asked_by": "asked by you"
+    },
+    "code": "d8da4b318a996b54"
+  },
+  {
+    "name": "another policy",
+    "batch": {
+      "release": {
+        "content": {
+          "commit": "abababababababababababababababababababab",
+          "time": 1798500000,
+          "changes": [
+            "Show «кириллица»"
+          ],
+          "files": {
+            "linux/amd64": {
+              "hash": "0100000000000000000000000000000000000000000000000000000000000000",
+              "size": 3
+            }
+          }
+        }
+      },
+      "policy": {
+        "files": {
+          "all.yaml": "dG9vbHM6IHt9Cg==",
+          "b.yaml": "IyBlCg=="
+        }
+      },
+      "send": {
+        "id": "AAAAAAAAAAAAAAAAAAAAAA",
+        "ends": 1798600000,
+        "to": [
+          {
+            "gateway": "ed25519:HSaQhChIqcQCzSjl2m9mpDNGHCnvupPji0oZYsVwu0Q=",
+            "secrets": [
+              "github/bot",
+              "github/you"
+            ]
+          }
+        ]
+      },
+      "asked_by": "asked by you"
+    },
+    "code": "188aa2d5744e0b2a"
+  },
+  {
+    "name": "another end",
+    "batch": {
+      "release": {
+        "content": {
+          "commit": "abababababababababababababababababababab",
+          "time": 1798500000,
+          "changes": [
+            "Show «кириллица»"
+          ],
+          "files": {
+            "linux/amd64": {
+              "hash": "0100000000000000000000000000000000000000000000000000000000000000",
+              "size": 3
+            }
+          }
+        }
+      },
+      "policy": {
+        "files": {
+          "all.yaml": "dG9vbHM6IHt9Cg==",
+          "b.yaml": "IyDDqQo="
+        }
+      },
+      "send": {
+        "id": "AAAAAAAAAAAAAAAAAAAAAA",
+        "ends": 1798600001,
+        "to": [
+          {
+            "gateway": "ed25519:HSaQhChIqcQCzSjl2m9mpDNGHCnvupPji0oZYsVwu0Q=",
+            "secrets": [
+              "github/bot",
+              "github/you"
+            ]
+          }
+        ]
+      },
+      "asked_by": "asked by you"
+    },
+    "code": "3d0c9847e8324068"
+  },
+  {
+    "name": "another secret",
+    "batch": {
+      "release": {
+        "content": {
+          "commit": "abababababababababababababababababababab",
+          "time": 1798500000,
+          "changes": [
+            "Show «кириллица»"
+          ],
+          "files": {
+            "linux/amd64": {
+              "hash": "0100000000000000000000000000000000000000000000000000000000000000",
+              "size": 3
+            }
+          }
+        }
+      },
+      "policy": {
+        "files": {
+          "all.yaml": "dG9vbHM6IHt9Cg==",
+          "b.yaml": "IyDDqQo="
+        }
+      },
+      "send": {
+        "id": "AAAAAAAAAAAAAAAAAAAAAA",
+        "ends": 1798600000,
+        "to": [
+          {
+            "gateway": "ed25519:HSaQhChIqcQCzSjl2m9mpDNGHCnvupPji0oZYsVwu0Q=",
+            "secrets": [
+              "github/bot"
+            ]
+          }
+        ]
+      },
+      "asked_by": "asked by you"
+    },
+    "code": "173d91e0f2d5c97d"
+  }
+]

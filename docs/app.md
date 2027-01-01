@@ -299,6 +299,11 @@ A request is a card, with the most important fact first:
 8. **Details**: the caller in the policy, the session and the ask rule.
 9. What an approval gives, and for how long.
 
+A request of [`vakhter up`](using.md#update-every-computer-you-iphone-or-ipad) has
+one code at the top, then each part below it: the new vakhter, the policy change,
+and the secrets with the gateways that get them. Scroll to the end before you
+approve, for one touch approves all of it.
+
 The app writes the card from the facts that it gets, and your approval signs the
 same facts. It does not sign if a command waits, because this changes while you
 read. The card goes away when its time ends.
@@ -435,7 +440,8 @@ code with your iPhone. It takes the place of the old one on the list.
 
 Update every gateway and every app before the next policy change. An old and a
 new version do not read each other's signed policy. Until then, the old policy
-runs on. [`vakhter upgrade`](using.md#upgrade-vakhter-you-iphone-or-ipad)
+runs on. [`vakhter up`](using.md#update-every-computer-you-iphone-or-ipad) does
+this together with all else that waits. [`vakhter upgrade`](using.md#upgrade-vakhter-you-iphone-or-ipad)
 updates every gateway and every Mac app with one approval on your iPhone or
 iPad. It also uploads a changed iPhone app to TestFlight, and you install that
 one in the TestFlight app. With no TestFlight, run
