@@ -420,6 +420,8 @@ type GatewayState struct {
 	// The state gives the number of secrets and does not name them. Like
 	// PolicyWaits and PageCertEnds, it is absent when all is well and from an older vakhter.
 	NotLoaded int `json:"not_loaded,omitempty"`
+	// OwnerNotLoaded counts those that a lead gateway can send it.
+	OwnerNotLoaded int `json:"owner_not_loaded,omitempty"`
 	// SecretsFrom is the gateway that sends it its owner secrets, or the one of
 	// the lead gateways that SecretsSame is about, and SecretsSame if both hold the same values. nil: nobody could compare them.
 	SecretsFrom string `json:"secrets_from,omitempty"`
@@ -551,8 +553,8 @@ type UpArgs struct {
 	// Refresh: Values can be for what the gateway holds already, and each other
 	// gateway gets its secrets again.
 	Refresh bool `json:"refresh,omitempty"`
-	// Behind names the gateways that lack a secret.
-	Behind []string `json:"behind,omitempty"`
+	// Behind is the OwnerNotLoaded of each gateway that lacks a secret.
+	Behind map[string]int `json:"behind,omitempty"`
 }
 
 // UpResult has what the batch did; all nil: nothing waited.
@@ -561,4 +563,7 @@ type UpResult struct {
 	Load    *LoadResult  `json:"load,omitempty"`
 	Sent    []string     `json:"sent,omitempty"`    // the gateways that the signed send is for
 	Release uint64       `json:"release,omitempty"` // its number
+	// Failed is why a part did not run, after the parts above. With no part done,
+	// the operation fails.
+	Failed string `json:"failed,omitempty"`
 }

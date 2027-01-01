@@ -31,7 +31,7 @@ private final class CountedKey: SigningKey, @unchecked Sendable {
 
     @Test func goAndSwiftShowTheSameCode() throws {
         let all = try examples("batches.json", as: [Example].self)
-        #expect(all.count == 9)
+        #expect(all.count == 10)
         for e in all { #expect(e.batch.code == e.code, "\(e.name)") }
     }
 
@@ -52,13 +52,13 @@ private final class CountedKey: SigningKey, @unchecked Sendable {
         #expect(throws: Failure.self) { try BatchChange(b, release: nil, policy: policy, send: send) }
         #expect(throws: Failure.self) { try BatchChange(b, release: release, policy: nil, send: send) }
         #expect(throws: Failure.self) { try BatchChange(b, release: release, policy: policy, send: nil) }
-        let unknown = try JSONDecoder().decode(BatchOffer.self, from: Data(#"{"asked_by":"you","later":{}}"#.utf8))
+        let unknown = try JSONDecoder().decode(BatchOffer.self, from: Data(#"{"id":"i","load":"Load 2 secrets: personal 2.","later":{}}"#.utf8))
         #expect(throws: Failure.self) { try BatchChange(unknown, release: nil, policy: nil, send: nil) }
     }
 
     @Test func aRequestHasItsBatch() throws {
         let r = try JSONDecoder().decode(AppRequest.self, from: Data(
-            #"{"nonce":"n","text":"words","expires":5,"batch":{"load":"Load 2 secrets: personal 2.","policy":{"files":{},"cas":[]}}}"#.utf8))
+            #"{"nonce":"n","text":"words","expires":5,"batch":{"id":"i","load":"Load 2 secrets: personal 2.","policy":{"files":{},"cas":[]}}}"#.utf8))
         #expect(r.isChange && r.batch?.load == "Load 2 secrets: personal 2." && r.policyOffer != nil)
     }
 }

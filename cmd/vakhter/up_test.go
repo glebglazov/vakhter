@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -51,7 +52,7 @@ func TestUpOffersAllThatWaitsInOneBatch(t *testing.T) {
 	repo, commits := newRepository(t, "First", "Second")
 	no := false
 	server := computer("server", commits[0])
-	server.NotLoaded, server.SecretsFrom, server.SecretsSame = 1, "mac", &no
+	server.NotLoaded, server.OwnerNotLoaded, server.SecretsFrom, server.SecretsSame = 2, 1, "mac", &no
 	other := computer("laptop", commits[0])
 	other.SecretsFrom, other.SecretsSame = "mac", &no
 	g := upGateway(t, []control.GatewayState{computer("mac", commits[0]), server, other}, []string{"+ tool: new"}, twoSources, control.UpResult{
@@ -62,7 +63,7 @@ func TestUpOffersAllThatWaitsInOneBatch(t *testing.T) {
 	out, errOut, err := runCLI(g.fakeGateway, "up", "--from", repo, "--no-testflight")
 
 	a := g.offered(t)
-	if a.Release == nil || a.Release.Commit != commits[1] || !slices.Equal(a.Behind, []string{"server"}) || a.Refresh {
+	if a.Release == nil || a.Release.Commit != commits[1] || !maps.Equal(a.Behind, map[string]int{"server": 1}) || a.Refresh {
 		t.Errorf("offered %+v", a)
 	}
 	if len(a.Values) != 1 || a.Values[0].Reference != "op://Gateway/gh/token" {
@@ -119,6 +120,35 @@ func TestUpGoesOnWithNoRelease(t *testing.T) {
 				t.Errorf("offered %+v", a)
 			}
 		})
+	}
+}
+
+// The gateway did a part, and another one failed: both are told.
+func TestUpTellsWhatRanBeforeAFailure(t *testing.T) {
+	g := upGateway(t, []control.GatewayState{computer("mac", "")}, nil, control.NeedsResult{}, control.UpResult{
+		Policy: &control.StageResult{Applied: true, Version: 7}, Sent: []string{"server"}, Failed: "a new vakhter: the files are gone",
+	})
+	fakeOwnerSession(t, nil)
+	out, _, err := runCLI(g.fakeGateway, "up", "--no-release")
+	if err == nil || !strings.Contains(err.Error(), "the files are gone") || !strings.Contains(out, "policy version 7 is signed") || !strings.Contains(out, "the secrets go to server") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+// A gateway that is no lead refuses each value, so up must read none.
+func TestUpReadsNoSecretWhereTheGatewayTakesNone(t *testing.T) {
+	g := upGateway(t, []control.GatewayState{computer("mac", "")}, nil, twoSources, control.UpResult{})
+	more := g.more
+	g.more = func(r control.Request) any {
+		if r.Op == "status" {
+			return control.Status{Name: "mac", Roster: &control.RosterStatus{}, OwnerLoadRefused: true, SecretsFrom: "laptop"}
+		}
+		return more(r)
+	}
+	fakeOwnerSession(t, nil)
+	_, errOut, err := runCLI(g.fakeGateway, "up", "--no-release")
+	if a := g.offered(t); err != nil || len(a.Values) != 0 || !strings.Contains(errOut, "run vakhter up on laptop") {
+		t.Errorf("%v %d values\n%s", err, len(a.Values), errOut)
 	}
 }
 

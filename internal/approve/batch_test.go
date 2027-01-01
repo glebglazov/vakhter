@@ -56,6 +56,7 @@ func writeBatches(t *testing.T) {
 	}
 	full := func() BatchOffer {
 		return BatchOffer{
+			ID: "BBBBBBBBBBBBBBBBBBBBBB",
 			Release: &ReleaseOffer{Content: release.Content{Commit: "abababababababababababababababababababab", Time: 1798500000, Changes: []string{"Show «кириллица»"},
 				Files: map[release.Target]release.File{"linux/amd64": {Hash: approval.Hash{1}, Size: 3}}}},
 			Policy:  &PolicyOffer{Files: map[string][]byte{"all.yaml": []byte("tools: {}\n"), "b.yaml": []byte("# é\n")}},
@@ -70,6 +71,7 @@ func writeBatches(t *testing.T) {
 		out = append(out, batchExample{name, b, b.Code()})
 	}
 	add("all", func(*BatchOffer) {})
+	add("another ID", func(b *BatchOffer) { b.ID = "CCCCCCCCCCCCCCCCCCCCCC" })
 	add("no release", func(b *BatchOffer) { b.Release = nil })
 	add("no policy", func(b *BatchOffer) { b.Policy = nil })
 	add("no send", func(b *BatchOffer) { b.Send = nil })

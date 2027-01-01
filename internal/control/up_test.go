@@ -199,12 +199,24 @@ func TestABatchWithOneBadPartDoesNothing(t *testing.T) {
 	}
 }
 
+// Somebody who puts a request beside the one of the owner gets another code.
+func TestTwoBatchesWithTheSameWordsHaveTwoCodes(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA)
+	values := []LoadValue{ownerValues[0], ownerValues[1]}
+	_, one := p.offer(leadA, UpArgs{Values: values})
+	_, two := p.offer(leadA, UpArgs{Values: values})
+	if one.Batch.Load != two.Batch.Load || one.Batch.Code() == two.Batch.Code() {
+		t.Fatalf("the codes are %s and %s", one.Batch.Code(), two.Batch.Code())
+	}
+}
+
 // With no policy change, a lead loads what it lacks and sends it on.
 func TestABatchLoadsAfterARestart(t *testing.T) {
 	p := newTrio(t)
 	p.up(leadA, server)
 	values := []LoadValue{ownerValues[0], ownerValues[1]}
-	s, r := p.offer(leadA, UpArgs{Values: values, Behind: []string{server}})
+	s, r := p.offer(leadA, UpArgs{Values: values, Behind: map[string]int{server: 2}})
 	if r.Batch.Load == "" || r.Batch.Send == nil || r.Batch.Policy != nil || strings.Contains(r.Text, ownerValues[0].Value) {
 		t.Fatalf("the batch is %+v", r.Batch)
 	}
@@ -223,14 +235,14 @@ func TestABatchDoesNotAskAgainForASendOnItsWay(t *testing.T) {
 	p := newTrio(t)
 	p.up(leadA, leadB)
 	p.load(leadA, "you-token")
-	s, r := p.offer(leadA, UpArgs{Behind: []string{server}})
+	s, r := p.offer(leadA, UpArgs{Behind: map[string]int{server: 2}})
 	p.post(leadA, p.signed(leadA, r))
 	result[UpResult](t, s)
 	lead := p.rigs[leadA]
 	if left := lead.status().SendsLeft; !slices.Equal(left, []string{server}) {
 		t.Fatalf("status names %v", left)
 	}
-	if res := result[UpResult](t, lead.open(lead.owner, "up.offer", UpArgs{Behind: []string{server}})); res.Sent != nil {
+	if res := result[UpResult](t, lead.open(lead.owner, "up.offer", UpArgs{Behind: map[string]int{server: 2}})); res.Sent != nil {
 		t.Fatalf("%+v", res)
 	}
 	values := []LoadValue{ownerValues[0], {Source: "personal", Reference: ownerValues[1].Reference, Value: "rotated"}}
@@ -253,7 +265,7 @@ func TestABatchAnswersARequestThatWaits(t *testing.T) {
 	p.load(leadA, "you-token")
 	p.up(server)
 	p.send(leadA)
-	s, r := p.offer(leadA, UpArgs{Behind: []string{server}})
+	s, r := p.offer(leadA, UpArgs{Behind: map[string]int{server: 2}})
 	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
 		t.Fatal(refused)
 	}
@@ -269,8 +281,46 @@ func TestABatchLeavesOutASecretWithNoValue(t *testing.T) {
 	p.up(leadA, server)
 	p.load(leadA, "you-token")
 	p.rigs[leadA].stage(map[string]string{"all.yaml": p.withBot()})
-	_, r := p.offer(leadA, UpArgs{Behind: []string{server}})
+	s, r := p.offer(leadA, UpArgs{Behind: map[string]int{server: 2}})
 	if got := r.Batch.Send.For(p.keys[server].Public()); !slices.Equal(got, []string{"github/agent", "github/you"}) {
 		t.Fatalf("the send names %v", got)
+	}
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	result[UpResult](t, s)
+	p.has(server, "you-token")
+	eventually(t, "the server runs the policy and lacks the new secret", func() bool {
+		g := p.rigs[server].srv.gatewayState()
+		return g.Policy == 1 && g.OwnerNotLoaded == 1
+	})
+	// The server still lacks it, and so does the lead: no approval can help.
+	lead := p.rigs[leadA]
+	if res := result[UpResult](t, lead.open(lead.owner, "up.offer", UpArgs{Behind: map[string]int{server: 1}})); res.Sent != nil {
+		t.Fatalf("it asked again, and sent %+v", res)
+	}
+}
+
+// What ran before a part that fails has its result.
+func TestABatchTellsWhatItDidBeforeAPartFailed(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA, server)
+	p.load(leadA, "you-token")
+	c, files := build("new", 3000)
+	lead := p.rigs[leadA]
+	lead.stage(map[string]string{"all.yaml": p.withBot()})
+	lead.putRelease(c, files)
+	s, r := p.offer(leadA, UpArgs{Release: &c, Values: []LoadValue{botValue}})
+	for _, f := range c.Files {
+		if err := os.Remove(lead.srv.releases.files.Path(f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	res := result[UpResult](t, s)
+	if res.Policy == nil || !slices.Equal(res.Sent, []string{server, leadB}) || res.Release != 0 || !strings.Contains(res.Failed, "a new vakhter") {
+		t.Fatalf("%+v", res)
 	}
 }

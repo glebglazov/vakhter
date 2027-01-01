@@ -8,7 +8,7 @@ An update of every computer took four commands: `vakhter upgrade`, `vakhter poli
 
 **All parts or none.** The gateway checks each signature before it does the first part. With one bad signature, it does nothing. You cannot approve half of a batch in the app. To leave the release out, run `vakhter up --no-release`.
 
-**One code covers all the parts.** It has 16 characters, from a hash of the release, the policy files, the names and receivers of the send, and the words of the load. The gateway and the app compute it on their own, and the tests of both read the same examples. The app writes its words from the signed data, and a part that it cannot show refuses the batch.
+**One code covers all the parts.** It has 16 characters, from a hash of a random ID, the release, the policy files, the names and receivers of the send, and the words of the load. Because of the ID, a request that another program puts beside yours has another code. The gateway and the app compute it on their own, and the tests of both read the same examples. The app writes its words from the signed data, and a part that it cannot show refuses the batch.
 
 **The slow and weak steps come before the approval.** The command builds the release and reads the new secrets from 1Password first. When the build fails, you approve nothing. It names a secret that 1Password does not give, and leaves it out.
 
@@ -16,7 +16,7 @@ An update of every computer took four commands: `vakhter upgrade`, `vakhter poli
 
 **The release comes last,** because the upgrader restarts the gateway.
 
-**A second run asks only for what is left.** When nothing waits, it asks for no approval. It does not ask again for a send that is on its way.
+**A second run asks only for what is left.** When nothing waits, it asks for no approval. It also asks for none when a gateway lacks a secret that this one lacks too, for no approval can help there. When a part fails after others ran, the command tells what they did and what failed. It does not ask again for a send that is on its way.
 
 ## Consequences
 

@@ -41,8 +41,12 @@ func prepareUpOffer(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
 	if !s.appsReady() {
 		return prepared{}, errors.New("only the vakhter app approves a batch, and this gateway is not paired with it: run vakhter policy approve and vakhter secrets load")
 	}
+	id, err := newNonce()
+	if err != nil {
+		return prepared{}, err
+	}
 	var res UpResult
-	var offer approve.BatchOffer
+	offer := approve.BatchOffer{ID: id}
 	var parts []batchPart // in the order in which they run
 	staged := s.view.Load().hasStaged()
 	switch {
@@ -115,10 +119,14 @@ func prepareUpOffer(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
 		var done []string
 		for _, p := range parts {
 			if err := s.runPart(c, p); err != nil {
-				if len(done) > 0 {
-					err = fmt.Errorf("%w (done before it: %s)", err, strings.Join(done, ", "))
+				err = fmt.Errorf("%s: %w", p.name, err)
+				if len(done) == 0 {
+					return nil, err
 				}
-				return nil, fmt.Errorf("%s: %w", p.name, err)
+				// The owner must still hear what the other parts did and need.
+				res.Failed = err.Error()
+				c.entry.Outcome, c.entry.Reason = audit.Error, res.Failed+" (done before it: "+strings.Join(done, ", ")+")"
+				return res, nil
 			}
 			done = append(done, p.name)
 		}
@@ -165,8 +173,9 @@ func sourcesOf(values []LoadValue) []string {
 
 // sendAfter is the Send that the gateways need once the rest of the batch ran,
 // with their names. A gateway needs one when the staged policy gives it a
-// secret that it does not have now, when the caller says that it is behind, and
-// after a refresh. It does not depend on what a value is: an offer needs no proof,
+// secret that it does not have now, when it lacks more secrets than this gateway
+// lacks for it, and after a refresh. A gateway names no secret that it lacks, only
+// their number. When the numbers hide one, the gateway itself asks for it. It does not depend on what a value is: an offer needs no proof,
 // so it would tell who guesses a value if the guess is right. nil: none needs one,
 // or this gateway is then no lead.
 func (s *Server) sendAfter(a UpArgs) (*approval.Send, []string, error) {
@@ -197,7 +206,13 @@ func (s *Server) sendAfter(a UpArgs) (*approval.Send, []string, error) {
 		}
 		has := v.approved.Holds(g.Name).GrantedLocations()
 		var ids []string
-		needs := a.Refresh || slices.Contains(a.Behind, g.Name)
+		needs, lacks := a.Refresh, 0
+		for id, loc := range has {
+			if loc.Source.ReadBy == secrets.ByOwner && !willHold(id, loc) {
+				lacks++
+			}
+		}
+		needs = needs || a.Behind[g.Name] > lacks
 		for id, loc := range next.Holds(g.Name).GrantedLocations() {
 			if loc.Source.ReadBy != secrets.ByOwner || !willHold(id, loc) {
 				continue

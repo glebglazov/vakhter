@@ -14,6 +14,9 @@ import (
 // signed form that it has alone, so each gateway checks it as before, and this
 // one takes all parts or none.
 type BatchOffer struct {
+	// ID is random and in the code, so two batches never have one code, also when
+	// their words are the same.
+	ID      string         `json:"id"`
 	Release *ReleaseOffer  `json:"release,omitempty"`
 	Policy  *PolicyOffer   `json:"policy,omitempty"`
 	Send    *approval.Send `json:"send,omitempty"`
@@ -60,7 +63,7 @@ func (b BatchOffer) Code() string {
 			h.Write([]byte(s))
 		}
 	}
-	add("vakhter batch 1")
+	add("vakhter batch 1", b.ID)
 	if b.Release != nil {
 		add("release", b.Release.Content.Hash().String())
 	}

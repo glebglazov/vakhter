@@ -3,6 +3,7 @@ import Foundation
 /// All that waits at one time on a gateway, for one touch. Go has the same in
 /// internal/approve.
 public struct BatchOffer: Decodable, Hashable, Sendable {
+    public let id: String
     public let release: ReleaseOffer?
     public let policy: PolicyOffer?
     public let send: Send?
@@ -11,7 +12,29 @@ public struct BatchOffer: Decodable, Hashable, Sendable {
     /// Who asked, in the words of the gateway.
     public let askedBy: String?
 
-    private enum CodingKeys: String, CodingKey { case release, policy, send, load, askedBy = "asked_by" }
+    /// A newer gateway sent something that this app cannot show.
+    let hasUnknown: Bool
+
+    private enum CodingKeys: String, CodingKey, CaseIterable { case id, release, policy, send, load, askedBy = "asked_by" }
+
+    private struct AnyKey: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        release = try c.decodeIfPresent(ReleaseOffer.self, forKey: .release)
+        policy = try c.decodeIfPresent(PolicyOffer.self, forKey: .policy)
+        send = try c.decodeIfPresent(Send.self, forKey: .send)
+        load = try c.decodeIfPresent(String.self, forKey: .load)
+        askedBy = try c.decodeIfPresent(String.self, forKey: .askedBy)
+        let known = Set(CodingKeys.allCases.map(\.rawValue))
+        hasUnknown = try decoder.container(keyedBy: AnyKey.self).allKeys.contains { !known.contains($0.stringValue) }
+    }
 
     /// The 16 hex digits that the owner compares with those in the terminal. They are
     /// over each value with its length before it, so Go and Swift need not write the
@@ -22,7 +45,7 @@ public struct BatchOffer: Decodable, Hashable, Sendable {
             withUnsafeBytes(of: UInt64(s.utf8.count).bigEndian) { all.append(contentsOf: $0) }
             all.append(Data(s.utf8))
         }
-        add("vakhter batch 1")
+        ["vakhter batch 1", id].forEach(add)
         if let release { ["release", release.content.hash.description].forEach(add) }
         if let policy { ["policy", SharedPolicy.hash(policy.files).description].forEach(add) }
         if let send {
@@ -45,6 +68,7 @@ public struct BatchChange: Hashable, Sendable {
     /// The changes are those of the parts of `offer`. One that is missing refuses all,
     /// for the owner must read each part that the touch signs.
     public init(_ offer: BatchOffer, release: ReleaseChange?, policy: PolicyChange?, send: SendChange?) throws {
+        guard !offer.hasUnknown else { throw Failure("The request has a part that this app does not know. Install the new version of the app.") }
         guard (offer.release == nil) == (release == nil), (offer.policy == nil) == (policy == nil), (offer.send == nil) == (send == nil)
         else { throw Failure("A part of the request has no text.") }
         guard release != nil || policy != nil || send != nil || offer.load != nil else { throw Failure("The request has no part that this app knows.") }

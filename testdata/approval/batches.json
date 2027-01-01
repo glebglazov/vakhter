@@ -2,6 +2,7 @@
   {
     "name": "all",
     "batch": {
+      "id": "BBBBBBBBBBBBBBBBBBBBBB",
       "release": {
         "content": {
           "commit": "abababababababababababababababababababab",
@@ -28,7 +29,7 @@
         "ends": 1798600000,
         "to": [
           {
-            "gateway": "ed25519:HSaQhChIqcQCzSjl2m9mpDNGHCnvupPji0oZYsVwu0Q=",
+            "gateway": "ed25519:TYCsAGKgPdsXxKxFXRipcIwy7nD4hsR9ZFR0Og6Bin0=",
             "secrets": [
               "github/bot",
               "github/you"
@@ -38,11 +39,54 @@
       },
       "asked_by": "asked by you"
     },
-    "code": "4a5b929c1a396eb2"
+    "code": "ad41671fa68440b0"
+  },
+  {
+    "name": "another ID",
+    "batch": {
+      "id": "CCCCCCCCCCCCCCCCCCCCCC",
+      "release": {
+        "content": {
+          "commit": "abababababababababababababababababababab",
+          "time": 1798500000,
+          "changes": [
+            "Show «кириллица»"
+          ],
+          "files": {
+            "linux/amd64": {
+              "hash": "0100000000000000000000000000000000000000000000000000000000000000",
+              "size": 3
+            }
+          }
+        }
+      },
+      "policy": {
+        "files": {
+          "all.yaml": "dG9vbHM6IHt9Cg==",
+          "b.yaml": "IyDDqQo="
+        }
+      },
+      "send": {
+        "id": "AAAAAAAAAAAAAAAAAAAAAA",
+        "ends": 1798600000,
+        "to": [
+          {
+            "gateway": "ed25519:TYCsAGKgPdsXxKxFXRipcIwy7nD4hsR9ZFR0Og6Bin0=",
+            "secrets": [
+              "github/bot",
+              "github/you"
+            ]
+          }
+        ]
+      },
+      "asked_by": "asked by you"
+    },
+    "code": "010fd11618160edf"
   },
   {
     "name": "no release",
     "batch": {
+      "id": "BBBBBBBBBBBBBBBBBBBBBB",
       "policy": {
         "files": {
           "all.yaml": "dG9vbHM6IHt9Cg==",
@@ -54,7 +98,7 @@
         "ends": 1798600000,
         "to": [
           {
-            "gateway": "ed25519:HSaQhChIqcQCzSjl2m9mpDNGHCnvupPji0oZYsVwu0Q=",
+            "gateway": "ed25519:TYCsAGKgPdsXxKxFXRipcIwy7nD4hsR9ZFR0Og6Bin0=",
             "secrets": [
               "github/bot",
               "github/you"
@@ -64,11 +108,12 @@
       },
       "asked_by": "asked by you"
     },
-    "code": "d505e2a37c1cfebe"
+    "code": "d11c0d67ef8171f9"
   },
   {
     "name": "no policy",
     "batch": {
+      "id": "BBBBBBBBBBBBBBBBBBBBBB",
       "release": {
         "content": {
           "commit": "abababababababababababababababababababab",
@@ -89,7 +134,7 @@
         "ends": 1798600000,
         "to": [
           {
-            "gateway": "ed25519:HSaQhChIqcQCzSjl2m9mpDNGHCnvupPji0oZYsVwu0Q=",
+            "gateway": "ed25519:TYCsAGKgPdsXxKxFXRipcIwy7nD4hsR9ZFR0Og6Bin0=",
             "secrets": [
               "github/bot",
               "github/you"
@@ -99,11 +144,12 @@
       },
       "asked_by": "asked by you"
     },
-    "code": "a2c1fd700449127a"
+    "code": "985398cb042c776c"
   },
   {
     "name": "no send",
     "batch": {
+      "id": "BBBBBBBBBBBBBBBBBBBBBB",
       "release": {
         "content": {
           "commit": "abababababababababababababababababababab",
@@ -127,11 +173,12 @@
       },
       "asked_by": "asked by you"
     },
-    "code": "36f954a00cd30357"
+    "code": "b36492ca07ebd75c"
   },
   {
     "name": "a load",
     "batch": {
+      "id": "BBBBBBBBBBBBBBBBBBBBBB",
       "release": {
         "content": {
           "commit": "abababababababababababababababababababab",
@@ -152,7 +199,7 @@
         "ends": 1798600000,
         "to": [
           {
-            "gateway": "ed25519:HSaQhChIqcQCzSjl2m9mpDNGHCnvupPji0oZYsVwu0Q=",
+            "gateway": "ed25519:TYCsAGKgPdsXxKxFXRipcIwy7nD4hsR9ZFR0Og6Bin0=",
             "secrets": [
               "github/bot",
               "github/you"
@@ -163,11 +210,12 @@
       "load": "Load 2 secrets: personal 2.",
       "asked_by": "asked by you"
     },
-    "code": "dc0a97a7f809720b"
+    "code": "4a108a59d5ddb99c"
   },
   {
     "name": "another release",
     "batch": {
+      "id": "BBBBBBBBBBBBBBBBBBBBBB",
       "release": {
         "content": {
           "commit": "abababababababababababababababababababab",
@@ -191,7 +239,7 @@
         "ends": 1798600000,
         "to": [
           {
-            "gateway": "ed25519:HSaQhChIqcQCzSjl2m9mpDNGHCnvupPji0oZYsVwu0Q=",
+            "gateway": "ed25519:TYCsAGKgPdsXxKxFXRipcIwy7nD4hsR9ZFR0Og6Bin0=",
             "secrets": [
               "github/bot",
               "github/you"
@@ -201,11 +249,12 @@
       },
       "asked_by": "asked by you"
     },
-    "code": "d8da4b318a996b54"
+    "code": "ec97bc3599099646"
   },
   {
     "name": "another policy",
     "batch": {
+      "id": "BBBBBBBBBBBBBBBBBBBBBB",
       "release": {
         "content": {
           "commit": "abababababababababababababababababababab",
@@ -232,7 +281,7 @@
         "ends": 1798600000,
         "to": [
           {
-            "gateway": "ed25519:HSaQhChIqcQCzSjl2m9mpDNGHCnvupPji0oZYsVwu0Q=",
+            "gateway": "ed25519:TYCsAGKgPdsXxKxFXRipcIwy7nD4hsR9ZFR0Og6Bin0=",
             "secrets": [
               "github/bot",
               "github/you"
@@ -242,11 +291,12 @@
       },
       "asked_by": "asked by you"
     },
-    "code": "188aa2d5744e0b2a"
+    "code": "963fc9a5eaa8c991"
   },
   {
     "name": "another end",
     "batch": {
+      "id": "BBBBBBBBBBBBBBBBBBBBBB",
       "release": {
         "content": {
           "commit": "abababababababababababababababababababab",
@@ -273,7 +323,7 @@
         "ends": 1798600001,
         "to": [
           {
-            "gateway": "ed25519:HSaQhChIqcQCzSjl2m9mpDNGHCnvupPji0oZYsVwu0Q=",
+            "gateway": "ed25519:TYCsAGKgPdsXxKxFXRipcIwy7nD4hsR9ZFR0Og6Bin0=",
             "secrets": [
               "github/bot",
               "github/you"
@@ -283,11 +333,12 @@
       },
       "asked_by": "asked by you"
     },
-    "code": "3d0c9847e8324068"
+    "code": "e36a527f206fbc49"
   },
   {
     "name": "another secret",
     "batch": {
+      "id": "BBBBBBBBBBBBBBBBBBBBBB",
       "release": {
         "content": {
           "commit": "abababababababababababababababababababab",
@@ -314,7 +365,7 @@
         "ends": 1798600000,
         "to": [
           {
-            "gateway": "ed25519:HSaQhChIqcQCzSjl2m9mpDNGHCnvupPji0oZYsVwu0Q=",
+            "gateway": "ed25519:TYCsAGKgPdsXxKxFXRipcIwy7nD4hsR9ZFR0Og6Bin0=",
             "secrets": [
               "github/bot"
             ]
@@ -323,6 +374,6 @@
       },
       "asked_by": "asked by you"
     },
-    "code": "173d91e0f2d5c97d"
+    "code": "c5585e2564335cb0"
   }
 ]

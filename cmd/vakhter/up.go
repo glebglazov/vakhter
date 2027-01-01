@@ -52,8 +52,11 @@ func (c *cli) up(ctx context.Context, args []string) error {
 	if len(status.Waiting) > 0 {
 		fmt.Fprintln(c.out, "A policy change waits. It has the policy files of this computer: if you changed them on another one, stop, get those first, and run vakhter up again.")
 	}
-	values, unread, err := c.readForUp(ctx, f, len(status.Waiting) > 0, *refresh)
-	if err != nil {
+	var values []control.LoadValue
+	var unread []string
+	if status.OwnerLoadRefused {
+		fmt.Fprintf(c.errOut, "! this gateway takes no secrets from 1Password: when one is new or changed, run vakhter up on %s\n", status.SecretsFrom)
+	} else if values, unread, err = c.readForUp(ctx, f, len(status.Waiting) > 0, *refresh); err != nil {
 		return err
 	}
 	offer.Values = values
@@ -91,22 +94,25 @@ func (c *cli) up(ctx context.Context, args []string) error {
 			err = errors.Join(err, b.testFlight(ctx))
 		}
 	}
+	if res.Failed != "" {
+		err = errors.Join(err, fmt.Errorf("the rest is done, and run vakhter up again for this: %s", res.Failed))
+	}
 	if n := len(unread); n > 0 {
 		err = errors.Join(err, fmt.Errorf("%d secrets were not read: see above, then run vakhter up again", n))
 	}
 	return err
 }
 
-// gatewaysBehind names the other gateways that lack a secret, and tells about
+// gatewaysBehind counts what each other gateway lacks and a lead can send, and tells about
 // each one that holds another value: nobody can say here which one is newer.
-func (c *cli) gatewaysBehind(self string, states []control.GatewayState, refresh bool) []string {
-	var out []string
+func (c *cli) gatewaysBehind(self string, states []control.GatewayState, refresh bool) map[string]int {
+	out := map[string]int{}
 	for _, g := range states {
 		same := g.SecretsSame != nil && *g.SecretsSame
 		switch {
 		case g.Name == self || g.Error != "" || same:
-		case g.NotLoaded > 0:
-			out = append(out, g.Name)
+		case g.OwnerNotLoaded > 0:
+			out[g.Name] = g.OwnerNotLoaded
 		case g.SecretsSame != nil && !refresh:
 			fmt.Fprintf(c.errOut, "! %s holds other secrets than %s: vakhter up --refresh reads each one again and sends it\n", g.Name, g.SecretsFrom)
 		}
