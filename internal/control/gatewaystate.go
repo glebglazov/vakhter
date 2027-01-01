@@ -144,7 +144,9 @@ func (s *Server) TellState(signed gatewaykey.Signed) (gatewaykey.Signed, error) 
 		return gatewaykey.Signed{}, err
 	}
 	state := s.gatewayState()
-	state.SecretsFrom, state.SecretsSame = s.compareWithSource(context.Background())
+	if msg.Secrets {
+		state.SecretsFrom, state.SecretsSame = s.compareWithSource(context.Background())
+	}
 	return s.answerGateway(msg, relayMessage{Kind: stateKind, State: &state})
 }
 
@@ -158,14 +160,14 @@ func newNonce() (string, error) {
 }
 
 // askState asks the gateway to what it runs.
-func (s *Server) askState(ctx context.Context, to string) (GatewayState, error) {
+func (s *Server) askState(ctx context.Context, to string, secrets bool) (GatewayState, error) {
 	nonce, err := newNonce()
 	if err != nil {
 		return GatewayState{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, stateWait)
 	defer cancel()
-	msg, err := s.askGateway(ctx, StatePath, relayMessage{Kind: stateAskKind, To: to, Nonce: nonce}, stateKind)
+	msg, err := s.askGateway(ctx, StatePath, relayMessage{Kind: stateAskKind, To: to, Nonce: nonce, Secrets: secrets}, stateKind)
 	if err != nil {
 		if ctx.Err() != nil {
 			return GatewayState{}, fmt.Errorf("no answer in %s", stateWait)
@@ -191,7 +193,11 @@ var errOldGateway = errors.New("its vakhter is too old to say what it runs")
 
 // prepareGateways gives the state of this gateway, and then of each other one
 // of the roster, in its order.
-func prepareGateways(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
+func prepareGateways(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
+	a, err := decode[GatewaysArgs](args)
+	if err != nil {
+		return prepared{}, err
+	}
 	return immediate(func(c *call) (any, error) {
 		out := []GatewayState{s.gatewayState()}
 		if !s.appsReady() {
@@ -203,17 +209,19 @@ func prepareGateways(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 			}
 		}
 		var wg sync.WaitGroup
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			out[0].SecretsFrom, out[0].SecretsSame = s.compareWithSource(c.ctx)
-		}()
+		if a.Secrets {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				out[0].SecretsFrom, out[0].SecretsSame = s.compareWithSource(c.ctx)
+			}()
+		}
 		for i := range out[1:] {
 			g := &out[i+1]
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				state, err := s.askState(c.ctx, g.Name)
+				state, err := s.askState(c.ctx, g.Name, a.Secrets)
 				if err != nil {
 					g.Error, g.Old = err.Error(), errors.Is(err, errOldGateway)
 					return

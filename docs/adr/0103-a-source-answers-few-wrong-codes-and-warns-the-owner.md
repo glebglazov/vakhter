@@ -14,11 +14,14 @@ A receiver asks its source if both hold the same secrets. Somebody with the gate
 
 **The warning names an attack and a bug.** vakhter cannot tell them apart. A script that runs `vakhter status` again and again while secrets differ gives the same warning.
 
+**Only `vakhter status` asks about the secrets.** `vakhter upgrade` asks each gateway for its state every 3 seconds. While secrets differ, each of these asks would be a wrong code, and the upgrade would set off the warning.
+
 **Each yes and each no writes an audit line.** Before, a right guess left no trace.
 
 ## Consequences
 
 - With weak secrets only, slow guesses still work: 10 each minute try all values of 4 digits in 17 hours. The owner gets the warning after the first 100, or at most 10 minutes.
+- With fewer than 100 guesses a day there is no warning, only audit lines. Then a value of 4 digits takes up to 101 days, when it is the only one that somebody does not know.
 - A receiver that lacks a secret gets no answer about the others. `vakhter status` already says that it lacks one.
 - Somebody with the gateway key can use up the limit, and then the status makes no claim for that receiver. The warning says why.
 - The counts are only in memory. A restart of the source starts them again, and the warnings stay.

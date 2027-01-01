@@ -387,6 +387,13 @@ type Program struct {
 	Modified bool      `json:"modified,omitempty"`
 }
 
+// GatewaysArgs asks each gateway for its state. Secrets: and if it holds the
+// secrets of its source. While they differ each such ask is a wrong code, so only
+// a person asks it, and a command that asks again and again does not.
+type GatewaysArgs struct {
+	Secrets bool `json:"secrets,omitempty"`
+}
+
 // GatewayState is what one gateway of the roster runs, as it says itself.
 // Error says why it is not known, and Old that its vakhter is too old to say.
 type GatewayState struct {

@@ -91,6 +91,28 @@ func TestTheSourceStopsGuessesAndTellsTheOwner(t *testing.T) {
 	}
 }
 
+// vakhter upgrade asks for the states every few seconds, also while the secrets
+// differ after a rotation.
+func TestAStateAskWithNoQuestionAboutSecretsSendsNoCode(t *testing.T) {
+	p := newSyncPair(t)
+	p.loadOnMac("rotated-token")
+	for _, from := range []*rig{p.mac, p.hz} {
+		for range maxWrongCodes + 2 {
+			for _, g := range result[[]GatewayState](t, from.open(from.owner, "gateways", nil)) {
+				if g.Error != "" || g.SecretsSame != nil {
+					t.Fatalf("%+v", g)
+				}
+			}
+		}
+	}
+	if n := compareLines(t, p.mac, ""); n != 0 || len(p.mac.srv.compareWarnings()) != 0 {
+		t.Errorf("%d codes, warnings %+v", n, p.mac.srv.compareWarnings())
+	}
+	if g := gatewaysSeenFrom(t, p.mac)["hetzner-workbench"]; g.SecretsSame == nil || *g.SecretsSame {
+		t.Errorf("the status does not say that they differ: %+v", g)
+	}
+}
+
 // Who knows the limit guesses more slowly.
 func TestSlowGuessesWarnToo(t *testing.T) {
 	p, pass := clockPair(t)
