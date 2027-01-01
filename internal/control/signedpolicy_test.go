@@ -203,6 +203,13 @@ func newPairedPair(t *testing.T, tweak ...func(*Config)) *pairedPair {
 	return newSignedPair(t).paired(tweak...)
 }
 
+// silenceServer lets hetzner-workbench take what comes, and send nothing.
+func (p *pairedPair) silenceServer() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.urls["macbook-tds-1"] = "https://127.0.0.1:1"
+}
+
 // paired starts both gateways and puts them on the roster of one iPhone.
 func (sp *signedPair) paired(tweak ...func(*Config)) *pairedPair {
 	t, p := sp.t, &pairedPair{signedPair: sp}
@@ -388,7 +395,7 @@ func TestTheNextVersionReplacesWhatRunsOnOneGatewayOnly(t *testing.T) {
 func TestAGatewayThatWasOffGetsTheVersionsThatItMissed(t *testing.T) {
 	p := newPairedPair(t)
 	one := p.mustApprove(1, p.next)
-	p.hz.srv.cfg.Party.Origin = "" // it sends nothing now
+	p.silenceServer()
 	third := strings.Replace(p.next, "duration: 1h", "duration: 2h", 1)
 	two := p.phone.version(2, files(p.before), one)
 	three := p.phone.version(3, files(third), two)

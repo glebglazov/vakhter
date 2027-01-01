@@ -181,7 +181,7 @@ func TestAnOfferNeedsEachFile(t *testing.T) {
 
 func TestAGatewayTakesOnlyTheFilesOfTheNewestRelease(t *testing.T) {
 	p := newPairedPair(t)
-	p.hz.srv.cfg.Party.Origin = "" // it sends nothing now
+	p.silenceServer()
 	c, files := build("one", 100)
 	send := func(msg relayMessage) (map[release.Target]int64, error) {
 		msg.From, msg.To, msg.Time = "macbook-tds-1", "hetzner-workbench", time.Now()
@@ -280,16 +280,18 @@ func TestOneReleaseRepairsASplit(t *testing.T) {
 }
 
 func TestAnAppSeesWhatAGatewayRunsAndHowTheReleaseEnded(t *testing.T) {
-	p := newPairedPair(t)
+	dir := t.TempDir()
+	p := newPairedPair(t, func(c *Config) {
+		if c.Name == "macbook-tds-1" {
+			c.Program, c.Upgrade = Program{Commit: "abc", Time: time.Unix(1798500000, 0), Modified: true}, dir
+		}
+	})
 	pull := func() *approve.ProgramState {
 		return p.phone.pull(p.macURL, p.macKey.Public(), approve.PullRequest{}).Program
 	}
-	p.mac.srv.cfg.Program = Program{Commit: "abc", Time: time.Unix(1798500000, 0), Modified: true}
 	if got := pull(); got == nil || got.Commit != "abc" || got.Time != 1798500000 || !got.Modified || got.Release != 0 || got.Upgrade != nil {
-		t.Errorf("with no upgrader: %+v", got)
+		t.Errorf("before a release: %+v", got)
 	}
-	dir := t.TempDir()
-	p.mac.srv.cfg.Upgrade = dir
 	c, files := build("one", 100)
 	p.mustRelease(1, c, files)
 	if err := os.WriteFile(filepath.Join(dir, "result.json"), []byte(`{"release":1,"outcome":"went-back","reason":"no answer","roster":1}`), 0o644); err != nil {
