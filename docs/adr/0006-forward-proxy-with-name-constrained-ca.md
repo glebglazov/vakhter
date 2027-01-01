@@ -1,5 +1,7 @@
 # CLIs reach the tool gateway as a forward proxy that opens their TLS
 
+> **Changed by [ADR 0102](0102-an-iphone-or-ipad-signs-the-ca-of-each-gateway.md):** a Mac trusts the root of an iPhone or iPad, which signs the CA of each gateway.
+
 gh, td and the New Relic CLI cannot take another API address. So they reach the tool gateway through HTTPS_PROXY, and the tool gateway opens their TLS with a certificate from the gateway CA. It then puts the secret in place of the gateway token. A tool that takes a base URL can use that instead. The gateway CA has a name constraint, so a leaked CA key cannot fake a host that is not the host of a tool.
 
 ## Consequences

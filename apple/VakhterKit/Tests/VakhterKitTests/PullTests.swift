@@ -19,6 +19,9 @@ private actor OneGateway {
     /// The tag in each pull; nil: the pull does not have the field at all.
     func waits() -> [String?] { bodies.map { b in b.index(forKey: "waits").map { "\(b[$0].value)" } } }
 
+    /// The tag of the CAs in each pull; nil: the pull does not have the field at all.
+    func cas() -> [String?] { bodies.map { $0["cas"] as? String } }
+
     private func answer(_ data: Data) throws -> (Int, Data) {
         let call = try #require(try JSONSerialization.jsonObject(with: JSONDecoder().decode(GatewayClient.SignedCall.self, from: data).payload) as? [String: Any])
         bodies.append(try #require(call["body"] as? [String: Any]))
@@ -67,5 +70,17 @@ private func request(_ rest: String = "") throws -> AppRequest {
             do { showing = Shown(try await client.pull(has: nil, showing: showing)) } catch { showing = Shown() }
         }
         #expect(await g.waits() == [nil, "now", nil, "now", nil, nil])
+    }
+
+    @Test func theTagOfTheCAsStaysUntilAFailure() async throws {
+        let new = #"{"requests":[],"cas":{"tag":"t"}}"#, same = #"{"requests":[]}"#
+        let g = OneGateway([new, same, same, nil, same, same])
+        let client = try await g.client()
+        var showing = Shown()
+        for _ in 0..<6 {
+            do { showing = Shown(try await client.pull(has: nil, showing: showing), after: showing) } catch { showing = Shown() }
+        }
+        #expect(await g.cas() == [nil, "t", "t", "t", nil, nil])
+        #expect(showing.cas == nil) // the gateway has an old vakhter now
     }
 }

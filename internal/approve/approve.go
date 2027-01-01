@@ -91,6 +91,9 @@ type Backend interface {
 	// signed with its gateway key. The backend checks the signature of the app
 	// itself.
 	SignedPolicy(m gatewaykey.Signed) error
+	// TakeCAs takes the gateway CAs that another gateway carries. An iPhone or
+	// iPad signed each one, and the backend checks that.
+	TakeCAs(m gatewaykey.Signed) error
 	// TakeRelease takes the vakhter releases that another gateway carries, signed
 	// with its gateway key, and answers which files are missing. The backend
 	// checks the signature of the iPhone or iPad itself.
@@ -176,6 +179,7 @@ func Handler(b Backend) http.Handler {
 	mux.HandleFunc("POST /relay/compare", signed(maxBody, s.b.CompareSecrets))
 	mux.HandleFunc("POST /relay/release", signed(maxRelayBody, s.b.TakeRelease))
 	mux.HandleFunc("POST /relay/release-part", signed(maxPolicyBody, s.b.TakeReleasePart))
+	mux.HandleFunc("POST /relay/cas", s.gate(onTailnet, s.relay(maxPolicyBody, s.b.TakeCAs)))
 	mux.HandleFunc("POST /relay/policy", s.gate(onTailnet, s.relay(maxPolicyBody, s.b.SignedPolicy)))
 	s.appRoutes(mux)
 	mux.Handle("GET /app.js", asset("web/app.js", "text/javascript; charset=utf-8"))

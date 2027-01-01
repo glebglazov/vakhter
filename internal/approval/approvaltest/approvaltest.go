@@ -3,6 +3,7 @@
 package approvaltest
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -41,6 +42,9 @@ func (k Key) Public() approval.PublicKey {
 	}
 	return p
 }
+
+// Signer is for a certificate, which crypto/x509 signs by itself.
+func (k Key) Signer() crypto.Signer { return k.priv }
 
 // Sign signs the JSON of body.
 func (k Key) Sign(kind approval.Kind, body any) approval.Signed {

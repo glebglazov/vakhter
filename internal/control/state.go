@@ -141,7 +141,7 @@ func (s *Server) Load(ctx context.Context) error {
 	if err := v.setWaits(s.shared.Load().files); err != nil {
 		return fmt.Errorf("write the diff of the staged policy: %w", err)
 	}
-	if s.cfg.CAWaits {
+	if s.cfg.CAWaits && s.rootCA(s.hostsOf(approved)) == nil {
 		if err := s.loadNextCA(approved); err != nil {
 			return err
 		}
@@ -234,9 +234,13 @@ func (s *Server) dropNextCA() error {
 // missing are its hosts that the CA that runs does not cover. hosts are what
 // the new CA covers: the hosts of p and of the policy that runs, so that the
 // CA on disk covers whichever of the two the next start finds. Both are nil
-// when the CA covers p, or the CA that waits does. The caller holds s.mu.
+// when the CA covers p, or the CA that waits does, or an iPhone or iPad signs
+// for the hosts. The caller holds s.mu.
 func (s *Server) caRenewal(p policy.Policy) (hosts, missing []string) {
 	need := p.OnGateway(s.cfg.Name).Hosts()
+	if s.rootCA(need) != nil {
+		return nil, nil
+	}
 	missing = s.cur.CA.Uncovered(need)
 	if next := s.nextCA.Load(); len(missing) == 0 || next != nil && len(next.Uncovered(need)) == 0 {
 		return nil, nil
@@ -313,27 +317,37 @@ func (s *Server) runningCAHosts(l *load, hosts []string) []string {
 	return hosts
 }
 
+// pickCA gives the CA that runs for hosts: l.newCA, one that an iPhone or iPad
+// signed, or the one on disk.
+func (s *Server) pickCA(hosts []string, l *load) (*gatewayca.CA, error) {
+	if l.newCA != nil {
+		return l.newCA, l.newCA.Covers(hosts)
+	}
+	ca, err := s.rootCA(hosts), error(nil)
+	switch {
+	case ca != nil: // it may cover less: then only the calls to the other hosts fail
+	case !s.haveCur:
+		return gatewayca.LoadOrCreate(s.cfg.State, s.cfg.Public, s.runningCAHosts(l, hosts))
+	default:
+		if ca, err = gatewayca.Open(s.cfg.State, s.cfg.Public); err == nil {
+			err = ca.Covers(s.runningCAHosts(l, hosts))
+		}
+	}
+	if err == nil && s.haveCur && ca.SHA1() == s.cur.CA.SHA1() {
+		ca = s.cur.CA // keeps its cache of leaves
+	}
+	return ca, err
+}
+
 // build makes the gateway state for the policy of v. It reads only the
 // references that are new, and keeps each secret that the running state holds,
 // so a change asks 1Password for nothing that is already loaded. It never
 // reads a source that the owner reads: those values come only from
 // secrets.load, so a secret of such a source that is not held is not loaded. The CA is
-// l.newCA when the change makes one, else the one on disk.
+// what pickCA gives.
 func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, error) {
 	running := v.approved
-	hosts := running.OnGateway(s.cfg.Name).Hosts()
-	var ca *gatewayca.CA
-	var err error
-	if l.newCA != nil {
-		ca, err = l.newCA, l.newCA.Covers(hosts)
-	} else if !s.haveCur {
-		ca, err = gatewayca.LoadOrCreate(s.cfg.State, s.cfg.Public, s.runningCAHosts(l, hosts))
-	} else if ca, err = gatewayca.Open(s.cfg.State, s.cfg.Public); err == nil {
-		if ca.SHA1() == s.cur.CA.SHA1() {
-			ca = s.cur.CA // keeps its cache of leaves
-		}
-		err = ca.Covers(s.runningCAHosts(l, hosts))
-	}
+	ca, err := s.pickCA(running.OnGateway(s.cfg.Name).Hosts(), l)
 	if err != nil {
 		return proxy.State{}, err
 	}
@@ -410,9 +424,27 @@ func (s *Server) commit(v *view, state proxy.State) {
 	for _, line := range v.notLoaded {
 		s.logf("secret not loaded: %s", line)
 	}
-	s.cur, s.haveCur = state, true
-	s.cfg.Gateway.Use(s.served(state))
+	s.use(state)
 	s.view.Store(v)
+}
+
+// use makes state what the gateway runs. The caller holds s.mu.
+func (s *Server) use(state proxy.State) {
+	s.cur, s.haveCur = state, true
+	s.keepCAInUse()
+	s.cfg.Gateway.Use(s.served(state))
+}
+
+// dropCoveredCA removes the CA that waits when the one that runs covers all hosts
+// of p, so nothing waits for it. The caller holds s.mu.
+func (s *Server) dropCoveredCA(p policy.Policy) {
+	if s.nextCA.Load() == nil || len(s.cur.CA.Uncovered(s.hostsOf(p))) > 0 {
+		return
+	}
+	s.nextCA.Store(nil)
+	if err := s.dropNextCA(); err != nil {
+		s.logf("remove the gateway CA that waited: %v", err)
+	}
 }
 
 // reload makes the state again from the policy on disk. Each secret that
@@ -487,6 +519,9 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles, sharedF
 			return nil, nil, fmt.Errorf("write the new gateway CA: %w", err)
 		}
 	}
+	if err := s.keepWayBack(approved, state.CA); err != nil {
+		return nil, nil, err
+	}
 	if l.nextCA != nil {
 		if err := s.keepNextCA(l.nextCA); err != nil {
 			return nil, nil, fmt.Errorf("write the gateway CA for the new hosts: %w", err)
@@ -504,13 +539,7 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles, sharedF
 		}
 	}
 	s.commit(v, state)
-	if s.nextCA.Load() != nil && len(state.CA.Uncovered(v.approved.OnGateway(s.cfg.Name).Hosts())) == 0 {
-		// The CA that runs covers all hosts, so nothing waits for the other.
-		s.nextCA.Store(nil)
-		if err := s.dropNextCA(); err != nil {
-			s.logf("remove the gateway CA that waited: %v", err)
-		}
-	}
+	s.dropCoveredCA(v.approved)
 	s.apps.wake()
 	return v, changes, nil
 }

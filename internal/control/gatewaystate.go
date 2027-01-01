@@ -13,6 +13,7 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sync"
 	"time"
 
@@ -72,6 +73,8 @@ func (s *Server) gatewayState() GatewayState {
 	}
 	waits := s.nextCA.Load() != nil
 	out.CAWaits = &waits
+	out.RootsWait = slices.ContainsFunc(s.rootStatus(), func(r RootStatus) bool { return r.State != RootTrusted })
+	out.CALacks = !waits && s.roots.lacks.Load()
 	view := s.view.Load()
 	out.NotLoaded, out.PolicyWaits = len(view.notLoaded), len(view.waiting()) > 0
 	out.PageCertEnds = s.pageCertEnds()

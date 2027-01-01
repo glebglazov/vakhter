@@ -74,6 +74,9 @@ public struct PolicyOffer: Codable, Hashable, Sendable {
     public let files: PolicyFiles
     /// What the approval also does on that gateway, in its own words.
     public let here: [String]?
+    /// The gateways that need a new CA for it. Only an iPhone or iPad signs one, so a
+    /// Mac app cannot approve this change. nil: none, or the gateway has an old vakhter.
+    public let cas: [CANeed]?
 }
 
 /// The policy of one gateway, as it says.
@@ -112,20 +115,24 @@ public struct PullAnswer: Decodable, Sendable {
     public let policy: GatewayPolicy?
     /// nil: the gateway has an old vakhter.
     public let program: ProgramState?
+    /// nil: the app has it already, or the gateway has an old vakhter.
+    public let cas: CAState?
 
-    enum CodingKeys: String, CodingKey { case roster, requests, waits, notices, noticeKey = "notice_key", welcome, policy, program }
+    enum CodingKeys: String, CodingKey { case roster, requests, waits, notices, noticeKey = "notice_key", welcome, policy, program, cas }
 }
 
 /// What an app shows of one gateway since its last pull that failed. After a
-/// failure it starts empty, and this also drops the tag of who waits: the gateway
-/// can now have an old vakhter, which refuses a pull with a field that it does not
-/// know.
+/// failure it starts empty, and this also drops the tags: the gateway can now have
+/// an old vakhter, which refuses a pull with a field that it does not know.
 public struct Shown: Sendable {
     let requests: [String] // their nonces
     let waits: String?
+    public let cas: CAState? // nil: the gateway has an old vakhter, or gave no answer yet
 
-    public init() { (requests, waits) = ([], nil) }
-    public init(_ answer: PullAnswer) { (requests, waits) = (answer.requests.map(\.nonce), answer.waits) }
+    public init() { (requests, waits, cas) = ([], nil, nil) }
+    public init(_ answer: PullAnswer, after old: Shown = Shown()) {
+        (requests, waits, cas) = (answer.requests.map(\.nonce), answer.waits, answer.cas ?? old.cas)
+    }
 }
 
 /// Where Apple delivers the notices of this app on this device.
@@ -156,6 +163,7 @@ public struct GatewayClient: Sendable {
         let ends: Int64?
         let policy: String?
         let waits: String?
+        let cas: String?
     }
 
     /// Waits until the gateway has something that the app does not show yet, or
@@ -163,7 +171,7 @@ public struct GatewayClient: Sendable {
     /// `ends` is when Apple stops this app.
     public func pull(has roster: Hash?, policy: String? = nil, showing: Shown = Shown(), ends: Date? = nil) async throws -> PullAnswer {
         let body = PullRequest(
-            roster: roster, requests: showing.requests, ends: ends.map { Int64($0.timeIntervalSince1970) }, policy: policy, waits: showing.waits)
+            roster: roster, requests: showing.requests, ends: ends.map { Int64($0.timeIntervalSince1970) }, policy: policy, waits: showing.waits, cas: showing.cas?.tag)
         guard let out: PullAnswer = try await call("/app/pull", body) else { throw Failure("The answer of the computer is empty.") }
         return out
     }
@@ -188,10 +196,34 @@ public struct GatewayClient: Sendable {
 
     /// Signs a policy change and gives it to the gateway. `nonce` names the request
     /// that it approves. nil: it is a repair, and the app brings the files.
-    public func approve(_ c: PolicyChange, nonce: String?, key: any SigningKey) async throws {
-        let signed = try await Signed.make(.policy, c.body, key: key, reason: "Approve policy version \(c.body.version) for each computer")
+    /// The same touch signs `cas`, and the gateway gets them first: it takes no policy
+    /// with a host that no CA covers.
+    public func approve(_ c: PolicyChange, with cas: CAChange? = nil, nonce: String?, key: any SigningKey) async throws {
+        let reason = "Approve policy version \(c.body.version) for each computer"
+        var signed = try Signed.draft(.policy, c.body, key: key)
+        if let cas {
+            let (sig, bundle) = try await cas.sign(with: [signed.message], key: key, reason: reason)
+            signed = signed.with(sig[0])
+            let _: Empty? = try await call("/app/cas", bundle)
+        } else {
+            signed = signed.with(try await key.sign(signed.message, reason: reason))
+        }
         let _: Empty? = try await call(
             "/app/approve", VersionApproval(signed, nonce: nonce, before: c.before, files: nonce == nil ? c.files : nil))
+    }
+
+    /// Signs the CAs of the gateways, and gives them to each of `clients`. One that takes
+    /// them is enough, for the gateways also bring them to each other.
+    public static func approve(_ c: CAChange, key: any SigningKey, at clients: [GatewayClient]) async throws {
+        let (_, bundle) = try await c.sign(key: key, reason: "Sign the certificates of each computer")
+        var taken = false, problem: any Error = Failure("No computer answers, so nothing changed. Is Tailscale on?")
+        for client in clients {
+            do {
+                let _: Empty? = try await client.call("/app/cas", bundle)
+                taken = true
+            } catch { problem = error }
+        }
+        if !taken { throw problem }
     }
 
     /// Signs a release, and gives it to the gateway that asks for it.

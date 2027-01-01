@@ -8,6 +8,16 @@ public protocol SigningKey: Sendable {
     /// Signs the SHA-256 of the message, in DER. `reason` is in the question for
     /// a finger; a key that asks for nothing does not use it.
     func sign(_ message: Data, reason: String) async throws -> Data
+    /// Signs each message, with one question for all of them.
+    func sign(_ messages: [Data], reason: String) async throws -> [Data]
+}
+
+extension SigningKey {
+    public func sign(_ messages: [Data], reason: String) async throws -> [Data] {
+        var out: [Data] = []
+        for m in messages { out.append(try await sign(m, reason: reason)) }
+        return out
+    }
 }
 
 /// A key in the Secure Enclave. The keychain holds only a reference to it, for
@@ -73,13 +83,7 @@ public struct EnclaveKey: SigningKey {
     }
 
     public func sign(_ message: Data, reason: String) async throws -> Data {
-        if let context {
-            defer { context.invalidate() } // so one touch never signs twice
-            do {
-                try await context.evaluateAccessControl(Self.access(use), operation: .useKeySign, localizedReason: reason)
-            } catch { throw Self.failure(error) }
-            return try signNow(message, reason: reason, context)
-        }
+        if let context { return try await sign([message], reason: reason, in: context)[0] }
         #if targetEnvironment(simulator)
         if use == .approve {
             try await LAContext().evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)
@@ -93,7 +97,26 @@ public struct EnclaveKey: SigningKey {
         }
     }
 
-    /// Takes a new context each time, so no answer counts twice.
+    public func sign(_ messages: [Data], reason: String) async throws -> [Data] {
+        if messages.count == 1 { return [try await sign(messages[0], reason: reason)] }
+        return try await sign(messages, reason: reason, in: context ?? LAContext())
+    }
+
+    /// Asks once, signs all messages with that answer, and ends the context, so the
+    /// answer signs nothing that came later.
+    private func sign(_ messages: [Data], reason: String, in context: LAContext) async throws -> [Data] {
+        defer { context.invalidate() }
+        do {
+            #if targetEnvironment(simulator)
+            if use == .approve { try await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) }
+            #else
+            try await context.evaluateAccessControl(Self.access(use), operation: .useKeySign, localizedReason: reason)
+            #endif
+        } catch { throw Self.failure(error) }
+        return try messages.map { try signNow($0, reason: reason, context) }
+    }
+
+    /// Takes a new context for each question, so no answer counts twice.
     private func signNow(_ message: Data, reason: String, _ context: LAContext) throws -> Data {
         if use == .approve { context.localizedReason = reason }
         guard let key = try Self.find(use, context), try Self.publicKey(of: key) == publicKey

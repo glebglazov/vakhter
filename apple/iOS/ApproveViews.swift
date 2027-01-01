@@ -21,6 +21,12 @@ struct RequestRow: View {
     private func row(_ change: Change?) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             RequestText(waiting: waiting, change: change)
+            if case .policy(let c) = change, !(waiting.request.policy?.cas ?? []).isEmpty {
+                switch Result(catching: { try model.caChange(for: waiting, c) }) {
+                case .success(let cas): if let cas { CAText(change: cas) }
+                case .failure(let e): Text(e.localizedDescription).font(.footnote).foregroundStyle(.red)
+                }
+            }
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
             ApproveButton(busy: busy, title: waiting.request.ask?.approve) {
                 (busy, error) = (true, nil)
@@ -31,6 +37,64 @@ struct RequestRow: View {
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// What the touch signs for the hosts of the tools.
+struct CAText: View {
+    let change: CAChange
+
+    var body: some View {
+        if change.root == nil {
+            Text("Makes the root certificate of this device. Then run “vakhter ca trust” once on each Mac.").font(.footnote)
+        }
+        ForEach(change.cas, id: \.gateway) { ca in
+            DisclosureGroup("Signs the certificate of \(ca.gateway) for \(ca.hosts.count == 1 ? "1 host" : "\(ca.hosts.count) hosts")") {
+                ForEach(ca.hosts, id: \.self) { Text(verbatim: $0).font(.caption.monospaced()) }
+            }
+            .font(.footnote)
+        }
+    }
+}
+
+/// Signs the root of this device and the CAs that the gateways need, when no policy
+/// change waits for them: the first time, and after another device left the list.
+struct CAView: View {
+    @Environment(PhoneModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        Form {
+            switch Result(catching: { try model.caChange() }) {
+            case .success(let change?):
+                Section("What you approve") { CAText(change: change) }
+                Section {
+                    ApproveButton(busy: busy) {
+                        (busy, error) = (true, nil)
+                        Task {
+                            do {
+                                try await model.approve(change)
+                                dismiss()
+                            } catch is CancellationError {} catch { self.error = error.localizedDescription }
+                            busy = false
+                        }
+                    }
+                } footer: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let error { Text(error).foregroundStyle(.red) }
+                        Text("A Mac uses its new certificate after “vakhter ca trust”, and a Linux computer uses it at once. Then restart the programs that run there, one time.")
+                    }
+                }
+            case .success(nil):
+                Text("Nothing is left to sign.")
+            case .failure(let e):
+                Text(e.localizedDescription).foregroundStyle(.red)
+            }
+        }
+        .navigationTitle("Certificates")
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
     }
 }
 

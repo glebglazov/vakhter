@@ -118,6 +118,10 @@ private struct RequestPage: View {
             // A program on this Mac could then give each computer a program for root.
             RequestText(waiting: waiting, change: .release(change))
             Label("Approve this on your iPhone or iPad. A Mac cannot.", systemImage: "iphone")
+        case .success(let change) where !(waiting.request.policy?.cas ?? []).isEmpty:
+            // The root of a Mac app would be trust for a key that no other Mac knows.
+            RequestText(waiting: waiting, change: change)
+            Label("This change has a new host. Approve it on your iPhone or iPad. A Mac cannot.", systemImage: "iphone")
         case .success(let change):
             ReadAndTouch(isOpen: isOpen) {
                 RequestText(waiting: waiting, change: change)

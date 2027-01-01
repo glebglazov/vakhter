@@ -345,6 +345,55 @@ func TestCATrustTrustsTheWaitingCABeforeTheGatewayUsesIt(t *testing.T) {
 	}
 }
 
+func TestCATrustTrustsARootOnlyWhenTheDeviceShowsItsCode(t *testing.T) {
+	k := &fakeKeychain{}
+	useKeychain(t, k)
+	st := control.Status{CASHA1: "OWN", Roots: []control.RootStatus{
+		{Name: "iPhone", SHA1: "A", Code: "0123456789abcdef", Cert: []byte("a"), State: control.RootWaits},
+		{Name: "old iPad", SHA1: "B", Code: "ffff", Cert: []byte("b"), State: control.RootGone},
+	}}
+	var asked []string
+	g := startFakeGateway(t, func(req control.Request) []control.Reply {
+		if req.Op == "status" {
+			return []control.Reply{result(st)}
+		}
+		asked = append(asked, req.Op+" "+string(req.Args))
+		if strings.Contains(string(req.Args), "trusted") {
+			if len(k.trusted) != 1 {
+				t.Error("the gateway uses the root before the keychain trusts it")
+			}
+			st.Roots, st.CABy, st.CASHA1 = []control.RootStatus{{Name: "iPhone", SHA1: "A", Code: "0123456789abcdef", Cert: []byte("a"), State: control.RootTrusted}}, "iPhone", "NEW"
+		}
+		return []control.Reply{result(struct{}{})}
+	})
+	trust := func(answer string) (string, error) {
+		var out bytes.Buffer
+		err := run(context.Background(), []string{"ca", "trust", "--socket", g.socket}, &cli{in: strings.NewReader(answer), out: &out, errOut: &out})
+		return out.String(), err
+	}
+	if out, err := trust("n\n"); err == nil || !strings.Contains(out, "0123 4567 89ab cdef") || len(k.trusted) != 0 || len(asked) != 0 {
+		t.Fatalf("%q %v %v %v", out, err, k.trusted, asked)
+	}
+	out, err := trust("y\n")
+	if err != nil || !slices.Equal(asked, []string{`ca.roots {"trusted":"A"}`, `ca.roots {"removed":"B"}`}) || !slices.Equal(k.removed, []string{"B"}) || !strings.Contains(out, "restart each program") {
+		t.Fatalf("%q %v %v %v", out, err, asked, k.removed)
+	}
+	if out, err := trust(""); err != nil || !strings.Contains(out, "no gateway CA waits") || len(k.trusted) != 1 {
+		t.Fatalf("%q %v", out, err)
+	}
+}
+
+func TestRunGivesProgramsTheRootsOnceThereIsOne(t *testing.T) {
+	dir := t.TempDir()
+	if got := trustFile(dir); got != filepath.Join(dir, "ca.pem") {
+		t.Errorf("%s", got)
+	}
+	os.WriteFile(filepath.Join(dir, "trust.pem"), []byte("CA"), 0o600)
+	if got := trustFile(dir); got != filepath.Join(dir, "trust.pem") {
+		t.Errorf("%s", got)
+	}
+}
+
 func TestACAThatWaitsIsLeftToCATrust(t *testing.T) {
 	k := &fakeKeychain{}
 	useKeychain(t, k)

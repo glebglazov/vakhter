@@ -84,7 +84,7 @@ public struct GatewayKey: Hashable, Sendable, Codable, CustomStringConvertible {
 }
 
 /// What a gateway signed with its gateway key.
-struct GatewaySigned: Codable {
+struct GatewaySigned: Codable, Hashable {
     let payload: Data
     let sig: Data
 }
@@ -112,10 +112,16 @@ public struct Signed: Codable, Hashable, Sendable {
 
     /// Signs with the approve key, which asks for a face or a finger each time.
     public static func make(_ kind: Kind, _ body: some Encodable, key: any SigningKey, reason: String) async throws -> Signed {
-        let body = try JSONEncoder().encode(body)
-        let draft = Signed(kind: kind, body: body, by: key.publicKey.id, sig: Data())
-        return Signed(kind: kind, body: body, by: draft.by, sig: try await key.sign(draft.message, reason: reason))
+        let draft = try draft(kind, body, key: key)
+        return draft.with(try await key.sign(draft.message, reason: reason))
     }
+
+    /// Has no signature yet, for a touch that signs more than this.
+    static func draft(_ kind: Kind, _ body: some Encodable, key: any SigningKey) throws -> Signed {
+        Signed(kind: kind, body: try JSONEncoder().encode(body), by: key.publicKey.id, sig: Data())
+    }
+
+    func with(_ sig: Data) -> Signed { Signed(kind: kind, body: body, by: by, sig: sig) }
 }
 
 /// One operation on one gateway: the body of a request approval. It has what the

@@ -87,6 +87,12 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 		if g.CAWaits != nil && *g.CAWaits {
 			news = append(news, "a new gateway CA waits, and calls to its new hosts fail: run vakhter ca trust there")
 		}
+		if g.RootsWait {
+			news = append(news, "the root of an iPhone or iPad waits: run vakhter ca trust there")
+		}
+		if g.CALacks {
+			news = append(news, "calls to new hosts fail until an iPhone or iPad signs its CA: open the vakhter app")
+		}
 		switch n := g.NotLoaded; {
 		case n == 1:
 			news = append(news, "1 secret is not loaded: run vakhter doctor there")

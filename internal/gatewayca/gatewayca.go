@@ -4,6 +4,7 @@
 package gatewayca
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -307,9 +308,66 @@ func (ca *CA) Leaf(host string) (*tls.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: parsed}
+	chain := [][]byte{der}
+	if !ca.SelfSigned() {
+		chain = append(chain, ca.cert.Raw) // the client trusts only the root above it
+	}
+	c := &tls.Certificate{Certificate: chain, PrivateKey: key, Leaf: parsed}
 	ca.leaves[host] = c
 	return c, nil
+}
+
+// TrustFile is in the public folder, beside ca.pem: that CA and the roots of the
+// iPhones and iPads that programs on this computer trust. It is there once a
+// device has a root.
+const TrustFile = "trust.pem"
+
+// SelfSigned is false for a CA that a phone root signed.
+func (ca *CA) SelfSigned() bool { return bytes.Equal(ca.cert.RawIssuer, ca.cert.RawSubject) }
+
+// Under is the CA of a certificate that a phone root signed for key. It is on no
+// disk as a CA, so Keep and CertPath are not for it.
+func Under(cert *x509.Certificate, key *ecdsa.PrivateKey) *CA {
+	return &CA{cert: cert, key: key, leaves: map[string]*tls.Certificate{}}
+}
+
+// Raw is the certificate in DER.
+func (ca *CA) Raw() []byte { return ca.cert.Raw }
+
+// LoadOrCreateKey reads a CA key, or makes one with mode 0600. The file is whole
+// or not there, for a phone signs for this key only once.
+func LoadOrCreateKey(path string) (*ecdsa.PrivateKey, error) {
+	data, err := os.ReadFile(path)
+	if err == nil {
+		b, _ := pem.Decode(data)
+		if b == nil {
+			return nil, fmt.Errorf("%s is not PEM", path)
+		}
+		key, err := x509.ParseECPrivateKey(b.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("parse %s: %w", path, err)
+		}
+		return key, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	der, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+		return nil, err
+	}
+	return key, os.Rename(tmp, path)
 }
 
 func serial() *big.Int {

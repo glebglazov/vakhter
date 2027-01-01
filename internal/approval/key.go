@@ -82,3 +82,24 @@ func (p PublicKey) verify(digest Hash, sig []byte) bool {
 	}
 	return ecdsa.VerifyASN1(pub, digest[:], sig)
 }
+
+// ECDSA gives the key in the form that crypto/x509 takes.
+func (p PublicKey) ECDSA() *ecdsa.PublicKey {
+	return &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(p.point[1:33]), Y: new(big.Int).SetBytes(p.point[33:])}
+}
+
+// PublicOf is the key in a certificate. It refuses a key that is not P-256.
+func PublicOf(key any) (PublicKey, error) {
+	k, ok := key.(*ecdsa.PublicKey)
+	if !ok {
+		return PublicKey{}, errors.New("not a P-256 key")
+	}
+	e, err := k.ECDH()
+	if err != nil || e.Curve() != ecdh.P256() {
+		return PublicKey{}, errors.New("not a P-256 key")
+	}
+	return PublicKey{[65]byte(e.Bytes())}, nil
+}
+
+// Point is the uncompressed point, 65 bytes.
+func (p PublicKey) Point() []byte { return p.point[:] }

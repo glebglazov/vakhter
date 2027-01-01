@@ -46,6 +46,8 @@ func TestCompareGateways(t *testing.T) {
 			[]string{"up to date", "old roster (version 2, the newest is 3)"}},
 		{"a gateway CA that waits", []control.GatewayState{with(func(g *control.GatewayState) { g.CAWaits = new(false) }), with(func(g *control.GatewayState) { g.CAWaits = new(true) }), good}, newer,
 			[]string{upToDate + ", no gateway CA waits)", "a new gateway CA waits", upToDate + ")"}},
+		{"a root that waits, and a CA that lacks a host", []control.GatewayState{with(func(g *control.GatewayState) { g.RootsWait = true }), with(func(g *control.GatewayState) { g.CALacks = true })}, newer,
+			[]string{"the root of an iPhone or iPad waits: run vakhter ca trust there", "calls to new hosts fail until an iPhone or iPad signs its CA"}},
 		{"secrets that are not loaded", []control.GatewayState{with(func(g *control.GatewayState) { g.NotLoaded = 1 }), with(func(g *control.GatewayState) { g.NotLoaded = 3 })}, newer,
 			[]string{"1 secret is not loaded: run vakhter doctor there", "3 secrets are not loaded: run vakhter doctor there"}},
 		{"secrets of a source", []control.GatewayState{

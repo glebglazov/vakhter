@@ -1,5 +1,7 @@
 # policy approve makes the new gateway CA under the same proof
 
+> **Changed by [ADR 0102](0102-an-iphone-or-ipad-signs-the-ca-of-each-gateway.md):** the touch on an iPhone or iPad signs the new CAs, and the gateway makes none.
+
 > **Changed by [ADR 0080](0080-a-new-gateway-ca-waits-beside-the-old-one.md):** on a Mac, the new CA waits beside the old one until `vakhter ca trust`.
 
 > **Changed by [ADR 0067](0067-the-approval-text-is-a-diff-of-the-policy-files.md)**: the text shows the new CA as the file `gateway-ca` in the diff.

@@ -16,6 +16,9 @@ import (
 const (
 	AppPull    = "/app/pull"
 	AppApprove = "/app/approve"
+	// AppCAs takes a CABundle, before the AppApprove of a policy change that
+	// needs it.
+	AppCAs = "/app/cas"
 	// AppPush takes the apns.Address of the app, from the gateway that says
 	// Notices in its PullAnswer.
 	AppPush = "/app/push"
@@ -48,6 +51,9 @@ type PullRequest struct {
 	// Waits is the Waits of the last PullAnswer from this gateway. Empty: that
 	// answer had none, or the app is an old one.
 	Waits string `json:"waits,omitempty"`
+	// CAs is the tag of the newest AppCAs state that the app got from this
+	// gateway; empty: none yet, or the gateway is an old one.
+	CAs string `json:"cas,omitempty"`
 }
 
 // PullAnswer is what the app must show now.
@@ -67,8 +73,32 @@ type PullAnswer struct {
 	Welcome *approval.MacWelcome `json:"welcome,omitempty"`
 	// Policy is nil when the app has it already.
 	Policy *AppPolicy `json:"policy,omitempty"`
+	// CAs is nil when the app has it already, and from an old vakhter.
+	CAs *CAState `json:"cas,omitempty"`
 	// Program is nil only from an old vakhter.
 	Program *ProgramState `json:"program,omitempty"`
+}
+
+// CAState is what an iPhone or iPad needs to sign the gateway CAs.
+type CAState struct {
+	Tag   string   `json:"tag"`             // changes with the rest
+	Roots [][]byte `json:"roots,omitempty"` // DER; the app finds its own by its key
+	Needs []CANeed `json:"needs,omitempty"` // for the policy that runs
+}
+
+// CANeed is a gateway with no CA for all of its hosts, or one that ends soon.
+type CANeed struct {
+	Gateway string `json:"gateway"`
+	// Key is what the gateway said about its CA key, signed with its gateway key,
+	// so that another gateway can ask for one that is off.
+	Key   gatewaykey.Signed `json:"key"`
+	Hosts []string          `json:"hosts"` // all that the CA must cover
+}
+
+// CABundle is what an iPhone or iPad signed.
+type CABundle struct {
+	Roots [][]byte `json:"roots,omitempty"` // DER
+	CAs   [][]byte `json:"cas,omitempty"`   // DER
 }
 
 // ProgramState is what a gateway runs, as it says itself.
@@ -108,6 +138,9 @@ type PolicyOffer struct {
 	// Here is what the approval also does on this gateway, and who asked, in
 	// the words of the gateway.
 	Here []string `json:"here,omitempty"`
+	// CAs are the gateways that need a new CA for this change, once an iPhone or
+	// iPad has a root. A gateway then takes no approval before it has them.
+	CAs []CANeed `json:"cas,omitempty"`
 }
 
 // ReleaseOffer is a vakhter release that waits.
@@ -241,9 +274,9 @@ type AppBackend interface {
 // itself by its signature. A refusal is a 403 with no detail.
 func (s *server) appRoutes(mux *http.ServeMux) {
 	b := s.b
-	for _, route := range []string{AppPull, AppApprove, AppPush, AppNoticeKey, AppWelcome, AppHistory, AppOpen, AppClose} {
+	for _, route := range []string{AppPull, AppApprove, AppCAs, AppPush, AppNoticeKey, AppWelcome, AppHistory, AppOpen, AppClose} {
 		limit := int64(maxRelayBody)
-		if route == AppApprove {
+		if route == AppApprove || route == AppCAs {
 			limit = maxPolicyBody
 		}
 		mux.HandleFunc("POST "+route, s.gate(onTailnet, answer(limit, func(ctx context.Context, c approval.SignedCall) (gatewaykey.Signed, error) {

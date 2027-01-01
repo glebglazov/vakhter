@@ -52,6 +52,8 @@ type prepared struct {
 //	             waits, or with RemovalsNow takes rights away)
 //	ca.trust     no proof: it starts to use the CA that a proof let the gateway
 //	             make, and that CA covers the hosts of approved policies only
+//	ca.roots     no proof, as ca.trust: it only says which roots of the iPhones and
+//	             iPads the keychain of this Mac trusts
 //	token.issue  a proof for a human caller, none for an agent
 //	intent.register no proof: it takes a valid gateway token, and an intent
 //	             only adds text to the approval requests of that token
@@ -97,6 +99,7 @@ var ops = map[string]op{
 	"approval.test":   {prepare: prepareApprovalTest, onTrial: true},
 	"ca.renew":        {prepare: prepareCARenew},
 	"ca.trust":        {prepare: prepareCATrust},
+	"ca.roots":        {prepare: prepareCARoots},
 	"proof.enroll":    {prepare: prepareProofEnroll},
 	"proof.confirm":   {prepare: prepareProofConfirm},
 	"proof.remove":    {prepare: prepareProofRemove},
@@ -149,6 +152,10 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		if ca := s.nextCA.Load(); ca != nil {
 			next = &NextCA{CertPath: ca.CertPath(), SHA1: ca.SHA1(), Hosts: s.cur.CA.Uncovered(ca.Hosts())}
 		}
+		var lacks []string
+		if next == nil {
+			lacks = s.cur.CA.Uncovered(s.hostsOf(v.approved))
+		}
 		s.mu.Unlock()
 		devices, err := s.approvers.Load()
 		if err != nil {
@@ -169,7 +176,7 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 			NoticeHub: hub, NoticeHubLast: s.hub.get(hub), NoticesFor: s.noticesFor(), Apple: s.apple.status(s.rosterNow()),
 			Name: s.cfg.Name, GatewayKey: s.key.Public().String(), PasskeyAddress: s.cfg.Party.ID,
 			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", PageAddress: strings.TrimPrefix(s.cfg.Party.Origin, "https://"), Passkeys: usable, Devices: len(devices), OtherAddress: otherAddress, Notices: s.Notices(),
-			Waiting: v.waiting(), PolicyVersion: s.policyVersion(), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha, NextCA: next,
+			Waiting: v.waiting(), PolicyVersion: s.policyVersion(), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha, NextCA: next, CALacks: lacks, CABy: s.caBy(), Roots: s.rootStatus(),
 			BinarySHA256: s.cfg.BinarySHA256, Roster: s.rosterStatus(),
 		}, nil
 	})
@@ -386,7 +393,11 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 	if v.runsStaged() && !s.appsReady() {
 		return prepared{}, errors.New("these files run here already, and only the vakhter app approves them for the other gateways: sudo vakhter reset changes this gateway to the app")
 	}
-	offer := &approve.PolicyOffer{Files: captured, Here: here}
+	needs, err := s.caNeeds(captured, base)
+	if err != nil {
+		return prepared{}, err
+	}
+	offer := &approve.PolicyOffer{Files: captured, Here: here, CAs: needs}
 	return prepared{text: strings.Join(lines, "\n"), offer: offer, run: func(c *call) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -468,8 +479,11 @@ func prepareCARenew(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 	s.mu.Lock()
 	v := s.view.Load()
 	hosts := s.hostsOf(v.approved, v.staged)
-	old := s.caNow()
+	old, signed := s.caNow(), !s.cur.CA.SelfSigned()
 	s.mu.Unlock()
+	if signed {
+		return prepared{}, errors.New("an iPhone or iPad signed the gateway CA, so the app makes the next one")
+	}
 	text := strings.Join(append([]string{"ca renew"}, fileDiff(caFile, old, caText(madeAfterTheTap, hosts))...), "\n")
 	return prepared{text: text, run: func(c *call) (any, error) {
 		s.mu.Lock()

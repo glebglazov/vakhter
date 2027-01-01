@@ -208,6 +208,31 @@ type CATrustArgs struct {
 	SHA1 string `json:"sha1"`
 }
 
+// RootStatus is the root of an iPhone or iPad. This gateway uses a CA under it
+// only once the keychain of its Mac trusts it; on Linux, at once.
+type RootStatus struct {
+	Name  string    `json:"name"` // of the device
+	SHA1  string    `json:"sha1"`
+	Code  string    `json:"code"` // the device shows the same
+	Cert  []byte    `json:"cert"` // DER
+	State RootState `json:"state"`
+}
+
+type RootState string
+
+const (
+	RootWaits   RootState = "waits"   // for vakhter ca trust
+	RootTrusted RootState = "trusted" // or the gateway runs on Linux
+	// RootGone: trusted here, and its device is not on the roster any more.
+	RootGone RootState = "gone"
+)
+
+// CARootsArgs says what the owner did in the keychain with one root.
+type CARootsArgs struct {
+	Trusted string `json:"trusted,omitempty"` // SHA-1
+	Removed string `json:"removed,omitempty"` // SHA-1
+}
+
 type EnrollArgs struct {
 	Name string `json:"name,omitempty"`
 }
@@ -332,6 +357,11 @@ type Status struct {
 	NotLoaded      []string      `json:"not_loaded,omitempty"` // secrets that did not load
 	CASHA1         string        `json:"ca_sha1"`
 	NextCA         *NextCA       `json:"next_ca,omitempty"` // nil: none waits
+	// CABy is the iPhone or iPad that signed the CA that runs; empty: the gateway
+	// made it itself. CALacks are the hosts that no CA covers yet.
+	CABy    string       `json:"ca_by,omitempty"`
+	CALacks []string     `json:"ca_lacks,omitempty"`
+	Roots   []RootStatus `json:"roots,omitempty"`
 	// NotLoadedSources maps the name of each source with a secret that did
 	// not load ("" is the default source) to the lines for its secrets.
 	NotLoadedSources map[string][]string `json:"not_loaded_sources,omitempty"`
@@ -371,6 +401,10 @@ type GatewayState struct {
 	// runs vakhter ca trust. The state does not name the hosts. nil: an older
 	// vakhter, which does not say.
 	CAWaits *bool `json:"ca_waits,omitempty"`
+	// RootsWait: its owner must run vakhter ca trust for the root of an iPhone or
+	// iPad. CALacks: calls fail there until an iPhone or iPad signs its CA.
+	RootsWait bool `json:"roots_wait,omitempty"`
+	CALacks   bool `json:"ca_lacks,omitempty"`
 	// The state gives the number of secrets and does not name them. Like
 	// PolicyWaits and PageCertEnds, it is absent when all is well and from an older vakhter.
 	NotLoaded int `json:"not_loaded,omitempty"`

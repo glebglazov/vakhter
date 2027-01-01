@@ -121,7 +121,9 @@ standard library: `gopkg.in/yaml.v3`.
   host that the CA does not cover, `policy approve` makes a new CA under the
   same proof, and its text says so (ADR 0063). A shared version does the same on
   each other gateway. On a Mac, that CA waits in `next-ca/` beside the old one
-  until `vakhter ca trust` (ADR 0080). `vakhter ca renew` makes a new CA on its own, with a
+  until `vakhter ca trust` (ADR 0080). Once an iPhone or iPad on the roster
+  signs the CAs, its touch makes them for each gateway, and this CA stays only
+  for an older vakhter (ADR 0102). `vakhter ca renew` makes a new CA on its own, with a
   proof, for the hosts of the policy and of the staged policy. Both move the
   old CA to `old-ca/<SHA-1>/` and write `public/ca.pem` only after the new
   gateway state builds. The CLI trusts the new CA in the login keychain (macOS

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/glebglazov/vakhter/internal/gatewayca"
 	"github.com/glebglazov/vakhter/internal/runenv"
 )
 
@@ -61,6 +62,16 @@ func defaultGatewayOpts() gatewayOpts {
 	}
 }
 
+// trustFile is what programs trust besides the public roots: the gateway CA, and
+// with it the roots of the iPhones and iPads once there is one.
+func trustFile(public string) string {
+	path := filepath.Join(public, gatewayca.TrustFile)
+	if _, err := os.Stat(path); err != nil {
+		return filepath.Join(public, runenv.CAFile)
+	}
+	return path
+}
+
 // execThroughGateway replaces the process with cmd, run with its token
 // references filled and its HTTPS sent through the gateway. path is the
 // executable to run; empty means look cmd[0] up on PATH. It returns only when
@@ -71,7 +82,7 @@ func execThroughGateway(ctx context.Context, o gatewayOpts, path string, cmd []s
 	}
 	opts := runenv.Options{
 		Proxy:      o.proxy,
-		CAPath:     filepath.Join(o.public, runenv.CAFile),
+		CAPath:     trustFile(o.public),
 		BundlePath: filepath.Join(o.home, runenv.BundleFile),
 	}
 	// A Claude Code agent runs as the caller coding, with a token of its own for
