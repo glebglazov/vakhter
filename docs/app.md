@@ -511,7 +511,8 @@ on the device is enough ([ADR 0102](adr/0102-an-iphone-or-ipad-signs-the-ca-of-e
    ```
 
    It shows a code for each device. Compare it with the code under **Devices
-   that approve** in the app on that device. Say yes only if they are the same.
+   that approve** in the app on that device. Type `y` only if they are the same.
+   `n` skips that device and goes on to the next one.
    macOS then asks you to trust it.
 4. Restart the programs that `vakhter run` started, such as each agent session, on
    each computer. This is the last restart for a new host.
