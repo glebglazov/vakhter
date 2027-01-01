@@ -1,5 +1,7 @@
 # A new gateway CA waits beside the old one
 
+> **Changed by [ADR 0102](0102-an-iphone-or-ipad-signs-the-ca-of-each-gateway.md):** once an iPhone or iPad signs the CAs, a new host makes no CA that waits.
+
 > **Changes [ADR 0063](0063-policy-approve-makes-the-new-gateway-ca-under-the-same-proof.md):** on a Mac, the approval makes the new CA and does not start to use it.
 
 A new host needs a new CA, and a Mac trusts it only when its owner answers the keychain there. A policy now changes every gateway with one approval, and some of them have no owner in front of them. With the old rule, every call through such a Mac failed until somebody came.

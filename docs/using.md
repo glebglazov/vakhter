@@ -355,9 +355,14 @@ that carries the secret, and its `secrets`. A host is in one tool only.
 [Getting started, step 11](getting-started.md#11-add-a-tool-with-a-new-host-you-phone-1)
 shows a full example.
 
-The gateway CA signs only for the hosts of the policy. When the new host is
-not in the CA, the approval makes a new CA beside the old one. On Linux it works
-at once. On a Mac, run this on each Mac:
+The gateway CA signs only for the hosts of the policy. Your iPhone or iPad signs
+a new CA for each computer, with the same touch that approves the policy. Each
+Mac must trust the device first, one time
+([Sign the gateway CAs with your iPhone or iPad](app.md#sign-the-gateway-cas-with-your-iphone-or-ipad)).
+Then a new host needs no command and no restart.
+
+If no device signs the CAs yet, the approval makes a new CA beside the old one. On
+Linux it works at once. On a Mac, run this on each Mac:
 
 ```sh
 vakhter ca trust

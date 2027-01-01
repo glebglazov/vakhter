@@ -478,6 +478,11 @@ gateway CA that runs: run `vakhter doctor` on that Mac for this.
 The app shows the version of each computer too, under **Computers**, and says
 when the last release did not start there.
 
+To go back to a version before your iPhone signed the gateway CAs, install that
+version. It uses the CA that the computer made itself, which your Mac still
+trusts. Then run `vakhter ca trust` on a Mac when `vakhter status` there says that a
+new CA waits, and restart the programs that `vakhter run` started.
+
 To go back to a version that has no policy in the app:
 
 1. Run `sudo vakhter reset` on each gateway and choose a passkey, because the old
@@ -489,6 +494,44 @@ To go back to a version that has no policy in the app:
    that does not cover the policy, the old version does not start.
 4. Install the old version.
 5. For Touch ID on the Mac, run `vakhter proof enroll --touch-id` again.
+
+## Sign the gateway CAs with your iPhone or iPad
+
+Programs trust the gateway CA. Before a device signs it, each new host in the
+policy needs `vakhter ca trust` on each Mac. After these steps, your approval
+on the device is enough ([ADR 0102](adr/0102-an-iphone-or-ipad-signs-the-ca-of-each-gateway.md)).
+
+1. Update each computer, and then the app on each iPhone and iPad.
+2. In the app on the iPhone, press **Sign the certificates** and approve. Do the
+   same on the iPad. Then you can lose one of them and go on with the other.
+3. On each Mac, run:
+
+   ```sh
+   vakhter ca trust
+   ```
+
+   It shows a code for each device. Compare it with the code under **Devices
+   that approve** in the app on that device. Say yes only if they are the same.
+   macOS then asks you to trust it.
+4. Restart the programs that `vakhter run` started, such as each agent session, on
+   each computer. This is the last restart for a new host.
+
+A Linux computer needs no `vakhter ca trust`. It uses the new CA at once, so do step 4
+there after step 2.
+
+Approve a policy with a new host on the iPhone or iPad. The Mac app shows it and
+cannot approve it. When a computer needs a new CA for another reason, the app shows
+**Certificates** on its first page.
+
+If you lose the iPhone:
+
+1. On the iPad, take the iPhone off the list.
+2. On the iPad, press **Sign the certificates** and approve.
+3. On each Mac, run `vakhter ca trust`. It removes the root of the iPhone.
+   `vakhter status` and `vakhter doctor` tell you until you do this.
+
+A new face or finger on a device ends its keys. Add the device to the list again, and do the
+first steps again for it.
 
 ## Test the app
 

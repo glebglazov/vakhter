@@ -45,7 +45,7 @@ const usage = `usage:
   vakhter token issue --as NAME [--ttl 12h] | token list | token revoke (--as NAME | ID...)
   vakhter policy show [--as CALLER] | policy stage [--removals-now] [DIR] | policy approve   (nothing applies before the approval; --removals-now applies what the files take away on this gateway at once)
   vakhter approval test   (asks for an approval that changes nothing, to try your devices)
-  vakhter ca renew | ca trust   (trust starts to use the gateway CA that a policy with new hosts made)
+  vakhter ca renew | ca trust   (trust asks about the root of each iPhone and iPad, or starts to use the gateway CA that waits)
   vakhter proof enroll [--name NAME] | proof remove REF | proof list   (only for a gateway that approves with passkeys and not with the app)
   vakhter proof device add --name NAME | proof device remove NAME | proof device list   (the addresses that a passkey may approve from)
   vakhter proof export [--name NAME] | proof import [FILE]   (export prints the public half of each passkey; import on another gateway of the same passkey address reads it)

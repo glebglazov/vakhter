@@ -210,8 +210,15 @@ The number of the policy that runs on a gateway: the one of the newest shared ve
 _Avoid_: revision, serial, generation
 
 **Waiting CA**:
-A gateway CA for new hosts that a Mac does not trust yet. It lies beside the one that signs, and `vakhter ca trust` starts to use it (ADR 0080).
+A gateway CA for new hosts that a Mac does not trust yet. It lies beside the one that signs, and `vakhter ca trust` starts to use it (ADR 0080). There is none once a phone root signs the CAs.
 _Avoid_: next CA, pending CA
+
+**Phone root**:
+The root certificate of an iPhone or iPad on the roster: its approve key in a certificate of its own. It signs one CA for each gateway, and a Mac trusts it once with `vakhter ca trust` (ADR 0102).
+_Avoid_: master CA, root CA
+
+**CA key**:
+The key of the gateway CA that a phone root signs. Each gateway makes its own, and tells the others the public half in advance, signed with its gateway key.
 
 **Control socket**:
 The Unix socket of the tool gateway. The CLI asks it to stage the policy, issue a gateway token, renew the gateway CA and the like. It answers only its owner and root.
@@ -233,7 +240,7 @@ One vakhter app on one device of the owner, with two keys of its own: the approv
 _Avoid_: signer device, authenticator, client
 
 **Approve key**:
-The P-256 key in the secure chip of an approver's device that signs an approval, after a face or a finger each time. The roster lists its public half.
+The P-256 key in the secure chip of an approver's device that signs an approval, after a face or a finger each time. On an iPhone or iPad it also signs the gateway CAs. The roster lists its public half.
 _Avoid_: signing key, device key
 
 **Read key**:
@@ -376,5 +383,5 @@ How each request to the owner ended on one gateway: approved, expired or cancell
 _Avoid_: approval log, activity
 
 **Gateway CA**:
-The certificate authority of one tool gateway. It can sign certificates only for the hosts of the tools, so that the tool gateway can open the TLS of a caller.
+The certificate authority of one tool gateway. It can sign certificates only for the hosts of the tools, so that the tool gateway can open the TLS of a caller. A phone root signs it; before there is one, the tool gateway makes it itself.
 _Avoid_: root cert, MITM CA

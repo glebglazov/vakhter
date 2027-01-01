@@ -492,7 +492,7 @@ func (c *cli) trustRoots(ctx context.Context, f socketFlags, st control.Status) 
 		if r.State == control.RootTrusted && userKeychain.Verify(path) == nil {
 			continue
 		}
-		fmt.Fprintf(c.errOut, "%s signs the gateway CAs. The vakhter app on it shows a code under Devices.\nDoes it show %s? [y/N] ", r.Name, groupCode(r.Code))
+		fmt.Fprintf(c.errOut, "%s signs the gateway CAs. The vakhter app on it shows a code under “Devices that approve”.\nDoes it show %s? [y/N] ", r.Name, groupCode(r.Code))
 		if !c.saysYes() {
 			return asked, fmt.Errorf("the root of %s is not trusted", r.Name)
 		}

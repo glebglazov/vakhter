@@ -108,7 +108,7 @@ puts a new vakhter there when an iPhone or iPad on the roster signed the
 | Load the secrets with `read_by: gateway` | You approved the policy that names them, and the gateway has its own secret zero |
 | Read the status, the policy, the lists and the audit log | They show no secret and no token |
 | `vakhter secrets sync` | It only makes the other gateways ask for their secrets, and you approve each send. The command refuses an agent. A program that speaks to the socket directly can still make a request appear in the app. |
-| `vakhter ca trust` | The new CA covers only the hosts of policies that you approved. macOS asks you too. |
+| `vakhter ca trust` | It starts only a CA for the hosts of policies that you approved. For the root of an iPhone or iPad, you compare a code with the one in the app on that device. macOS asks you too. |
 
 ### What gateways do with each other
 
@@ -144,7 +144,7 @@ on it could use such a right. Gateways only bring things to each other:
 | You trust | Because | Make it stronger |
 |---|---|---|
 | Root on each gateway | It can read the memory of the gateway, and change its program. | Keep `gateways:` lists short. Do not give agents `sudo`. |
-| Each iPhone and iPad on the roster | It approves requests and the policy on every gateway, it changes the roster, and it can sign a program that runs as root on every computer. | Have two, so that you can remove a lost one. |
+| Each iPhone and iPad on the roster | It approves requests and the policy on every gateway, it changes the roster, and it can sign a program that runs as root on every computer. Each Mac also trusts its root certificate, which has no limit of hosts. The app signs only a CA for the hosts of your policy. | Have two, so that you can remove a lost one. |
 | Each Mac app on the roster | It approves requests and the policy on every gateway. It cannot change the roster. | Read [the Apple certificate](#the-apple-certificate-on-a-mac-with-agents). |
 | Your Apple signing certificate | A program with your signature can pass for the vakhter app. | See the same section. |
 | The place of your passkey | Who has it, and one of your approver devices, can approve on each gateway where it is enrolled, one by one. | Use a hardware security key, or a store that is not open on your gateways. |
@@ -293,7 +293,8 @@ until it is on again. `vakhter doctor` shows the versions of a gateway.
 A thief who can still unlock a removed iPhone can use this on purpose. A
 gateway that has not heard of the removal still accepts that iPhone, also for
 a new version of the roster. So make sure that each gateway hears of the
-removal, or run `sudo vakhter reset` on the one that did not.
+removal, or run `sudo vakhter reset` on the one that did not. Each Mac also trusts
+the root certificate of that iPhone until you run `vakhter ca trust` there.
 
 ## Checklist
 
@@ -330,7 +331,7 @@ taken over, the text can be false.
 |---|---|---|
 | An agent, or a program that runs as you | Use your grants on that machine. Stage a policy. With an Apple certificate that has no protection, ask for your finger with false words. With such a touch, approve what it asked for. | Read a secret from the gateway. Approve before you gave a touch. |
 | A gateway token | Use the grants of its caller on that machine, until you revoke the token or it ends. The token of an agent session does not end while it is in use. | Use it from another machine, because the proxy listens on loopback only. AWS keys that it got do work there, until their `duration` ends. |
-| Root on a server | Read its loaded secrets, those that it holds for another gateway, and its secret zero. Change what its own gateway does. Show you false words for a request. | Change the roster, or the policy of another gateway |
+| Root on a server | Read its loaded secrets, those that it holds for another gateway, and its secret zero. Change what its own gateway does. Show you false words for a request. With its gateway CA, open the calls of your other computers to the hosts of its tools, if it also controls the network between them. | Change the roster, or the policy of another gateway |
 | Root on a gateway that sends secrets to others | All that root on that machine can. Put false values into a send that you approve. Fill a secret that another gateway misses, with no approval. | Replace a loaded secret on another gateway with no approval. Send a secret that the policy does not grant there. |
 | Root on a Mac with the Mac app | The same. With one touch that it tricks from you, change the policy of **every** gateway. | Do that with no touch. Change the roster. |
 | Your iPhone or iPad, locked | Nothing more than any lost phone | Approve: the key needs your face or finger |

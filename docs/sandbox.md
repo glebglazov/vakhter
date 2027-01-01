@@ -40,8 +40,8 @@ run in them. `one` and `two` are the vakhter of each gateway:
   `VAKHTER_REASON`, `VAKHTER_LABEL` and `VAKHTER_LABEL_COMMAND` count here too.
 - `one policy stage DIR` and `one policy approve` change the policy of both
   gateways, with your approval in the app. `one policy show` shows it.
-- `one ca trust` starts to use the CA for a new host. It never touches your
-  keychain.
+- `one ca trust` starts to trust the root of a simulator, or to use the CA for a
+  new host. It never touches your keychain.
 - `one status`, `one token list` and `one audit` work too.
 - `two` is the notice hub. Pair it too, and the simulator shows a notice for
   each request while the app is closed. The sandbox plays Apple and prints each
