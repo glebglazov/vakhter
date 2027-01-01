@@ -134,8 +134,11 @@ gateways:
   server: {key: "ed25519:…"}
 ```
 
-- Run `vakhter secrets load` on each lead gateway. It reads the secrets of all the
-  gateways, and uses only its own for calls.
+- Run `vakhter secrets load --refresh` on each lead gateway before the first sync,
+  also when it has its secrets already. It reads the secrets of all the gateways,
+  and uses only its own for calls. Secrets from before the role have no load time,
+  so an old value could replace a new one.
+- Keep the clock of each lead gateway right. The newest load time wins.
 - A gateway that misses secrets asks one lead gateway, and the next one when that
   one does not answer. You approve in the vakhter app.
 - Your app signs the names of the secrets, who gets them, and an end time. The
