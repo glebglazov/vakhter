@@ -41,7 +41,7 @@ func TestCompareGateways(t *testing.T) {
 		{"a split policy", []control.GatewayState{good, with(func(g *control.GatewayState) { g.PolicyFiles = "other" })}, newer,
 			[]string{"another policy with the same version 5", "another policy with the same version 5"}},
 		{"changes on one gateway", []control.GatewayState{good, with(func(g *control.GatewayState) { g.PolicyLocal = true })}, newer,
-			[]string{"up to date", "policy changes that run only there"}},
+			[]string{"up to date", "policy changes that run only there, on top of version 5; the rest is up to date (commit bbbbbbb"}},
 		{"an old roster", []control.GatewayState{good, with(func(g *control.GatewayState) { g.Roster, g.RosterHash = 2, "r2" })}, newer,
 			[]string{"up to date", "old roster (version 2, the newest is 3)"}},
 		{"a gateway CA that waits", []control.GatewayState{with(func(g *control.GatewayState) { g.CAWaits = new(false) }), with(func(g *control.GatewayState) { g.CAWaits = new(true) }), good}, newer,
@@ -66,6 +66,16 @@ func TestCompareGateways(t *testing.T) {
 			[]string{"up to date", "the approval certificate ends in 9 days: run sudo vakhter doctor --fix there", "the approval certificate ended: run sudo"}},
 		{"two problems", []control.GatewayState{with(func(g *control.GatewayState) { g.NotLoaded, g.PolicyWaits = 2, true })}, newer,
 			[]string{"2 secrets are not loaded: run vakhter doctor there; a policy change waits"}},
+		{"a problem does not hide what is fine", []control.GatewayState{
+			with(func(g *control.GatewayState) { g.CAWaits, g.RootsWait = new(true), true }),
+			with(func(g *control.GatewayState) { g.CAWaits, g.Program = new(false), old }),
+			with(func(g *control.GatewayState) {
+				g.Policy, g.PolicyFiles, g.SecretsFrom, g.SecretsSame = 4, "p4", "mac", new(true)
+			})}, newer,
+			[]string{
+				"a new gateway CA waits, and calls to its new hosts fail: run vakhter ca trust there; the root of an iPhone or iPad waits: run vakhter ca trust there; the rest is " + upToDate + ")",
+				"old program (commit aaaaaaa of " + old.Time.Local().Format(time.DateTime) + ", the newest is commit bbbbbbb of " + newer.Time.Local().Format(time.DateTime) + "); the rest is up to date (policy version 5, no gateway CA waits)",
+				"old policy (version 4, the newest is 5); the rest is up to date (commit bbbbbbb of " + newer.Time.Local().Format(time.DateTime) + ", secrets in sync with mac)"}},
 		{"no answer", []control.GatewayState{good, {Error: "no answer in 5s"}, {Error: "too old", Old: true}}, newer,
 			[]string{"up to date", "unknown: no answer in 5s", "old program: too old"}},
 	} {

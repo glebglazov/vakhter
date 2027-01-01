@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -58,7 +57,8 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 			}
 			continue
 		}
-		var news []string
+		// good is what is fine, so that one problem does not hide it.
+		var news, good []string
 		switch p := g.Program; {
 		case p.Commit == "":
 			news = append(news, "a program with no commit in it, so nobody can tell its age: build it in the main checkout of the repository")
@@ -68,15 +68,19 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 			news = append(news, "old program ("+programLine(p)+", the newest is "+programLine(newest)+")")
 		case p.Commit != newest.Commit && newest.Commit != "" && !newest.Modified:
 			news = append(news, "another program ("+programLine(p)+")")
+		default:
+			good = append(good, programLine(p))
 		}
 		switch {
 		case g.Policy < top.Policy:
 			news = append(news, fmt.Sprintf("old policy (version %d, the newest is %d)", g.Policy, top.Policy))
 		case policySplit:
 			news = append(news, fmt.Sprintf("another policy with the same version %d as a different gateway: repair it in the vakhter app", g.Policy))
+		case !g.PolicyLocal:
+			good = append(good, fmt.Sprintf("policy version %d", g.Policy))
 		}
 		if g.PolicyLocal {
-			news = append(news, "policy changes that run only there")
+			news = append(news, fmt.Sprintf("policy changes that run only there, on top of version %d", g.Policy))
 		}
 		switch {
 		case g.Roster < top.Roster:
@@ -118,14 +122,21 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 			news = append(news, "the approval certificate "+ends+": run "+doctorFixCommand+" there")
 		}
 		news = append(news, upgraderNews(g)...)
-		good := fmt.Sprintf("%s, policy version %d", programLine(g.Program), g.Policy)
-		if g.CAWaits != nil {
-			good += ", no gateway CA waits"
+		if g.CAWaits != nil && !*g.CAWaits && !g.RootsWait && !g.CALacks {
+			good = append(good, "no gateway CA waits")
 		}
-		if g.SecretsSame != nil {
-			good += ", secrets in sync with " + g.SecretsFrom
+		if g.SecretsSame != nil && *g.SecretsSame {
+			good = append(good, "secrets in sync with "+g.SecretsFrom)
 		}
-		out[i] = cmp.Or(strings.Join(news, "; "), "up to date ("+good+")")
+		fine := "up to date (" + strings.Join(good, ", ") + ")"
+		switch {
+		case len(news) == 0:
+			out[i] = fine
+		case len(good) == 0:
+			out[i] = strings.Join(news, "; ")
+		default:
+			out[i] = strings.Join(news, "; ") + "; the rest is " + fine
+		}
 	}
 	return out
 }
