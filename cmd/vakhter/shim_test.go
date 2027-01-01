@@ -292,14 +292,20 @@ func TestShimsSyncRejectsBadNames(t *testing.T) {
 // saw, and the exit code.
 func agentShimRun(t *testing.T, w *shimWorld, socket bool, env ...string) (path string, saw []string, code int) {
 	t.Helper()
+	return harnessShimRun(t, w, "claude", socket, env...)
+}
+
+// harnessShimRun is agentShimRun for the harness called name.
+func harnessShimRun(t *testing.T, w *shimWorld, name string, socket bool, env ...string) (path string, saw []string, code int) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	agents := agentShimsDir(install.OwnerDataDir(home))
 	os.MkdirAll(agents, 0o755)
-	w.shim(t, agents, "claude")
+	w.shim(t, agents, name)
 	other := t.TempDir()
-	w.shim(t, other, "claude")
-	w.file(t, filepath.Join(w.bin, "claude"))
+	w.shim(t, other, name)
+	w.file(t, filepath.Join(w.bin, name))
 	t.Setenv("PATH", strings.Join([]string{agents, other, w.bin}, ":"))
 	for _, v := range []string{"VAKHTER_TOKEN=vkt_owner", "VAKHTER_SESSION=", agentShimDepth + "="} {
 		k, val, _ := strings.Cut(v, "=")
@@ -322,14 +328,14 @@ func agentShimRun(t *testing.T, w *shimWorld, socket bool, env ...string) (path 
 	}
 	t.Setenv("VAKHTER_SOCKET", sock)
 	oldArgs, oldExec, oldGW := os.Args, execCommand, throughGateway
-	os.Args = []string{"claude"} // a shell gives the bare name
+	os.Args = []string{name} // a shell gives the bare name
 	execCommand = func(p string, _, e []string) error { path, saw = p, e; return nil }
 	throughGateway = func(_ context.Context, _ gatewayOpts, p string, _ []string) error {
 		path, saw = p, append([]string{"through the gateway"}, os.Environ()...)
 		return nil
 	}
 	t.Cleanup(func() { os.Args, execCommand, throughGateway = oldArgs, oldExec, oldGW })
-	code = shimMain(context.Background(), "claude", []string{"--resume"})
+	code = shimMain(context.Background(), name, []string{"--resume"})
 	return path, saw, code
 }
 
@@ -363,6 +369,21 @@ func TestAgentShimRunsAHarnessThatReadsATokenReferenceThroughTheGateway(t *testi
 	}
 	if envValue(env, "VAKHTER_TOKEN") != "" || envValue(env, "VAKHTER_SESSION") == "" {
 		t.Error("the gateway run is not an agent session")
+	}
+}
+
+func TestAgentShimRunsPiAndOpenCodeThroughTheGatewayOnlyWithATokenReference(t *testing.T) {
+	for _, name := range []string{"pi", "opencode"} {
+		for value, want := range map[string]bool{"vakhter://opencode": true, "sk-own-key": false, "": false} {
+			w := newShimWorld(t)
+			path, env, code := harnessShimRun(t, w, name, true, "OPENCODE_API_KEY="+value)
+			if code != 0 || path != filepath.Join(w.bin, name) {
+				t.Fatalf("%s with %q: code %d, ran %q", name, value, code, path)
+			}
+			if got := slices.Contains(env, "through the gateway"); got != want {
+				t.Errorf("%s with %q: through the gateway %v, want %v", name, value, got, want)
+			}
+		}
 	}
 }
 

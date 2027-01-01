@@ -123,8 +123,10 @@ func startAgentSession(name string) error {
 // model calls. When one holds a token reference, the harness runs through the
 // gateway, which fills it with the session's token.
 var harnessTokenVars = map[string][]string{
-	"claude": {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"},
-	"codex":  {"OPENAI_API_KEY"},
+	"claude":   {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"},
+	"codex":    {"OPENAI_API_KEY"},
+	"opencode": {"OPENCODE_API_KEY"},
+	"pi":       {"OPENCODE_API_KEY"},
 }
 
 func harnessReadsReference(name string, environ []string) bool {
