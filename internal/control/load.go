@@ -139,6 +139,7 @@ func prepareSecretsLoad(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 		return immediate(func(*call) (any, error) { return LoadResult{Loaded: map[string]int{}}, nil })
 	}
 
+	read := s.cfg.Now() // not the time of the approval, which can be later
 	counts := countBySource(covered)
 	verb := "Load"
 	if a.Refresh {
@@ -159,7 +160,7 @@ func prepareSecretsLoad(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 			return nil, err
 		}
 		s.commit(&next, state)
-		s.noteLoad(plan.given)
+		s.noteLoad(plan.given, read)
 		s.wakeDeliver() // a send can wait for what came
 
 		res := LoadResult{Loaded: map[string]int{}, Failed: plan.rereadFailed}

@@ -304,6 +304,8 @@ func (s *Server) relaySet(to string) (held []HandoffValue, lacks []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []HandoffValue
+	s.rmu.Lock()
+	defer s.rmu.Unlock()
 	for id, loc := range s.view.Load().approved.Holds(to).GrantedLocations() {
 		if loc.Source.ReadBy != secrets.ByOwner {
 			continue
@@ -313,7 +315,7 @@ func (s *Server) relaySet(to string) (held []HandoffValue, lacks []string) {
 			lacks = append(lacks, id.String())
 			continue
 		}
-		out = append(out, HandoffValue{ID: id.String(), Source: loc.Source.Name, Reference: loc.Reference, Value: held.Value()})
+		out = append(out, HandoffValue{ID: id.String(), Source: loc.Source.Name, Reference: loc.Reference, Value: held.Value(), Loaded: s.relay.Ages[id.String()].Loaded})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, lacks
@@ -439,7 +441,7 @@ func (s *Server) RelayValues(signed gatewaykey.Signed) error {
 	running := s.view.Load()
 	if send != nil {
 		if values = s.notOlder(*send, values); len(values) == 0 {
-			entry.Outcome, entry.Reason = audit.Done, fmt.Sprintf("took nothing from %s: this gateway has newer secrets than the send", msg.From)
+			entry.Outcome, entry.Reason = audit.Done, fmt.Sprintf("took nothing from %s: this gateway had newer values already", msg.From)
 			return nil // so the lead does not try again
 		}
 	}

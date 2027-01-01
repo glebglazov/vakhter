@@ -23,6 +23,8 @@ type HandoffValue struct {
 	Source    string            `json:"source"`
 	Reference secrets.Reference `json:"reference"`
 	Value     string            `json:"value"`
+	// Loaded is valueAge.Loaded, from a lead gateway only.
+	Loaded int64 `json:"loaded,omitempty"`
 }
 
 type HandoffResult struct {

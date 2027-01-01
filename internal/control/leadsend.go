@@ -70,10 +70,16 @@ type sendsFile struct {
 	// Taken are the IDs that this gateway took as a receiver, until when each
 	// one must stay refused.
 	Taken map[string]time.Time `json:"taken,omitempty"`
-	// Newest is the end time of the newest send that brought each secret here. A
-	// load counts as a send of its moment. A lead that was asleep can bring an
-	// older send with the value of before a rotation.
-	Newest map[string]int64 `json:"newest,omitempty"`
+	// Ages are of the values that this gateway got last. A lead that was asleep
+	// can bring the value of before a rotation.
+	Ages map[string]valueAge `json:"ages,omitempty"`
+}
+
+// valueAge says how old the value of one secret is. It goes with the value from
+// gateway to gateway, so it does not depend on which send brought it.
+type valueAge struct {
+	Loaded int64 `json:"loaded"` // when the owner loaded it on a lead, in Unix milliseconds
+	Here   int64 `json:"here"`   // when it came to this gateway
 }
 
 func (s *Server) sendsPath() string { return filepath.Join(s.cfg.State, "sends.json") }
@@ -91,8 +97,8 @@ func (s *Server) loadSends() error {
 	if file.Taken == nil {
 		file.Taken = map[string]time.Time{}
 	}
-	if file.Newest == nil {
-		file.Newest = map[string]int64{}
+	if file.Ages == nil {
+		file.Ages = map[string]valueAge{}
 	}
 	s.rmu.Lock()
 	defer s.rmu.Unlock()
@@ -405,11 +411,6 @@ func (s *Server) writeSends() error {
 			delete(s.relay.Taken, id)
 		}
 	}
-	for name, ends := range s.relay.Newest {
-		if !now.Before(time.Unix(ends, 0).Add(approval.SendGood)) {
-			delete(s.relay.Newest, name)
-		}
-	}
 	return writeJSON(s.sendsPath(), s.relay.sendsFile)
 }
 
@@ -624,22 +625,35 @@ func (s *Server) checkSend(signed *approval.Signed, values []HandoffValue) (appr
 	return send, nil
 }
 
-// notOlder leaves out the values of secrets that a newer send or a load brought.
+// notOlder leaves out each value that is older than the one that this gateway got
+// last. When it lost that one in a restart, the owner can still approve an older
+// value, because a gateway with no value is worse. An approval from before the
+// newer value came does not count for this. The caller holds s.mu.
 func (s *Server) notOlder(send approval.Send, values []HandoffValue) []HandoffValue {
 	s.rmu.Lock()
 	defer s.rmu.Unlock()
-	return slices.DeleteFunc(values, func(v HandoffValue) bool { return send.Ends < s.relay.Newest[v.ID] })
+	limit := s.cfg.Now().Add(relaySkew).UnixMilli()
+	made := time.Unix(send.Ends, 0).Add(-approval.SendGood).UnixMilli()
+	return slices.DeleteFunc(values, func(v HandoffValue) bool {
+		age := s.relay.Ages[v.ID]
+		if age.Loaded > limit || age.Here > limit {
+			return false // the clock was wrong then, so the age says nothing
+		}
+		id, err := secrets.ParseID(v.ID)
+		_, held := s.cur.Vault[id]
+		return err == nil && v.Loaded < age.Loaded && (held || made < age.Here)
+	})
 }
 
-// noteLoad remembers that the owner loaded these secrets now.
-func (s *Server) noteLoad(given map[secrets.ID]secrets.Secret) {
+// noteLoad remembers when the owner read these values. The caller holds s.mu.
+func (s *Server) noteLoad(given map[secrets.ID]secrets.Secret, read time.Time) {
 	if len(given) == 0 || len(s.view.Load().approved.Leads()) == 0 {
 		return
 	}
 	s.rmu.Lock()
 	defer s.rmu.Unlock()
 	for id := range given {
-		s.relay.Newest[id.String()] = s.cfg.Now().Add(approval.SendGood).Unix()
+		s.relay.Ages[id.String()] = valueAge{Loaded: read.UnixMilli(), Here: s.cfg.Now().UnixMilli()}
 	}
 	s.saveSends()
 }
@@ -654,13 +668,14 @@ func (s *Server) take(send approval.Send, values []HandoffValue) error {
 	}
 	// Longer than the send is good, for a clock that goes back.
 	s.relay.Taken[send.ID] = time.Unix(send.Ends, 0).Add(approval.SendGood)
-	before := maps.Clone(s.relay.Newest)
+	before := maps.Clone(s.relay.Ages)
+	now := s.cfg.Now().UnixMilli()
 	for _, v := range values {
-		s.relay.Newest[v.ID] = send.Ends
+		s.relay.Ages[v.ID] = valueAge{Loaded: min(v.Loaded, now), Here: now}
 	}
 	if err := s.writeSends(); err != nil {
 		delete(s.relay.Taken, send.ID)
-		s.relay.Newest = before
+		s.relay.Ages = before
 		return err
 	}
 	return nil

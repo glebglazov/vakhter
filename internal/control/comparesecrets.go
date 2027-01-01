@@ -60,6 +60,7 @@ func codeOf(nonce string, values []HandoffValue) (secretsCode, error) {
 	plain := slices.Clone(values)
 	for i := range plain {
 		plain[i].Source = "" // the owner can rename a source, and the value stays
+		plain[i].Loaded = 0
 		out.Secrets[plain[i].ID] = plain[i].Reference
 	}
 	b, err := json.Marshal(plain)

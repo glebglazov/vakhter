@@ -234,9 +234,9 @@ func TestEitherLeadGatewayOfTheSandboxSendsTheSecret(t *testing.T) {
 	waitFor(t, "each gateway has the roster", func() bool {
 		return strings.Count(b.run("one", "status"), "policy version") > 0 && !strings.Contains(b.run("one", "status"), "old roster")
 	})
-	load := func(name string) {
+	load := func(name string, flags ...string) {
 		t.Helper()
-		cmd := b.command(name, "secrets", "load")
+		cmd := b.command(name, append([]string{"secrets", "load"}, flags...)...)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -287,6 +287,7 @@ func TestEitherLeadGatewayOfTheSandboxSendsTheSecret(t *testing.T) {
 		load(off)
 	}
 
+	load("one", "--refresh") // two loaded last, and would keep its newer value
 	b.run("three", "off")
 	t.Logf("secrets sync:\n%s", b.run("one", "secrets", "sync"))
 	send("one")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"os"
@@ -298,46 +299,130 @@ func TestALeadSendsAllOfASendOrNothing(t *testing.T) {
 	p.has(server, "you-token") // with the first approval
 }
 
+// wakes gives a lead the value from before its sleep, and waits until it has no
+// send left for the gateway to.
+func (p *trio) wakes(name, you, to string) {
+	p.t.Helper()
+	p.put(name, you)
+	srv := p.rigs[name].srv
+	srv.wakeDeliver()
+	eventually(p.t, name+" has no send left for "+to, func() bool {
+		srv.rmu.Lock()
+		defer srv.rmu.Unlock()
+		return !slices.ContainsFunc(srv.relay.Approved, func(a *signedSend) bool { return slices.Contains(a.Left, to) })
+	})
+}
+
+func (p *trio) still(you string, names ...string) {
+	p.t.Helper()
+	for _, name := range names {
+		if v, _ := p.rigs[name].held(githubYou); v != you {
+			p.t.Errorf("%s holds %q", name, v)
+		}
+	}
+}
+
 // A lead that was asleep since its own send wakes after a rotation on the other.
 func TestAnOlderSendBringsNoOldValueBack(t *testing.T) {
+	for _, restarted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the server lost its secrets: %t", restarted), func(t *testing.T) {
+			p := newTrio(t)
+			p.up(leadA)
+			p.load(leadA, "old-token")
+			p.sync(leadA)
+			p.approve(leadA, p.send(leadA))
+			p.put(leadA, "") // a lead that lacks a secret sends nothing: it sleeps
+			awake := p.url(leadA)
+			p.off(leadA)
+			p.late.Add(int64(time.Minute))
+			p.up(leadB)
+			p.load(leadB, "rotated-token")
+			p.sync(leadB)
+			p.approve(leadB, p.send(leadB))
+			p.up(server)
+			p.has(server, "rotated-token")
+
+			b := p.rigs[leadB].srv
+			b.rmu.Lock()
+			b.relay.Approved = nil // or it can bring the new value to the first lead in time
+			b.rmu.Unlock()
+			p.late.Add(int64(time.Minute))
+			if restarted {
+				p.off(leadB)
+				p.put(server, "")
+				if err := p.rigs[server].srv.loadSends(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p.mu.Lock()
+			p.urls[leadA] = awake
+			p.mu.Unlock()
+			p.wakes(leadA, "old-token", server)
+			if !restarted {
+				p.wakes(leadA, "old-token", leadB)
+			}
+			p.still("rotated-token", leadB)
+			if !restarted {
+				p.still("rotated-token", server)
+				return
+			}
+			p.lacks(server)
+			p.approve(leadA, p.send(leadA)) // the owner can take it all the same
+			p.has(server, "old-token")
+		})
+	}
+}
+
+// The newest value can come with the older one of two approvals.
+func TestTheNewestValueStaysWhenItCameWithAnOlderSend(t *testing.T) {
 	p := newTrio(t)
-	p.up(leadA)
+	p.up(leadA, leadB)
 	p.load(leadA, "old-token")
 	p.sync(leadA)
 	p.approve(leadA, p.send(leadA))
-	p.put(leadA, "") // a lead that lacks a secret sends nothing: it sleeps
-	awake := p.url(leadA)
-	p.off(leadA)
+	p.has(leadB, "old-token")
 	p.late.Add(int64(time.Minute))
-	p.up(leadB)
-	p.load(leadB, "rotated-token")
+	p.load(leadB, "old-token")
 	p.sync(leadB)
 	p.approve(leadB, p.send(leadB))
+	p.put(leadB, "") // it sleeps
+	p.late.Add(int64(time.Minute))
+	p.load(leadA, "rotated-token")
 	p.up(server)
 	p.has(server, "rotated-token")
+	p.wakes(leadB, "old-token", server)
+	p.still("rotated-token", leadA, server)
+}
 
-	a, b := p.rigs[leadA].srv, p.rigs[leadB].srv
-	b.rmu.Lock()
-	b.relay.Approved = nil // or it can bring the new value to the first lead in time
-	b.rmu.Unlock()
-	p.put(leadA, "old-token")
-	p.mu.Lock()
-	p.urls[leadA] = awake
-	p.mu.Unlock()
-	a.wakeDeliver()
-	eventually(t, "the first lead has no send left", func() bool {
-		a.rmu.Lock()
-		defer a.rmu.Unlock()
-		return len(a.relay.Approved) == 0
-	})
-	for _, name := range []string{leadB, server} {
-		if v, _ := p.rigs[name].held(githubYou); v != "rotated-token" {
-			t.Errorf("%s holds %q", name, v)
-		}
-	}
-	if err := p.rigs[server].srv.loadSends(); err != nil || p.rigs[server].srv.relay.Newest["github/you"] == 0 {
-		t.Errorf("a restart forgets what is newest: %v", err)
-	}
+// A sync finds the request of an earlier sync, which is older than what the
+// others got since.
+func TestASyncWithAWaitingRequestSendsTheRotatedValue(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA, leadB)
+	p.load(leadA, "old-token")
+	p.sync(leadA)
+	p.late.Add(int64(time.Minute))
+	p.load(leadB, "old-token")
+	p.late.Add(int64(time.Minute))
+	p.load(leadA, "rotated-token")
+	p.sync(leadA)
+	p.approve(leadA, p.send(leadA))
+	p.has(leadB, "rotated-token")
+	p.up(server)
+	p.has(server, "rotated-token")
+}
+
+// An age from a clock that was far ahead must not keep each later value out.
+func TestAWrongClockAtALoadKeepsNoValueOut(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA, leadB)
+	p.late.Store(int64(72 * time.Hour))
+	p.load(leadB, "old-token")
+	p.late.Store(0)
+	p.load(leadA, "rotated-token")
+	p.sync(leadA)
+	p.approve(leadA, p.send(leadA))
+	p.has(leadB, "rotated-token")
 }
 
 // The next try can be minutes away.

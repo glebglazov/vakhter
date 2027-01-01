@@ -381,6 +381,7 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 	if err != nil {
 		return prepared{}, fmt.Errorf("%w; the staged policy changed since secrets.needs, run policy approve again", err)
 	}
+	read := s.cfg.Now()
 	base, captured, staged := v.approvedFiles, v.stagedFiles, v.staged
 	var here []string // what the proof does on this gateway only
 	if len(covered) > 0 {
@@ -434,6 +435,7 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 		if err != nil {
 			return nil, err
 		}
+		s.noteLoad(plan.given, read)
 		res := StageResult{Applied: !s.view.Load().hasStaged(), Additions: s.view.Load().waiting(), CA: s.renewed(plan)}
 		if res.CA != nil {
 			changes = append(changes, fileDiff(caFile, caOld, caText(res.CA.NewSHA1, caHosts))...)
