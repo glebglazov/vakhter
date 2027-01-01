@@ -80,6 +80,7 @@ type relayMessage struct {
 	Signed  bool            `json:"signed,omitempty"`
 	Notice  *notice         `json:"notice,omitempty"`
 	Policy  *signedPolicy   `json:"policy,omitempty"`
+	Staged  *stagedPolicy   `json:"staged,omitempty"`
 	State   *GatewayState   `json:"state,omitempty"`
 	Compare *secretsCompare `json:"compare,omitempty"`
 	// Secrets: a person wants to know if the secrets are those of the source. It

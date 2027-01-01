@@ -67,6 +67,8 @@ func TestCompareGateways(t *testing.T) {
 			[]string{"up to date", "somebody may guess secrets there: run vakhter status there"}},
 		{"a policy that waits", []control.GatewayState{good, with(func(g *control.GatewayState) { g.PolicyWaits = true })}, newer,
 			[]string{"up to date", "a policy change waits for approval: run vakhter policy approve there"}},
+		{"a policy that waits here too", []control.GatewayState{with(func(g *control.GatewayState) { g.PolicyWaits = true }), with(func(g *control.GatewayState) { g.PolicyWaits = true })}, newer,
+			[]string{"a policy change waits for approval: run vakhter policy approve; the rest", "a policy change waits for approval: run vakhter policy approve; the rest"}},
 		{"a certificate of the approval page", []control.GatewayState{
 			with(func(g *control.GatewayState) { g.PageCertEnds = now.Add(14 * 24 * time.Hour) }),
 			with(func(g *control.GatewayState) { g.PageCertEnds = now.Add(9*24*time.Hour + time.Hour) }),

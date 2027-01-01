@@ -256,6 +256,12 @@ Stage the files on any gateway and ask for the approval there:
 vakhter policy stage && vakhter policy approve
 ```
 
+The change waits on every gateway of the list. So you can also stage it on one
+computer and run `vakhter policy approve` on another one, when the first is off.
+`vakhter policy show` prints what waits, and the computer that staged it. The
+newest stage replaces an older one on every gateway. To take a change back,
+stage the files that run.
+
 The app shows what changes in the files. It writes this text by itself, from the
 files and the last version that it knows. Below it comes what the gateway says:
 which secrets it loads, and if it makes a new CA. One approval changes the policy

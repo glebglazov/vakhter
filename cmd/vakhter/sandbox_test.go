@@ -22,7 +22,9 @@ import (
 	"github.com/glebglazov/vakhter/internal/approval/approvaltest"
 	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
+	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/roster"
+	"github.com/glebglazov/vakhter/internal/sharedpolicy"
 )
 
 // TestTheSandboxPairsAndApproves runs the sandbox as `make sandbox` does,
@@ -348,4 +350,84 @@ func (p sandboxPhone) call(route string, body any) json.RawMessage {
 		p.t.Fatalf("%s: %v %s", route, err, payload)
 	}
 	return ans.Body
+}
+
+// Each gateway of this test is a real daemon. one stages a policy and goes off,
+// and the owner approves it on two.
+func TestAPolicyStagedInTheSandboxIsApprovedOnAnotherGateway(t *testing.T) {
+	b := startSandbox(t, "--leads")
+	at := map[string]sandboxPhone{}
+	for _, name := range []string{"one", "two", "three"} {
+		at[name] = b.pair(name)
+	}
+	at["one"].call(approve.AppApprove, b.versions[len(b.versions)-1])
+	waitFor(t, "each gateway has the roster", func() bool { return !strings.Contains(b.run("one", "status"), "old roster") })
+
+	doc, err := os.ReadFile(filepath.Join(b.dir, "gateways", "one", layout.State, "policy.d", "policy.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var signed []approval.Signed
+	stage := func(name, ttl string) string {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "policy.yaml"), bytes.Replace(doc, []byte("session_ttl: 1h"), []byte("session_ttl: "+ttl), 1), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return b.run(name, "policy", "stage", dir)
+	}
+	approveOn := func(name string) {
+		t.Helper()
+		var out syncBuf
+		cmd := b.command(name, "policy", "approve")
+		cmd.Stdout, cmd.Stderr = &out, &out
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := false
+		waitFor(t, "the request on "+name, func() bool {
+			for _, r := range b.requests(at[name]) {
+				if r.Policy == nil {
+					continue
+				}
+				body := sharedpolicy.Body{Version: uint64(len(signed)) + 1, Files: policy.HashFiles(r.Policy.Files)}
+				for _, s := range signed {
+					body.Prev = append(body.Prev, s.Hash())
+				}
+				signed = append(signed, b.phone.approve.Sign(approval.KindPolicy, body))
+				at[name].call(approve.AppApprove, approve.Approval{Nonce: r.Nonce, Signed: signed[len(signed)-1]})
+				done = true
+			}
+			return done
+		})
+		cmd.Wait() // an error: the sandbox has no 1Password, so the secret does not load
+		if !strings.Contains(out.String(), fmt.Sprintf("policy version %d is signed", len(signed))) {
+			t.Fatalf("approve on %s:\n%s", name, out.String())
+		}
+	}
+	runs := func(name, version string) func() bool {
+		return func() bool {
+			s := b.run(name, "status")
+			return strings.Contains(s, "policy version: "+version+" ") && !strings.Contains(s, "waiting for approval")
+		}
+	}
+	stage("one", "2h")
+	approveOn("one")
+	for _, name := range []string{"one", "two", "three"} {
+		waitFor(t, name+" runs version 1", runs(name, "1"))
+	}
+
+	t.Logf("one stages:\n%s", stage("one", "3h"))
+	for _, name := range []string{"two", "three"} {
+		waitFor(t, "the change waits on "+name, func() bool {
+			s := b.run(name, "policy", "show")
+			return strings.Contains(s, "waiting for approval, staged on one:") && strings.Contains(s, "+    session_ttl: 3h")
+		})
+	}
+	t.Logf("status of two:\n%s", b.run("two", "status"))
+	b.run("one", "off")
+	approveOn("two")
+	waitFor(t, "three runs version 2", runs("three", "2"))
+	b.run("one", "on")
+	waitFor(t, "one runs version 2, and nothing waits", runs("one", "2"))
 }

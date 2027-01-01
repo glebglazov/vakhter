@@ -162,6 +162,8 @@ type Server struct {
 	runs   atomic.Uint64
 	// carry wakes carryPolicy when there is a new signed policy to send.
 	carry chan struct{}
+	// staging is the staged policy that the gateways share.
+	staging staging
 
 	releases releases // the vakhter releases that an iPhone or iPad signed
 
@@ -239,6 +241,7 @@ func New(cfg Config) (*Server, error) {
 		relay:   relayState{sends: map[string]*relaySend{}, asks: map[string]openAsk{}, seen: map[string]time.Time{}, compareKeys: map[[32]byte]openAsk{}, asked: map[string]askOfGateway{}, deliver: make(chan struct{}, 1)},
 		wrong:   wrongCodes{at: map[string][]time.Time{}},
 		carry:   make(chan struct{}, 1),
+		staging: staging{carry: make(chan struct{}, 1), took: map[string]string{}},
 		apps:    newAppCalls(),
 	}
 	s.shared.Store(&sharedPolicy{})
@@ -323,6 +326,7 @@ func (s *Server) Serve(ctx context.Context, ln *net.UnixListener) error {
 	go s.askLoop(ctx)
 	go s.deliverLoop(ctx)
 	go s.carryPolicy(ctx)
+	go s.carryStaged(ctx)
 	go s.carryRoster(ctx)
 	go s.carryRelease(ctx)
 	go s.carryCAs(ctx)

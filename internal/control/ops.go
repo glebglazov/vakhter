@@ -19,7 +19,6 @@ import (
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/proof"
 	"github.com/glebglazov/vakhter/internal/secrets"
-	"github.com/glebglazov/vakhter/internal/sharedpolicy"
 )
 
 // op is one operation of the socket. prepare checks the arguments against the
@@ -176,7 +175,7 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 			NoticeHub: hub, NoticeHubLast: s.hub.get(hub), NoticesFor: s.noticesFor(), Apple: s.apple.status(s.rosterNow()),
 			Name: s.cfg.Name, GatewayKey: s.key.Public().String(), PasskeyAddress: s.cfg.Party.ID,
 			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", PageAddress: strings.TrimPrefix(s.cfg.Party.Origin, "https://"), Passkeys: usable, Devices: len(devices), OtherAddress: otherAddress, Notices: s.Notices(),
-			Waiting: v.waiting(), PolicyVersion: s.policyVersion(), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha, NextCA: next, CALacks: lacks, CABy: s.caBy(), Roots: s.rootStatus(),
+			Waiting: v.waiting(), Staged: s.stagedOn(), PolicyVersion: s.policyVersion(), NotLoaded: v.notLoaded, NotLoadedSources: v.notLoadedSources, OwnerSources: v.approved.OwnerSources(), CASHA1: sha, NextCA: next, CALacks: lacks, CABy: s.caBy(), Roots: s.rootStatus(),
 			BinarySHA256: s.cfg.BinarySHA256, Roster: s.rosterStatus(), CompareWarnings: s.compareWarnings(),
 		}, nil
 	})
@@ -288,7 +287,7 @@ func preparePolicyShow(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 				}
 			}
 		}
-		return PolicyShow{Running: v.approved.OnGateway(s.cfg.Name), Waiting: v.waiting(), Version: s.policyVersion(), Deprecations: deprecations}, nil
+		return PolicyShow{Running: v.approved.OnGateway(s.cfg.Name), Waiting: v.waiting(), Version: s.policyVersion(), Staged: s.stagedOn(), Deprecations: deprecations}, nil
 	})
 }
 
@@ -305,23 +304,14 @@ func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 	if err != nil {
 		return prepared{}, err
 	}
-	whole, err := policy.LoadFiles(files)
-	if err != nil {
-		return prepared{}, err
-	}
-	if err := whole.CheckGatewayNames(); err != nil {
-		return prepared{}, err
-	}
-	if err := whole.CheckMethods(); err != nil {
-		return prepared{}, err
-	}
-	if err := sharedpolicy.CheckFiles(files); err != nil {
+	if err := checkStaged(files); err != nil {
 		return prepared{}, err
 	}
 	return immediate(func(c *call) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		runs := s.view.Load().approvedFiles
+		before := s.view.Load()
+		runs := before.approvedFiles
 		if a.RemovalsNow {
 			var err error
 			if runs, err = s.meet(runs, files); err != nil {
@@ -333,13 +323,17 @@ func preparePolicyStage(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 		if err != nil {
 			return nil, err
 		}
+		replaced, err := s.markStage(before, v)
+		if err != nil {
+			return nil, err
+		}
 		c.entry.Changes = changes
 		if len(changes) > 0 {
 			c.entry.Outcome = audit.Reloaded
 		}
 		return StageResult{
 			Applied: !v.hasStaged(), Removals: changes, Additions: v.waiting(), SameRights: v.sameRights, Deprecations: policy.Deprecations(files),
-			Earlier: shared.earlier(files), Version: s.runs.Load(),
+			Earlier: shared.earlier(files), Version: s.runs.Load(), Replaced: replaced,
 		}, nil
 	})
 }

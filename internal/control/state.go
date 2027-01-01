@@ -133,17 +133,22 @@ func (s *Server) Load(ctx context.Context) error {
 		return fmt.Errorf("the approved policy in %s is not valid: %w", s.policyDir(), err)
 	}
 	v := &view{approvedFiles: approvedFiles, approved: approved}
+	unread := false
 	if stagedFiles, err := readFolder(s.stagedDir()); err != nil {
 		return err
 	} else if len(stagedFiles) > 0 {
 		if staged, err := s.loadPolicy(stagedFiles, false); err != nil {
 			// A staged policy cannot hurt: it only waits. The next stage replaces it.
 			s.logf("the staged policy is not valid and is ignored: %v", err)
+			unread = true
 		} else {
 			v.stagedFiles, v.staged = stagedFiles, staged
 		}
 	}
 	if err := s.loadShared(); err != nil {
+		return err
+	}
+	if err := s.loadStageMark(v, unread); err != nil {
 		return err
 	}
 	if err := v.setWaits(s.shared.Load().files); err != nil {
@@ -545,6 +550,7 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles, sharedF
 		if err := s.writeStaged(v); err != nil {
 			return nil, nil, fmt.Errorf("write the staged policy: %w", err)
 		}
+		s.wakeStaging()
 	}
 	s.commit(v, state)
 	s.dropCoveredCA(v.approved)

@@ -176,7 +176,7 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	for _, w := range st.CompareWarnings {
 		fmt.Fprintln(c.out, compareWarningLine(w))
 	}
-	printDiff(c.out, "waiting for approval:", st.Waiting)
+	c.printWaiting(st.Waiting, st.Staged)
 	for _, n := range st.NotLoaded {
 		fmt.Fprintf(c.out, "secret not loaded: %s\n", n)
 	}
@@ -320,6 +320,9 @@ func (c *cli) stagePolicy(ctx context.Context, args []string) error {
 	if res.Earlier > 0 {
 		fmt.Fprintf(c.errOut, "warning: these are the files of version %d, and version %d runs\n", res.Earlier, res.Version)
 	}
+	if res.Replaced != "" {
+		fmt.Fprintf(c.errOut, "warning: this takes the place of the change that was staged on %s\n", res.Replaced)
+	}
 	printDiff(c.out, "applied on this gateway only:", res.Removals)
 	if res.Applied {
 		fmt.Fprintln(c.out, "these files run: nothing waits")
@@ -361,8 +364,21 @@ func (c *cli) showPolicy(ctx context.Context, args []string) error {
 		return err
 	}
 	fmt.Fprintf(c.out, "policy version: %s\n", policyVersionLine(shown.Version))
-	printDiff(c.out, "waiting for approval:", shown.Waiting)
+	c.printWaiting(shown.Waiting, shown.Staged)
 	return nil
+}
+
+// printWaiting prints the staged policy, with where it comes from when that is
+// another gateway.
+func (c *cli) printWaiting(diff []string, on *control.StagedOn) {
+	title := "waiting for approval"
+	if on != nil && on.Gateway != "" {
+		title += ", staged on " + on.Gateway
+	}
+	printDiff(c.out, title+":", diff)
+	if on != nil && on.Before > 0 && len(diff) > 0 {
+		fmt.Fprintf(c.errOut, "warning: this was staged before policy version %d, so check that it does not take back what that version changed\n", on.Before)
+	}
 }
 
 // printDeprecations warns of the old words in the policy files, which work

@@ -188,7 +188,7 @@ The folder of files that lists the tools, the callers and their grants, and the 
 _Avoid_: config, ACL, allowlist
 
 **Staging**:
-`vakhter policy stage`: you send a policy folder to the tool gateway over the control socket. It needs no proof and applies nothing: the whole change waits until a person approves it (ADR 0079). `--removals-now` also applies the removals on this gateway. chezmoi runs a stage when the policy source changes.
+`vakhter policy stage`: you send a policy folder to the tool gateway over the control socket. It needs no proof and applies nothing: the whole change waits until a person approves it (ADR 0079). The gateways of a roster give it to each other, so it waits on each one, and the newest stage wins (ADR 0105). `--removals-now` also applies the removals on this gateway. chezmoi runs a stage when the policy source changes.
 _Avoid_: apply, push, deploy (for sending the policy folder)
 
 **Addition**:

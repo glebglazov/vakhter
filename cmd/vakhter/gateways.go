@@ -120,7 +120,12 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 			news = append(news, "somebody may guess secrets there: run vakhter status there")
 		}
 		if g.PolicyWaits {
-			news = append(news, "a policy change waits for approval: run vakhter policy approve there")
+			// The gateways share what waits, so the owner can approve it here.
+			where := " there"
+			if states[0].PolicyWaits {
+				where = ""
+			}
+			news = append(news, "a policy change waits for approval: run vakhter policy approve"+where)
 		}
 		if left := g.PageCertEnds.Sub(now); !g.PageCertEnds.IsZero() && left < minCertDays*24*time.Hour {
 			ends := fmt.Sprintf("ends in %d days", int(left/(24*time.Hour)))

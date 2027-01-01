@@ -56,6 +56,7 @@ it.
 | You | Approve, on one device and once for all gateways | `TestOneTouchInAnAppChangesThePolicyOfEachGateway`, `TestOneTouchOnThePhoneGivesEachGatewayTheRelease`, `TestOneApprovalOfASyncReachesEachGatewayAlsoOneThatIsOff` |
 | Every gateway | Checks each signature itself, also when a lead gateway brings it | `TestAPolicyVersionThatDoesNotFitChangesNothing`, `TestOnlyASignatureUnderTheReleaseApprovesIt`, `TestTheServerChecksASendItself` |
 | Every gateway | Carries the list, the policy and the releases to the others, also to one that was off | `TestTheRosterReachesTheOtherGatewayAndARemovalCutsIt`, `TestAGatewayThatWasOffGetsTheVersionsThatItMissed`, `TestAGatewayThatJoinsLaterGetsTheRelease` |
+| Every gateway | Gives the staged policy to the others, where it only waits | `TestAPolicyStagedOnOneGatewayIsApprovedOnAnother`, `TestTheNewestStagedPolicyWinsOnEachGateway`, `TestAChangeThatIsOverDoesNotComeBackFromAGatewayThatWasOff` |
 | Every gateway | Asks a lead gateway for the secrets that it misses, and the next one when that one is off | `TestEitherLeadSendsTheSecretsOfTheServer`, `TestTheServerGoesToTheOtherLeadWhenTheFirstGoesOff` |
 | Only a lead gateway | Sends secrets to the others | `TestAGatewayThatIsNoLeadSendsNothing` |
 | Only a lead gateway | Takes the secrets that you read from 1Password, when the policy does not say `owner_load: allowed` for another one | `TestWithALeadTheOwnerLoadsOnlyOnALead` |
@@ -100,10 +101,11 @@ sequenceDiagram
 A renamed device keeps its keys. So it needs no new pairing, and its old
 approvals stay good.
 
-The policy goes a little differently. The gateway where you staged it has the
-files, and the app gives it your signature. That gateway then sends the signed
-version and its files to the others. Each one checks that the files are the
-signed ones.
+The policy goes a little differently. The gateway where you stage it sends the
+files to the others, and they wait on each one. So you can approve on any of
+them, also when the first one is off. The app gives your signature to the
+gateway that asked for it. That gateway then sends the signed version and its
+files to the others. Each one checks that the files are the signed ones.
 
 ## How an app hears of something new
 
@@ -159,5 +161,6 @@ off. You read it and approve it, as each other change.
 - The Mac app: [ADR 0076](adr/0076-the-mac-app-approves-and-never-changes-the-roster.md).
 - The policy: [ADR 0078](adr/0078-the-apps-sign-the-policy-and-its-files-travel-with-the-signature.md).
 - The history: [ADR 0085](adr/0085-each-gateway-keeps-a-history-of-approvals-for-the-apps.md).
+- The staged policy on each gateway: [ADR 0105](adr/0105-the-gateways-give-each-other-the-staged-policy.md).
 - The lead gateways: [ADR 0104](adr/0104-any-lead-gateway-sends-secrets-and-the-receiver-checks-your-signature.md).
 - The open accesses: [ADR 0092](adr/0092-the-apps-list-the-open-accesses-and-close-them.md).

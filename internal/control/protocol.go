@@ -130,8 +130,17 @@ type PolicyShow struct {
 	Running policy.Policy `json:"running"`
 	Waiting []string      `json:"waiting,omitempty"` // the additions of the staged policy
 	Version PolicyVersion `json:"version"`
+	Staged  *StagedOn     `json:"staged,omitempty"`
 	// Deprecations lists the old words in the approved and the staged files.
 	Deprecations []string `json:"deprecations,omitempty"`
+}
+
+// StagedOn says what a person must know of the staged policy besides its diff.
+type StagedOn struct {
+	Gateway string `json:"gateway,omitempty"` // the other gateway where it was staged
+	// Before is the first policy version that came after the stage, so the
+	// change can take back what that version did; 0: none.
+	Before uint64 `json:"before,omitempty"`
 }
 
 // PolicyVersion is the policy version that the gateway runs.
@@ -164,6 +173,8 @@ type StageResult struct {
 	// Earlier is the number of an older version that has exactly the staged
 	// files; 0: none.
 	Earlier uint64 `json:"earlier,omitempty"`
+	// Replaced is the other gateway whose staged policy these files replaced.
+	Replaced string `json:"replaced,omitempty"`
 	// Loaded counts, by source, the secrets that policy.approve took values for.
 	Loaded map[string]int `json:"loaded,omitempty"`
 	// Version is the policy version that runs; after policy.approve, 0 when the
@@ -354,6 +365,7 @@ type Status struct {
 	Notices        int           `json:"notices"`         // devices that get a notice when a passkey is needed
 	Apple          *AppleStatus  `json:"apple,omitempty"` // nil: no Apple push key
 	Waiting        []string      `json:"waiting,omitempty"`
+	Staged         *StagedOn     `json:"staged,omitempty"`
 	PolicyVersion  PolicyVersion `json:"policy_version"`
 	NotLoaded      []string      `json:"not_loaded,omitempty"` // secrets that did not load
 	CASHA1         string        `json:"ca_sha1"`

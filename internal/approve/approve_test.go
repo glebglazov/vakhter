@@ -97,7 +97,8 @@ func (f *fake) Notice(m gatewaykey.Signed) error {
 	f.relayed = append(f.relayed, "notice "+string(m.Payload))
 	return f.relayErr
 }
-func (f *fake) TakeCAs(m gatewaykey.Signed) error { return f.SignedPolicy(m) }
+func (f *fake) TakeCAs(m gatewaykey.Signed) error      { return f.SignedPolicy(m) }
+func (f *fake) StagedPolicy(m gatewaykey.Signed) error { return f.SignedPolicy(m) }
 
 func (f *fake) SignedPolicy(m gatewaykey.Signed) error {
 	f.relayed = append(f.relayed, "policy "+string(m.Payload))
