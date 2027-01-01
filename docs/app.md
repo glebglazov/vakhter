@@ -451,12 +451,14 @@ It asks each gateway on the list what it runs:
 ```text
 gateways:
   mac     up to date (commit 1a2b3c4 of 2026-12-27 16:00:00, policy version 5, no gateway CA waits)
-  book    secrets differ from mac: run vakhter secrets load --refresh and vakhter secrets sync on mac
-  mini    a new gateway CA waits, and calls to its new hosts fail: run vakhter ca trust there
-  studio  3 secrets are not loaded: run vakhter doctor there; the approval certificate ends in 9 days: run sudo vakhter doctor --fix there
+  book    secrets differ from mac: run vakhter secrets load --refresh and vakhter secrets sync on mac; the rest is up to date (commit 1a2b3c4 of 2026-12-27 16:00:00, policy version 5, no gateway CA waits)
+  mini    a new gateway CA waits, and calls to its new hosts fail: run vakhter ca trust there; the rest is up to date (commit 1a2b3c4 of 2026-12-27 16:00:00, policy version 5)
+  studio  3 secrets are not loaded: run vakhter doctor there; the approval certificate ends in 9 days: run sudo vakhter doctor --fix there; the rest is up to date (commit 1a2b3c4 of 2026-12-27 16:00:00, policy version 5, no gateway CA waits)
   laptop  unknown: no answer in 5s
-  server  old program (commit 9f8e7d6 of 2026-12-20 10:00:00, the newest is commit 1a2b3c4 of 2026-12-27 16:00:00); old policy (version 4, the newest is 5)
+  server  old program (commit 9f8e7d6 of 2026-12-20 10:00:00, the newest is commit 1a2b3c4 of 2026-12-27 16:00:00); old policy (version 4, the newest is 5); the rest is up to date (no gateway CA waits)
 ```
+
+A line starts with each problem of that computer, and ends with what is fine there.
 
 A line also says when a staged policy waits for approval on that computer. For
 secrets it gives only their number: `vakhter status` on that computer names them.
