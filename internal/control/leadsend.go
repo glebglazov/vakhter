@@ -144,6 +144,10 @@ func isSubset(part, whole []string) bool {
 	return !slices.ContainsFunc(part, func(n string) bool { return !slices.Contains(whole, n) })
 }
 
+func namesAny(names, of []string) bool {
+	return slices.ContainsFunc(names, func(n string) bool { return slices.Contains(of, n) })
+}
+
 // leadAsk takes an ask on a lead. The same ask comes again and again while it is
 // open, which keeps its request, and makes it again after a restart of this lead.
 func (s *Server) leadAsk(msg relayMessage) error {
@@ -154,6 +158,8 @@ func (s *Server) leadAsk(msg relayMessage) error {
 	entry := audit.Entry{Time: s.cfg.Now(), Op: "relay.ask"}
 	reason, err := s.takeLeadAsk(msg, again)
 	switch {
+	case errors.Is(err, errNotSigned):
+		return err
 	case err != nil:
 		entry.Outcome, entry.Reason = audit.Refused, err.Error()
 		s.logf("relay: %v", err)
@@ -165,6 +171,9 @@ func (s *Server) leadAsk(msg relayMessage) error {
 	s.cfg.Audit.Write(entry)
 	return err
 }
+
+// errNotSigned is a normal answer, so no log has it: the gateway then asks again.
+var errNotSigned = errors.New("the owner signed no send for this ask yet")
 
 func (s *Server) takeLeadAsk(msg relayMessage, again bool) (string, error) {
 	if !again {
@@ -182,7 +191,7 @@ func (s *Server) takeLeadAsk(msg relayMessage, again bool) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("%s is not in the gateways any more", msg.From)
 	}
-	values := s.relayValues(msg.From)
+	values, lacks := s.relaySet(msg.From)
 	if msg.Send == "" {
 		values = only(values, msg.Want)
 	}
@@ -199,8 +208,11 @@ func (s *Server) takeLeadAsk(msg relayMessage, again bool) (string, error) {
 		return isSubset(names, a.send.For(to.Key))
 	}
 	signed := slices.ContainsFunc(s.relay.Approved, func(a *signedSend) bool {
-		return slices.Contains(a.Left, msg.From) && a.send.Check(s.cfg.Now()) == nil && covers(a)
+		return slices.Contains(a.Left, msg.From) && a.send.Check(s.cfg.Now()) == nil && covers(a) && !namesAny(a.send.For(to.Key), lacks)
 	})
+	if msg.Signed && !signed {
+		return "", errNotSigned
+	}
 	if msg.Send != "" && !signed {
 		return "", fmt.Errorf("%s asks for a send that this gateway does not have", msg.From)
 	}
@@ -453,9 +465,14 @@ func (s *Server) deliverTo(ctx context.Context, a *signedSend, to string) error 
 	if !ok {
 		return errors.New("it is not in the gateways any more")
 	}
-	values := only(s.relayValues(to), a.send.For(g.Key))
+	held, lacks := s.relaySet(to)
+	values := only(held, a.send.For(g.Key))
 	if len(values) == 0 {
 		return errors.New("this gateway holds none of its secrets: run vakhter secrets load here")
+	}
+	if namesAny(a.send.For(g.Key), lacks) {
+		// The receiver takes a send once, so a part of it would use it up.
+		return errors.New("this gateway does not hold each secret of the send: run vakhter secrets load here")
 	}
 	s.rmu.Lock()
 	ask, ok := s.relay.asked[to]
@@ -512,6 +529,11 @@ func (s *Server) leadSync() (SyncResult, error) {
 	res := SyncResult{Lead: true}
 	var to []approval.Receiver
 	for _, name := range s.receivers() {
+		if g, _ := s.gateway(name); !s.rosterNow().Lists(name, g.Key) {
+			// The app signs for no gateway that it does not know.
+			res.Failed = append(res.Failed, name+": it is not paired with the vakhter app: run sudo vakhter setup there")
+			continue
+		}
 		values := s.relayValues(name)
 		if len(values) == 0 {
 			res.Failed = append(res.Failed, name+": this gateway holds none of its secrets: run vakhter secrets load here")

@@ -212,8 +212,8 @@ func (s *Server) CompareSecrets(signed gatewaykey.Signed) (gatewaykey.Signed, er
 // code of one weak secret alone, somebody could guess it, and with a strong one
 // beside it nobody can.
 func (s *Server) sameAs(msg relayMessage, code secretsCode) (*bool, error) {
-	values, all := s.relaySet(msg.From)
-	if !all || len(values) == 0 {
+	values, lacks := s.relaySet(msg.From)
+	if len(lacks) > 0 || len(values) == 0 {
 		return nil, nil
 	}
 	mine, err := codeOf(msg.Nonce, values)

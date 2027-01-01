@@ -141,8 +141,9 @@ gateways:
 - Your app signs the names of the secrets, who gets them, and an end time. The
   receiver checks this signature itself and takes the secrets once.
 - A send is good for 24 hours. A gateway that is off gets its secrets when it is
-  back in that time, with no second approval. This needs the lead gateway to be on
-  with its secrets loaded.
+  back in that time, with no second approval. The lead gateway that you
+  ran the sync on must be on, with each secret of the send loaded.
+- A sync leaves out a gateway that is not paired with the app, and says so.
 - A gateway that is not a lead gateway refuses `vakhter secrets load`. Add
   `owner_load: allowed` to its entry to allow it.
 - A policy has `role: lead` or `secrets_from`, not both.

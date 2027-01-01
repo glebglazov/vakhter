@@ -123,7 +123,7 @@ func (s *Server) RelaySync(signed gatewaykey.Signed) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), syncAskWait)
 	defer cancel()
-	if err := s.ask(ctx, msg.From, nil, msg.Send); err != nil {
+	if err := s.ask(ctx, msg.From, nil, msg.Send, false); err != nil {
 		entry.Outcome, entry.Reason = audit.Error, err.Error()
 		s.logf("relay: ask %s: %v", msg.From, err)
 		return err

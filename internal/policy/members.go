@@ -295,10 +295,11 @@ func meetMembers(old, next Policy) []Member {
 			out[i].NoticesTo = ""
 		}
 	}
-	// With nobody left to send, only the owner can load.
+	// With nobody left to send, only the owner can load. A lead that stays until
+	// the approval still loads too.
 	met := Policy{Members: out}
 	for i, m := range out {
-		if m.OwnerLoad == OwnerLoadRefused && len(met.Senders(m.Name)) == 0 {
+		if m.OwnerLoad == OwnerLoadRefused && (m.Role == RoleLead || len(met.Senders(m.Name)) == 0) {
 			out[i].OwnerLoad = OwnerLoadAllowed
 		}
 	}

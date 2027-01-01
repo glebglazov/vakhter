@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"maps"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -240,6 +242,63 @@ func TestOneApprovalOfASyncReachesEachGatewayAlsoOneThatIsOff(t *testing.T) {
 	if left := p.sends(leadA); len(left) != 0 {
 		t.Errorf("another request waits: %+v", left)
 	}
+}
+
+// The gateway that comes back asks the leads in the order of their names, and
+// the first one knows nothing of what the owner signed on the other.
+func TestASendOfTheSecondLeadNeedsNoSecondApproval(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA, leadB)
+	p.load(leadA, "old-token")
+	p.load(leadB, "rotated-token")
+	p.sync(leadB)
+	p.approve(leadB, p.send(leadB))
+	p.has(leadA, "rotated-token")
+	p.up(server)
+	p.has(server, "rotated-token")
+	log, err := os.ReadFile(filepath.Join(p.rigs[leadA].srv.cfg.State, "audit.log"))
+	if err != nil || !strings.Contains(string(log), "relay.take") {
+		t.Fatalf("the audit log of the first lead: %v", err)
+	}
+	if strings.Contains(string(log), server+" asks for") {
+		t.Error("the first lead asked the owner again")
+	}
+}
+
+// A receiver takes a send once, so a lead that lost a part of the secrets must
+// not use it up.
+func TestALeadSendsAllOfASendOrNothing(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA)
+	p.load(leadA, "you-token")
+	p.sync(leadA)
+	p.approve(leadA, p.send(leadA))
+	srv := p.rigs[leadA].srv
+	srv.mu.Lock()
+	srv.cur.Vault = maps.Clone(srv.cur.Vault)
+	delete(srv.cur.Vault, githubYou)
+	srv.mu.Unlock()
+	p.up(server)
+	if r := p.send(leadA); !slices.Equal(r.Send.For(p.keys[server].Public()), []string{"github/agent"}) {
+		t.Fatalf("the lead asks to send %+v", r.Send.To)
+	}
+	p.lacks(server)
+	p.load(leadA, "you-token")
+	p.has(server, "you-token") // with the first approval
+}
+
+func TestASyncLeavesOutAGatewayThatTheAppDoesNotKnow(t *testing.T) {
+	p := newTrio(t)
+	p.app.versions = nil // a first roster with no server
+	p.app.sign(roster.Gateway{Name: leadA, Key: p.keys[leadA].Public()}, roster.Gateway{Name: leadB, Key: p.keys[leadB].Public()})
+	p.up(leadA, leadB)
+	p.load(leadA, "you-token")
+	res := p.sync(leadA)
+	if !slices.Equal(res.Waiting, []string{leadB}) || len(res.Failed) != 1 || !strings.Contains(res.Failed[0], server+": it is not paired") {
+		t.Fatalf("%+v", res)
+	}
+	p.approve(leadA, p.send(leadA))
+	p.has(leadB, "you-token")
 }
 
 func TestASendIsGoodFor24Hours(t *testing.T) {

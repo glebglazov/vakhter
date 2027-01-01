@@ -12,9 +12,9 @@ With `secrets_from`, one Mac sends the owner secrets to the others. When that Ma
 
 **The receiver checks the send itself.** It takes the values only when an approver on its own roster signed the send, the send names this gateway and each secret that came, and the end time is not over and at most 24 hours away. It takes a send once, and keeps the IDs on the disk before it takes the values, so a restart does not make a send good again. Without a good signature it takes nothing, also not a secret that is missing.
 
-**A send outlives its ask.** The values still travel only as the answer to an open ask, sealed to its ask key. A lead gateway tells the receiver to ask, and tries again until the receiver took the send or its time is over. It keeps the signed send on the disk, and the values only in memory.
+**A send outlives its ask.** The values still travel only as the answer to an open ask, sealed to its ask key. A lead gateway tells the receiver to ask, and tries again until the receiver took the send or its time is over. It keeps the signed send on the disk, and the values only in memory. It sends all the secrets of the send or nothing, because the receiver takes a send once.
 
-**A gateway asks one lead gateway after the other.** It keeps to one that answers, so there is one request in the app and not one for each lead gateway. A request goes away when its gateway asks no more.
+**A gateway asks one lead gateway after the other.** It keeps to one that answers, so there is one request in the app and not one for each lead gateway. A request goes away when its gateway asks no more. Before it asks for a new approval, it asks each lead gateway for a send that you signed already, because only the one that made the request has it.
 
 **Only a lead gateway takes an owner load,** if the policy does not say `owner_load: allowed` for another one.
 

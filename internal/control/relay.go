@@ -74,7 +74,10 @@ type relayMessage struct {
 	Want []string `json:"want,omitempty"`
 	// Send is the ID of a send that the owner signed: a lead tells its receiver
 	// to ask for it, and the receiver does.
-	Send    string          `json:"send,omitempty"`
+	Send string `json:"send,omitempty"`
+	// Signed: the ask is only for a send that the owner signed already, so the
+	// lead makes no request for it.
+	Signed  bool            `json:"signed,omitempty"`
 	Notice  *notice         `json:"notice,omitempty"`
 	Policy  *signedPolicy   `json:"policy,omitempty"`
 	State   *GatewayState   `json:"state,omitempty"`
@@ -97,6 +100,7 @@ type openAsk struct {
 	pub, key *[32]byte
 	to       string // the gateway that got it
 	send     string // the send that it is for; empty: for what this gateway lacks
+	signed   bool   // relayMessage.Signed, for its first post
 }
 
 // sealValues seals the values of a send to the public half of an ask key, as
@@ -295,25 +299,24 @@ func (s *Server) relayValues(to string) []HandoffValue {
 	return values
 }
 
-// relaySet also says if they are all of them: this gateway lacks none.
-func (s *Server) relaySet(to string) ([]HandoffValue, bool) {
+// relaySet also names the ones that this gateway lacks.
+func (s *Server) relaySet(to string) (held []HandoffValue, lacks []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []HandoffValue
-	all := true
 	for id, loc := range s.view.Load().approved.Holds(to).GrantedLocations() {
 		if loc.Source.ReadBy != secrets.ByOwner {
 			continue
 		}
 		held, ok := s.cur.Vault[id]
 		if !ok {
-			all = false
+			lacks = append(lacks, id.String())
 			continue
 		}
 		out = append(out, HandoffValue{ID: id.String(), Source: loc.Source.Name, Reference: loc.Reference, Value: held.Value()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, all
+	return out, lacks
 }
 
 // finishSend waits for the proof of one send, then sends the values that the
@@ -515,7 +518,7 @@ func (s *Server) checkSendApproval(msg relayMessage, ask openAsk, values []Hando
 // stay open for relayWait. want are the secrets that this gateway lacks, and
 // send is for a send that the owner signed. The source answers only the newest
 // ask, so an ask that arrives closes the older ones.
-func (s *Server) ask(ctx context.Context, to string, want []string, send string) error {
+func (s *Server) ask(ctx context.Context, to string, want []string, send string, signed bool) error {
 	s.askMu.Lock()
 	defer s.askMu.Unlock()
 	nonce, err := newNonce()
@@ -530,7 +533,7 @@ func (s *Server) ask(ctx context.Context, to string, want []string, send string)
 	if send != "" {
 		wait = nudgedAskWait
 	}
-	ask := openAsk{until: s.cfg.Now().Add(wait), pub: pub, key: key, to: to, send: send}
+	ask := openAsk{until: s.cfg.Now().Add(wait), pub: pub, key: key, to: to, send: send, signed: signed}
 	s.rmu.Lock()
 	s.relay.asks[nonce] = ask
 	s.rmu.Unlock()
@@ -552,23 +555,40 @@ func (s *Server) ask(ctx context.Context, to string, want []string, send string)
 }
 
 func (s *Server) postAsk(ctx context.Context, nonce string, ask openAsk, want []string) error {
-	return s.postSigned(ctx, ask.to, "/relay/ask", relayMessage{Kind: relayAskKind, Nonce: nonce, Key: ask.pub[:], Want: want, Send: ask.send})
+	return s.postSigned(ctx, ask.to, "/relay/ask", relayMessage{Kind: relayAskKind, Nonce: nonce, Key: ask.pub[:], Want: want, Send: ask.send, Signed: ask.signed})
 }
 
 // askAny asks the senders in turn until one takes the ask. A sender that is off,
-// or that lacks the secrets too, leaves it to the next one.
+// or that lacks the secrets too, leaves it to the next one. With several leads,
+// it first looks for the one that has a send which the owner signed already.
+// Otherwise another lead would ask the owner again.
 func (s *Server) askAny(ctx context.Context, senders, want []string) error {
+	wait := relayTimeout
+	one := func(to string, signed bool) error {
+		ctx, cancel := context.WithTimeout(ctx, wait)
+		defer cancel()
+		return s.ask(ctx, to, want, "", signed)
+	}
 	var all error
-	for _, to := range senders {
-		err := func() error {
-			wait := relayTimeout
-			if len(senders) > 1 {
-				wait = leadAskWait
+	if len(senders) > 1 {
+		wait = leadAskWait
+		var on []string
+		for _, to := range senders {
+			err := one(to, true)
+			switch {
+			case err == nil:
+				return nil
+			case errors.Is(err, context.DeadlineExceeded): // do not wait for it twice
+				s.logf("relay: ask %s: %v", to, err)
+				all = errors.Join(all, err)
+			default:
+				on = append(on, to)
 			}
-			ctx, cancel := context.WithTimeout(ctx, wait)
-			defer cancel()
-			return s.ask(ctx, to, want, "")
-		}()
+		}
+		senders = on
+	}
+	for _, to := range senders {
+		err := one(to, false)
 		if err == nil {
 			return nil
 		}
@@ -657,6 +677,7 @@ func (s *Server) askOpen(ctx context.Context, missing []string) bool {
 	if to, _ := s.gateway(open.to); to.links.Role != policy.RoleLead || open.send != "" {
 		return true
 	}
+	open.signed = false // the lead may have lost what the owner signed
 	ctx, cancel := context.WithTimeout(ctx, leadAskWait)
 	defer cancel()
 	err := s.postAsk(ctx, nonce, open, missing)

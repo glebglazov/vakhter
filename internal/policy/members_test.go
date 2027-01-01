@@ -288,6 +288,21 @@ func TestWithALeadTheOwnerLoadsOnlyOnALead(t *testing.T) {
 	}
 }
 
+// Another gateway takes the role from each lead. The leads stay until the
+// approval, and the policy of that time must load.
+func TestAMeetWithOtherLeadsLoads(t *testing.T) {
+	old := parse(t, withLeads)
+	next := parse(t, edit(t, strings.ReplaceAll(withLeads, ", role: lead", ""), key2, key2+", role: lead"))
+	met := Meet(old, next)
+	files, err := Files(met)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFiles(files); err != nil {
+		t.Errorf("the leads are %v: %v", met.Leads(), err)
+	}
+}
+
 // While the change to leads waits for its approval, the sender of before goes on.
 func TestTheSenderStaysWhileTheChangeToLeadsWaits(t *testing.T) {
 	leads := edit(t, withLeads, "  macbook-tds-2: {key: "+key3+", role: lead}\n", "")
