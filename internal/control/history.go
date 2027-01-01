@@ -107,6 +107,9 @@ func (s *Server) rememberPending(p *pendingOp, given given, proven bool) {
 	if p.release != nil {
 		past.Kind = approve.PastRelease
 	}
+	if p.send != nil {
+		past.Kind = approve.PastSend
+	}
 	switch {
 	case proven:
 		past.Outcome, past.By, past.Ended = approve.PastApproved, given.by, given.at.Unix()

@@ -55,6 +55,14 @@ func TestCompareGateways(t *testing.T) {
 			with(func(g *control.GatewayState) { g.SecretsFrom, g.SecretsSame = "mac", new(false) }),
 			with(func(g *control.GatewayState) { g.SecretsFrom = "mac" })}, newer,
 			[]string{upToDate + ", secrets in sync with mac)", "secrets differ from mac: run vakhter secrets load --refresh and vakhter secrets sync on mac", upToDate + ")"}},
+		{"lead gateways that differ", []control.GatewayState{
+			with(func(g *control.GatewayState) { g.Name, g.SecretsFrom, g.SecretsSame = "laptop", "mac", new(false) }),
+			with(func(g *control.GatewayState) { g.Name, g.SecretsFrom, g.SecretsSame = "mac", "laptop", new(false) }),
+			with(func(g *control.GatewayState) { g.Name, g.SecretsFrom, g.SecretsSame = "server", "mac", new(false) })}, newer,
+			[]string{
+				"secrets differ from mac: run vakhter secrets load --refresh and vakhter secrets sync on one of the two;",
+				"secrets differ from laptop: run vakhter secrets load --refresh and vakhter secrets sync on one of the two;",
+				"secrets differ from mac: run vakhter secrets load --refresh and vakhter secrets sync on mac;"}},
 		{"many wrong codes", []control.GatewayState{good, with(func(g *control.GatewayState) { g.CompareWarnings = 1 })}, newer,
 			[]string{"up to date", "somebody may guess secrets there: run vakhter status there"}},
 		{"a policy that waits", []control.GatewayState{good, with(func(g *control.GatewayState) { g.PolicyWaits = true })}, newer,

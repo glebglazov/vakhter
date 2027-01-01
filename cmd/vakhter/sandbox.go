@@ -2,7 +2,7 @@
 
 package main
 
-// The sandbox: two gateways that touch nothing of an installed vakhter. They
+// The sandbox: two gateways, or three with lead gateways, that touch nothing of an installed vakhter. They
 // run in this process, with their own folders, ports, CA, policy and fake
 // secrets. What needs root, the tailnet or the internet is faked at the seams
 // of the package, as in the journey tests. Only a build with the tag sandbox
@@ -29,6 +29,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/callers"
 	"github.com/glebglazov/vakhter/internal/control"
+	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/install"
 	"github.com/glebglazov/vakhter/internal/proc"
 	"github.com/glebglazov/vakhter/internal/proxy"
@@ -61,11 +62,25 @@ callers:
 `
 )
 
+// sandboxLeadPolicy is the policy with lead gateways. one and two send three its
+// secret, which comes only from a load of the owner. keys are by gateway name.
+func sandboxLeadPolicy(keys map[string]gatewaykey.PublicKey) string {
+	s := strings.Replace(sandboxPolicy, "and two sends the notices of both gateways.\ngateway: {notices_to: two}", fmt.Sprintf(`and three sends the notices of all gateways.
+gateway: {notices_to: three}
+gateways:
+  one: {key: %q, role: lead}
+  two: {key: %q, role: lead}
+  three: {key: %q}
+sources:
+  mine: {kind: 1password, account: sandbox.1password.com, read_by: owner}`, keys["one"], keys["two"], keys["three"]), 1)
+	return strings.Replace(s, "token: op://Sandbox/demo/token", "token: {source: mine, reference: op://Sandbox/demo/token, gateways: [one, two, three]}", 1)
+}
+
 // sandboxCommands are the commands that stay inside the sandbox. The others
 // look at this computer: its services, keychain, Tailscale or 1Password.
-var sandboxCommands = []string{"status", "token", "policy", "ca", "reset", "audit", "run", "help"}
+var sandboxCommands = []string{"status", "token", "policy", "ca", "reset", "audit", "run", "secrets", "help", "off", "on"}
 
-// sandboxGateway is one of the two. Its layout is the installed one under a
+// sandboxGateway is one of them. Its layout is the installed one under a
 // root folder of its own, so each default path of a command is in there too.
 type sandboxGateway struct {
 	Name  string
@@ -78,7 +93,11 @@ func (g sandboxGateway) home() string { return filepath.Join(g.Root, "home") }
 func (g sandboxGateway) at(path string) string {
 	return filepath.Join(g.Root, path)
 }
-func (g sandboxGateway) host() string { return g.Name + ".localhost" }
+func (g sandboxGateway) socket() string {
+	return filepath.Join(g.at(layout.SocketDir), install.SocketName)
+}
+func (g sandboxGateway) offFile() string { return filepath.Join(g.Root, "off") }
+func (g sandboxGateway) host() string    { return g.Name + ".localhost" }
 
 func runSandbox(ctx context.Context, args []string, c *cli) error {
 	if len(args) >= 4 && args[0] == "do" {
@@ -86,6 +105,7 @@ func runSandbox(ctx context.Context, args []string, c *cli) error {
 	}
 	fs := flag.NewFlagSet("sandbox", flag.ContinueOnError)
 	app := fs.String("app", "none", "where to open the app, with commas: iphone and ipad are simulators, mac is this Mac. Or none")
+	leads := fs.Bool("leads", false, "three gateways: one and two are lead gateways, and three gets its secret from them")
 	source := fs.String("source", ".", "the vakhter repository, for the app")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -112,12 +132,31 @@ func runSandbox(ctx context.Context, args []string, c *cli) error {
 		return err
 	}
 	var gateways []sandboxGateway
-	for _, name := range []string{"one", "two"} {
-		g, err := makeSandboxGateway(dir, name, page, ca)
+	names, hub := []string{"one", "two"}, "two"
+	if *leads {
+		names, hub = []string{"one", "two", "three"}, "three"
+	}
+	keys := map[string]gatewaykey.PublicKey{}
+	for _, name := range names {
+		g, err := makeSandboxGateway(dir, name, page, ca, name == hub)
 		if err != nil {
 			return err
 		}
+		key, err := gatewaykey.LoadOrCreate(filepath.Join(g.at(layout.State), "gateway-key.pem"))
+		if err != nil {
+			return err
+		}
+		keys[name] = key.Public()
 		gateways = append(gateways, g)
+	}
+	policy := sandboxPolicy
+	if *leads {
+		policy = sandboxLeadPolicy(keys)
+	}
+	for _, g := range gateways {
+		if err := os.WriteFile(filepath.Join(g.at(layout.State), "policy.d", "policy.yaml"), []byte(policy), 0o600); err != nil {
+			return err
+		}
 	}
 	pages, err := newSandboxPages(dir, gateways, ca)
 	if err != nil {
@@ -131,16 +170,7 @@ func runSandbox(ctx context.Context, args []string, c *cli) error {
 		stopped <- approve.Serve(ctx, page, filepath.Join(dir, "pages.crt"), filepath.Join(dir, "pages.key"), pages)
 	}()
 	for _, g := range gateways {
-		go func() {
-			stopped <- run(ctx, []string{
-				"serve", "--state", g.at(layout.State), "--public", g.at(layout.Public),
-				"--socket", filepath.Join(g.at(layout.SocketDir), install.SocketName), "--listen", g.Proxy,
-				"--approve-name", g.host(), "--approve-addr", g.Page,
-			}, &cli{
-				out: prefixed(c.errOut, g.Name), errOut: prefixed(c.errOut, g.Name), in: strings.NewReader(""),
-				resolve: func(context.Context, secrets.Location) (string, error) { return sandboxSecret, nil },
-			})
-		}()
+		go func() { stopped <- serveSandboxGateway(ctx, g, c.errOut) }()
 	}
 	// The gateways stop before their folder goes away.
 	left := len(gateways) + 1
@@ -167,14 +197,26 @@ func runSandbox(ctx context.Context, args []string, c *cli) error {
 	}
 	fmt.Fprintf(c.out, `
 The sandbox runs in %[1]s. Ctrl-C stops it and deletes everything.
-Use another terminal. %[1]s/one and %[1]s/two are the vakhter of each gateway.
+Use another terminal. %[1]s/%[3]s are the vakhter of each gateway.
 
 Pair a gateway with the app. A simulator has no camera, so type the code:
   %[1]s/one sudo reset --with app
 
 Make a call that waits for your approval in the app:
   VAKHTER_REASON='Try the sandbox' DEMO=vakhter://demo %[1]s/one run -- sh -c 'curl -s -H "Authorization: Bearer $DEMO" https://%[2]s/hello'
-`, dir, sandboxAPI)
+`, dir, sandboxAPI, strings.Join(names, ", "+dir+"/"))
+	if *leads {
+		fmt.Fprintf(c.out, `
+one and two are lead gateways. Pair all three, and give one and two the secret:
+  %[1]s/one secrets load
+  %[1]s/two secrets load
+
+Turn one off, and start three again. Then two sends three its secret:
+  %[1]s/one off
+  %[1]s/three off
+  %[1]s/three on
+`, dir)
+	}
 	if len(devices) > 0 {
 		fmt.Fprintf(c.out, "\nShow a face or a finger to the simulators:\n  %s/face\n", dir)
 	}
@@ -189,9 +231,69 @@ Make a call that waits for your approval in the app:
 	}
 }
 
+// serveSandboxGateway runs one gateway until ctx ends. The command off stops it,
+// so it loses its secrets as at a shutdown, and on starts it again.
+func serveSandboxGateway(ctx context.Context, g sandboxGateway, log io.Writer) error {
+	log = prefixed(log, g.Name)
+	isOff := func() bool { _, err := os.Stat(g.offFile()); return err == nil }
+	for ctx.Err() == nil {
+		if isOff() {
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		up, stop := context.WithCancel(ctx)
+		go func() {
+			for up.Err() == nil && !isOff() {
+				time.Sleep(50 * time.Millisecond)
+			}
+			stop()
+		}()
+		err := run(up, []string{
+			"serve", "--state", g.at(layout.State), "--public", g.at(layout.Public),
+			"--socket", g.socket(), "--listen", g.Proxy,
+			"--approve-name", g.host(), "--approve-addr", g.Page,
+		}, &cli{
+			out: log, errOut: log, in: strings.NewReader(""),
+			resolve: func(context.Context, secrets.Location) (string, error) { return sandboxSecret, nil },
+		})
+		turnedOff := up.Err() != nil
+		stop()
+		if !turnedOff {
+			return errors.Join(err, fmt.Errorf("%s stopped by itself", g.Name))
+		}
+	}
+	return nil
+}
+
+// sandboxPower is off and on. It returns when the gateway is down, or answers.
+func sandboxPower(ctx context.Context, g sandboxGateway, on bool) error {
+	if on {
+		if err := os.Remove(g.offFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	} else if err := os.WriteFile(g.offFile(), nil, 0o600); err != nil {
+		return err
+	}
+	for range 200 {
+		conn, err := net.Dial("unix", g.socket())
+		if err == nil {
+			conn.Close()
+		}
+		if (err == nil) == on {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	return fmt.Errorf("%s did not change in 10 seconds", g.Name)
+}
+
 // makeSandboxGateway writes what setup and the first policy approval leave
-// behind: the owner, the policy, a certificate and the token of the human.
-func makeSandboxGateway(dir, name, page string, ca *sandboxCA) (sandboxGateway, error) {
+// behind, without the policy: the owner, a certificate and the token of the human.
+func makeSandboxGateway(dir, name, page string, ca *sandboxCA, isHub bool) (sandboxGateway, error) {
 	g := sandboxGateway{Name: name, Root: filepath.Join(dir, "gateways", name), Page: page}
 	var err error
 	if g.Proxy, err = freeLoopback(); err != nil {
@@ -220,14 +322,13 @@ func makeSandboxGateway(dir, name, page string, ca *sandboxCA) (sandboxGateway, 
 		return g, err
 	}
 	files := map[string]string{
-		filepath.Join(state, "owner"):                   strconv.Itoa(os.Getuid()) + "\n",
-		filepath.Join(state, "policy.d", "policy.yaml"): sandboxPolicy,
-		filepath.Join(state, "approve.crt"):             string(cert),
-		filepath.Join(state, "approve.key"):             string(key),
-		filepath.Join(g.Root, "token"):                  token,
-		filepath.Join(g.Root, "gateway.json"):           string(about),
+		filepath.Join(state, "owner"):         strconv.Itoa(os.Getuid()) + "\n",
+		filepath.Join(state, "approve.crt"):   string(cert),
+		filepath.Join(state, "approve.key"):   string(key),
+		filepath.Join(g.Root, "token"):        token,
+		filepath.Join(g.Root, "gateway.json"): string(about),
 	}
-	if name == "two" { // the notice hub of sandboxPolicy
+	if isHub {
 		push, err := sandboxPushKey()
 		if err != nil {
 			return g, err
@@ -285,6 +386,7 @@ func (p *sandboxPages) serve(ctx context.Context, _, certFile, _ string, h http.
 		if strings.HasPrefix(certFile, g.Root+"/") {
 			p.byHost.Store(g.host(), h)
 			<-ctx.Done()
+			p.byHost.Delete(g.host())
 			return nil
 		}
 	}
@@ -370,6 +472,19 @@ func sandboxDo(ctx context.Context, dir, name string, args []string, c *cli) err
 	}
 	if len(args) == 0 || !slices.Contains(sandboxCommands, args[0]) {
 		return fmt.Errorf("the sandbox has only these commands: %s", strings.Join(sandboxCommands, ", "))
+	}
+	if args[0] == "off" || args[0] == "on" {
+		return sandboxPower(ctx, g, args[0] == "on")
+	}
+	if args[0] == "secrets" {
+		// The fake value in place of 1Password, and no look for an agent: nothing
+		// here is a secret, and an agent may try the sandbox.
+		if len(args) < 2 || args[1] != "load" && args[1] != "sync" {
+			return errors.New("the sandbox has only secrets load and secrets sync")
+		}
+		readAsOwner = func(context.Context, secrets.Source, secrets.Reference) (string, error) { return sandboxSecret, nil }
+		endOwnerSessions = func(context.Context) {}
+		refuseAgent = func() error { return nil }
 	}
 	for _, kv := range os.Environ() {
 		key, _, _ := strings.Cut(kv, "=")

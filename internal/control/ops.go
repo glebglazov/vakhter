@@ -172,7 +172,7 @@ func prepareStatus(s *Server, _ Peer, _ json.RawMessage) (prepared, error) {
 		me, _ := s.self()
 		hub := s.noticeHub()
 		return Status{
-			SecretsFrom: me.SecretsFrom, OwnerLoadRefused: me.OwnerLoad == policy.OwnerLoadRefused,
+			SecretsFrom: oneOf(s.senders()), OwnerLoadRefused: me.OwnerLoad == policy.OwnerLoadRefused,
 			NoticeHub: hub, NoticeHubLast: s.hub.get(hub), NoticesFor: s.noticesFor(), Apple: s.apple.status(s.rosterNow()),
 			Name: s.cfg.Name, GatewayKey: s.key.Public().String(), PasskeyAddress: s.cfg.Party.ID,
 			Proofs: v.approved.Gateway.Proofs, ApprovePage: s.cfg.Party.Origin != "", PageAddress: strings.TrimPrefix(s.cfg.Party.Origin, "https://"), Passkeys: usable, Devices: len(devices), OtherAddress: otherAddress, Notices: s.Notices(),
@@ -381,6 +381,7 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 	if err != nil {
 		return prepared{}, fmt.Errorf("%w; the staged policy changed since secrets.needs, run policy approve again", err)
 	}
+	read := s.cfg.Now()
 	base, captured, staged := v.approvedFiles, v.stagedFiles, v.staged
 	var here []string // what the proof does on this gateway only
 	if len(covered) > 0 {
@@ -434,6 +435,7 @@ func preparePolicyApprove(s *Server, _ Peer, args json.RawMessage) (prepared, er
 		if err != nil {
 			return nil, err
 		}
+		s.noteLoad(plan.given, read)
 		res := StageResult{Applied: !s.view.Load().hasStaged(), Additions: s.view.Load().waiting(), CA: s.renewed(plan)}
 		if res.CA != nil {
 			changes = append(changes, fileDiff(caFile, caOld, caText(res.CA.NewSHA1, caHosts))...)

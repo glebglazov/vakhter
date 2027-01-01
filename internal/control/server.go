@@ -103,6 +103,9 @@ type Config struct {
 	// gateway that did not take it; each wait after it is double, up to 10
 	// minutes. Default 30 s.
 	CarryRetry time.Duration
+	// RelayRetry is the same for the secrets that one gateway sends another: the
+	// first wait of who asks for them, and of a lead gateway. Default 30 s.
+	RelayRetry time.Duration
 	// PullWait is how long a pull of an app stays open with nothing new;
 	// default 25 s.
 	PullWait time.Duration
@@ -210,7 +213,10 @@ func New(cfg Config) (*Server, error) {
 		cfg.RelayClient = &http.Client{Timeout: relayTimeout}
 	}
 	if cfg.CarryRetry == 0 {
-		cfg.CarryRetry = relayFirstRetry
+		cfg.CarryRetry = 30 * time.Second
+	}
+	if cfg.RelayRetry == 0 {
+		cfg.RelayRetry = 30 * time.Second
 	}
 	if cfg.PullWait == 0 {
 		cfg.PullWait = pullWait
@@ -230,7 +236,7 @@ func New(cfg Config) (*Server, error) {
 		pending:   map[string]*pendingOp{}, enrolls: map[string]*enrollment{}, links: map[string]*deviceLink{}, waiting: map[string]*registration{},
 		uses:    newUseApprovals(),
 		intents: newIntents(),
-		relay:   relayState{sends: map[string]*relaySend{}, asks: map[string]openAsk{}, seen: map[string]time.Time{}, compareKeys: map[[32]byte]openAsk{}},
+		relay:   relayState{sends: map[string]*relaySend{}, asks: map[string]openAsk{}, seen: map[string]time.Time{}, compareKeys: map[[32]byte]openAsk{}, asked: map[string]askOfGateway{}, deliver: make(chan struct{}, 1)},
 		wrong:   wrongCodes{at: map[string][]time.Time{}},
 		carry:   make(chan struct{}, 1),
 		apps:    newAppCalls(),
@@ -245,6 +251,9 @@ func New(cfg Config) (*Server, error) {
 	s.loadHistory()
 	s.loadCompareWarnings()
 	s.loadRelease()
+	if err := s.loadSends(); err != nil {
+		return nil, fmt.Errorf("sends of secrets: %w", err)
+	}
 	if err := s.loadRoster(); err != nil {
 		return nil, fmt.Errorf("roster: %w", err)
 	}
@@ -312,6 +321,7 @@ func (s *Server) Serve(ctx context.Context, ln *net.UnixListener) error {
 	defer os.Remove(s.cfg.Socket)
 	go s.noticeOnStart(ctx)
 	go s.askLoop(ctx)
+	go s.deliverLoop(ctx)
 	go s.carryPolicy(ctx)
 	go s.carryRoster(ctx)
 	go s.carryRelease(ctx)
@@ -491,6 +501,7 @@ type pendingOp struct {
 	isProven  bool
 	offer     *approve.PolicyOffer  // for a policy change
 	release   *approve.ReleaseOffer // for a release
+	send      *approval.Send        // for a send of a lead gateway
 	// noticed gives the hub that took the notice of dispatch, or "", so that
 	// dropPending takes it back: nil when no notice went out.
 	noticed <-chan string

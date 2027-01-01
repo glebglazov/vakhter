@@ -228,7 +228,7 @@ func prepareGateways(s *Server, _ Peer, args json.RawMessage) (prepared, error) 
 				}
 				// The owner reads the name in a command, so it comes from the
 				// policy here and not from the other gateway.
-				if m, _ := s.gateway(g.Name); m.links.SecretsFrom != state.SecretsFrom {
+				if !s.view.Load().approved.SendsTo(state.SecretsFrom, g.Name) {
 					state.SecretsFrom, state.SecretsSame = "", nil
 				}
 				*g = state

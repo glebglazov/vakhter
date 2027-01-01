@@ -84,6 +84,23 @@ struct ReleaseChangeText: View {
     }
 }
 
+/// A send of secrets that waits for a signature, in the words of this app.
+struct SendChangeText: View {
+    let change: SendChange
+
+    var body: some View {
+        Text("Send secrets to \(change.names)").font(.subheadline.bold())
+        ForEach(change.receivers, id: \.name) { r in
+            DisclosureGroup("\(r.name) gets \(r.secrets.count == 1 ? "1 secret" : "\(r.secrets.count) secrets")") {
+                ForEach(r.secrets, id: \.self) { Text(verbatim: $0).font(.caption.monospaced()).frame(maxWidth: .infinity, alignment: .leading) }
+            }
+            .font(.footnote)
+        }
+        Text("Each computer takes them once, until \(change.ends.formatted(date: .abbreviated, time: .shortened)). One that is off gets them when it is back.")
+            .font(.footnote).foregroundStyle(.secondary)
+    }
+}
+
 extension String {
     /// In groups that a person can compare.
     func split(_ n: Int) -> String {
@@ -180,8 +197,8 @@ struct WaitText: View {
     }
 }
 
-/// `change` is what the request asks for each computer; nil: it asks for something
-/// else.
+/// `change` is what the request asks, when the app has its own words for it; nil: it
+/// asks for something else.
 struct RequestText: View {
     @Environment(Model.self) private var model
     let waiting: Waiting
@@ -203,6 +220,8 @@ struct RequestText: View {
         switch change {
         case .release(let change):
             ReleaseChangeText(change: change)
+        case .send(let change):
+            SendChangeText(change: change)
         case .policy(let change):
             PolicyChangeText(change: change)
             if let here = waiting.request.policy?.here, !here.isEmpty {
@@ -219,7 +238,7 @@ struct RequestText: View {
             if let ask = waiting.request.ask {
                 AskCard(ask: ask)
                 Text(ask.gives).font(.footnote)
-            } else if waiting.request.policy == nil, waiting.request.release == nil {
+            } else if waiting.request.policy == nil, waiting.request.release == nil, waiting.request.send == nil {
                 Text(verbatim: waiting.request.text).textSelection(.enabled)
             }
         }

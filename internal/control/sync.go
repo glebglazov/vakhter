@@ -2,8 +2,6 @@ package control
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +15,8 @@ import (
 
 // A receiving gateway asks for its owner secrets only when one is missing, so
 // a value that the owner rotated stays on the source. With a sync the source
-// tells each gateway that names it in secrets_from to ask now. Everything
+// tells each gateway that names it in secrets_from to ask now. A lead gateway
+// asks the owner first, and tells the others after that (leadsend.go). Everything
 // after that is the relay: the source shows one operation for each gateway,
 // and the owner approves each one.
 
@@ -32,14 +31,16 @@ func prepareSecretsSync(s *Server, _ Peer, _ json.RawMessage) (prepared, error) 
 	if !s.appsReady() {
 		return prepared{}, errors.New("secrets sync needs a gateway that is paired with the vakhter app")
 	}
-	var targets []string
-	for _, g := range s.otherGateways() {
-		if g.links.SecretsFrom == s.cfg.Name {
-			targets = append(targets, g.Name)
-		}
-	}
+	targets := s.receivers()
 	if len(targets) == 0 {
-		return prepared{}, fmt.Errorf("no gateway has secrets_from: %s in the approved policy", s.cfg.Name)
+		return prepared{}, fmt.Errorf("this gateway sends secrets to no other one: in the approved policy, no gateway has secrets_from: %s, and it has no role: lead", s.cfg.Name)
+	}
+	if s.isLead() {
+		return immediate(func(c *call) (any, error) {
+			res, err := s.leadSync()
+			c.entry.Reason = fmt.Sprintf("one send to %d gateways waits for a proof, %d gateways failed", len(res.Waiting), len(res.Failed))
+			return res, err
+		})
 	}
 	return immediate(func(c *call) (any, error) {
 		errs := make([]error, len(targets))
@@ -76,20 +77,9 @@ func (s *Server) syncOne(ctx context.Context, to string) error {
 	if s.sendWaits(to, sendText(values, to)) {
 		return nil
 	}
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return err
-	}
-	payload, err := json.Marshal(relayMessage{
-		Kind: relaySyncKind, From: s.cfg.Name, To: to,
-		Nonce: base64.RawURLEncoding.EncodeToString(raw), Time: s.cfg.Now(),
-	})
-	if err != nil {
-		return err
-	}
 	ctx, cancel := context.WithTimeout(ctx, relayTimeout)
 	defer cancel()
-	return s.postRelay(ctx, to, "/relay/sync", s.key.Sign(payload))
+	return s.tellToAsk(ctx, to, "")
 }
 
 // sendWaits says whether a send to the gateway to waits for a proof with text.
@@ -113,7 +103,7 @@ func (s *Server) sendWaits(to, text string) bool {
 func (s *Server) RelaySync(signed gatewaykey.Signed) error {
 	entry := audit.Entry{Time: s.cfg.Now(), Op: "relay.sync"}
 	defer func() { s.cfg.Audit.Write(entry) }()
-	msg, err := s.openRelay(signed, relaySyncKind, func(from, me policy.Member) bool { return me.SecretsFrom == from.Name })
+	msg, err := s.openRelay(signed, relaySyncKind, s.policySends)
 	if err == nil {
 		err = s.firstUse(msg)
 	}
@@ -125,12 +115,17 @@ func (s *Server) RelaySync(signed gatewaykey.Signed) error {
 		s.logf("relay: %v", err)
 		return err
 	}
-	me, _ := s.self()
+	from, _ := s.gateway(msg.From)
+	if from.links.Role == policy.RoleLead && msg.Send == "" {
+		err := fmt.Errorf("%s names no send that the owner signed", msg.From)
+		entry.Outcome, entry.Reason = audit.Refused, err.Error()
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), syncAskWait)
 	defer cancel()
-	if err := s.ask(ctx, me); err != nil {
+	if err := s.ask(ctx, msg.From, nil, msg.Send, false); err != nil {
 		entry.Outcome, entry.Reason = audit.Error, err.Error()
-		s.logf("relay: ask %s: %v", me.SecretsFrom, err)
+		s.logf("relay: ask %s: %v", msg.From, err)
 		return err
 	}
 	entry.Outcome, entry.Reason = audit.Done, "asked "+msg.From+" for the secrets"

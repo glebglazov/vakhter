@@ -79,6 +79,9 @@ func (a appNotice) words(from string) string {
 	case policyVersion:
 		return fmt.Sprintf("Policy version %d is approved.", a.Version)
 	case sourceQuiet:
+		if a.Source == "" {
+			return "It waits for its secrets, and no lead gateway sends them."
+		}
 		return fmt.Sprintf("It waits for its secrets, and %s does not answer.", a.Source)
 	case secretsChanged:
 		return replacedWords(a.Count, a.Source) + "."

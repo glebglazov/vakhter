@@ -60,6 +60,7 @@ func codeOf(nonce string, values []HandoffValue) (secretsCode, error) {
 	plain := slices.Clone(values)
 	for i := range plain {
 		plain[i].Source = "" // the owner can rename a source, and the value stays
+		plain[i].Loaded = 0
 		out.Secrets[plain[i].ID] = plain[i].Reference
 	}
 	b, err := json.Marshal(plain)
@@ -73,38 +74,52 @@ func codeOf(nonce string, values []HandoffValue) (secretsCode, error) {
 	return out, nil
 }
 
-// compareWithSource gives the source of this gateway, and if both hold the
-// same owner secrets. nil: not known.
+// compareWithSource gives a source of this gateway, and if both hold the same
+// owner secrets. nil: not known. With more than one, it gives one that holds
+// others, and else one that could say.
 func (s *Server) compareWithSource(ctx context.Context) (source string, same *bool) {
-	me, ok := s.self()
-	if !ok || me.SecretsFrom == "" {
+	senders := s.senders()
+	if len(senders) == 0 {
 		return "", nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, compareWait)
 	defer cancel()
-	// relayValues waits for a slow read of secrets, and the state must not.
-	got := make(chan *bool, 1)
-	go func() {
-		same, err := s.askCompare(ctx, me)
-		if err != nil {
-			s.logf("compare the secrets with %s: %v", me.SecretsFrom, err)
-		}
-		got <- same
-	}()
-	select {
-	case same = <-got:
-	case <-ctx.Done():
+	type result struct {
+		from string
+		same *bool
 	}
-	return me.SecretsFrom, same
+	// relayValues waits for a slow read of secrets, and the state must not.
+	got := make(chan result, len(senders))
+	for _, from := range senders {
+		go func() {
+			same, err := s.askCompare(ctx, from)
+			if err != nil {
+				s.logf("compare the secrets with %s: %v", from, err)
+			}
+			got <- result{from, same}
+		}()
+	}
+	source = senders[0]
+	for range senders {
+		select {
+		case r := <-got:
+			if r.same != nil && (same == nil || !*r.same) {
+				source, same = r.from, r.same
+			}
+		case <-ctx.Done():
+			return source, same
+		}
+	}
+	return source, same
 }
 
-func (s *Server) askCompare(ctx context.Context, me policy.Member) (*bool, error) {
-	values := s.relayValues(me.Name)
+func (s *Server) askCompare(ctx context.Context, from string) (*bool, error) {
+	values := s.relayValues(s.cfg.Name)
 	if len(values) == 0 {
 		return nil, nil
 	}
 	ask := func(nonce string, c secretsCompare) (secretsCompare, error) {
-		msg, err := s.askGateway(ctx, comparePath, relayMessage{Kind: compareAskKind, To: me.SecretsFrom, Nonce: nonce, Secrets: true, Compare: &c}, compareKind)
+		msg, err := s.askGateway(ctx, comparePath, relayMessage{Kind: compareAskKind, To: from, Nonce: nonce, Secrets: true, Compare: &c}, compareKind)
 		if err != nil {
 			return secretsCompare{}, err
 		}
@@ -153,7 +168,7 @@ func sealCode(nonce string, values []HandoffValue, key []byte) ([]byte, error) {
 // key of the receiver could test guesses here.
 func (s *Server) CompareSecrets(signed gatewaykey.Signed) (gatewaykey.Signed, error) {
 	entry := audit.Entry{Time: s.cfg.Now(), Op: "secrets.compare"}
-	msg, err := s.openRelay(signed, compareAskKind, func(from, me policy.Member) bool { return from.SecretsFrom == me.Name })
+	msg, err := s.openRelay(signed, compareAskKind, func(from, me policy.Member) bool { return s.policySends(me, from) })
 	if err == nil && msg.Compare == nil {
 		err = fmt.Errorf("a compare ask from %s with no question", msg.From)
 	}
@@ -198,8 +213,8 @@ func (s *Server) CompareSecrets(signed gatewaykey.Signed) (gatewaykey.Signed, er
 // code of one weak secret alone, somebody could guess it, and with a strong one
 // beside it nobody can.
 func (s *Server) sameAs(msg relayMessage, code secretsCode) (*bool, error) {
-	values, all := s.relaySet(msg.From)
-	if !all || len(values) == 0 {
+	values, lacks := s.relaySet(msg.From)
+	if len(lacks) > 0 || len(values) == 0 {
 		return nil, nil
 	}
 	mine, err := codeOf(msg.Nonce, values)

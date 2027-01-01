@@ -24,6 +24,14 @@ import (
 // loaded, and the command that loads it. Doctor and status print it.
 const readByOwnerReason = "read by the owner: run vakhter secrets load"
 
+// ownerReason names the gateways to load on when this one refuses an owner load.
+func (s *Server) ownerReason(p policy.Policy) string {
+	if me, ok := p.Member(s.cfg.Name); ok && me.OwnerLoad == policy.OwnerLoadRefused {
+		return readByOwnerReason + " on " + oneOf(p.Senders(me.Name)) + ", which sends it here"
+	}
+	return readByOwnerReason
+}
+
 // view is the policy on disk: the approved folder (state/policy.d), which is
 // the policy that runs, and the staged one (state/staged), which waits for a
 // proof as a whole, with the files each was read from.
@@ -370,7 +378,7 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 			continue
 		}
 		if loc.Source.ReadBy == secrets.ByOwner {
-			line := fmt.Sprintf("%s (%s): %s", id, loc, readByOwnerReason)
+			line := fmt.Sprintf("%s (%s): %s", id, loc, s.ownerReason(running))
 			failed = append(failed, line)
 			bySource[loc.Source.Name] = append(bySource[loc.Source.Name], line)
 			continue

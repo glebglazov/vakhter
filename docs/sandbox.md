@@ -26,6 +26,13 @@ make sandbox APP=iphone,mac
 make sandbox APP=none
 ```
 
+`LEADS=1` starts three gateways. `one` and `two` are
+[lead gateways](secrets.md#lead-gateways), and `three` gets its secret from them:
+
+```sh
+make sandbox LEADS=1
+```
+
 `mac` opens the Mac app on this Mac, as the app of the gateway `one`. This
 build keeps its keys in memory and asks for no finger, and it reads nothing of
 the Mac app that you installed. Use **Copy the code** in its window and
@@ -43,7 +50,10 @@ run in them. `one` and `two` are the vakhter of each gateway:
 - `one ca trust` starts to trust the root of a simulator, or to use the CA for a
   new host. It never touches your keychain.
 - `one status`, `one token list` and `one audit` work too.
-- `two` is the notice hub. Pair it too, and the simulator shows a notice for
+- `one secrets load` and `one secrets sync` work with `LEADS=1`. They read a fake
+  value in place of 1Password.
+- `one off` stops a gateway, and it loses its secrets. `one on` starts it again.
+- `two` is the notice hub, and `three` with `LEADS=1`. Pair it too, and the simulator shows a notice for
   each request while the app is closed. The sandbox plays Apple and prints each
   notice.
 - `face` shows a face or a finger that fits to the simulators.
@@ -53,7 +63,7 @@ To run it with another policy, change `sandboxPolicy` in
 
 ## What it does not test
 
-- `vakhter setup`, `doctor`, `secrets load` and the shims. They look at this
+- `vakhter setup`, `doctor`, the read of 1Password and the shims. They look at this
   computer, so the sandbox refuses them. The journey tests cover them with
   fakes.
 - The approval page and passkeys. A browser does not trust the CA of the

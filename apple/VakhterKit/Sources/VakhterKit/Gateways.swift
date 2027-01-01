@@ -27,12 +27,14 @@ public struct AppRequest: Decodable, Hashable, Sendable {
     public let policy: PolicyOffer?
     /// The request is a new vakhter for each computer. Only an iPhone or iPad signs it.
     public let release: ReleaseOffer?
+    /// A lead gateway asks to send secrets, and the app signs this.
+    public let send: Send?
     /// What the text says, for the call of a command.
     public let ask: Ask?
     /// nil: the request is no approval on use, or the gateway has an old vakhter.
     public let wait: RequestWait?
 
-    private enum CodingKeys: CodingKey { case nonce, text, expires, policy, release, ask, wait }
+    private enum CodingKeys: CodingKey { case nonce, text, expires, policy, release, send, ask, wait }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -41,6 +43,7 @@ public struct AppRequest: Decodable, Hashable, Sendable {
         expires = try c.decode(Int64.self, forKey: .expires)
         policy = try c.decodeIfPresent(PolicyOffer.self, forKey: .policy)
         release = try c.decodeIfPresent(ReleaseOffer.self, forKey: .release)
+        send = try c.decodeIfPresent(Send.self, forKey: .send)
         ask = Ask.known(in: c, .ask)
         wait = try c.decodeIfPresent(RequestWait.self, forKey: .wait)
     }
@@ -181,7 +184,7 @@ public struct GatewayClient: Sendable {
         let _: Empty? = try await call("/app/approve", signed)
     }
 
-    /// A signed policy version or release, with what a gateway needs to take it.
+    /// A signed policy version, release or send, with what a gateway needs to take it.
     private struct VersionApproval: Encodable {
         let kind: Kind, body: Data, by: Hash, sig: Data
         let nonce: String?
@@ -230,6 +233,12 @@ public struct GatewayClient: Sendable {
     public func approve(_ c: ReleaseChange, nonce: String, key: any SigningKey) async throws {
         let signed = try await Signed.make(.release, c.body, key: key, reason: "Install release \(c.body.number) on each computer")
         let _: Empty? = try await call("/app/approve", VersionApproval(signed, nonce: nonce, before: c.before, files: nil))
+    }
+
+    /// Signs a send of secrets, and gives it to the lead gateway that asks for it.
+    public func approve(_ c: SendChange, nonce: String, key: any SigningKey) async throws {
+        let signed = try await Signed.make(.send, c.send, key: key, reason: "Send secrets to \(c.names)")
+        let _: Empty? = try await call("/app/approve", VersionApproval(signed, nonce: nonce, before: [], files: nil))
     }
 
     /// Brings a policy that another gateway gave to one that is behind.

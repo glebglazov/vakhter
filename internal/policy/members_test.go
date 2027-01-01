@@ -19,8 +19,19 @@ var withMembers = `gateways:
   hetzner-workbench: {key: ` + key2 + `, secrets_from: macbook-tds-1}
 ` + base
 
+// withLeads is base with two lead gateways and hetzner-workbench.
+var withLeads = `gateways:
+  macbook-tds-1: {key: ` + key1 + `, role: lead}
+  macbook-tds-2: {key: ` + key3 + `, role: lead}
+  hetzner-workbench: {key: ` + key2 + `}
+` + base
+
 func memberPairs(t *testing.T) []pair {
 	return []pair{
+		{name: "a second lead given", old: edit(t, withLeads, key3+", role: lead", key3), next: withLeads,
+			adds: true},
+		{name: "a second lead taken away", old: withLeads, next: edit(t, withLeads, key3+", role: lead", key3),
+			removes: true},
 		{name: "gateways added", old: base, next: withMembers,
 			adds: true},
 		{name: "gateways removed", old: withMembers, next: base,
@@ -103,6 +114,9 @@ func TestTheGatewaysOfThePolicyReadBackFromFiles(t *testing.T) {
 
 func TestAWrongGatewayEntryIsRefused(t *testing.T) {
 	for _, c := range []struct{ name, doc, want string }{
+		{"another role", edit(t, withLeads, "role: lead}\n  hetz", "role: root}\n  hetz"), "role must be lead"},
+		{"a lead and a source", edit(t, withLeads, key2, key2+", secrets_from: macbook-tds-1"), "secrets_from does not go with role: lead"},
+		{"no load on a lead", edit(t, withLeads, key1+", role: lead", key1+", role: lead, owner_load: refused"), "does not go with role: lead"},
 		{"bad key", edit(t, withMembers, key1, "ssh-ed25519 AAAA"), "macbook-tds-1: key"},
 		{"bad name", edit(t, withMembers, "  macbook-tds-1:", "  Macbook_1:", "secrets_from: macbook-tds-1", "secrets_from: Macbook_1"), "not a gateway name"},
 		{"unlisted source", edit(t, withMembers, "secrets_from: macbook-tds-1", "secrets_from: zavod"), "zavod is not in gateways"},
@@ -233,5 +247,79 @@ func TestOneLineNamesTheNoticeHubOfEveryGateway(t *testing.T) {
 	other := line("zavod") + edit(t, withMembers, "  hetzner-workbench: {key: "+key2+", secrets_from: macbook-tds-1}\n", "  zavod: {key: "+key3+"}\n")
 	if got := Meet(p, parse(t, other)).Gateway.NoticesTo; got != "" {
 		t.Errorf("the meet keeps a hub that is not in gateways: %q", got)
+	}
+}
+
+func TestEachLeadSendsToEveryOtherGateway(t *testing.T) {
+	p := parse(t, withLeads)
+	for to, want := range map[string][]string{
+		"hetzner-workbench": {"macbook-tds-1", "macbook-tds-2"},
+		"macbook-tds-1":     {"macbook-tds-2"},
+		"macbook-tds-2":     {"macbook-tds-1"},
+		"zavod":             nil, // not in gateways
+	} {
+		if got := p.Senders(to); !slices.Equal(got, want) {
+			t.Errorf("Senders(%s) = %v, want %v", to, got, want)
+		}
+	}
+	if got := p.RelayedTo("hetzner-workbench"); got != nil {
+		t.Errorf("a gateway that is no lead sends to %v", got)
+	}
+}
+
+func TestWithALeadTheOwnerLoadsOnlyOnALead(t *testing.T) {
+	load := func(doc, name string) OwnerLoad {
+		p := parse(t, doc)
+		m, _ := p.Member(name)
+		files, err := Files(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if back, err := LoadFiles(files); err != nil || !Equal(back, p) {
+			t.Fatalf("it does not read back: %v\n%+v", err, back.Members)
+		}
+		return m.OwnerLoad
+	}
+	if load(withLeads, "macbook-tds-1") != OwnerLoadAllowed || load(withLeads, "hetzner-workbench") != OwnerLoadRefused {
+		t.Error("a load is not allowed on the lead, or is allowed on the other gateway")
+	}
+	if load(edit(t, withLeads, key2, key2+", owner_load: allowed"), "hetzner-workbench") != OwnerLoadAllowed {
+		t.Error("the policy cannot allow a load on a gateway that is no lead")
+	}
+}
+
+// Another gateway takes the role from each lead. The leads stay until the
+// approval, and the policy of that time must load.
+func TestAMeetWithOtherLeadsLoads(t *testing.T) {
+	old := parse(t, withLeads)
+	next := parse(t, edit(t, strings.ReplaceAll(withLeads, ", role: lead", ""), key2, key2+", role: lead"))
+	met := Meet(old, next)
+	files, err := Files(met)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFiles(files); err != nil {
+		t.Errorf("the leads are %v: %v", met.Leads(), err)
+	}
+}
+
+// While the change to leads waits for its approval, the sender of before goes on.
+func TestTheSenderStaysWhileTheChangeToLeadsWaits(t *testing.T) {
+	leads := edit(t, withLeads, "  macbook-tds-2: {key: "+key3+", role: lead}\n", "")
+	for name, c := range map[string]struct{ old, next string }{
+		"to leads":   {withMembers, leads},
+		"from leads": {leads, withMembers},
+	} {
+		if got := Meet(parse(t, c.old), parse(t, c.next)).Senders("hetzner-workbench"); !slices.Equal(got, []string{"macbook-tds-1"}) {
+			t.Errorf("%s: the senders while it waits: %v", name, got)
+		}
+	}
+	two := Meet(parse(t, withMembers), parse(t, withLeads))
+	if got := two.Senders("hetzner-workbench"); !slices.Equal(got, []string{"macbook-tds-1"}) {
+		t.Errorf("a new lead sends before its approval: %v", got)
+	}
+	other := edit(t, leads, key1+", role: lead", key1, key2, key2+", role: lead")
+	if got := Meet(parse(t, leads), parse(t, other)).Leads(); !slices.Equal(got, []string{"macbook-tds-1"}) {
+		t.Errorf("the leads while another one waits: %v", got)
 	}
 }

@@ -1,6 +1,8 @@
 # A receiving gateway asks its source if both hold the same secrets
 
 > **Changed by [ADR 0103](0103-a-source-answers-few-wrong-codes-and-warns-the-owner.md):** the source answers only for all the secrets that it sends there, and only a few wrong codes. Each answer writes an audit line.
+>
+> **Changed by [ADR 0104](0104-any-lead-gateway-sends-secrets-and-the-receiver-checks-your-signature.md):** with lead gateways, each gateway asks each lead gateway.
 
 After the owner rotated a secret and loaded it on the source, the receiving gateways keep the old value until `vakhter secrets sync` ([ADR 0090](0090-the-source-can-start-a-relay-and-the-asker-checks-the-approval-itself.md)). No secret is missing, so `vakhter status` said that they were up to date.
 

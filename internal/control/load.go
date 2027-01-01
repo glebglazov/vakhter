@@ -139,6 +139,7 @@ func prepareSecretsLoad(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 		return immediate(func(*call) (any, error) { return LoadResult{Loaded: map[string]int{}}, nil })
 	}
 
+	read := s.cfg.Now() // not the time of the approval, which can be later
 	counts := countBySource(covered)
 	verb := "Load"
 	if a.Refresh {
@@ -159,6 +160,8 @@ func prepareSecretsLoad(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 			return nil, err
 		}
 		s.commit(&next, state)
+		s.noteLoad(plan.given, read)
+		s.wakeDeliver() // a send can wait for what came
 
 		res := LoadResult{Loaded: map[string]int{}, Failed: plan.rereadFailed}
 		for id, source := range covered {
@@ -195,7 +198,7 @@ func prepareSecretsLoad(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 // password on it.
 func (s *Server) mayTakeOwnerValues(values []LoadValue) error {
 	if me, ok := s.self(); ok && me.OwnerLoad == policy.OwnerLoadRefused && len(values) > 0 {
-		return fmt.Errorf("the policy says owner_load: refused for %s: it takes its owner secrets only from %s", me.Name, me.SecretsFrom)
+		return fmt.Errorf("the policy says owner_load: refused for %s: it takes its owner secrets only from %s", me.Name, oneOf(s.senders()))
 	}
 	return nil
 }

@@ -1,0 +1,218 @@
+[
+  {
+    "name": "two gateways",
+    "now": 1800000000,
+    "good": true,
+    "send": {
+      "id": "c2VuZC0x",
+      "ends": 1800086400,
+      "to": [
+        {
+          "gateway": "ed25519:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "secrets": [
+            "aws/prod/otp",
+            "github/work"
+          ]
+        },
+        {
+          "gateway": "ed25519:AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+          "secrets": [
+            "github/work"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "one second is left",
+    "now": 1800000000,
+    "good": true,
+    "send": {
+      "id": "c2VuZC0x",
+      "ends": 1800000001,
+      "to": [
+        {
+          "gateway": "ed25519:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "secrets": [
+            "aws/prod/otp",
+            "github/work"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "the clock of the lead is 5 minutes ahead",
+    "now": 1800000000,
+    "good": true,
+    "send": {
+      "id": "c2VuZC0x",
+      "ends": 1800086700,
+      "to": [
+        {
+          "gateway": "ed25519:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "secrets": [
+            "aws/prod/otp",
+            "github/work"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "it ends now",
+    "now": 1800000000,
+    "good": false,
+    "send": {
+      "id": "c2VuZC0x",
+      "ends": 1800000000,
+      "to": [
+        {
+          "gateway": "ed25519:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "secrets": [
+            "aws/prod/otp",
+            "github/work"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "good for too long",
+    "now": 1800000000,
+    "good": false,
+    "send": {
+      "id": "c2VuZC0x",
+      "ends": 1800086701,
+      "to": [
+        {
+          "gateway": "ed25519:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "secrets": [
+            "aws/prod/otp",
+            "github/work"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "no ID",
+    "now": 1800000000,
+    "good": false,
+    "send": {
+      "id": "",
+      "ends": 1800086400,
+      "to": [
+        {
+          "gateway": "ed25519:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "secrets": [
+            "aws/prod/otp",
+            "github/work"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "an ID that is too long",
+    "now": 1800000000,
+    "good": false,
+    "send": {
+      "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "ends": 1800086400,
+      "to": [
+        {
+          "gateway": "ed25519:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "secrets": [
+            "aws/prod/otp",
+            "github/work"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "no gateway",
+    "now": 1800000000,
+    "good": false,
+    "send": {
+      "id": "c2VuZC0x",
+      "ends": 1800086400,
+      "to": []
+    }
+  },
+  {
+    "name": "a gateway twice",
+    "now": 1800000000,
+    "good": false,
+    "send": {
+      "id": "c2VuZC0x",
+      "ends": 1800086400,
+      "to": [
+        {
+          "gateway": "ed25519:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "secrets": [
+            "a/b"
+          ]
+        },
+        {
+          "gateway": "ed25519:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "secrets": [
+            "a/c"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "no secrets",
+    "now": 1800000000,
+    "good": false,
+    "send": {
+      "id": "c2VuZC0x",
+      "ends": 1800086400,
+      "to": [
+        {
+          "gateway": "ed25519:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "secrets": []
+        }
+      ]
+    }
+  },
+  {
+    "name": "a secret twice",
+    "now": 1800000000,
+    "good": false,
+    "send": {
+      "id": "c2VuZC0x",
+      "ends": 1800086400,
+      "to": [
+        {
+          "gateway": "ed25519:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "secrets": [
+            "a/b",
+            "a/b"
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "not sorted",
+    "now": 1800000000,
+    "good": false,
+    "send": {
+      "id": "c2VuZC0x",
+      "ends": 1800086400,
+      "to": [
+        {
+          "gateway": "ed25519:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          "secrets": [
+            "a/c",
+            "a/b"
+          ]
+        }
+      ]
+    }
+  }
+]

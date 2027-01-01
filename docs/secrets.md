@@ -119,6 +119,43 @@ the traffic and a later theft of a gateway key give no value
 When the sending gateway does not answer, the receiving gateway asks again
 after 30 seconds, then after double the wait each time, up to 10 minutes.
 
+### Lead gateways
+
+With `secrets_from`, only one gateway can send, so the others get nothing while
+it is off. With lead gateways, two or more can send, and any of them is enough.
+Lead gateways need the vakhter app, and the new version of vakhter and of the app
+on each computer and device
+([ADR 0104](adr/0104-any-lead-gateway-sends-secrets-and-the-receiver-checks-your-signature.md)).
+
+```yaml
+gateways:
+  mac-1: {key: "ed25519:…", role: lead}
+  mac-2: {key: "ed25519:…", role: lead}
+  server: {key: "ed25519:…"}
+```
+
+- Run `vakhter secrets load --refresh` on each lead gateway before the first sync,
+  also when it has its secrets already. It reads the secrets of all the gateways,
+  and uses only its own for calls. Secrets from before the role have no load time,
+  so an old value could replace a new one.
+- Keep the clock of each lead gateway right. The newest load time wins.
+- A gateway that misses secrets asks one lead gateway, and the next one when that
+  one does not answer. You approve in the vakhter app.
+- Your app signs the names of the secrets, who gets them, and an end time. The
+  receiver checks this signature itself and takes the secrets once.
+- A send is good for 24 hours. A gateway that is off gets its secrets when it is
+  back in that time, with no second approval. The lead gateway that you
+  ran the sync on must be on, with each secret of the send loaded.
+- After a rotation, a lead gateway that was off does not replace the new value with its
+  old one. A gateway that restarted and has no value can still get the old one, with a
+  new approval.
+- A sync leaves out a gateway that is not paired with the app, and says so.
+- A gateway that is not a lead gateway refuses `vakhter secrets load`. Add
+  `owner_load: allowed` to its entry to allow it.
+- A policy has `role: lead` or `secrets_from`, not both.
+
+A lead gateway that restarts can also get its secrets from the other one.
+
 ### Send rotated secrets to the other gateways
 
 A gateway asks only when a secret is missing. After you rotate a secret, load
@@ -138,6 +175,9 @@ The receiving gateway checks your approval itself before it replaces a loaded
 secret. When it cannot, it takes only the secrets that it misses. This is so
 when a gateway approves with passkeys, or runs an older vakhter
 ([ADR 0090](adr/0090-the-source-can-start-a-relay-and-the-asker-checks-the-approval-itself.md)).
+
+From a lead gateway, the app shows one request for all the gateways, the other
+lead gateways too.
 
 An agent cannot run `vakhter secrets sync`.
 
@@ -212,7 +252,8 @@ write a secret in it. An older vakhter refuses a policy with a title, so run
 
 By default, a gateway with `secrets_from` still allows `vakhter secrets
 load`, so that it can work when the sending gateway is off. Set
-`owner_load: refused` on its entry to turn this off. Then it refuses owner
+`owner_load: refused` on its entry to turn this off. With lead gateways, this is
+the default for each gateway that is not one. Then it refuses owner
 values from `vakhter secrets load` and from `vakhter policy approve`, and its
 owner secrets come only from the relay. Nobody types the 1Password password
 on it.
@@ -220,7 +261,8 @@ on it.
 ## Set up the relay
 
 These steps make the gateway `server` get its owner secrets from the gateway
-`mac`. Before you start:
+`mac`, with `secrets_from` and passkeys. With the vakhter app, use
+[lead gateways](#lead-gateways). Before you start:
 
 - Each machine has a gateway, set up as in
   [Getting started](getting-started.md).

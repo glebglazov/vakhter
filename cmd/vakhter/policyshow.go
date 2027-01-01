@@ -19,8 +19,11 @@ func printPolicy(pol policy.Policy, stdout io.Writer) error {
 		fmt.Fprintln(stdout, "gateways:")
 		for _, m := range pol.Members {
 			fmt.Fprintf(stdout, "  %s (%s)\n    key: %s\n", m.Name, m.File, m.Key)
-			if m.SecretsFrom != "" {
-				fmt.Fprintf(stdout, "    secrets from: %s\n    owner load: %s\n", m.SecretsFrom, m.OwnerLoad)
+			if m.Role != "" {
+				fmt.Fprintf(stdout, "    role: %s\n", m.Role)
+			}
+			if senders := pol.Senders(m.Name); len(senders) > 0 {
+				fmt.Fprintf(stdout, "    secrets from: %s\n    owner load: %s\n", strings.Join(senders, " or "), m.OwnerLoad)
 			}
 			if m.NoticesTo != "" {
 				fmt.Fprintf(stdout, "    notices to: %s\n", m.NoticesTo)

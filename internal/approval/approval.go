@@ -24,6 +24,7 @@ const (
 	KindPolicy  Kind = "policy"
 	KindRequest Kind = "request"
 	KindRelease Kind = "release"
+	KindSend    Kind = "send"
 )
 
 // Signed is one approval of one approver. The signature covers Kind and Body
@@ -62,7 +63,7 @@ var ErrSignature = errors.New("the signature is not from this approve key")
 // Check says whether key signed s.
 func (s Signed) Check(key PublicKey) error {
 	switch s.Kind {
-	case KindRoster, KindPolicy, KindRequest, KindRelease:
+	case KindRoster, KindPolicy, KindRequest, KindRelease, KindSend:
 	default:
 		return fmt.Errorf("an approval of the unknown kind %.32q", s.Kind)
 	}

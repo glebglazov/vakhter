@@ -44,12 +44,12 @@ uninstall:
 test:
 	$(GO) test ./...
 
-## make sandbox          a vakhter to try things in (APP=none, or mac; docs/sandbox.md)
+## make sandbox          a vakhter to try things in (APP=none or mac, LEADS=1; docs/sandbox.md)
 # A vakhter of its own, apart from the installed one: docs/sandbox.md.
 APP ?= iphone
 sandbox:
 	$(GO) build -tags sandbox -o bin/vakhter-sandbox ./cmd/vakhter
-	bin/vakhter-sandbox sandbox --app $(APP)
+	bin/vakhter-sandbox sandbox --app $(APP) $(if $(LEADS),--leads)
 
 ## make install-mac      build the Mac app with your own Apple team, and put it in /Applications (docs/app.md)
 MAC_BUILD := apple/build/mac-release

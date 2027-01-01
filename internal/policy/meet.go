@@ -43,8 +43,9 @@ import (
 //   - The gateway is old's, but it has no notices_to when next has none, or
 //     when the meet does not keep that gateway.
 //   - A gateway of the gateways: key in both keeps old's key and old's
-//     secrets_from, unless next has no secrets_from; owner_load is refused
-//     when either refuses. A gateway only in old or only in next is absent.
+//     secrets_from, unless nobody sends it secrets in next. It is a lead when
+//     old and next both let it send; owner_load is refused when either refuses
+//     and somebody can still send. A gateway only in old or only in next is absent.
 //
 // The result passes the checks that Load makes.
 func Meet(old, next Policy) Policy {

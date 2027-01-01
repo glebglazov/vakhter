@@ -63,10 +63,11 @@ struct Waiting: Identifiable, Hashable {
     var id: String { "\(gateway.key) \(request.nonce)" }
 }
 
-/// What the owner read of a request for each computer, and signs.
+/// What the owner read of a request in the words of the app, and signs.
 enum Change: Hashable {
     case policy(PolicyChange)
     case release(ReleaseChange)
+    case send(SendChange)
 }
 
 @MainActor @Observable
@@ -177,7 +178,7 @@ class Model {
 
     // MARK: Requests
 
-    /// `change` is what the owner read, when the request is for each computer. `key` is
+    /// `change` is what the owner read, when the app has its own words for it. `key` is
     /// another form of the approve key, for example one that asks in a view.
     func approve(_ w: Waiting, _ change: Change?, key: (any SigningKey)? = nil) async throws {
         guard let keys else { return }
@@ -185,8 +186,9 @@ class Model {
         switch change {
         case .policy(let c): try await client.approve(c, with: caChange(for: w, c), nonce: w.request.nonce, key: key)
         case .release(let c): try await client.approve(c, nonce: w.request.nonce, key: key)
+        case .send(let c): try await client.approve(c, nonce: w.request.nonce, key: key)
         case nil:
-            guard w.request.policy == nil, w.request.release == nil else { throw Failure("The app has no text of this change.") }
+            guard w.request.policy == nil, w.request.release == nil, w.request.send == nil else { throw Failure("The app has no text of this change.") }
             let r = Request(gateway: w.gateway.key, w.request)
             try await client.approve(Signed.make(.request, r, key: key, reason: "Approve the request of \(w.gateway.name)"))
         }
@@ -323,9 +325,13 @@ class Model {
 
     private var renames: [Rename] { book.map { Rename.all(in: $0.chain) } ?? [] }
 
-    /// What the owner signs for the request, when it is for each computer.
+    /// What the owner signs for the request, when it is no call of a command.
     func change(for w: Waiting) throws -> Change? {
         if let offer = w.request.release { return .release(try ReleaseChange(offer)) }
+        if let send = w.request.send {
+            guard let book else { throw Failure("This device has no list yet.") }
+            return .send(try SendChange(send, roster: book.roster))
+        }
         return try policyChange(for: w).map(Change.policy)
     }
 
