@@ -35,6 +35,7 @@ const (
 	secretsMissing appKind = "secrets"
 	sourceQuiet    appKind = "source"
 	secretsChanged appKind = "changed"
+	wrongCodesCame appKind = "codes"
 )
 
 // appNotice is all that the hub gets for the apps, with the name of the gateway
@@ -42,7 +43,7 @@ const (
 type appNotice struct {
 	Kind    appKind `json:"kind"`
 	Count   int     `json:"count,omitempty"`   // of the secrets that are not loaded, or that were replaced
-	Source  string  `json:"source,omitempty"`  // the gateway that sends the secrets
+	Source  string  `json:"source,omitempty"`  // the gateway that sends the secrets, or the wrong codes
 	Version uint64  `json:"version,omitempty"` // of the policy
 	// Sealed are the words of a request, for each app by its read key. Neither
 	// the hub nor Apple can open them.
@@ -54,7 +55,7 @@ var gatewayName = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
 // check refuses a notice of another gateway that could carry other words.
 func (a appNotice) check() error {
 	switch a.Kind {
-	case requestWaits, requestClosed, policyVersion, secretsMissing, sourceQuiet, secretsChanged:
+	case requestWaits, requestClosed, policyVersion, secretsMissing, sourceQuiet, secretsChanged, wrongCodesCame:
 	default:
 		return errors.New("of a kind that this gateway does not know")
 	}
@@ -81,6 +82,8 @@ func (a appNotice) words(from string) string {
 		return fmt.Sprintf("It waits for its secrets, and %s does not answer.", a.Source)
 	case secretsChanged:
 		return replacedWords(a.Count, a.Source) + "."
+	case wrongCodesCame:
+		return wrongCodesWords(a.Source) + "."
 	}
 	words := fmt.Sprintf("%d secrets are not loaded.", a.Count)
 	if a.Count == 1 {
