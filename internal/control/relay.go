@@ -437,6 +437,12 @@ func (s *Server) RelayValues(signed gatewaykey.Signed) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	running := s.view.Load()
+	if send != nil {
+		if values = s.notOlder(*send, values); len(values) == 0 {
+			entry.Outcome, entry.Reason = audit.Done, fmt.Sprintf("took nothing from %s: this gateway has newer secrets than the send", msg.From)
+			return nil // so the lead does not try again
+		}
+	}
 	plan, res := s.takeOwnerValues(running, values, unapproved == nil)
 	entry.Outcome, entry.Reason = audit.Done, fmt.Sprintf("received %d secrets from %s, refused %d", res.Accepted, msg.From, res.Refused)
 	if unapproved != nil && res.Refused > 0 {
@@ -461,7 +467,7 @@ func (s *Server) RelayValues(signed gatewaykey.Signed) error {
 		return err
 	}
 	if send != nil {
-		if err := s.take(*send); err != nil {
+		if err := s.take(*send, values); err != nil {
 			entry.Outcome, entry.Reason = audit.Error, err.Error()
 			return err
 		}

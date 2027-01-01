@@ -159,6 +159,7 @@ func prepareSecretsLoad(s *Server, _ Peer, args json.RawMessage) (prepared, erro
 			return nil, err
 		}
 		s.commit(&next, state)
+		s.noteLoad(plan.given)
 		s.wakeDeliver() // a send can wait for what came
 
 		res := LoadResult{Loaded: map[string]int{}, Failed: plan.rereadFailed}

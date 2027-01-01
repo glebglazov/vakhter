@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/approval"
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/policy"
+	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
 // A lead gateway sends the owner secrets of every other gateway. The owner
@@ -68,6 +70,10 @@ type sendsFile struct {
 	// Taken are the IDs that this gateway took as a receiver, until when each
 	// one must stay refused.
 	Taken map[string]time.Time `json:"taken,omitempty"`
+	// Newest is the end time of the newest send that brought each secret here. A
+	// load counts as a send of its moment. A lead that was asleep can bring an
+	// older send with the value of before a rotation.
+	Newest map[string]int64 `json:"newest,omitempty"`
 }
 
 func (s *Server) sendsPath() string { return filepath.Join(s.cfg.State, "sends.json") }
@@ -84,6 +90,9 @@ func (s *Server) loadSends() error {
 	}
 	if file.Taken == nil {
 		file.Taken = map[string]time.Time{}
+	}
+	if file.Newest == nil {
+		file.Newest = map[string]int64{}
 	}
 	s.rmu.Lock()
 	defer s.rmu.Unlock()
@@ -191,6 +200,9 @@ func (s *Server) takeLeadAsk(msg relayMessage, again bool) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("%s is not in the gateways any more", msg.From)
 	}
+	if !s.rosterNow().Lists(msg.From, to.Key) {
+		return "", fmt.Errorf("%s asks for its owner secrets, and it is not paired with the vakhter app: run sudo vakhter setup there", msg.From)
+	}
 	values, lacks := s.relaySet(msg.From)
 	if msg.Send == "" {
 		values = only(values, msg.Want)
@@ -207,8 +219,13 @@ func (s *Server) takeLeadAsk(msg relayMessage, again bool) (string, error) {
 		}
 		return isSubset(names, a.send.For(to.Key))
 	}
+	// The receiver refuses what a phone signed that is no approver any more.
+	approver := func(a *signedSend) bool {
+		_, ok := s.rosterNow().Approver(a.Signed.By)
+		return ok
+	}
 	signed := slices.ContainsFunc(s.relay.Approved, func(a *signedSend) bool {
-		return slices.Contains(a.Left, msg.From) && a.send.Check(s.cfg.Now()) == nil && covers(a) && !namesAny(a.send.For(to.Key), lacks)
+		return slices.Contains(a.Left, msg.From) && a.send.Check(s.cfg.Now()) == nil && approver(a) && covers(a) && !namesAny(a.send.For(to.Key), lacks)
 	})
 	if msg.Signed && !signed {
 		return "", errNotSigned
@@ -386,6 +403,11 @@ func (s *Server) writeSends() error {
 	for id, until := range s.relay.Taken {
 		if !now.Before(until) {
 			delete(s.relay.Taken, id)
+		}
+	}
+	for name, ends := range s.relay.Newest {
+		if !now.Before(time.Unix(ends, 0).Add(approval.SendGood)) {
+			delete(s.relay.Newest, name)
 		}
 	}
 	return writeJSON(s.sendsPath(), s.relay.sendsFile)
@@ -602,9 +624,29 @@ func (s *Server) checkSend(signed *approval.Signed, values []HandoffValue) (appr
 	return send, nil
 }
 
+// notOlder leaves out the values of secrets that a newer send or a load brought.
+func (s *Server) notOlder(send approval.Send, values []HandoffValue) []HandoffValue {
+	s.rmu.Lock()
+	defer s.rmu.Unlock()
+	return slices.DeleteFunc(values, func(v HandoffValue) bool { return send.Ends < s.relay.Newest[v.ID] })
+}
+
+// noteLoad remembers that the owner loaded these secrets now.
+func (s *Server) noteLoad(given map[secrets.ID]secrets.Secret) {
+	if len(given) == 0 || len(s.view.Load().approved.Leads()) == 0 {
+		return
+	}
+	s.rmu.Lock()
+	defer s.rmu.Unlock()
+	for id := range given {
+		s.relay.Newest[id.String()] = s.cfg.Now().Add(approval.SendGood).Unix()
+	}
+	s.saveSends()
+}
+
 // take remembers that this gateway took the send, before it uses the values. A
 // gateway that cannot remember it takes nothing, or the send would work twice.
-func (s *Server) take(send approval.Send) error {
+func (s *Server) take(send approval.Send, values []HandoffValue) error {
 	s.rmu.Lock()
 	defer s.rmu.Unlock()
 	if _, ok := s.relay.Taken[send.ID]; ok {
@@ -612,8 +654,13 @@ func (s *Server) take(send approval.Send) error {
 	}
 	// Longer than the send is good, for a clock that goes back.
 	s.relay.Taken[send.ID] = time.Unix(send.Ends, 0).Add(approval.SendGood)
+	before := maps.Clone(s.relay.Newest)
+	for _, v := range values {
+		s.relay.Newest[v.ID] = send.Ends
+	}
 	if err := s.writeSends(); err != nil {
 		delete(s.relay.Taken, send.ID)
+		s.relay.Newest = before
 		return err
 	}
 	return nil

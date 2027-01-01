@@ -19,6 +19,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/roster"
+	"github.com/glebglazov/vakhter/internal/secrets"
 	"golang.org/x/crypto/nacl/box"
 )
 
@@ -32,15 +33,16 @@ const (
 // is not started, or that off names, does not answer.
 type trio struct {
 	*signedPair
-	app  *app
-	keys map[string]gatewaykey.Key
-	rigs map[string]*rig
-	late atomic.Int64 // added to the clock of each gateway
+	app   *app
+	keys  map[string]gatewaykey.Key
+	rigs  map[string]*rig
+	late  atomic.Int64 // added to the clock of each gateway
+	retry time.Duration
 }
 
 func newTrio(t *testing.T) *trio {
 	t.Helper()
-	p := &trio{signedPair: newSignedPair(t), keys: map[string]gatewaykey.Key{}, rigs: map[string]*rig{}}
+	p := &trio{signedPair: newSignedPair(t), keys: map[string]gatewaykey.Key{}, rigs: map[string]*rig{}, retry: 50 * time.Millisecond}
 	doc := "gateways:\n"
 	for _, name := range []string{leadA, leadB, server} {
 		key, err := gatewaykey.LoadOrCreate(filepath.Join(p.signedPair.keys, name+".pem"))
@@ -70,7 +72,7 @@ func (p *trio) up(names ...string) {
 	p.t.Helper()
 	for _, name := range names {
 		r, url := p.startWithApps(name, func(c *Config) {
-			c.PullWait, c.ProofWait, c.RelayRetry = 50*time.Millisecond, 5*time.Second, 50*time.Millisecond
+			c.PullWait, c.ProofWait, c.RelayRetry = 50*time.Millisecond, 5*time.Second, p.retry
 			c.Now = func() time.Time { return time.Now().Add(time.Duration(p.late.Load())) }
 		})
 		p.rigs[name] = r
@@ -142,6 +144,19 @@ func (p *trio) tryApprove(name, nonce string, signed approval.Signed) string {
 func (p *trio) has(name, you string) {
 	p.t.Helper()
 	eventually(p.t, name+" holds "+you, func() bool { v, _ := p.rigs[name].held(githubYou); return v == you })
+}
+
+// put changes the value that a gateway holds, with no load; empty: it holds none.
+func (p *trio) put(name, you string) {
+	srv := p.rigs[name].srv
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	srv.cur.Vault = maps.Clone(srv.cur.Vault)
+	if you == "" {
+		delete(srv.cur.Vault, githubYou)
+	} else {
+		srv.cur.Vault[githubYou] = secrets.NewSecret(you)
+	}
 }
 
 func (p *trio) lacks(name string) {
@@ -273,11 +288,7 @@ func TestALeadSendsAllOfASendOrNothing(t *testing.T) {
 	p.load(leadA, "you-token")
 	p.sync(leadA)
 	p.approve(leadA, p.send(leadA))
-	srv := p.rigs[leadA].srv
-	srv.mu.Lock()
-	srv.cur.Vault = maps.Clone(srv.cur.Vault)
-	delete(srv.cur.Vault, githubYou)
-	srv.mu.Unlock()
+	p.put(leadA, "")
 	p.up(server)
 	if r := p.send(leadA); !slices.Equal(r.Send.For(p.keys[server].Public()), []string{"github/agent"}) {
 		t.Fatalf("the lead asks to send %+v", r.Send.To)
@@ -285,6 +296,79 @@ func TestALeadSendsAllOfASendOrNothing(t *testing.T) {
 	p.lacks(server)
 	p.load(leadA, "you-token")
 	p.has(server, "you-token") // with the first approval
+}
+
+// A lead that was asleep since its own send wakes after a rotation on the other.
+func TestAnOlderSendBringsNoOldValueBack(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA)
+	p.load(leadA, "old-token")
+	p.sync(leadA)
+	p.approve(leadA, p.send(leadA))
+	p.put(leadA, "") // a lead that lacks a secret sends nothing: it sleeps
+	awake := p.url(leadA)
+	p.off(leadA)
+	p.late.Add(int64(time.Minute))
+	p.up(leadB)
+	p.load(leadB, "rotated-token")
+	p.sync(leadB)
+	p.approve(leadB, p.send(leadB))
+	p.up(server)
+	p.has(server, "rotated-token")
+
+	a, b := p.rigs[leadA].srv, p.rigs[leadB].srv
+	b.rmu.Lock()
+	b.relay.Approved = nil // or it can bring the new value to the first lead in time
+	b.rmu.Unlock()
+	p.put(leadA, "old-token")
+	p.mu.Lock()
+	p.urls[leadA] = awake
+	p.mu.Unlock()
+	a.wakeDeliver()
+	eventually(t, "the first lead has no send left", func() bool {
+		a.rmu.Lock()
+		defer a.rmu.Unlock()
+		return len(a.relay.Approved) == 0
+	})
+	for _, name := range []string{leadB, server} {
+		if v, _ := p.rigs[name].held(githubYou); v != "rotated-token" {
+			t.Errorf("%s holds %q", name, v)
+		}
+	}
+	if err := p.rigs[server].srv.loadSends(); err != nil || p.rigs[server].srv.relay.Newest["github/you"] == 0 {
+		t.Errorf("a restart forgets what is newest: %v", err)
+	}
+}
+
+// The next try can be minutes away.
+func TestALoadSendsWhatWaitsForItAtOnce(t *testing.T) {
+	p := newTrio(t)
+	p.retry = time.Hour
+	p.up(leadA, leadB)
+	p.load(leadA, "you-token")
+	p.sync(leadA)
+	r := p.send(leadA)
+	p.put(leadA, "")
+	p.approve(leadA, r)
+	p.lacks(leadB)
+	p.load(leadA, "you-token")
+	p.has(leadB, "you-token")
+}
+
+func TestALeadAsksAgainWhenTheSignerIsNoApproverAnyMore(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA)
+	p.load(leadA, "you-token")
+	p.sync(leadA)
+	p.approve(leadA, p.send(leadA))
+	srv := p.rigs[leadA].srv
+	srv.rmu.Lock()
+	kept := srv.relay.Approved[0]
+	kept.Signed = approvaltest.NewKey(t).Sign(approval.KindSend, kept.send)
+	srv.rmu.Unlock()
+	p.up(server)
+	p.approve(leadA, p.send(leadA))
+	p.has(server, "you-token")
 }
 
 func TestASyncLeavesOutAGatewayThatTheAppDoesNotKnow(t *testing.T) {
@@ -299,6 +383,10 @@ func TestASyncLeavesOutAGatewayThatTheAppDoesNotKnow(t *testing.T) {
 	}
 	p.approve(leadA, p.send(leadA))
 	p.has(leadB, "you-token")
+	// The server does not know it yet, and asks. The app could not sign that.
+	if _, err := p.rigs[leadA].srv.takeLeadAsk(relayMessage{From: server, Nonce: "n", Time: time.Now(), Key: make([]byte, 32)}, false); err == nil || !strings.Contains(err.Error(), "not paired") {
+		t.Errorf("an ask of a gateway that is not paired: %v", err)
+	}
 }
 
 func TestASendIsGoodFor24Hours(t *testing.T) {

@@ -143,6 +143,7 @@ gateways:
 - A send is good for 24 hours. A gateway that is off gets its secrets when it is
   back in that time, with no second approval. The lead gateway that you
   ran the sync on must be on, with each secret of the send loaded.
+- After a rotation, a send from before it does not bring the old value back.
 - A sync leaves out a gateway that is not paired with the app, and says so.
 - A gateway that is not a lead gateway refuses `vakhter secrets load`. Add
   `owner_load: allowed` to its entry to allow it.

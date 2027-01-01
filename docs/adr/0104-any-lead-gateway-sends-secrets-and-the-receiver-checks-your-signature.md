@@ -12,6 +12,8 @@ With `secrets_from`, one Mac sends the owner secrets to the others. When that Ma
 
 **The receiver checks the send itself.** It takes the values only when an approver on its own roster signed the send, the send names this gateway and each secret that came, and the end time is not over and at most 24 hours away. It takes a send once, and keeps the IDs on the disk before it takes the values, so a restart does not make a send good again. Without a good signature it takes nothing, also not a secret that is missing.
 
+**An older send brings no old value back.** A lead gateway that was asleep can still have a send from before a rotation. So a gateway keeps, for each secret, the end time of the newest send that brought it, and a load counts as a send of its moment. It leaves out each secret of an older send.
+
 **A send outlives its ask.** The values still travel only as the answer to an open ask, sealed to its ask key. A lead gateway tells the receiver to ask, and tries again until the receiver took the send or its time is over. It keeps the signed send on the disk, and the values only in memory. It sends all the secrets of the send or nothing, because the receiver takes a send once.
 
 **A gateway asks one lead gateway after the other.** It keeps to one that answers, so there is one request in the app and not one for each lead gateway. A request goes away when its gateway asks no more. Before it asks for a new approval, it asks each lead gateway for a send that you signed already, because only the one that made the request has it.
@@ -25,6 +27,7 @@ With `secrets_from`, one Mac sends the owner secrets to the others. When that Ma
 - The signature has no values and no code of them. Root on a lead gateway can put another value into a send that you approve. More lead gateways are more computers where this is so. `SECURITY.md` said to use only one Mac. Now it says to give the role only to Macs that you protect well.
 - A lead gateway can no longer fill a missing secret with no approval, as the source of `secrets_from` can.
 - For 24 hours, a lead gateway can choose when a receiver takes an approved send. It can do this once.
+- The order of two sends comes from the clocks of the lead gateways. A lead gateway that missed a rotation can still ask for a new approval with its old value. Load on it, or let the other one send to it first.
 - A lead gateway that restarts has no values, so it cannot finish a send until its secrets are loaded again.
 - An older vakhter refuses a policy with `role`. An older app cannot approve a send, and the gateway says so. So each computer and device needs the new version first.
 
