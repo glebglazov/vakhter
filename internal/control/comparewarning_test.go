@@ -1,6 +1,7 @@
 package control
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -110,6 +111,46 @@ func TestAStateAskWithNoQuestionAboutSecretsSendsNoCode(t *testing.T) {
 	}
 	if g := gatewaysSeenFrom(t, p.mac)["hetzner-workbench"]; g.SecretsSame == nil || *g.SecretsSame {
 		t.Errorf("the status does not say that they differ: %+v", g)
+	}
+}
+
+// A receiver with an older vakhter compares at each state ask, also those of the
+// upgrade that brings it this version. Who leaves out Secrets learns nothing.
+func TestAnOlderReceiverGetsNoAnswerAndNoWarning(t *testing.T) {
+	p := newSyncPair(t)
+	right := p.hz.srv.relayValues("hetzner-workbench")
+	wrong := slices.Clone(right)
+	wrong[0].Value = "a guess"
+	ask := func(nonce string, c secretsCompare) secretsCompare {
+		b, _ := json.Marshal(relayMessage{Kind: compareAskKind, From: "hetzner-workbench", To: "macbook-tds-1", Nonce: nonce, Time: time.Now(), Compare: &c})
+		signed, err := p.mac.srv.CompareSecrets(p.hzKey.Sign(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m relayMessage
+		if err := json.Unmarshal(signed.Payload, &m); err != nil {
+			t.Fatal(err)
+		}
+		return *m.Compare
+	}
+	for i := range maxWrongCodes + 2 {
+		for name, values := range map[string][]HandoffValue{"right": right, "wrong": wrong} {
+			nonce := fmt.Sprint(name, i)
+			key := ask(nonce+"-key", secretsCompare{}).Key
+			sealed, err := sealCode(nonce, values, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := ask(nonce, secretsCompare{Key: key, Sealed: sealed}); got.Same != nil {
+				t.Fatalf("a %s code got the answer %v", name, *got.Same)
+			}
+		}
+	}
+	if got := p.mac.srv.compareWarnings(); len(got) != 0 {
+		t.Errorf("%+v", got)
+	}
+	if _, same, err := p.compareOnMac("a person asks", right); err != nil || same == nil || !*same {
+		t.Errorf("the old codes counted: %v %v", same, err)
 	}
 }
 

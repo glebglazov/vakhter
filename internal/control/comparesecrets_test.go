@@ -49,9 +49,9 @@ func TestTheStateSaysIfAReceiverHoldsTheValuesOfItsSource(t *testing.T) {
 	}
 }
 
-// compareAsk is what key signs as from.
+// compareAsk is what key signs as from, for a person who asked.
 func compareAsk(key gatewaykey.Key, from, to, nonce string, c secretsCompare) gatewaykey.Signed {
-	b, _ := json.Marshal(relayMessage{Kind: compareAskKind, From: from, To: to, Nonce: nonce, Time: time.Now(), Compare: &c})
+	b, _ := json.Marshal(relayMessage{Kind: compareAskKind, From: from, To: to, Nonce: nonce, Time: time.Now(), Secrets: true, Compare: &c})
 	return key.Sign(b)
 }
 

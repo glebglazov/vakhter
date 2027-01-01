@@ -71,7 +71,8 @@ type relayMessage struct {
 	Policy   *signedPolicy    `json:"policy,omitempty"`
 	State    *GatewayState    `json:"state,omitempty"`
 	Compare  *secretsCompare  `json:"compare,omitempty"`
-	// Secrets: a state ask also wants to know if the secrets are those of the source.
+	// Secrets: a person wants to know if the secrets are those of the source. It
+	// goes with a state ask, and then with the compare ask that it starts.
 	Secrets bool              `json:"secrets,omitempty"`
 	Release *release.Bundle   `json:"release,omitempty"`
 	Part    *releasePart      `json:"part,omitempty"`

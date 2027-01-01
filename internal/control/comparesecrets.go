@@ -104,7 +104,7 @@ func (s *Server) askCompare(ctx context.Context, me policy.Member) (*bool, error
 		return nil, nil
 	}
 	ask := func(nonce string, c secretsCompare) (secretsCompare, error) {
-		msg, err := s.askGateway(ctx, comparePath, relayMessage{Kind: compareAskKind, To: me.SecretsFrom, Nonce: nonce, Compare: &c}, compareKind)
+		msg, err := s.askGateway(ctx, comparePath, relayMessage{Kind: compareAskKind, To: me.SecretsFrom, Nonce: nonce, Secrets: true, Compare: &c}, compareKind)
 		if err != nil {
 			return secretsCompare{}, err
 		}
@@ -165,7 +165,9 @@ func (s *Server) CompareSecrets(signed gatewaykey.Signed) (gatewaykey.Signed, er
 		answer.Key, err = s.newCompareKey()
 	} else if err == nil {
 		var code secretsCode
-		if code, err = s.openCode(*msg.Compare); err == nil {
+		// An older vakhter does not set Secrets, and sends a code at each state ask,
+		// also those of an upgrade. It gets no answer, so its code is no guess.
+		if code, err = s.openCode(*msg.Compare); err == nil && msg.Secrets {
 			answer.Same, err = s.sameAs(msg, code)
 		}
 		if err == nil && answer.Same != nil {
