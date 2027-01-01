@@ -85,6 +85,7 @@ class Model {
     @ObservationIgnored private var nextEnd: Task<Void, Never>?
     private var policies: [String: GatewayPolicy] = [:] // by gateway name
     private var programs: [String: ProgramState] = [:] // by gateway name
+    private var cas: [String: CAState] = [:] // by gateway name
     private var accesses: [String: Result<[Access], any Error>] = [:] // by gateway name
     /// By gateway: the newest version that this app brought there.
     @ObservationIgnored private var brought: [String: Hash] = [:]
@@ -138,7 +139,7 @@ class Model {
     func startAgain() {
         BookStore.delete()
         (book, keys, problem, reach, requests) = (nil, nil, nil, [:], [:])
-        (policies, brought, changes, accesses, programs) = ([:], [:], [:], [:], [:])
+        (policies, brought, changes, accesses, programs, cas) = ([:], [:], [:], [:], [:], [:])
     }
 
     /// The keys of this device. A device that is on no roster makes new ones, so
@@ -182,7 +183,7 @@ class Model {
         guard let keys else { return }
         let key = key ?? keys.approve, client = try client(of: w.gateway)
         switch change {
-        case .policy(let c): try await client.approve(c, nonce: w.request.nonce, key: key)
+        case .policy(let c): try await client.approve(c, with: caChange(for: w, c), nonce: w.request.nonce, key: key)
         case .release(let c): try await client.approve(c, nonce: w.request.nonce, key: key)
         case nil:
             guard w.request.policy == nil, w.request.release == nil else { throw Failure("The app has no text of this change.") }
@@ -190,6 +191,40 @@ class Model {
             try await client.approve(Signed.make(.request, r, key: key, reason: "Approve the request of \(w.gateway.name)"))
         }
         requests[w.gateway.name]?.removeAll { $0.nonce == w.request.nonce }
+    }
+
+    // MARK: The gateway CAs
+
+    /// The root of this device, as the gateways have it. nil: none.
+    var root: Root? {
+        guard let book else { return nil }
+        return Root.find(cas.values.flatMap { $0.roots ?? [] }, of: book.me.approve)
+    }
+
+    /// The CAs that a policy change needs, which the same touch signs; nil: none.
+    func caChange(for w: Waiting, _ c: PolicyChange) throws -> CAChange? {
+        guard let needs = w.request.policy?.cas, !needs.isEmpty else { return nil }
+        return try caChange(needs, c.files)
+    }
+
+    /// The CAs that the gateways need for the policy that runs, and the root of this
+    /// device when it has none; nil: nothing is left to sign. A gateway whose policy
+    /// is not the one here asks again when it is.
+    func caChange() throws -> CAChange? {
+        guard let book, !cas.isEmpty else { return nil }
+        let needs = book.roster.gateways.filter { policy(of: $0) == .same }.flatMap { cas[$0.name]?.needs ?? [] }
+        return needs.isEmpty && root != nil ? nil : try caChange(needs, [:])
+    }
+
+    private func caChange(_ needs: [CANeed], _ files: PolicyFiles) throws -> CAChange {
+        guard let book else { throw Failure("This device has no list yet.") }
+        return try CAChange(
+            needs, roots: cas.values.flatMap { $0.roots ?? [] }, texts: [files, book.policy?.files ?? [:]], roster: book.roster, key: book.me.approve)
+    }
+
+    func approve(_ c: CAChange) async throws {
+        guard let keys else { return }
+        try await GatewayClient.approve(c, key: keys.approve, at: online.filter { cas[$0.name] != nil }.map(client(of:)))
     }
 
     // MARK: Open accesses
@@ -360,6 +395,7 @@ class Model {
         brought = [:]
         policies = policies.filter { p in book.roster.gateways.contains { $0.name == p.key } }
         programs = programs.filter { p in book.roster.gateways.contains { $0.name == p.key } }
+        cas = cas.filter { c in book.roster.gateways.contains { $0.name == c.key } }
         requests = requests.filter { r in book.roster.gateways.contains { $0.name == r.key } }
         await withTaskGroup(of: Void.self) { group in
             for g in book.roster.gateways { group.addTask { await self.watch(g) } }
@@ -377,7 +413,8 @@ class Model {
                 let has = reach[g.name] == .online ? book.chain.newest.hash : nil
                 let answer = try await client.pull(has: has, policy: policies[g.name]?.tag, showing: showing, ends: ends)
                 if Task.isCancelled { return }
-                showing = Shown(answer)
+                showing = Shown(answer, after: showing)
+                cas[g.name] = showing.cas
                 if let p = answer.policy { policies[g.name] = p }
                 programs[g.name] = answer.program
                 requests[g.name] = answer.requests

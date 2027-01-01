@@ -84,7 +84,7 @@ struct ReleaseChangeText: View {
     }
 }
 
-private extension String {
+extension String {
     /// In groups that a person can compare.
     func split(_ n: Int) -> String {
         stride(from: 0, to: count, by: n).map { String(dropFirst($0).prefix(n)) }.joined(separator: " ")

@@ -17,6 +17,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/approval"
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/gatewaykey"
+	"github.com/glebglazov/vakhter/internal/phoneroot"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/release"
 	"github.com/glebglazov/vakhter/internal/secrets"
@@ -65,14 +66,15 @@ type relayMessage struct {
 	Sealed []byte    `json:"sealed,omitempty"` // a send: the values, sealed to the ask key
 	// Approval is what the app of the owner signed for this send. The asker
 	// checks it itself before a value takes the place of a held one.
-	Approval *approval.Signed `json:"approval,omitempty"`
-	Notice   *notice          `json:"notice,omitempty"`
-	Policy   *signedPolicy    `json:"policy,omitempty"`
-	State    *GatewayState    `json:"state,omitempty"`
-	Compare  *secretsCompare  `json:"compare,omitempty"`
-	Release  *release.Bundle  `json:"release,omitempty"`
-	Part     *releasePart     `json:"part,omitempty"`
-	// Lacks is the answer to the two: the files that are not whole, each with
+	Approval *approval.Signed  `json:"approval,omitempty"`
+	Notice   *notice           `json:"notice,omitempty"`
+	Policy   *signedPolicy     `json:"policy,omitempty"`
+	State    *GatewayState     `json:"state,omitempty"`
+	Compare  *secretsCompare   `json:"compare,omitempty"`
+	Release  *release.Bundle   `json:"release,omitempty"`
+	Part     *releasePart      `json:"part,omitempty"`
+	CAs      *phoneroot.Bundle `json:"cas,omitempty"`
+	// Lacks is the answer to release and part: the files that are not whole, each with
 	// the number of bytes that are there.
 	Lacks map[release.Target]int64 `json:"lacks,omitempty"`
 }

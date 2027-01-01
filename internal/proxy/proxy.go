@@ -224,8 +224,9 @@ func hijack(w http.ResponseWriter) (net.Conn, io.Reader, error) {
 func (g *Gateway) intercept(w http.ResponseWriter, authority, host string) {
 	ca := g.State().CA
 	if len(ca.Uncovered([]string{host})) > 0 {
-		// A policy brought the host, and the CA that covers it waits.
-		http.Error(w, "vakhter: the gateway CA does not cover "+host+" yet: run vakhter ca trust", http.StatusServiceUnavailable)
+		// A policy brought the host, and the CA that covers it waits: for the owner
+		// of this Mac, or for an iPhone or iPad.
+		http.Error(w, "vakhter: the gateway CA does not cover "+host+" yet: run vakhter ca trust, and vakhter status says what else is left", http.StatusServiceUnavailable)
 		return
 	}
 	leaf, err := ca.Leaf(host)

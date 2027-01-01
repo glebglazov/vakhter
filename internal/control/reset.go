@@ -65,6 +65,7 @@ func (s *Server) dropRoster() ([]string, error) {
 		return nil, err
 	}
 	s.rosters.held.Store(nil)
+	s.wakeRoots()
 	return names, nil
 }
 

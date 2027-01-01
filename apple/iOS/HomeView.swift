@@ -11,6 +11,7 @@ struct HomeView: View {
         case rename(Roster.Approver)
         case repair(Chain)
         case repairPolicy(SharedPolicy)
+        case certificates
 
         var id: String {
             switch self {
@@ -19,6 +20,7 @@ struct HomeView: View {
             case .rename(let a): "rename " + a.name
             case .repair: "repair"
             case .repairPolicy(let p): "policy \(p.newest.hash)"
+            case .certificates: "certificates"
             }
         }
     }
@@ -38,6 +40,7 @@ struct HomeView: View {
                 }
                 if let digits = model.digits { DigitsSection(gateway: digits.gateway, digits: digits.text) }
                 requests
+                certificates
                 OpenSection()
                 HistoryLink()
                 computers
@@ -59,6 +62,7 @@ struct HomeView: View {
                         ChangeView(title: "Repair the list") { try model.proposal(repairing: other) }
                     case .repairPolicy(let other):
                         RepairPolicyView(other: other) { sheet = nil }
+                    case .certificates: CAView()
                     }
                 }
             }
@@ -71,6 +75,22 @@ struct HomeView: View {
                 Text("No request waits.").foregroundStyle(.secondary)
             }
             ForEach(model.waiting) { RequestRow(waiting: $0) }
+        }
+    }
+
+    /// Shows only while something is left to sign.
+    @ViewBuilder private var certificates: some View {
+        switch Result(catching: { try model.caChange() }) {
+        case .success(nil): EmptyView()
+        case .success(let change?):
+            Section("Certificates") {
+                Text(change.root == nil
+                    ? "Sign the certificates of your computers with this device. Then a new host needs only your approval, and no new trust on a Mac."
+                    : "A computer needs a new certificate. Calls to some hosts can fail there until you sign it.")
+                Button("Sign the certificates") { sheet = .certificates }
+            }
+        case .failure(let e):
+            Section("Certificates") { Text(e.localizedDescription).foregroundStyle(.red) }
         }
     }
 
@@ -127,6 +147,9 @@ struct HomeView: View {
         } footer: {
             VStack(alignment: .leading) {
                 Text("Swipe a device to the left to rename it or take it off.")
+                if let root = model.root {
+                    Text("Code of this device for “vakhter ca trust”: \(Text(verbatim: root.code.split(4)).font(.footnote.monospaced().bold()))")
+                }
                 if let v = model.book?.chain.newest { Text("List version \(v.roster.version) (\(v.hash.description.prefix(12)))") }
                 PolicyVersionText()
             }

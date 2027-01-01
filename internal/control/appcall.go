@@ -112,6 +112,8 @@ func (s *Server) appCall(ctx context.Context, route string, signed approval.Sign
 		body, err = s.pull(ctx, signed.By, call.Body)
 	case approve.AppApprove:
 		err = s.takeApproval(app, call.Body)
+	case approve.AppCAs:
+		err = s.takeAppCAs(app, call.Body)
 	case approve.AppPush:
 		err = s.takePushAddress(app, signed.By, call.Body)
 	case approve.AppNoticeKey:
@@ -202,6 +204,10 @@ func (s *Server) pull(ctx context.Context, by approval.KeyID, body json.RawMessa
 		} else if p.Tag != has.Policy {
 			out.Policy = p
 		}
+		cas := s.appCAs()
+		if cas != nil && cas.Tag != has.CAs {
+			out.CAs = cas
+		}
 		var nonces []string
 		for _, r := range out.Requests {
 			nonces = append(nonces, r.Nonce)
@@ -211,7 +217,8 @@ func (s *Server) pull(ctx context.Context, by approval.KeyID, body json.RawMessa
 		// again at once if that ended the wait.
 		newPolicy := has.Policy != "" && out.Policy != nil
 		newWaits := has.Waits != "" && out.Waits != has.Waits && paused
-		if waited || newPolicy || newWaits || len(out.Roster) > 0 || !slices.Equal(nonces, has.Requests) {
+		newCAs := has.CAs != "" && out.CAs != nil
+		if waited || newPolicy || newCAs || newWaits || len(out.Roster) > 0 || !slices.Equal(nonces, has.Requests) {
 			return out, nil
 		}
 		select {
@@ -353,6 +360,9 @@ func (s *Server) approvePolicy(nonce string, versions []approval.Signed) (string
 	err := s.markProven(nonce, policy.App, func(p *pendingOp) error {
 		if p.offer == nil {
 			return errors.New("the operation is not a policy change")
+		}
+		if err := s.casSigned(p.offer.CAs); err != nil {
+			return err
 		}
 		next, took, err := s.checkVersions(versions, p.offer.Files)
 		if err == nil && !took {

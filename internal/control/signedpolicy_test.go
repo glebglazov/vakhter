@@ -200,7 +200,13 @@ type pairedPair struct {
 
 func newPairedPair(t *testing.T, tweak ...func(*Config)) *pairedPair {
 	t.Helper()
-	p := &pairedPair{signedPair: newSignedPair(t)}
+	return newSignedPair(t).paired(tweak...)
+}
+
+// paired starts both gateways and puts them on the roster of one iPhone.
+func (sp *signedPair) paired(tweak ...func(*Config)) *pairedPair {
+	t, p := sp.t, &pairedPair{signedPair: sp}
+	t.Helper()
 	tweak = append(tweak, func(c *Config) { c.PullWait = 300 * time.Millisecond })
 	p.mac, p.macURL = p.startWithApps("macbook-tds-1", tweak...)
 	p.hz, p.hzURL = p.startWithApps("hetzner-workbench", tweak...)

@@ -18,6 +18,7 @@ import (
 
 	"github.com/glebglazov/vakhter/internal/apns"
 	"github.com/glebglazov/vakhter/internal/control"
+	"github.com/glebglazov/vakhter/internal/phoneroot"
 	"github.com/glebglazov/vakhter/internal/policy"
 )
 
@@ -120,6 +121,15 @@ func (c *cli) status(ctx context.Context, args []string) error {
 	}
 	fmt.Fprintf(c.out, "gateway key: %s\n", st.GatewayKey)
 	fmt.Fprintf(c.out, "gateway CA: SHA-1 %s\naccepted proofs: %s\npasskeys enrolled: %d\n", st.CASHA1, strings.Join(proofs, ", "), st.Passkeys)
+	if st.CABy != "" {
+		fmt.Fprintf(c.out, "signed by: %s\n", st.CABy)
+	}
+	if line := rootsLine(st); line != "" {
+		fmt.Fprintln(c.out, line)
+	}
+	if line := caLacksLine(st); line != "" {
+		fmt.Fprintln(c.out, line)
+	}
 	if n := st.NextCA; n != nil {
 		fmt.Fprintf(c.out, "a new gateway CA waits: %s\n", nextCALine(*n))
 	}
@@ -382,6 +392,32 @@ func policyVersionLine(v control.PolicyVersion) string {
 	return line
 }
 
+// rootsLine is empty when vakhter ca trust has no root to ask about.
+func rootsLine(st control.Status) string {
+	var out []string
+	for _, r := range st.Roots {
+		switch r.State {
+		case control.RootWaits:
+			out = append(out, "this computer does not trust the root of "+r.Name)
+		case control.RootGone:
+			out = append(out, "this computer still trusts the root of "+r.Name+", which is not on the roster")
+		}
+	}
+	if out == nil {
+		return ""
+	}
+	return strings.Join(out, "; ") + ": run vakhter ca trust"
+}
+
+// caLacksLine is empty when the gateway CA covers each host, or one that does
+// waits.
+func caLacksLine(st control.Status) string {
+	if len(st.CALacks) == 0 {
+		return ""
+	}
+	return "calls to " + strings.Join(st.CALacks, ", ") + " fail until an iPhone or iPad signs the gateway CA: open the vakhter app on it"
+}
+
 func nextCALine(n control.NextCA) string {
 	return fmt.Sprintf("SHA-1 %s: calls to %s fail until you run vakhter ca trust", n.SHA1, strings.Join(n.Hosts, ", "))
 }
@@ -397,8 +433,23 @@ func (c *cli) trustCA(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	asked, err := c.trustRoots(ctx, f, st)
+	if err != nil {
+		return err
+	}
+	if asked { // a CA under a new root can run now, and then no other one waits
+		before := st.CASHA1
+		if st, err = ask[control.Status](ctx, c, f, "status", nil); err != nil {
+			return err
+		}
+		if st.CABy != "" && st.CASHA1 != before {
+			fmt.Fprintf(c.out, "the gateway CA that %s signed runs now\n%s\n", st.CABy, restartPrograms)
+		}
+	}
 	if st.NextCA == nil {
-		fmt.Fprintln(c.out, "no gateway CA waits")
+		if !asked {
+			fmt.Fprintln(c.out, "no gateway CA waits")
+		}
 		return nil
 	}
 	fmt.Fprintf(c.out, "new gateway CA (SHA-1 %s): %s\n", st.NextCA.SHA1, st.NextCA.CertPath)
@@ -412,6 +463,78 @@ func (c *cli) trustCA(ctx context.Context, args []string) error {
 	c.dropOldCA(res)
 	return nil
 }
+
+// trustRoots makes this user trust the root of each iPhone and iPad on the roster,
+// and ends the trust in those that left. asked is false when there is nothing
+// to do. The new roots come first, so that the CA that runs can change before its
+// old root goes.
+func (c *cli) trustRoots(ctx context.Context, f socketFlags, st control.Status) (asked bool, err error) {
+	for _, r := range st.Roots {
+		if r.State == control.RootGone {
+			// The gateway refuses while the CA that runs is under it.
+			if _, err := ask[struct{}](ctx, c, f, "ca.roots", control.CARootsArgs{Removed: r.SHA1}); err != nil {
+				fmt.Fprintf(c.errOut, "the root of %s stays: %v\n", r.Name, err)
+				continue
+			}
+			asked = true
+			if err := userKeychain.Remove(r.SHA1); err != nil {
+				fmt.Fprintf(c.out, "the root of %s is not removed from %s (%v); remove it with: security delete-certificate -Z %s\n", r.Name, userKeychain.Where(), err, r.SHA1)
+			} else {
+				fmt.Fprintf(c.out, "%s is not on the roster, so its root is removed from %s\n", r.Name, userKeychain.Where())
+			}
+			continue
+		}
+		path, done, err := rootFile(r)
+		if err != nil {
+			return asked, err
+		}
+		defer done()
+		if r.State == control.RootTrusted && userKeychain.Verify(path) == nil {
+			continue
+		}
+		fmt.Fprintf(c.errOut, "%s signs the gateway CAs. The vakhter app on it shows a code under Devices.\nDoes it show %s? [y/N] ", r.Name, groupCode(r.Code))
+		if !c.saysYes() {
+			return asked, fmt.Errorf("the root of %s is not trusted", r.Name)
+		}
+		if err := userKeychain.Trust(path); err != nil {
+			return asked, err
+		}
+		fmt.Fprintf(c.out, "the root of %s is trusted in %s\n", r.Name, userKeychain.Where())
+		if _, err := ask[struct{}](ctx, c, f, "ca.roots", control.CARootsArgs{Trusted: r.SHA1}); err != nil {
+			return asked, err
+		}
+		asked = true
+	}
+	return asked, nil
+}
+
+// rootFile writes the root where security(1) reads it.
+func rootFile(r control.RootStatus) (path string, done func(), err error) {
+	dir, err := os.MkdirTemp("", "vakhter-root-")
+	if err != nil {
+		return "", nil, err
+	}
+	path = filepath.Join(dir, "root.pem")
+	if err := os.WriteFile(path, phoneroot.PEM(r.Cert), 0o644); err != nil {
+		os.RemoveAll(dir)
+		return "", nil, err
+	}
+	return path, func() { os.RemoveAll(dir) }, nil
+}
+
+// groupCode writes a code as the app does: 4 digits at a time.
+func groupCode(code string) string {
+	return strings.Join(slices.Collect(func(yield func(string) bool) {
+		for part := range slices.Chunk([]byte(code), 4) {
+			if !yield(string(part)) {
+				return
+			}
+		}
+	}), " ")
+}
+
+// A program reads the CA file only when it starts, and Node keeps it in memory.
+const restartPrograms = "restart each program that vakhter run started, such as each agent session: it trusts only the old CA, and its calls through the gateway fail TLS"
 
 func (c *cli) testApproval(ctx context.Context, args []string) error {
 	fs, f := newFlags("approval test")
@@ -472,9 +595,7 @@ func (c *cli) dropOldCA(res control.CARenewResult) {
 	} else {
 		fmt.Fprintf(c.out, "old CA removed from %s\n", userKeychain.Where())
 	}
-	// The gateway signs with the new CA at once, but a program reads the CA
-	// file only when it starts, and Node keeps it in memory.
-	fmt.Fprintln(c.out, "restart each program that vakhter run started, such as each agent session: it trusts only the old CA, and its calls through the gateway fail TLS")
+	fmt.Fprintln(c.out, restartPrograms)
 }
 
 func (c *cli) enrollProof(ctx context.Context, args []string) error {

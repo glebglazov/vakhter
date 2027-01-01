@@ -823,6 +823,30 @@ func (d *doctor) checkCA() []finding {
 	if err := userKeychain.Verify(ca); err != nil {
 		return bad(err.Error(), userKeychain.Fix(ca))
 	}
+	var out []finding
+	if line := rootsLine(d.status); line != "" {
+		out = append(out, finding{verdict: warn, detail: line, fix: "vakhter ca trust"})
+	}
+	for _, r := range d.status.Roots {
+		if r.State != control.RootTrusted {
+			continue
+		}
+		path, done, err := rootFile(r)
+		if err != nil {
+			return bad(err.Error(), "")
+		}
+		err = userKeychain.Verify(path)
+		done()
+		if err != nil {
+			out = append(out, finding{verdict: fail, detail: "the root of " + r.Name + ": " + err.Error(), fix: "vakhter ca trust"})
+		}
+	}
+	if line := caLacksLine(d.status); line != "" {
+		out = append(out, finding{verdict: warn, detail: line})
+	}
+	if out != nil {
+		return out
+	}
 	if n := d.status.NextCA; n != nil {
 		return []finding{{verdict: warn, detail: "a new gateway CA waits: " + nextCALine(*n), fix: "vakhter ca trust"}}
 	}

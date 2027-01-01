@@ -162,6 +162,7 @@ type Server struct {
 
 	releases releases // the vakhter releases that an iPhone or iPad signed
 
+	roots   roots   // the CAs that the iPhones and iPads signed
 	rosters rosters // the roster of this gateway, and an open pairing
 	apps    appCalls
 	history history // what the owner was asked, for the apps
@@ -244,6 +245,9 @@ func New(cfg Config) (*Server, error) {
 	if err := s.loadRoster(); err != nil {
 		return nil, fmt.Errorf("roster: %w", err)
 	}
+	if err := s.loadRoots(); err != nil {
+		return nil, fmt.Errorf("roots: %w", err)
+	}
 	dropped, err := proof.MigrateApprovers(s.keys, s.approvers)
 	if err != nil {
 		return nil, fmt.Errorf("approver devices: %w", err)
@@ -308,6 +312,7 @@ func (s *Server) Serve(ctx context.Context, ln *net.UnixListener) error {
 	go s.carryPolicy(ctx)
 	go s.carryRoster(ctx)
 	go s.carryRelease(ctx)
+	go s.carryCAs(ctx)
 	for {
 		conn, err := ln.AcceptUnix()
 		if err != nil {
@@ -572,7 +577,7 @@ func (s *Server) awaitProof(ctx context.Context, prep prepared, by string, gone 
 	wait := s.cfg.ProofWait
 	if prep.offer != nil {
 		wait = s.cfg.PolicyWait
-		offer = &approve.PolicyOffer{Files: prep.offer.Files, Here: append(slices.Clone(prep.offer.Here), by)}
+		offer = &approve.PolicyOffer{Files: prep.offer.Files, Here: append(slices.Clone(prep.offer.Here), by), CAs: prep.offer.CAs}
 	}
 	if prep.release != nil {
 		wait = s.cfg.PolicyWait
