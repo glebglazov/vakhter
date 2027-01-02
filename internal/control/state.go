@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/gatewayca"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/proxy"
@@ -43,6 +44,7 @@ type view struct {
 	stagedBroken               bool                // the files in the staged folder are no valid policy
 	notLoaded                  []string            // secrets of the running policy that did not load
 	notLoadedSources           map[string][]string // the same lines, by the name of their source
+	notLoadedNames             []approve.NotLoaded // the same secrets, with no reference and no error
 }
 
 func (v *view) hasStaged() bool { return v.stagedFiles != nil }
@@ -369,6 +371,12 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 	vault := secrets.Vault{}
 	var failed []string
 	bySource := map[string][]string{}
+	var names []approve.NotLoaded
+	fail := func(id secrets.ID, source, line string) {
+		failed = append(failed, line)
+		bySource[source] = append(bySource[source], line)
+		names = append(names, approve.NotLoaded{Secret: id.String(), Source: source})
+	}
 	oldRefs := map[secrets.ID]secrets.Location{}
 	if s.haveCur {
 		oldRefs = s.cur.Policy.GrantedLocations()
@@ -388,9 +396,7 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 			continue
 		}
 		if loc.Source.ReadBy == secrets.ByOwner {
-			line := fmt.Sprintf("%s (%s): %s", id, loc, s.ownerReason(running))
-			failed = append(failed, line)
-			bySource[loc.Source.Name] = append(bySource[loc.Source.Name], line)
+			fail(id, loc.Source.Name, fmt.Sprintf("%s (%s): %s", id, loc, s.ownerReason(running)))
 			continue
 		}
 		loaded, err := secrets.Load(ctx, map[secrets.ID]secrets.Location{id: loc}, s.cfg.Resolve)
@@ -407,8 +413,7 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 				l.rereadFailed = append(l.rereadFailed, line)
 				continue
 			}
-			failed = append(failed, line)
-			bySource[loc.Source.Name] = append(bySource[loc.Source.Name], line)
+			fail(id, loc.Source.Name, line)
 			continue
 		}
 		maps.Copy(vault, loaded)
@@ -422,14 +427,14 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 		}
 		if err := usable(running, id, held.Value()); err != nil {
 			delete(vault, id)
-			line := fmt.Sprintf("%s (%s): %v", id, loc, err)
-			failed = append(failed, line)
-			bySource[loc.Source.Name] = append(bySource[loc.Source.Name], line)
+			fail(id, loc.Source.Name, fmt.Sprintf("%s (%s): %v", id, loc, err))
 		}
 	}
 	sort.Strings(failed)
 	v.notLoaded = failed
 	v.notLoadedSources = bySource
+	slices.SortFunc(names, func(a, b approve.NotLoaded) int { return strings.Compare(a.Secret, b.Secret) })
+	v.notLoadedNames = names
 	return proxy.State{Policy: running, Vault: vault, CA: ca}, nil
 }
 

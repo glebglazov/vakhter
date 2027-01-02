@@ -300,6 +300,20 @@ public struct GatewayClient: Sendable {
         }
     }
 
+    /// What that computer runs and what needs the owner there.
+    public func state(compare: SecretsCompare) async throws -> ComputerState {
+        struct Ask: Encodable { let compare: SecretsCompare }
+        do {
+            guard var out: ComputerState = try await call("/app/state", Ask(compare: compare)) else { throw Failure("The answer of the computer is empty.") }
+            out.state.name = host.gateway // it cannot speak for another one
+            return out
+        } catch let f as Failure where f.text.hasPrefix("no route") { // through the control socket
+            throw Failure("This computer has an old vakhter. Update it first.")
+        } catch let f as Failure where f.isSaid {
+            throw Failure(said(f.text))
+        }
+    }
+
     private struct OpenAnswer: Decodable { let open: [Access] }
 
     /// The approvals that still let calls through there, the newest first.
@@ -371,7 +385,7 @@ func openAnswer<Body: Decodable>(_ data: Data, from key: GatewayKey, nonce: Stri
     let answer = try JSONDecoder().decode(Answer<Body>.self, from: payload)
     guard answer.kind == "vakhter/app-answer/1", answer.nonce == nonce
     else { throw Failure("The computer sent the answer to another call.") }
-    if let error = answer.error, !error.isEmpty { throw Failure(error) }
+    if let error = answer.error, !error.isEmpty { throw Failure(error, isSaid: true) }
     return answer.body
 }
 

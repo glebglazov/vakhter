@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +114,42 @@ func TestCompareGateways(t *testing.T) {
 		for i, want := range c.want {
 			if !strings.HasPrefix(got[i].text, want) || got[i].fine != (strings.HasPrefix(want, "up to date")) {
 				t.Errorf("%s, gateway %d: %q, want %q", c.name, i, got[i].text, want)
+			}
+		}
+	}
+}
+
+// The app has its own words for the same states, in VakhterKit. Both read these
+// examples, so neither can call a computer up to date when the other does not.
+func TestStatusAndTheAppAgreeOnEachComputer(t *testing.T) {
+	var all []struct {
+		Name      string             `json:"name"`
+		Now       time.Time          `json:"now"`
+		Computers []control.AppState `json:"computers"`
+		Want      []struct{ CLI, App string }
+	}
+	b, err := os.ReadFile("../../testdata/status/computers.json")
+	if err == nil {
+		err = json.Unmarshal(b, &all)
+	}
+	if err != nil || len(all) < 20 {
+		t.Fatalf("%d examples, %v", len(all), err)
+	}
+	for _, c := range all {
+		var states []control.GatewayState
+		for _, a := range c.Computers {
+			if a.State.NotLoaded != len(a.NotLoaded) {
+				t.Errorf("%s: %s names %d secrets and counts %d", c.Name, a.State.Name, len(a.NotLoaded), a.State.NotLoaded)
+			}
+			states = append(states, a.State)
+		}
+		for i, line := range compareGateways(states, control.Program{}, c.Now) {
+			want := c.Want[i]
+			if !strings.HasPrefix(line, want.CLI) {
+				t.Errorf("%s, %s: %q, want %q", c.Name, states[i].Name, line, want.CLI)
+			}
+			if fine := strings.HasPrefix(line, "up to date"); fine != (want.App == "up to date") {
+				t.Errorf("%s, %s: status says %q, and the app %q", c.Name, states[i].Name, line, want.App)
 			}
 		}
 	}

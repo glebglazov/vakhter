@@ -128,6 +128,8 @@ func (s *Server) appCall(ctx context.Context, route string, signed approval.Sign
 		body, err = s.openAccesses()
 	case approve.AppClose:
 		body, err = s.closeAccess(app, call.Body)
+	case approve.AppState:
+		body, err = s.appState(ctx, call.Body)
 	default:
 		err = fmt.Errorf("no route %s", route)
 	}

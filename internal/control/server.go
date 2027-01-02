@@ -150,6 +150,9 @@ type Server struct {
 	uses    *useApprovals // approvals on use: given, and being asked
 	intents *intents      // what the commands that call tools said about themselves
 
+	comparing sync.Mutex   // guards compared
+	compared  *keptCompare // nil: no app asked yet
+
 	rmu   sync.Mutex // the relay: sends that wait for a proof, and open asks
 	askMu sync.Mutex // held while an ask goes out, so that both gateways agree which is the newest
 	relay relayState

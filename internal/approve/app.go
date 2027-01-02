@@ -37,6 +37,8 @@ const (
 	// AppClose takes a CloseRequest, and gives an OpenAnswer: what is open after
 	// it.
 	AppClose = "/app/close"
+	// AppState takes a StateRequest, and gives a control.AppState.
+	AppState = "/app/state"
 )
 
 // PullRequest is what an app has. The gateway holds the call open until it has
@@ -264,6 +266,26 @@ type CloseRequest struct {
 	ID string `json:"id"`
 }
 
+// When a gateway compares its secrets with its source for an app. While they
+// differ, each compare is a wrong code there (ADR 0103), so only an act of the
+// owner asks for one, and never a timer.
+const (
+	CompareNo     = ""       // the app asks again by itself
+	CompareRecent = "recent" // the owner opened the list: an answer of the last minute will do
+	CompareNow    = "now"    // the owner pulled the list down
+)
+
+// StateRequest asks what the gateway runs and what needs the owner there.
+type StateRequest struct {
+	Compare string `json:"compare,omitempty"`
+}
+
+// NotLoaded is a secret that the policy grants and the gateway does not hold.
+type NotLoaded struct {
+	Secret string `json:"secret"` // tool/secret
+	Source string `json:"source"` // the name of its secret source
+}
+
 // AppBackend is the gateway side of the app routes. The control server
 // implements it.
 type AppBackend interface {
@@ -284,7 +306,7 @@ type AppBackend interface {
 // itself by its signature. A refusal is a 403 with no detail.
 func (s *server) appRoutes(mux *http.ServeMux) {
 	b := s.b
-	for _, route := range []string{AppPull, AppApprove, AppApproveBatch, AppCAs, AppPush, AppNoticeKey, AppWelcome, AppHistory, AppOpen, AppClose} {
+	for _, route := range []string{AppPull, AppApprove, AppApproveBatch, AppCAs, AppPush, AppNoticeKey, AppWelcome, AppHistory, AppOpen, AppClose, AppState} {
 		limit := int64(maxRelayBody)
 		if route == AppApprove || route == AppApproveBatch || route == AppCAs {
 			limit = maxPolicyBody

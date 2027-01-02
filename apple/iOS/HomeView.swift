@@ -3,6 +3,7 @@ import VakhterKit
 
 struct HomeView: View {
     @Environment(PhoneModel.self) private var model
+    @Environment(\.scenePhase) private var phase
     @State private var sheet: Sheet?
 
     enum Sheet: Identifiable {
@@ -48,6 +49,10 @@ struct HomeView: View {
             }
             .navigationTitle("vakhter")
             .task(id: model.openTag) { await model.watchOpen() }
+            // The owner opens the list when the app comes back, too.
+            .task(id: phase == .background) { if phase != .background { await model.watchStates() } }
+            // Its own task: a change of the list must not cancel the check.
+            .refreshable { await Task { await model.checkNow() }.value }
             .toolbar {
                 Button("Add", systemImage: "plus") { sheet = .add }
             }
@@ -94,14 +99,17 @@ struct HomeView: View {
         }
     }
 
+    private func hasFindings(_ s: Model.Status?) -> Bool { if case .known(let s) = s { !s.findings.isEmpty } else { false } }
+
     private var computers: some View {
-        Section("Computers") {
+        let statuses = model.statuses
+        return Section {
             ForEach(model.book?.roster.gateways ?? [], id: \.name) { g in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text(g.name)
                         Spacer()
-                        ReachLabel(reach: reach(g))
+                        if let status = statuses[g.name] { StatusLabel(status: status) } else { ReachLabel(reach: reach(g)) }
                     }
                     switch reach(g) {
                     case .refused:
@@ -112,14 +120,21 @@ struct HomeView: View {
                         note("Two devices changed the list at the same time.")
                         Button("Repair the list") { sheet = .repair(other) }
                     default:
-                        ProgramNote(gateway: g)
-                        PolicyNote(gateway: g) { sheet = .repairPolicy($0) }
+                        if let status = statuses[g.name] { StatusNote(status: status) }
+                        ProgramNote(gateway: g, showsNote: !hasFindings(statuses[g.name]))
+                        PolicyNote(gateway: g, showsBehind: false) { sheet = .repairPolicy($0) }
                     }
                 }
                 // Not .destructive: the list would take the row away before the approval.
                 .swipeActions {
                     Button("Take off") { sheet = .remove(g.name) { $0.gateways.removeAll { $0 == g } } }.tint(.red)
                 }
+            }
+        } header: {
+            Text("Computers")
+        } footer: {
+            if let at = model.checkedAt {
+                Text("Checked at \(at.formatted(date: .omitted, time: .shortened)). Pull down to check again.")
             }
         }
     }

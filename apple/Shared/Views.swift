@@ -16,6 +16,40 @@ struct ReachLabel: View {
     }
 }
 
+/// If a computer that answers is up to date.
+struct StatusLabel: View {
+    let status: Model.Status
+
+    var body: some View {
+        switch status {
+        case .checking: ProgressView()
+        case .unknown: Label("No answer", systemImage: "questionmark.circle").foregroundStyle(.secondary)
+        case .known(let s):
+            switch s.kind {
+            case .upToDate: Label("Up to date", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            case .needsYou: Label("Needs you", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            case .updating: Label("Updating", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// Why a computer is not up to date, and what to do.
+struct StatusNote: View {
+    let status: Model.Status
+
+    var body: some View {
+        switch status {
+        case .checking: EmptyView()
+        case .unknown(let why): Text(why).font(.footnote).foregroundStyle(.secondary)
+        case .known(let s):
+            ForEach(s.findings, id: \.self) { f in
+                Text(verbatim: f.text).font(.footnote).foregroundStyle(f.settles ? .secondary : .primary).textSelection(.enabled)
+            }
+        }
+    }
+}
+
 /// Lines of a diff, whole and in the order of the files. The first letter says
 /// what a line is; the color only repeats it.
 struct DiffText: View {
@@ -122,11 +156,12 @@ extension String {
 struct ProgramNote: View {
     @Environment(Model.self) private var model
     let gateway: Roster.Gateway
+    var showsNote = true // not when a finding says the same
 
     var body: some View {
         if let p = model.program(of: gateway) {
             Text(p.title(newest: model.newestProgram)).font(.footnote).foregroundStyle(.secondary)
-            if let note = p.note { Text(note).font(.footnote).foregroundStyle(.orange) }
+            if showsNote, let note = p.note { Text(note).font(.footnote).foregroundStyle(.orange) }
         }
     }
 }
@@ -135,12 +170,14 @@ struct ProgramNote: View {
 struct PolicyNote: View {
     @Environment(Model.self) private var model
     let gateway: Roster.Gateway
+    var showsBehind = true // StatusNote says the same
     let repair: (SharedPolicy) -> Void
 
     var body: some View {
         switch model.policy(of: gateway) {
         case nil, .same: EmptyView()
         case .unsigned: note("No app signed its policy yet.")
+        case .behind where !showsBehind: EmptyView()
         case .behind(let n): note("It runs policy version \(n), and not the newest one yet.")
         case .failed(let why): note("Its policy: \(why)")
         case .stray(let p):
