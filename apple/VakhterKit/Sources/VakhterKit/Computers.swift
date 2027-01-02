@@ -74,6 +74,12 @@ public struct ComputerState: Decodable, Sendable {
 
 private func when(_ text: String) -> Date? { try? Date(text, strategy: .iso8601) }
 
+/// The words of a computer, in quotes that they cannot close. Only plain ASCII
+/// stays, for other signs can look like a quote or change the line.
+func said(_ words: String) -> String {
+    "It says: “" + String(String.UnicodeScalarView(words.unicodeScalars.filter { (" "..."~").contains($0) && $0 != "\"" })) + "”"
+}
+
 /// One thing about a computer that is not as it must be.
 public struct Finding: Hashable, Sendable {
     public let text: String
@@ -87,7 +93,7 @@ public struct Finding: Hashable, Sendable {
     /// The commands come from here and never from a computer: one that somebody took
     /// over could else tell the owner what to run. What it says itself is in quotes.
     static func says(_ text: String, _ why: String) -> Finding {
-        needs("\(text) It says: “\(why.filter { !"“”\"\n\r".contains($0) })”")
+        needs("\(text) \(said(why))")
     }
 
     fileprivate static func run(_ command: String, _ place: String = "there", because text: String) -> Finding {

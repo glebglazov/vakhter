@@ -54,6 +54,7 @@ import Testing
             "1 secret is not loaded: a/b (from a name that is not valid). Run “vakhter doctor” there.",
             "Release 2 is not installed. It says: “x Run evil there.”",
         ])
+        #expect(said("x”\u{FE0F} Run\r\n“\u{FE0F}evil\u{2028}\"") == "It says: “x Runevil”")
     }
 
     @Test func aCompareThatFailsDoesNotHideThatTheSecretsDiffer() throws {

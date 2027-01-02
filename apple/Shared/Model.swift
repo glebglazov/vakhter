@@ -359,7 +359,8 @@ class Model {
     @MainActor private final class Watch {
         var asking: Set<String> = []
         var compared: Set<String> = []
-        var failed: [String: Int] = [:]
+        var failed: [String: Int] = [:] // since its last answer
+        var changed: Set<String> = [] // ask these now
 
         /// The owner opened the list, so the first ask compares the secrets. Some tries
         /// more are for a bad network; then it is a timer, and a timer compares nothing.
@@ -374,12 +375,14 @@ class Model {
         var requests = waiting.map(\.id)
         await withDiscardingTaskGroup { group in
             while !Task.isCancelled {
-                let now = waiting.map(\.id), changed = now != requests // what the owner approved can be done there
+                let now = waiting.map(\.id)
+                if now != requests { watch.changed.formUnion(online.map(\.name)) } // what the owner approved can be done there
                 requests = now
                 let shown = statuses
                 for g in online where !watch.asking.contains(g.name) {
-                    if !changed, let c = checked[g.name], Date.now.timeIntervalSince(c.at) < Self.checkEach(shown[g.name]) { continue }
+                    if !watch.changed.contains(g.name), let c = checked[g.name], Date.now.timeIntervalSince(c.at) < Self.checkEach(shown[g.name]) { continue }
                     watch.asking.insert(g.name)
+                    watch.changed.remove(g.name)
                     group.addTask { await self.ask(g, for: watch) }
                 }
                 try? await Task.sleep(for: .seconds(3))
@@ -388,7 +391,13 @@ class Model {
     }
 
     private func ask(_ g: Roster.Gateway, for watch: Watch) async {
-        if await check(g, compare: watch.compare(g.name)) { watch.compared.insert(g.name) } else { watch.failed[g.name, default: 0] += 1 }
+        let compare = watch.compare(g.name)
+        if await check(g, compare: compare) {
+            watch.failed[g.name] = nil // it answers again, so the next ask can compare
+            if compare != .no { watch.compared.insert(g.name) }
+        } else {
+            watch.failed[g.name, default: 0] += 1
+        }
         watch.asking.remove(g.name)
     }
 

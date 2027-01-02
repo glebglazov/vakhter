@@ -4,7 +4,11 @@ import Foundation
 /// A failure in words that the app shows as they are.
 public struct Failure: LocalizedError, Equatable {
     public let text: String
-    public init(_ text: String) { self.text = text }
+    /// The text came from a computer, and not from this app.
+    let isSaid: Bool
+
+    public init(_ text: String) { self.init(text, isSaid: false) }
+    init(_ text: String, isSaid: Bool) { (self.text, self.isSaid) = (text, isSaid) }
     public var errorDescription: String? { text }
 }
 
