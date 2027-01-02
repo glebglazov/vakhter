@@ -355,24 +355,41 @@ class Model {
     /// The time of the oldest answer that `statuses` uses.
     var checkedAt: Date? { online.compactMap { checked[$0.name]?.at }.min() }
 
-    /// Asks each computer again and again while the list shows. Only the first ask
-    /// compares the secrets, for the owner opened the list.
+    /// What one opening of the list asked so far.
+    @MainActor private final class Watch {
+        var asking: Set<String> = []
+        var compared: Set<String> = []
+        var failed: [String: Int] = [:]
+
+        /// The owner opened the list, so the first ask compares the secrets. Some tries
+        /// more are for a bad network; then it is a timer, and a timer compares nothing.
+        func compare(_ name: String) -> SecretsCompare { compared.contains(name) || failed[name, default: 0] >= 3 ? .no : .recent }
+    }
+
+    /// Asks each computer again and again while the list shows. Each one on its own,
+    /// so a slow computer does not hold up the others.
     func watchStates() async {
-        var compared: Set<String> = [], requests = waiting.map(\.id)
-        while !Task.isCancelled {
-            let now = waiting.map(\.id), changed = now != requests // what the owner approved can be done there
-            requests = now
-            let shown = statuses
-            let due = online.filter { g in changed || checked[g.name].map { Date.now.timeIntervalSince($0.at) >= Self.checkEach(shown[g.name]) } ?? true }
-            await withTaskGroup(of: (String, Bool).self) { group in
-                for g in due {
-                    let compare: SecretsCompare = compared.contains(g.name) ? .no : .recent
-                    group.addTask { (g.name, await self.check(g, compare: compare)) }
+        checked = [:] // what the last opening showed is old
+        let watch = Watch()
+        var requests = waiting.map(\.id)
+        await withDiscardingTaskGroup { group in
+            while !Task.isCancelled {
+                let now = waiting.map(\.id), changed = now != requests // what the owner approved can be done there
+                requests = now
+                let shown = statuses
+                for g in online where !watch.asking.contains(g.name) {
+                    if !changed, let c = checked[g.name], Date.now.timeIntervalSince(c.at) < Self.checkEach(shown[g.name]) { continue }
+                    watch.asking.insert(g.name)
+                    group.addTask { await self.ask(g, for: watch) }
                 }
-                for await (name, good) in group where good { compared.insert(name) }
+                try? await Task.sleep(for: .seconds(3))
             }
-            try? await Task.sleep(for: .seconds(3))
         }
+    }
+
+    private func ask(_ g: Roster.Gateway, for watch: Watch) async {
+        if await check(g, compare: watch.compare(g.name)) { watch.compared.insert(g.name) } else { watch.failed[g.name, default: 0] += 1 }
+        watch.asking.remove(g.name)
     }
 
     /// Asks each computer now, and each one compares its secrets again.
@@ -386,12 +403,12 @@ class Model {
         do {
             var state = try await client(of: g).state(compare: compare)
             if Task.isCancelled || reach[g.name] != .online { return false }
-            if compare == .no { state = state.keepingCompare(of: lastStates[g.name]) }
+            state = state.keepingCompare(of: lastStates[g.name], asked: compare)
             lastStates[g.name] = state
             checked[g.name] = Checked(state: .success(state), at: .now)
             return true
         } catch {
-            if !Task.isCancelled { checked[g.name] = Checked(state: .failure(error), at: .now) }
+            if !Task.isCancelled, reach[g.name] == .online { checked[g.name] = Checked(state: .failure(error), at: .now) }
             return false
         }
     }

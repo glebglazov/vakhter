@@ -43,13 +43,15 @@ func (s *Server) appState(ctx context.Context, body json.RawMessage) (AppState, 
 // compareForApp is compareWithSource. Without again, it gives the last answer
 // for compareKept.
 func (s *Server) compareForApp(ctx context.Context, again bool) (string, *bool) {
+	s.comparing.Lock() // the apps that ask together wait for one compare
+	defer s.comparing.Unlock()
 	now, v := s.cfg.Now(), s.view.Load()
-	if k := s.compared.Load(); !again && k != nil && k.view == v && now.Sub(k.at) < compareKept {
+	if k := s.compared; !again && k != nil && k.view == v && now.Sub(k.at) < compareKept {
 		return k.from, k.same
 	}
 	from, same := s.compareWithSource(ctx)
 	if ctx.Err() == nil { // an app that left gives no answer to keep
-		s.compared.Store(&keptCompare{at: now, view: v, from: from, same: same})
+		s.compared = &keptCompare{at: now, view: v, from: from, same: same}
 	}
 	return from, same
 }

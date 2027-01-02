@@ -156,7 +156,7 @@ extension String {
 struct ProgramNote: View {
     @Environment(Model.self) private var model
     let gateway: Roster.Gateway
-    var showsNote = true // StatusNote says the same
+    var showsNote = true // not when a finding says the same
 
     var body: some View {
         if let p = model.program(of: gateway) {

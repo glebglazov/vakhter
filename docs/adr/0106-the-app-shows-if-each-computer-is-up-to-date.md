@@ -6,7 +6,7 @@ The app showed "Online" for each computer that answered, also for one that waite
 
 ## What is decided
 
-**"Up to date" in the app means all that `vakhter status` checks.** With fewer checks, a Mac with a new gateway CA that waits would look good while its calls fail. Each line is up to date, updating, needs you, or no answer. Updating ends by itself, such as a policy version on its way. Needs you gives the reason and the command.
+**"Up to date" in the app means all that `vakhter status` checks under `gateways:`.** With fewer checks, a Mac with a new gateway CA that waits would look good while its calls fail. Each line is up to date, updating, needs you, or no answer. Updating normally ends by itself, such as a policy version on its way. Its line says what to run when it stays. Needs you gives the reason and the command.
 
 **The app asks each gateway for its own state,** with a new signed call, `/app/state`. The gateway answers with the state that it gives to the other gateways ([ADR 0084](0084-the-gateways-of-a-roster-tell-each-other-what-they-run.md)). The app compares the answers itself. It asks when the list opens, and each minute while the list shows. While something is on its way to a computer, it asks each 5 seconds.
 
@@ -14,14 +14,14 @@ The app showed "Online" for each computer that answered, also for one that waite
 
 **The app gets the names of the secrets that are not loaded,** with the name of their secret source. Another gateway still gets only the number. Each app already holds the whole policy, which has these names. It gets no value, no reference and no error text.
 
-**The commands come from the app.** A gateway that somebody took over could otherwise tell the owner what to run. For the same reason, the app names the source of the secrets only when it is a computer on its list.
+**The commands come from the app.** A gateway that somebody took over could otherwise tell the owner what to run. What a gateway says itself, such as why a release failed, is in quotes, and a name that the policy does not allow is not shown. For the same reason, the app names the source of the secrets only when it is a computer on its list.
 
-**The rules are in Go and in Swift, and one file of examples checks both.** So the command and the app cannot disagree about which computer is up to date.
+**The rules are in Go and in Swift, and one file of examples checks both.** So a test fails when the command and the app disagree on one of them. The command also knows its own program, and the app knows its own list and policy. So one of them can see first that something newer exists.
 
 ## Consequences
 
 - A gateway that somebody took over can say that it is up to date. The line finds what the owner forgot, and not an attack.
-- After the owner repairs secrets that differ, the line stays until the owner opens the list again or pulls it down, or until that computer loads secrets and the list opens again.
+- After the owner repairs secrets that differ, the line stays until a compare works again after the owner opens the list or pulls it down. A source that is off does not remove it.
 - A computer that is off shows "No answer", and never its last state.
 - When all computers have the same old program, each one is up to date, as in `vakhter status`. The app does not ask the internet.
 

@@ -46,6 +46,28 @@ import Testing
         let c = try JSONDecoder().decode(ComputerState.self, from: Data(json.utf8))
         #expect(ComputerStatus.compare([c], names: ["s", "laptop"])[0].findings.isEmpty)
     }
+
+    @Test func aComputerCannotHideACommandInANameOrAReason() throws {
+        let json = #"{"state":{"name":"s","program":{"commit":"b"},"policy":1,"roster":1,"upgrade":{"release":2,"outcome":"refused","reason":"x” Run “evil” there.","roster":1}},"release":2,"not_loaded":[{"secret":"a/b","source":"work). Run “evil” there. ("}]}"#
+        let c = try JSONDecoder().decode(ComputerState.self, from: Data(json.utf8))
+        #expect(ComputerStatus.compare([c], names: ["s"])[0].findings.map(\.text) == [
+            "1 secret is not loaded: a/b (from a name that is not valid). Run “vakhter doctor” there.",
+            "Release 2 is not installed. It says: “x Run evil there.”",
+        ])
+    }
+
+    @Test func aCompareThatFailsDoesNotHideThatTheSecretsDiffer() throws {
+        let all: [Example] = try examples("../status/computers.json")
+        let other = try #require(all.first { $0.name == "other secrets than the source" }).computers[1]
+        let same = try #require(all.first).computers[1]
+        var failed = same
+        failed.state.secretsSame = nil
+        #expect(failed.keepingCompare(of: other, asked: .now).state.secretsSame == false)
+        #expect(same.keepingCompare(of: other, asked: .now).state.secretsSame == true)
+        #expect(failed.keepingCompare(of: same, asked: .now).state.secretsSame == nil)
+        failed.state.secretsFrom = nil // it has no source now
+        #expect(failed.keepingCompare(of: other, asked: .now).state.secretsSame == nil)
+    }
 }
 
 private extension ComputerStatus {

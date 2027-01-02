@@ -152,7 +152,7 @@
     "cli": "old program",
     "app": "updating",
     "findings": [
-     "Release 8 is on its way."
+     "Release 8 is on its way. If this stays, run “vakhter doctor” there."
     ]
    }
   ]
@@ -209,7 +209,7 @@
     "app": "needs you",
     "findings": [
      "Its vakhter is old. Run “vakhter up” on a Mac.",
-     "Release 8 did not start, so the old version runs again: no answer"
+     "Release 8 did not start, so the old version runs again. It says: “no answer”"
     ]
    }
   ]
@@ -246,7 +246,7 @@
     "cli": "release 8",
     "app": "needs you",
     "findings": [
-     "Release 8 is not installed: it has no program for linux/arm64"
+     "Release 8 is not installed. It says: “it has no program for linux/arm64”"
     ]
    }
   ]
@@ -283,7 +283,7 @@
     "cli": "release 8",
     "app": "needs you",
     "findings": [
-     "Release 8 runs, but a part of it failed: no Mac app"
+     "Release 8 runs, but a part of it failed. It says: “no Mac app”"
     ]
    }
   ]
@@ -522,7 +522,7 @@
     "cli": "old policy",
     "app": "updating",
     "findings": [
-     "Policy version 5 is on its way. It runs version 4."
+     "Policy version 5 is on its way. It runs version 4. If this stays, run “vakhter doctor” there."
     ]
    }
   ]
@@ -669,7 +669,7 @@
     "cli": "old roster",
     "app": "updating",
     "findings": [
-     "Version 3 of your list is on its way. It has version 2."
+     "Version 3 of your list is on its way. It has version 2. If this stays, run “vakhter doctor” there."
     ]
    }
   ]
@@ -1235,7 +1235,7 @@
     "cli": "old policy",
     "app": "needs you",
     "findings": [
-     "Policy version 5 is on its way. It runs version 4.",
+     "Policy version 5 is on its way. It runs version 4. If this stays, run “vakhter doctor” there.",
      "A policy change waits for your approval. Run “vakhter policy approve” there."
     ]
    }

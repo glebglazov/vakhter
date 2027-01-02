@@ -492,10 +492,11 @@ The iPhone and iPad app shows the same under **Computers**:
 
 | The app says | What it means |
 | --- | --- |
-| Up to date | `vakhter status` finds no problem there |
+| Up to date | The line of that computer in `vakhter status` has no problem |
 | Needs you | Something waits for you there. The row says what, and the command to run |
-| Updating | Something is on its way there, such as a policy version. It ends by itself |
+| Updating | Something is on its way there, such as a policy version. It normally ends by itself, and the row says what to run when it stays |
 | No answer | The computer is off, or its vakhter is too old to say |
+| Not paired, Split | The list there is not the one of this device. The row says how to repair it |
 
 It names the secrets that are not loaded, and never shows a value. It checks when
 you open the list, and then each minute. It compares the secrets of two computers

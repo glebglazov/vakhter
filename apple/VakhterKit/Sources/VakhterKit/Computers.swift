@@ -62,7 +62,10 @@ public struct ComputerState: Decodable, Sendable {
     enum CodingKeys: String, CodingKey { case state, release, notLoaded = "not_loaded" }
 
     /// This answer with the secrets compare of an older one, for an ask with no compare.
-    public func keepingCompare(of old: ComputerState?) -> ComputerState {
+    /// After an ask with one, only the news that the secrets differ stays, until a
+    /// compare works again: a source that is off does not make them the same.
+    public func keepingCompare(of old: ComputerState?, asked: SecretsCompare = .no) -> ComputerState {
+        if asked != .no, state.secretsSame != nil || old?.state.secretsSame != false || (state.secretsFrom ?? "").isEmpty { return self }
         var out = self
         (out.state.secretsFrom, out.state.secretsSame) = (old?.state.secretsFrom, old?.state.secretsSame)
         return out
@@ -78,10 +81,15 @@ public struct Finding: Hashable, Sendable {
     public let settles: Bool
 
     public static func needs(_ text: String) -> Finding { Finding(text: text, settles: false) }
-    static func settling(_ text: String) -> Finding { Finding(text: text, settles: true) }
+    /// Something can stop it on that computer with no word to this app, so it says what to do then.
+    static func settling(_ text: String) -> Finding { Finding(text: text + " If this stays, run “vakhter doctor” there.", settles: true) }
 
     /// The commands come from here and never from a computer: one that somebody took
-    /// over could else tell the owner what to run.
+    /// over could else tell the owner what to run. What it says itself is in quotes.
+    static func says(_ text: String, _ why: String) -> Finding {
+        needs("\(text) It says: “\(why.filter { !"“”\"\n\r".contains($0) })”")
+    }
+
     fileprivate static func run(_ command: String, _ place: String = "there", because text: String) -> Finding {
         needs("\(text) Run “\(command)” \(place).")
     }
@@ -158,11 +166,16 @@ public struct ComputerStatus: Hashable, Sendable {
         return out
     }
 
+    /// A name as the policy allows it. Another one could be a sentence for the owner.
+    private static func plain(_ name: String) -> String {
+        name.wholeMatch(of: /[A-Za-z0-9._\/-]+/) == nil ? "a name that is not valid" : name
+    }
+
     private static func secrets(_ c: ComputerState, among all: [ComputerState], names: [String]) -> [Finding] {
         var out: [Finding] = [], g = c.state
         if let missing = c.notLoaded, !missing.isEmpty {
-            let names = Dictionary(grouping: missing, by: \.source).sorted { $0.key < $1.key }
-                .map { "\($1.map(\.secret).sorted().joined(separator: ", ")) (from \($0))" }.joined(separator: "; ")
+            let names = Dictionary(grouping: missing, by: { plain($0.source) }).sorted { $0.key < $1.key }
+                .map { "\($1.map { plain($0.secret) }.sorted().joined(separator: ", ")) (from \($0))" }.joined(separator: "; ")
             out.append(.run("vakhter doctor", because: (missing.count == 1 ? "1 secret is" : "\(missing.count) secrets are") + " not loaded: \(names)."))
         }
         // The owner reads the name in a command, so it must be one of their computers.
@@ -192,12 +205,12 @@ public struct ComputerStatus: Hashable, Sendable {
         var out: [Finding] = []
         let n = u.release ?? 0, why = u.reason ?? ""
         switch u.outcome {
-        case "went-back": out.append(.needs("Release \(n) did not start, so the old version runs again: \(why)"))
-        case "refused": out.append(.needs("Release \(n) is not installed: \(why)"))
-        case "installed" where !why.isEmpty: out.append(.needs("Release \(n) runs, but a part of it failed: \(why)"))
+        case "went-back": out.append(.says("Release \(n) did not start, so the old version runs again.", why))
+        case "refused": out.append(.says("Release \(n) is not installed.", why))
+        case "installed" where !why.isEmpty: out.append(.says("Release \(n) runs, but a part of it failed.", why))
         default: break // a newer vakhter can have another end
         }
-        if u.roster < c.state.roster { out.append(.settling("Its upgrader does not have the newest list yet. If this stays, run “sudo vakhter setup” there.")) }
+        if u.roster < c.state.roster { out.append(Finding(text: "Its upgrader does not have the newest list yet. If this stays, run “sudo vakhter setup” there.", settles: true)) }
         return out
     }
 }

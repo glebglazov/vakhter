@@ -3,6 +3,7 @@ package control
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -76,6 +77,19 @@ func TestAnAppComparesSecretsOnlyWhenTheOwnerAsks(t *testing.T) {
 	p.phone.late.Add(int64(compareKept))
 	pass(compareKept)
 	ask(approve.CompareRecent, 1, &no)
+
+	// Three apps open their lists together.
+	p.phone.late.Add(int64(compareKept))
+	pass(compareKept)
+	before := codes()
+	var all sync.WaitGroup
+	for range 3 {
+		all.Go(func() { p.phone.state(p.hzURL, p.hzKey.Public(), approve.CompareRecent) })
+	}
+	all.Wait()
+	if n := codes() - before; n != 1 {
+		t.Errorf("three apps together sent %d codes, want 1", n)
+	}
 
 	// A load here makes the kept answer old at once.
 	p.sync()

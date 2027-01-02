@@ -99,6 +99,8 @@ struct HomeView: View {
         }
     }
 
+    private func hasFindings(_ s: Model.Status?) -> Bool { if case .known(let s) = s { !s.findings.isEmpty } else { false } }
+
     private var computers: some View {
         let statuses = model.statuses
         return Section {
@@ -119,7 +121,7 @@ struct HomeView: View {
                         Button("Repair the list") { sheet = .repair(other) }
                     default:
                         if let status = statuses[g.name] { StatusNote(status: status) }
-                        ProgramNote(gateway: g, showsNote: false)
+                        ProgramNote(gateway: g, showsNote: !hasFindings(statuses[g.name]))
                         PolicyNote(gateway: g, showsBehind: false) { sheet = .repairPolicy($0) }
                     }
                 }
