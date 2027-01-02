@@ -32,12 +32,24 @@ struct ComputerRow: View {
 struct CheckedText: View {
     @Environment(Model.self) private var model
     let at: String
+    #if os(macOS)
+    @State private var waits = false
+    #endif
 
     var body: some View {
         #if os(macOS)
         HStack {
             Text("Checked \(at).")
-            Button("Check again") { Task { await model.checkNow() } }.buttonStyle(.link)
+            // While secrets differ, each compare is a wrong code, and ten in a minute warn of an attack.
+            Button("Check again") {
+                waits = true
+                Task {
+                    await model.checkNow()
+                    try? await Task.sleep(for: .seconds(10))
+                    waits = false
+                }
+            }
+            .buttonStyle(.link).disabled(waits)
         }
         #else
         Text("Checked \(at). Pull down to check again.")
