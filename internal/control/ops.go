@@ -379,8 +379,14 @@ func (s *Server) policyApproval(values []LoadValue, refresh bool) (prepared, err
 	v := s.view.Load()
 	var ws []want
 	var caHosts []string
+	var stops []secrets.ID // what the gateway holds and the staged policy cannot use
 	if v.hasStaged() {
 		ws = s.stagedWants(v, refresh)
+		for _, w := range s.stagedWants(v, false) {
+			if _, held := s.cur.Vault[w.id]; held {
+				stops = append(stops, w.id)
+			}
+		}
 		caHosts, _ = s.caRenewal(v.staged)
 	}
 	caOld := s.caNow()
@@ -403,6 +409,12 @@ func (s *Server) policyApproval(values []LoadValue, refresh bool) (prepared, err
 	}
 	if caHosts != nil {
 		here = append(here, fileDiff(caFile, caOld, caText(madeAfterTheTap, caHosts))...)
+	}
+	here = append(here, leftOut(plan.rejected)...)
+	for _, id := range stops {
+		if _, ok := covered[id]; !ok {
+			here = append(here, fmt.Sprintf("! %s works now and stops when you approve this: the new policy needs another value for it", id))
+		}
 	}
 	lines := slices.Concat([]string{approvalHeader(s.cfg.Name, policy.HashFiles(captured).Short())}, v.waiting(), here)
 	if v.runsStaged() && !s.appsReady() {

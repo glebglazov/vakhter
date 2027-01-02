@@ -149,7 +149,8 @@ func (s *Server) loadApproval(a LoadArgs) (prepared, error) {
 	if a.Refresh {
 		verb = "Reload"
 	}
-	return prepared{text: fmt.Sprintf("%s %s.", verb, describeCounts(len(covered), counts)), run: func(c *call) (any, error) {
+	text := append([]string{fmt.Sprintf("%s %s.", verb, describeCounts(len(covered), counts))}, leftOut(plan.rejected)...)
+	return prepared{text: strings.Join(text, "\n"), run: func(c *call) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		now := s.view.Load()
@@ -246,6 +247,15 @@ func planValues(p policy.Policy, ws []want, values []LoadValue, refresh bool) (*
 		}
 	}
 	return plan, covered, nil
+}
+
+// leftOut is what an approval says about the values that it does not load.
+func leftOut(rejected []string) []string {
+	var out []string
+	for _, line := range rejected {
+		out = append(out, "! not in this approval: "+line)
+	}
+	return out
 }
 
 func countBySource(covered map[secrets.ID]string) map[string]int {

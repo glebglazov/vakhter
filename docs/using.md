@@ -423,13 +423,16 @@ vakhter up
    vakhter when it is back, and the secrets when that is in 24 hours.
 
 It says `nothing waits` only when each computer answered and all of them are up to
-date. Else it names what is open: a computer that is off or not paired, a request on your phone,
+date. It does not see policy files that you did not stage. Else it names what is open: a computer that is off or not paired, a request on your phone,
 a secret that is missing, a policy change or a new vakhter that is not there yet. When something failed, run it
 again: it asks only for what is left.
 
 It tests each secret before you approve, as far as the policy lets it: an SSH key
 must be the key of its `public_key`, and an MFA seed must give a code. It names one
-that is wrong, sends it to no computer, and keeps the good one that it has.
+that is wrong in the approval, sends it to no computer, and keeps the good one that
+it has. When the new policy cannot use the value that works now, for example because
+you changed its `public_key`, the approval says that the secret stops. Then do not
+approve: correct the value in 1Password first.
 
 After you changed a secret in 1Password, read each one again and send it:
 

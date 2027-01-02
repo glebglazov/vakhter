@@ -46,6 +46,9 @@ func (p *trio) offer(name string, args UpArgs) (*session, approve.AppRequest) {
 			if !strings.Contains(ch.Text, "Code: "+release.CodeGroups(got.Batch.Code())) || strings.Count(ch.Text, "Code: ") != 1 {
 				p.t.Fatalf("the terminal shows another code than the app, or two:\n%s", ch.Text)
 			}
+			if got.Batch.Policy != nil && !strings.Contains(ch.Text, strings.Join(got.Batch.Policy.Here, "\n")) {
+				p.t.Fatalf("the phone says more than the terminal:\n%s", ch.Text)
+			}
 			return s, got
 		}
 	}
@@ -380,6 +383,9 @@ func TestABatchNamesAValueThatThePolicyCannotUse(t *testing.T) {
 	}
 
 	s, r := p.offer(leadA, UpArgs{Values: []LoadValue{botValue, key(wrong)}})
+	if here := strings.Join(r.Batch.Policy.Here, "\n"); !strings.Contains(here, "! not in this approval: ssh/a (") || strings.Contains(here, "works now") {
+		t.Fatalf("the approval says\n%s", here)
+	}
 	if got := r.Batch.Send.For(p.keys[server].Public()); !slices.Equal(got, []string{"github/agent", "github/bot", "github/you"}) {
 		t.Fatalf("the send names %v", got)
 	}
@@ -409,6 +415,9 @@ func TestABatchNamesAValueThatThePolicyCannotUse(t *testing.T) {
 	// A refresh that reads a wrong key keeps the good one, and tells it.
 	values := []LoadValue{ownerValues[0], ownerValues[1], botValue, key(wrong)}
 	s, r = p.offer(leadA, UpArgs{Values: values, Refresh: true})
+	if !strings.Contains(r.Batch.Load, "\n! not in this approval: ssh/a (") {
+		t.Fatalf("the approval says %q", r.Batch.Load)
+	}
 	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
 		t.Fatal(refused)
 	}
@@ -508,4 +517,65 @@ func TestABatchTellsWhatTheGatewayCouldNotRead(t *testing.T) {
 	if res := result[UpResult](t, s); len(res.Policy.Failed) != 1 || !strings.HasPrefix(res.Policy.Failed[0], "pagerduty/other (") {
 		t.Fatalf("%+v", res.Policy)
 	}
+}
+
+// The policy has a new public_key, and 1Password still has the old key. The
+// approval takes the key that works away, so it must say that.
+func TestABatchSaysThatAKeyStops(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA)
+	p.load(leadA, "you-token")
+	oldPublic, oldKey := sshKeyPair(t, 1)
+	newPublic, newKey := sshKeyPair(t, 2)
+	with := func(public string) map[string]string {
+		doc := strings.Replace(p.withBot(), "callers:\n", "  ssh:\n    kind: ssh\n    secrets:\n      a: {source: personal, reference: op://Private/a/private_key, public_key: "+public+", gateways: ["+leadA+"]}\ncallers:\n", 1)
+		return map[string]string{"all.yaml": strings.Replace(doc, "github/agent: free,", "github/agent: free, ssh/a: free,", 1)}
+	}
+	key := func(value string) []LoadValue {
+		return []LoadValue{{Source: "personal", Reference: "op://Private/a/private_key", Value: value}}
+	}
+	lead := p.rigs[leadA]
+	lead.stage(with(oldPublic))
+	s, r := p.offer(leadA, UpArgs{Values: append(key(oldKey), botValue)})
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	result[UpResult](t, s)
+	lead.stage(with(newPublic))
+	const stops = "! ssh/a works now and stops when you approve this"
+	for name, c := range map[string]struct {
+		values []LoadValue
+		stops  bool
+	}{"the old key": {key(oldKey), true}, "no key": {nil, true}, "the new key": {key(newKey), false}} {
+		_, r := p.offer(leadA, UpArgs{Values: c.values})
+		if here := strings.Join(r.Batch.Policy.Here, "\n"); strings.Contains(here, stops) != c.stops {
+			t.Errorf("%s: the approval says\n%s", name, here)
+		}
+	}
+}
+
+// The lead lost a secret of a send that it did not bring yet, so that send can
+// never arrive. A new one brings the rest.
+func TestABatchReplacesASendThatCannotArrive(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA)
+	p.load(leadA, "you-token")
+	behind := UpArgs{Behind: map[string]int{server: 2}}
+	s, r := p.offer(leadA, behind)
+	p.post(leadA, p.signed(leadA, r))
+	result[UpResult](t, s)
+	p.put(leadA, "")
+	s, r = p.offer(leadA, behind)
+	if got := r.Batch.Send.For(p.keys[server].Public()); !slices.Equal(got, []string{"github/agent"}) {
+		t.Fatalf("the send names %v", got)
+	}
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	result[UpResult](t, s)
+	p.up(server)
+	eventually(t, "the server has the rest", func() bool {
+		v, _ := p.rigs[server].held(secrets.ID{Tool: "github", Name: "agent"})
+		return v == ownerValues[0].Value
+	})
 }

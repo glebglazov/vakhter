@@ -190,6 +190,7 @@ func (c *cli) tellNoApproval(ctx context.Context, f socketFlags, before []contro
 			fmt.Fprintln(c.out, "It did not look for a new vakhter.")
 		}
 		fmt.Fprintln(c.out, "It does not see a value that you changed in 1Password: vakhter up --refresh reads each one again.")
+		fmt.Fprintln(c.out, "It does not see policy files that you changed and did not stage.")
 	}
 	return nil
 }
@@ -213,10 +214,10 @@ func (c *cli) tellUp(res control.UpResult, unread []string) error {
 	}
 	rejected = notTold(rejected, unread)
 	for _, line := range rejected {
-		fmt.Fprintf(c.errOut, "not loaded, and not sent to another gateway: %s\n", line)
+		fmt.Fprintf(c.errOut, "not loaded: %s\n", line)
 	}
 	if len(rejected) > 0 {
-		failed = append(failed, fmt.Errorf("%d secrets did not load: see above, then run vakhter up again", len(rejected)))
+		failed = append(failed, fmt.Errorf("%d secrets did not load, and no other gateway gets them from here: see above. Repair them, then run vakhter up again, or vakhter secrets load SOURCE for a source that the gateway reads itself", len(rejected)))
 	}
 	n := 0
 	for _, of := range loaded {

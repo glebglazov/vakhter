@@ -98,6 +98,10 @@ func TestCompareGateways(t *testing.T) {
 				g.Upgrade = &upgrade.Result{Release: 4, Roster: 3, Outcome: upgrade.WentBack, Reason: "x"}
 			})}, newer,
 			[]string{"up to date", "release 4 () did not start, so the old program runs again: x; the rest"}},
+		{"an old program does not tell its release", []control.GatewayState{
+			with(func(g *control.GatewayState) { g.Release = 4 }),
+			with(func(g *control.GatewayState) { g.Program = old })}, newer,
+			[]string{"up to date", "old program (" + programLine(old) + ", the newest is " + programLine(newer) + "); the rest"}},
 		{"never paired", []control.GatewayState{{Error: "it is not paired", Unpaired: true}}, newer, []string{"it is not paired"}},
 		{"no answer", []control.GatewayState{good, {Error: "no answer in 5s"}, {Error: "too old", Old: true}}, newer,
 			[]string{"up to date", "unknown: no answer in 5s", "old program: too old"}},

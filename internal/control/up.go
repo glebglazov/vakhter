@@ -260,13 +260,14 @@ func (s *Server) requestOpen(to gatewaykey.PublicKey) bool {
 }
 
 // onTheWay says if the owner approved already what r names, and the gateway did
-// not take it yet.
+// not take it yet. A send that names more does not count: this gateway does not
+// hold the rest any more, so it can never bring that send.
 func (s *Server) onTheWay(name string, r approval.Receiver) bool {
 	s.rmu.Lock()
 	defer s.rmu.Unlock()
 	return slices.ContainsFunc(s.relay.Approved, func(a *signedSend) bool {
 		_, counts := s.rosterNow().Approver(a.Signed.By)
-		return counts && slices.Contains(a.Left, name) && a.send.Check(s.cfg.Now()) == nil && isSubset(r.Secrets, a.send.For(r.Gateway))
+		return counts && slices.Contains(a.Left, name) && a.send.Check(s.cfg.Now()) == nil && isSubset(r.Secrets, a.send.For(r.Gateway)) && isSubset(a.send.For(r.Gateway), r.Secrets)
 	})
 }
 

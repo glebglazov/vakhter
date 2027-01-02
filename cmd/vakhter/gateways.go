@@ -147,8 +147,10 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 			news = append(news, "the approval certificate "+ends+": run "+doctorFixCommand+" there")
 		}
 		news = append(news, upgraderNews(g)...)
+		// An old program does not tell its release.
+		tells := g.Release > 0 || !g.Program.Time.Before(newest.Time)
 		switch {
-		case g.Release < top.Release && (g.Upgrade == nil || g.Upgrade.Release < top.Release):
+		case tells && g.Release < top.Release && (g.Upgrade == nil || g.Upgrade.Release < top.Release):
 			news = append(news, fmt.Sprintf("release %d is not there yet", top.Release))
 		case g.Upgrade != nil && g.Upgrade.Release < g.Release:
 			news = append(news, fmt.Sprintf("release %d is not installed yet", g.Release))

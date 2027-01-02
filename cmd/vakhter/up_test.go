@@ -183,7 +183,7 @@ func TestUpCountsASecretThatWasNotReadOnce(t *testing.T) {
 	})
 	fakeOwnerSession(t, map[secrets.Reference]bool{"op://Private/jira/token": true})
 	_, errOut, err := runCLI(g.fakeGateway, "up", "--no-release")
-	if err == nil || strings.Contains(err.Error(), "did not load") || !strings.Contains(err.Error(), "1 secrets were not read") || strings.Contains(errOut, "not loaded, and not sent") {
+	if err == nil || strings.Contains(err.Error(), "did not load") || !strings.Contains(err.Error(), "1 secrets were not read") || strings.Contains(errOut, "not loaded: ") {
 		t.Errorf("%v\n%s", err, errOut)
 	}
 }
