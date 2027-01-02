@@ -113,6 +113,8 @@ func (c *cli) whoUpgrades(states []control.GatewayState) ([]string, error) {
 	var names []string
 	for _, g := range states {
 		switch {
+		case g.Unpaired:
+			fmt.Fprintf(c.errOut, "! %s gets no release: %s\n", g.Name, g.Error)
 		case g.Old || g.Error == "" && g.Upgrade == nil:
 			fmt.Fprintf(c.errOut, "! %s has no upgrader, so this does not upgrade it: run sudo vakhter setup there once, with a new program\n", g.Name)
 		case g.Error != "":

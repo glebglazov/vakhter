@@ -40,6 +40,7 @@ type view struct {
 	approved, staged           policy.Policy
 	waits                      []string            // the approval diff of staged over approved
 	sameRights                 bool                // waits changes only the text of the files
+	stagedBroken               bool                // the files in the staged folder are no valid policy
 	notLoaded                  []string            // secrets of the running policy that did not load
 	notLoadedSources           map[string][]string // the same lines, by the name of their source
 }
@@ -138,7 +139,9 @@ func (s *Server) Load(ctx context.Context) error {
 	} else if len(stagedFiles) > 0 {
 		if staged, err := s.loadPolicy(stagedFiles, false); err != nil {
 			// A staged policy cannot hurt: it only waits. The next stage replaces it.
+			// The state tells it, for the change that waited is not done.
 			s.logf("the staged policy is not valid and is ignored: %v", err)
+			v.stagedBroken = true
 		} else {
 			v.stagedFiles, v.staged = stagedFiles, staged
 		}
@@ -172,6 +175,9 @@ type load struct {
 	// value, and its line goes to rereadFailed.
 	reread       map[secrets.ID]bool
 	rereadFailed []string
+	// rejected has a line for each value of the owner that the policy cannot
+	// use. given has none of them.
+	rejected []string
 	// newCA is a gateway CA made for this change, in memory. The build uses
 	// it in place of the CA on disk, and settle writes it to disk only when
 	// the build works. oldCA is then the CA that it replaced.
@@ -373,7 +379,11 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 			vault[id] = given
 			continue
 		}
-		if held, ok := s.cur.Vault[id]; ok && oldRefs[id] == loc && !l.reread[id] {
+		held, isHeld := s.cur.Vault[id]
+		isHeld = isHeld && oldRefs[id] == loc
+		works := isHeld && usable(running, id, held.Value()) == nil
+		// Only a source that the gateway reads can give a better one here.
+		if isHeld && !l.reread[id] && (works || loc.Source.ReadBy == secrets.ByOwner) {
 			vault[id] = held
 			continue
 		}
@@ -384,9 +394,14 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 			continue
 		}
 		loaded, err := secrets.Load(ctx, map[secrets.ID]secrets.Location{id: loc}, s.cfg.Resolve)
+		line := ""
 		if err != nil {
-			line := strings.TrimPrefix(err.Error(), "secrets did not resolve:\n  ")
-			if held, ok := s.cur.Vault[id]; ok && oldRefs[id] == loc {
+			line = strings.TrimPrefix(err.Error(), "secrets did not resolve:\n  ")
+		} else if err = usable(running, id, loaded[id].Value()); err != nil {
+			line = fmt.Sprintf("%s (%s): %v", id, loc, err)
+		}
+		if err != nil {
+			if works {
 				// A read again that fails leaves the value that works.
 				vault[id] = held
 				l.rereadFailed = append(l.rereadFailed, line)
@@ -398,23 +413,14 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 		}
 		maps.Copy(vault, loaded)
 	}
-	// A seed that gives no code would fail each call for keys, and a private
-	// key that does not parse or is not the key of its public_key would fail
-	// each signature, so each is named now, as a secret that did not load.
-	// The error never holds the seed or the key.
+	// A value that the policy cannot use is named now, as a secret that did not
+	// load, and not at the first call.
 	for id, loc := range granted {
 		held, ok := vault[id]
 		if !ok {
 			continue
 		}
-		var err error
-		t, _ := running.Tool(id.Tool)
-		if id.Part == secrets.MFASeed && t.Kind == policy.ToolAWS {
-			_, err = totp.Parse(held.Value())
-		} else if t.Kind == policy.ToolSSH {
-			_, err = t.SSH[id.Name].Signer(held.Value())
-		}
-		if err != nil {
+		if err := usable(running, id, held.Value()); err != nil {
 			delete(vault, id)
 			line := fmt.Sprintf("%s (%s): %v", id, loc, err)
 			failed = append(failed, line)
@@ -425,6 +431,36 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 	v.notLoaded = failed
 	v.notLoadedSources = bySource
 	return proxy.State{Policy: running, Vault: vault, CA: ca}, nil
+}
+
+// usable says why the policy cannot use value for the secret id: a seed that
+// gives no code would fail each call for keys, and a private key that does not
+// parse or is not the key of its public_key would fail each signature. The
+// error never holds the value. It tells nobody more than the policy does, so a
+// caller with no proof can hear it: the public_key is public.
+func usable(p policy.Policy, id secrets.ID, value string) error {
+	t, _ := p.Tool(id.Tool)
+	var err error
+	if id.Part == secrets.MFASeed && t.Kind == policy.ToolAWS {
+		_, err = totp.Parse(value)
+	} else if t.Kind == policy.ToolSSH {
+		_, err = t.SSH[id.Name].Signer(value)
+	}
+	return err
+}
+
+// notLoadedOf adds to lines what v says about the secrets in names. A secret
+// that lines tell about already gets no second line.
+func (v *view) notLoadedOf(names map[string]bool, lines []string) []string {
+	nameOf := func(line string) string { name, _, _ := strings.Cut(line, " ("); return name }
+	out := slices.Clone(lines)
+	for _, line := range v.notLoaded {
+		if n := nameOf(line); names[n] && !slices.ContainsFunc(lines, func(l string) bool { return nameOf(l) == n }) {
+			out = append(out, line)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // commit makes state and v what the gateway runs. The caller holds s.mu.
@@ -501,6 +537,8 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles, sharedF
 		return nil, nil, err
 	}
 	v := &view{approvedFiles: approvedFiles, approved: approved}
+	before := s.view.Load()
+	v.stagedBroken = stagedFiles == nil && before.stagedBroken
 	if stagedFiles != nil && !(sameFiles(stagedFiles, approvedFiles) && (sharedFiles == nil || sameFiles(stagedFiles, sharedFiles))) {
 		if v.staged, err = s.loadPolicy(stagedFiles, false); err != nil {
 			return nil, nil, err
@@ -510,7 +548,6 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles, sharedF
 	if err := v.setWaits(sharedFiles); err != nil {
 		return nil, nil, fmt.Errorf("write the diff of the staged policy: %w", err)
 	}
-	before := s.view.Load()
 	changes, err := policy.Changes(before.approved, v.approved)
 	if err != nil {
 		return nil, nil, fmt.Errorf("write the diff of the running policy: %w", err)
@@ -541,7 +578,7 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles, sharedF
 			return nil, nil, fmt.Errorf("write the approved policy: %w", err)
 		}
 	}
-	if !sameFiles(v.stagedFiles, before.stagedFiles) || v.hasStaged() != before.hasStaged() {
+	if !sameFiles(v.stagedFiles, before.stagedFiles) || v.hasStaged() != before.hasStaged() || v.stagedBroken != before.stagedBroken {
 		if err := s.writeStaged(v); err != nil {
 			return nil, nil, fmt.Errorf("write the staged policy: %w", err)
 		}

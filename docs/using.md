@@ -422,13 +422,32 @@ vakhter up
 4. Each computer gets its parts. One that is off gets the policy and the new
    vakhter when it is back, and the secrets when that is in 24 hours.
 
-When nothing waits, it asks for no approval. When something failed, run it again:
-it asks only for what is left.
+It says `nothing waits` only when each computer answered and all of them are up to
+date. It does not see policy files that you did not stage. Else it names what is open: a computer that is off or not paired, a request on your phone,
+a secret that is missing, a policy change or a new vakhter that is not there yet. When something failed, run it
+again: it asks only for what is left.
+
+It tests each secret before you approve, as far as the policy lets it: an SSH key
+must be the key of its `public_key`, and an MFA seed must give a code. It names one
+that is wrong in the terminal before you approve, sends it to no computer, and keeps
+the good one that it has. The app shows it too when you approve a policy change or a
+load, but not when only secrets go to another computer. When the new policy cannot
+use the value that works now, for example because you changed its `public_key`, the
+approval says that the secret stops. Then do not approve: correct the value in
+1Password first. When a gateway reads the source itself, it reads the secret again
+after you approve, and the approval says that.
 
 After you changed a secret in 1Password, read each one again and send it:
 
 ```sh
 vakhter up --refresh
+```
+
+It leaves a source as it is that a gateway reads itself. For that one, run this on
+each computer that reads it:
+
+```sh
+vakhter secrets load --refresh SOURCE
 ```
 
 To leave vakhter itself as it is, which also needs no git, Go or Xcode:

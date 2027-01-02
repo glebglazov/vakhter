@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -378,19 +379,27 @@ func (s *Server) policyApproval(values []LoadValue, refresh bool) (prepared, err
 	v := s.view.Load()
 	var ws []want
 	var caHosts []string
+	var stops []stopping
+	var err error
+	keeps := map[string]bool{}
 	if v.hasStaged() {
 		ws = s.stagedWants(v, refresh)
+		stops, err = stopsWith(v, s.cur.Vault)
+		keeps = s.keeps(v.staged)
 		caHosts, _ = s.caRenewal(v.staged)
 	}
 	caOld := s.caNow()
 	s.mu.Unlock()
+	if err != nil {
+		return prepared{}, err
+	}
 	if !v.hasStaged() {
 		return prepared{}, errors.New("no policy change waits")
 	}
 	if err := s.mayTakeOwnerValues(values); err != nil {
 		return prepared{}, err
 	}
-	plan, covered, err := planValues(ws, values, false)
+	plan, covered, err := planValues(v.staged, ws, values, false)
 	if err != nil {
 		return prepared{}, fmt.Errorf("%w; the staged policy changed since secrets.needs, run policy approve again", err)
 	}
@@ -402,6 +411,13 @@ func (s *Server) policyApproval(values []LoadValue, refresh bool) (prepared, err
 	}
 	if caHosts != nil {
 		here = append(here, fileDiff(caFile, caOld, caText(madeAfterTheTap, caHosts))...)
+	}
+	here = append(here, leftOut(plan.rejected, keeps)...)
+	for _, w := range stops {
+		if _, ok := covered[w.id]; ok {
+			continue
+		}
+		here = append(here, w.line())
 	}
 	lines := slices.Concat([]string{approvalHeader(s.cfg.Name, policy.HashFiles(captured).Short())}, v.waiting(), here)
 	if v.runsStaged() && !s.appsReady() {
@@ -443,6 +459,18 @@ func (s *Server) policyApproval(values []LoadValue, refresh bool) (prepared, err
 				return nil, err
 			}
 		}
+		tried := map[string]bool{} // what this gateway must hold after it
+		for id := range covered {
+			tried[id.String()] = true
+		}
+		for id := range s.cur.Vault {
+			tried[id.String()] = true
+		}
+		for id, loc := range staged.GrantedLocations() {
+			if loc.Source.ReadBy != secrets.ByOwner { // the build reads it
+				tried[id.String()] = true
+			}
+		}
 		// What was staged after the prepare step waits as it did before.
 		_, changes, err := s.settle(c.ctx, captured, now.stagedFiles, sharedFiles, plan)
 		if err != nil {
@@ -463,12 +491,15 @@ func (s *Server) policyApproval(values []LoadValue, refresh bool) (prepared, err
 			res.Version = next.newest().Version
 			c.entry.Reason = fmt.Sprintf("policy version %d", res.Version)
 		}
-		if len(covered) > 0 {
-			res.Loaded = countBySource(covered)
+		res.Failed = s.view.Load().notLoadedOf(tried, plan.rejected)
+		loaded := maps.Clone(covered)
+		maps.DeleteFunc(loaded, func(id secrets.ID, _ string) bool { _, ok := s.cur.Vault[id]; return !ok })
+		if len(loaded) > 0 {
+			res.Loaded = countBySource(loaded)
 			if c.entry.Reason != "" {
 				c.entry.Reason += ", "
 			}
-			c.entry.Reason += "loaded " + describeCounts(len(covered), res.Loaded)
+			c.entry.Reason += "loaded " + describeCounts(len(loaded), res.Loaded)
 		}
 		return res, nil
 	}}, nil

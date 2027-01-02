@@ -84,6 +84,12 @@ func (s *Server) takeOwnerValues(running *view, values []HandoffValue, replace b
 			res.Refused++
 			continue
 		}
+		// Such as a new SSH key that comes before the policy with its public_key.
+		// Refused, it does not take the place of the good one.
+		if usable(running.approved, id, v.Value) != nil {
+			res.Refused++
+			continue
+		}
 		plan.given[id] = secrets.NewSecret(v.Value)
 		res.Accepted++
 	}

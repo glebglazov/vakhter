@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/control"
+	"github.com/glebglazov/vakhter/internal/upgrade"
 )
 
 func TestCompareGateways(t *testing.T) {
@@ -63,6 +64,8 @@ func TestCompareGateways(t *testing.T) {
 				"secrets differ from mac: run vakhter secrets load --refresh and vakhter secrets sync on one of the two;",
 				"secrets differ from laptop: run vakhter secrets load --refresh and vakhter secrets sync on one of the two;",
 				"secrets differ from mac: run vakhter secrets load --refresh and vakhter secrets sync on mac;"}},
+		{"requests on the phone", []control.GatewayState{with(func(g *control.GatewayState) { g.Requests = 1 }), with(func(g *control.GatewayState) { g.Requests = 2 })}, newer,
+			[]string{"1 request waits for your approval", "2 requests wait for your approval"}},
 		{"many wrong codes", []control.GatewayState{good, with(func(g *control.GatewayState) { g.CompareWarnings = 1 })}, newer,
 			[]string{"up to date", "somebody may guess secrets there: run vakhter status there"}},
 		{"a policy that waits", []control.GatewayState{good, with(func(g *control.GatewayState) { g.PolicyWaits = true })}, newer,
@@ -84,13 +87,31 @@ func TestCompareGateways(t *testing.T) {
 				"a new gateway CA waits, and calls to its new hosts fail: run vakhter ca trust there; the root of an iPhone or iPad waits: run vakhter ca trust there; the rest is " + upToDate + ")",
 				"old program (commit aaaaaaa of " + old.Time.Local().Format(time.DateTime) + ", the newest is commit bbbbbbb of " + newer.Time.Local().Format(time.DateTime) + "); the rest is up to date (policy version 5, no gateway CA waits)",
 				"old policy (version 4, the newest is 5); the rest is up to date (commit bbbbbbb of " + newer.Time.Local().Format(time.DateTime) + ", secrets in sync with mac)"}},
+		{"a release on its way", []control.GatewayState{
+			with(func(g *control.GatewayState) { g.Release, g.Upgrade = 4, &upgrade.Result{Release: 3, Roster: 3} }),
+			with(func(g *control.GatewayState) { g.Release, g.Upgrade = 3, &upgrade.Result{Release: 3, Roster: 3} }),
+			with(func(g *control.GatewayState) { g.Release, g.Upgrade = 4, &upgrade.Result{Release: 4, Roster: 3} })}, newer,
+			[]string{"release 4 is not installed yet", "release 4 is not there yet", "up to date"}},
+		{"an upgrade that went back to a program that does not tell its release", []control.GatewayState{
+			with(func(g *control.GatewayState) { g.Release = 4 }),
+			with(func(g *control.GatewayState) {
+				g.Upgrade = &upgrade.Result{Release: 4, Roster: 3, Outcome: upgrade.WentBack, Reason: "x"}
+			})}, newer,
+			[]string{"up to date", "release 4 () did not start, so the old program runs again: x; the rest"}},
+		{"an old program does not tell its release", []control.GatewayState{
+			with(func(g *control.GatewayState) { g.Release = 4 }),
+			with(func(g *control.GatewayState) { g.Program = old })}, newer,
+			[]string{"up to date", "old program (" + programLine(old) + ", the newest is " + programLine(newer) + "); the rest"}},
+		{"a staged policy that is not valid", []control.GatewayState{with(func(g *control.GatewayState) { g.StagedBroken = true })}, newer,
+			[]string{"a policy change was staged there, and vakhter cannot read it"}},
+		{"never paired", []control.GatewayState{{Error: "it is not paired", Unpaired: true}}, newer, []string{"it is not paired"}},
 		{"no answer", []control.GatewayState{good, {Error: "no answer in 5s"}, {Error: "too old", Old: true}}, newer,
 			[]string{"up to date", "unknown: no answer in 5s", "old program: too old"}},
 	} {
 		got := compareGateways(c.states, c.cli, now)
 		for i, want := range c.want {
-			if !strings.HasPrefix(got[i], want) {
-				t.Errorf("%s, gateway %d: %q, want %q", c.name, i, got[i], want)
+			if !strings.HasPrefix(got[i].text, want) || got[i].fine != (strings.HasPrefix(want, "up to date")) {
+				t.Errorf("%s, gateway %d: %q, want %q", c.name, i, got[i].text, want)
 			}
 		}
 	}

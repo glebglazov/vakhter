@@ -36,7 +36,7 @@ func TestTheMFASeedLoadsAsASecondValueOfItsSecretAndASeedThatGivesNoCodeIsRefuse
 	key := LoadValue{Source: "personal", Reference: "op://TDS/aws/secret access key", Value: "aws-secret-key"}
 	res, _ := r.load(t, LoadArgs{Values: []LoadValue{key, {Source: "personal", Reference: "op://TDS/aws-mfa/one-time password", Value: badSeed}}})
 	if res.Loaded["personal"] != 1 || len(res.Failed) != 1 ||
-		!strings.HasPrefix(res.Failed[0], "aws-admin/tds/mfa (op://TDS/aws-mfa/one-time password in personal): the otpauth URI has digits=8") ||
+		!strings.HasPrefix(res.Failed[0], "aws-admin/tds/mfa (op://TDS/aws-mfa/one-time password in personal): the otpauth URI has another digits than 6") ||
 		strings.Contains(res.Failed[0], "GEZDGNBVGY3TQOJQ") {
 		t.Fatalf("result: %+v", res)
 	}

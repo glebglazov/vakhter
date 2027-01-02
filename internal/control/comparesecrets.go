@@ -87,22 +87,26 @@ func (s *Server) compareWithSource(ctx context.Context) (source string, same *bo
 	type result struct {
 		from string
 		same *bool
+		none bool
 	}
 	// relayValues waits for a slow read of secrets, and the state must not.
 	got := make(chan result, len(senders))
 	for _, from := range senders {
 		go func() {
 			same, err := s.askCompare(ctx, from)
-			if err != nil {
+			if err != nil && !errors.Is(err, errNoneHeld) {
 				s.logf("compare the secrets with %s: %v", from, err)
 			}
-			got <- result{from, same}
+			got <- result{from, same, errors.Is(err, errNoneHeld)}
 		}()
 	}
 	source = senders[0]
 	for range senders {
 		select {
 		case r := <-got:
+			if r.none {
+				return "", nil
+			}
 			if r.same != nil && (same == nil || !*r.same) {
 				source, same = r.from, r.same
 			}
@@ -113,10 +117,12 @@ func (s *Server) compareWithSource(ctx context.Context) (source string, same *bo
 	return source, same
 }
 
+var errNoneHeld = errors.New("this gateway holds no secret of a source")
+
 func (s *Server) askCompare(ctx context.Context, from string) (*bool, error) {
 	values := s.relayValues(s.cfg.Name)
 	if len(values) == 0 {
-		return nil, nil
+		return nil, errNoneHeld
 	}
 	ask := func(nonce string, c secretsCompare) (secretsCompare, error) {
 		msg, err := s.askGateway(ctx, comparePath, relayMessage{Kind: compareAskKind, To: from, Nonce: nonce, Secrets: true, Compare: &c}, compareKind)

@@ -10,13 +10,13 @@ An update of every computer took four commands: `vakhter upgrade`, `vakhter poli
 
 **One code covers all the parts.** It has 16 characters, from a hash of a random ID, the release, the policy files, the names and receivers of the send, and the words of the load. Because of the ID, a request that another program puts beside yours has another code. The gateway and the app compute it on their own, and the tests of both read the same examples. The app writes its words from the signed data, and a part that it cannot show refuses the batch.
 
-**The slow and weak steps come before the approval.** The command builds the release and reads the new secrets from 1Password first. When the build fails, you approve nothing. It names a secret that 1Password does not give, and leaves it out.
+**The slow and weak steps come before the approval.** The command builds the release and reads the new secrets from 1Password first. When the build fails, you approve nothing. It names a secret that 1Password does not give, and leaves it out. The gateway also tests each value before the approval, as far as the policy lets it, such as an SSH key against its `public_key`. The terminal names a value that fails, and no part of the batch loads or sends it. The app names it in a policy change and in a load, and not beside a send alone, for the app writes the words of a send itself. The approval also names a secret that stops with the new policy. A source that the gateway reads itself is read again after the approval, and the approval says that. This tells a caller with no proof nothing that the policy does not say already.
 
 **The send follows the policy of the same batch.** The gateway computes it from the staged policy. So a secret that the new policy gives to another gateway goes there after the same touch. A gateway that gets the send before the policy refuses it, and the lead gateway tries again when the policy has arrived.
 
 **The release comes last,** because the upgrader restarts the gateway.
 
-**A second run asks only for what is left.** When nothing waits, it asks for no approval. It also asks for none when a gateway lacks a secret that this one lacks too, for no approval can help there. When a part fails after others ran, the command tells what they did and what failed. It does not ask again for a send that is on its way.
+**A second run asks only for what is left.** When nothing waits, it asks for no approval. It says so only after each gateway answered again and is up to date, and else it names what is open. For this, the state that a gateway tells the others has the number of requests that wait there. It also asks for none when a gateway lacks a secret that this one lacks too, for no approval can help there. Two equal numbers can hide a secret that only one of them lacks. The gateway that lacks it then asks the lead gateway, and a batch also covers a request that waits. When a part fails after others ran, the command tells what they did and what failed. It does not ask again for a send that is on its way.
 
 ## Consequences
 

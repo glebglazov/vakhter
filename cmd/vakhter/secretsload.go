@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/glebglazov/vakhter/internal/control"
 	"github.com/glebglazov/vakhter/internal/policy"
@@ -126,6 +127,14 @@ func (c *cli) readSource(ctx context.Context, ns control.NeedsSource) (values []
 	return values, failed
 }
 
+// notTold leaves out of lines each secret that told has a line for already.
+func notTold(lines, told []string) []string {
+	nameOf := func(line string) string { name, _, _ := strings.Cut(line, " ("); return name }
+	return slices.DeleteFunc(slices.Clone(lines), func(l string) bool {
+		return slices.ContainsFunc(told, func(t string) bool { return nameOf(t) == nameOf(l) })
+	})
+}
+
 // ownerSourcesWaiting names the sources that the owner reads and that have a
 // secret not loaded.
 func (c *cli) ownerSourcesWaiting(ctx context.Context, f socketFlags) ([]string, error) {
@@ -194,13 +203,17 @@ func (c *cli) approveWithSecrets(ctx context.Context, f socketFlags) error {
 		}
 		fmt.Fprintf(c.out, "✓ %d secrets loaded. They stay loaded until the gateway restarts.\n", loaded)
 	}
+	res.Failed = notTold(res.Failed, unread)
+	for _, line := range res.Failed {
+		fmt.Fprintf(c.errOut, "not loaded: %s\n", line)
+	}
 	if res.CA != nil {
 		if err := c.trustRenewed(*res.CA); err != nil {
 			return fmt.Errorf("the policy is approved, but the new gateway CA is not trusted: %w", err)
 		}
 	}
-	if len(unread) > 0 {
-		return fmt.Errorf("the policy is approved, but %d secrets are not loaded: run vakhter secrets load", len(unread))
+	if n := len(unread) + len(res.Failed); n > 0 {
+		return fmt.Errorf("the policy is approved, but %d secrets are not loaded: run vakhter secrets load", n)
 	}
 	return nil
 }

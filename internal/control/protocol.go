@@ -164,8 +164,12 @@ type StageResult struct {
 	// Earlier is the number of an older version that has exactly the staged
 	// files; 0: none.
 	Earlier uint64 `json:"earlier,omitempty"`
-	// Loaded counts, by source, the secrets that policy.approve took values for.
+	// Loaded counts, by source, the secrets that policy.approve took values for
+	// and that the gateway holds now. Failed has a line for each value that it did
+	// not take, for each secret that it held and cannot use any more, and for each
+	// one that it could not read itself.
 	Loaded map[string]int `json:"loaded,omitempty"`
+	Failed []string       `json:"failed,omitempty"`
 	// Version is the policy version that runs; after policy.approve, 0 when the
 	// files run on this gateway only.
 	Version uint64 `json:"version,omitempty"`
@@ -424,18 +428,27 @@ type GatewayState struct {
 	OwnerNotLoaded int `json:"owner_not_loaded,omitempty"`
 	// SecretsFrom is the gateway that sends it its owner secrets, or the one of
 	// the lead gateways that SecretsSame is about, and SecretsSame if both hold the same values. nil: nobody could compare them.
+	// Both are absent when it holds no such secret.
 	SecretsFrom string `json:"secrets_from,omitempty"`
 	SecretsSame *bool  `json:"secrets_same,omitempty"`
 	// CompareWarnings is the number of them. Its own status names the gateways.
 	CompareWarnings int `json:"compare_warnings,omitempty"`
 	// PolicyWaits: a staged policy waits for an approval there.
 	PolicyWaits bool `json:"policy_waits,omitempty"`
+	// StagedBroken: a policy was staged there, and this program cannot read it.
+	StagedBroken bool `json:"staged_broken,omitempty"`
+	// Requests counts what waits there for an approval of the owner now.
+	Requests int `json:"requests,omitempty"`
 	// PageCertEnds is when the certificate of its approval page ends.
 	PageCertEnds time.Time `json:"page_cert_ends,omitzero"`
 	// Upgrade is what the upgrader of its computer said last. nil: it has none.
 	Upgrade *upgrade.Result `json:"upgrade,omitempty"`
-	Error   string          `json:"error,omitempty"`
-	Old     bool            `json:"old,omitempty"`
+	// Release is the number of the newest release that it has, installed or not.
+	Release uint64 `json:"release,omitempty"`
+	Error   string `json:"error,omitempty"`
+	// Unpaired: the policy has it, and it was never on the roster. Error says so.
+	Unpaired bool `json:"unpaired,omitempty"`
+	Old      bool `json:"old,omitempty"`
 }
 
 // RosterStatus is the roster of the gateway, for status and doctor.
