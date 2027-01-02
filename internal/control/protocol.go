@@ -456,10 +456,7 @@ type GatewayState struct {
 // holds the whole policy, so it may have the names of the secrets. It gets no
 // reference and no error text.
 type AppState struct {
-	State GatewayState `json:"state"`
-	// Release is the number of the newest release that the gateway has. One
-	// above State.Upgrade.Release is on its way.
-	Release   uint64              `json:"release,omitempty"`
+	State     GatewayState        `json:"state"`
 	NotLoaded []approve.NotLoaded `json:"not_loaded,omitempty"`
 }
 

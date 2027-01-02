@@ -14,7 +14,8 @@
      "policy_files": "p5",
      "roster": 3,
      "roster_hash": "r3",
-     "ca_waits": false
+     "ca_waits": false,
+     "release": 7
     }
    },
    {
@@ -36,9 +37,9 @@
       "commit": "cccccccccccccccccccccccccccccccccccccccc",
       "outcome": "installed",
       "roster": 3
-     }
-    },
-    "release": 7
+     },
+     "release": 7
+    }
    }
   ],
   "want": [
@@ -117,7 +118,8 @@
      "policy_files": "p5",
      "roster": 3,
      "roster_hash": "r3",
-     "ca_waits": false
+     "ca_waits": false,
+     "release": 8
     }
    },
    {
@@ -137,9 +139,9 @@
       "commit": "cccccccccccccccccccccccccccccccccccccccc",
       "outcome": "installed",
       "roster": 3
-     }
-    },
-    "release": 8
+     },
+     "release": 8
+    }
    }
   ],
   "want": [
@@ -172,7 +174,8 @@
      "policy_files": "p5",
      "roster": 3,
      "roster_hash": "r3",
-     "ca_waits": false
+     "ca_waits": false,
+     "release": 8
     }
    },
    {
@@ -193,9 +196,9 @@
       "outcome": "went-back",
       "reason": "no answer",
       "roster": 3
-     }
-    },
-    "release": 8
+     },
+     "release": 8
+    }
    }
   ],
   "want": [
@@ -236,9 +239,9 @@
       "outcome": "refused",
       "reason": "it has no program for linux/arm64",
       "roster": 3
-     }
-    },
-    "release": 8
+     },
+     "release": 8
+    }
    }
   ],
   "want": [
@@ -273,9 +276,9 @@
       "outcome": "installed",
       "reason": "no Mac app",
       "roster": 3
-     }
-    },
-    "release": 8
+     },
+     "release": 8
+    }
    }
   ],
   "want": [
@@ -303,7 +306,8 @@
      "policy_files": "p5",
      "roster": 3,
      "roster_hash": "r3",
-     "ca_waits": false
+     "ca_waits": false,
+     "release": 8
     }
    },
    {
@@ -317,9 +321,9 @@
      "policy_files": "p5",
      "roster": 3,
      "roster_hash": "r3",
-     "ca_waits": false
-    },
-    "release": 8
+     "ca_waits": false,
+     "release": 8
+    }
    }
   ],
   "want": [
@@ -1176,9 +1180,9 @@
       "commit": "cccccccccccccccccccccccccccccccccccccccc",
       "outcome": "installed",
       "roster": 2
-     }
-    },
-    "release": 7
+     },
+     "release": 7
+    }
    }
   ],
   "want": [
@@ -1237,6 +1241,309 @@
     "findings": [
      "Policy version 5 is on its way. It runs version 4. If this stays, run “vakhter doctor” there.",
      "A policy change waits for your approval. Run “vakhter policy approve” there."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "a staged change that nobody can read",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "release": 7
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "secrets_from": "laptop",
+     "secrets_same": true,
+     "upgrade": {
+      "release": 7,
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "outcome": "installed",
+      "roster": 3
+     },
+     "release": 7,
+     "staged_broken": true
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "a policy change was staged there, and vakhter cannot read it",
+    "app": "needs you",
+    "findings": [
+     "A policy change was staged there, and its vakhter cannot read it. Run “vakhter policy stage” there."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "a request that waits",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "release": 7
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "secrets_from": "laptop",
+     "secrets_same": true,
+     "upgrade": {
+      "release": 7,
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "outcome": "installed",
+      "roster": 3
+     },
+     "release": 7,
+     "requests": 1
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "1 request waits for your approval",
+    "app": "needs you",
+    "findings": [
+     "1 request waits for your approval."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "two requests that wait",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "release": 7
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "secrets_from": "laptop",
+     "secrets_same": true,
+     "upgrade": {
+      "release": 7,
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "outcome": "installed",
+      "roster": 3
+     },
+     "release": 7,
+     "requests": 2
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "2 requests wait for your approval",
+    "app": "needs you",
+    "findings": [
+     "2 requests wait for your approval."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "a release that is there and not installed",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "release": 8,
+     "upgrade": {
+      "release": 8,
+      "outcome": "installed",
+      "roster": 3
+     }
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "secrets_from": "laptop",
+     "secrets_same": true,
+     "upgrade": {
+      "release": 7,
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "outcome": "installed",
+      "roster": 3
+     },
+     "release": 8
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "release 8 is not installed yet",
+    "app": "updating",
+    "findings": [
+     "Release 8 is on its way. If this stays, run “vakhter doctor” there."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "a release that is not there yet",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "release": 8,
+     "upgrade": {
+      "release": 8,
+      "outcome": "installed",
+      "roster": 3
+     }
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "secrets_from": "laptop",
+     "secrets_same": true,
+     "upgrade": {
+      "release": 7,
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "outcome": "installed",
+      "roster": 3
+     },
+     "release": 7
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "release 8 is not there yet",
+    "app": "updating",
+    "findings": [
+     "Release 8 is on its way. If this stays, run “vakhter doctor” there."
     ]
    }
   ]

@@ -29,7 +29,7 @@ func (s *Server) appState(ctx context.Context, body json.RawMessage) (AppState, 
 	if err := approval.Decode(body, &ask); err != nil {
 		return AppState{}, err
 	}
-	out := AppState{State: s.gatewayState(), Release: s.programState().Release, NotLoaded: s.view.Load().notLoadedNames}
+	out := AppState{State: s.gatewayState(), NotLoaded: s.view.Load().notLoadedNames}
 	switch ask.Compare {
 	case approve.CompareNo:
 	case approve.CompareRecent, approve.CompareNow:

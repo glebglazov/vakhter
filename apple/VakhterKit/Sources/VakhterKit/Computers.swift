@@ -42,24 +42,26 @@ public struct ComputerState: Decodable, Sendable {
         var secretsSame: Bool?
         let compareWarnings: Int?
         let policyWaits: Bool?
+        let stagedBroken: Bool?
+        let requests: Int?
         let pageCertEnds: String?
         let upgrade: Upgrade?
+        let release: UInt64? // the newest one that it has, installed or not
 
         enum CodingKeys: String, CodingKey {
             case name, program, policy, policyFiles = "policy_files", policyLocal = "policy_local", roster, rosterHash = "roster_hash"
             case caWaits = "ca_waits", rootsWait = "roots_wait", caLacks = "ca_lacks", secretsFrom = "secrets_from", secretsSame = "secrets_same"
             case compareWarnings = "compare_warnings", policyWaits = "policy_waits", pageCertEnds = "page_cert_ends", upgrade
+            case stagedBroken = "staged_broken", requests, release
         }
     }
 
     struct NotLoaded: Decodable, Sendable { let secret, source: String }
 
     var state: Gateway
-    /// The number of the newest release that the computer has.
-    let release: UInt64?
     let notLoaded: [NotLoaded]?
 
-    enum CodingKeys: String, CodingKey { case state, release, notLoaded = "not_loaded" }
+    enum CodingKeys: String, CodingKey { case state, notLoaded = "not_loaded" }
 
     /// This answer with the secrets compare of an older one, for an ask with no compare.
     /// After an ask with one, only the news that the secrets differ stays, until a
@@ -117,11 +119,12 @@ public struct ComputerStatus: Hashable, Sendable {
     public static func compare(_ all: [ComputerState], names: [String], roster: UInt64 = 0, policy: UInt64 = 0, now: Date = .now) -> [ComputerStatus] {
         let newest = all.map(\.state.program).filter { !($0.modified ?? false) }.max { $0.date < $1.date }
         let policies = Versions(all.map { ($0.state.policy, $0.state.policyFiles) }, known: policy)
+        let release = all.compactMap(\.state.release).max() ?? 0
         let rosters = Versions(all.map { ($0.state.roster, $0.state.rosterHash) }, known: roster)
         return all.map { c in
             ComputerStatus(
-                program(c, newest: newest) + versions(c.state, policies: policies, rosters: rosters) + certificates(c.state)
-                    + secrets(c, among: all, names: names) + approvals(c.state, now: now) + upgrader(c))
+                program(c.state, newest: newest, newestRelease: release) + versions(c.state, policies: policies, rosters: rosters) + certificates(c.state)
+                    + secrets(c, among: all, names: names) + approvals(c.state, now: now) + upgrader(c.state))
         }
     }
 
@@ -137,14 +140,16 @@ public struct ComputerStatus: Hashable, Sendable {
         }
     }
 
-    private static func program(_ c: ComputerState, newest: ComputerState.Gateway.Program?) -> [Finding] {
-        let p = c.state.program, release = c.release ?? 0
+    private static func program(_ g: ComputerState.Gateway, newest: ComputerState.Gateway.Program?, newestRelease: UInt64) -> [Finding] {
+        let p = g.program, release = g.release ?? 0, isOld = newest.map { p.commit != $0.commit } ?? false
         guard let commit = p.commit, !commit.isEmpty else { return [.needs("Its program does not say its version, so nobody can tell its age.")] }
         if p.modified ?? false { return [.needs("It runs a program with changes that are in no commit.")] }
-        if let u = c.state.upgrade, (u.release ?? 0) < release { return [.settling("Release \(release) is on its way.")] }
+        // An old program does not tell its release. And with no upgrader, an old program stays.
+        let tells = release > 0 || p.date >= newest?.date ?? .distantPast, installed = g.upgrade.map { $0.release ?? 0 }
+        if tells, installed ?? release < newestRelease, installed != nil || !isOld { return [.settling("Release \(newestRelease) is on its way.")] }
         guard let newest, commit != newest.commit else { return [] }
         if p.date == newest.date { return [.run("vakhter up", "on a Mac", because: "It runs another program than the other computers.")] }
-        if c.state.upgrade == nil, release > 0 { return [.run("sudo vakhter setup", because: "It cannot install release \(release) by itself.")] }
+        if g.upgrade == nil, release > 0 { return [.run("sudo vakhter setup", because: "It cannot install release \(release) by itself.")] }
         return [.run("vakhter up", "on a Mac", because: "Its vakhter is old.")]
     }
 
@@ -197,7 +202,9 @@ public struct ComputerStatus: Hashable, Sendable {
 
     private static func approvals(_ g: ComputerState.Gateway, now: Date) -> [Finding] {
         var out: [Finding] = []
+        if g.stagedBroken ?? false { out.append(.run("vakhter policy stage", because: "A policy change was staged there, and its vakhter cannot read it.")) }
         if g.policyWaits ?? false { out.append(.run("vakhter policy approve", because: "A policy change waits for your approval.")) }
+        if let n = g.requests, n > 0 { out.append(.needs(n == 1 ? "1 request waits for your approval." : "\(n) requests wait for your approval.")) }
         let day: TimeInterval = 24 * 3600
         if let left = g.pageCertEnds.flatMap(when)?.timeIntervalSince(now), left < 14 * day {
             let days = Int(left / day)
@@ -206,8 +213,8 @@ public struct ComputerStatus: Hashable, Sendable {
         return out
     }
 
-    private static func upgrader(_ c: ComputerState) -> [Finding] {
-        guard let u = c.state.upgrade else { return [] }
+    private static func upgrader(_ g: ComputerState.Gateway) -> [Finding] {
+        guard let u = g.upgrade else { return [] }
         var out: [Finding] = []
         let n = u.release ?? 0, why = u.reason ?? ""
         switch u.outcome {
@@ -216,7 +223,7 @@ public struct ComputerStatus: Hashable, Sendable {
         case "installed" where !why.isEmpty: out.append(.says("Release \(n) runs, but a part of it failed.", why))
         default: break // a newer vakhter can have another end
         }
-        if u.roster < c.state.roster { out.append(Finding(text: "Its upgrader does not have the newest list yet. If this stays, run “sudo vakhter setup” there.", settles: true)) }
+        if u.roster < g.roster { out.append(Finding(text: "Its upgrader does not have the newest list yet. If this stays, run “sudo vakhter setup” there.", settles: true)) }
         return out
     }
 }

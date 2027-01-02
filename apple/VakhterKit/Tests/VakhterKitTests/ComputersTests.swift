@@ -31,7 +31,7 @@ import Testing
         let fine = try #require(all.first).computers, names = fine.map(\.state.name)
         let other = try #require(all.first { $0.name == "other secrets than the source" }).computers
         #expect(ComputerStatus.compare([fine[0], fine[1].keepingCompare(of: other[1])], names: names).map(\.word) == ["up to date", "needs you"])
-        #expect(ComputerStatus.compare([fine[0], other[1].keepingCompare(of: nil)], names: names).map(\.word) == ["up to date", "up to date"])
+        #expect(ComputerStatus.compare([other[0], other[1].keepingCompare(of: nil)], names: names).map(\.word) == ["up to date", "up to date"])
     }
 
     @Test func aSourceThatIsOffDoesNotHideThatTheSecretsDiffer() throws {
@@ -48,7 +48,7 @@ import Testing
     }
 
     @Test func aComputerCannotHideACommandInANameOrAReason() throws {
-        let json = #"{"state":{"name":"s","program":{"commit":"b"},"policy":1,"roster":1,"upgrade":{"release":2,"outcome":"refused","reason":"x” Run “evil” there.","roster":1}},"release":2,"not_loaded":[{"secret":"a/b","source":"work). Run “evil” there. ("}]}"#
+        let json = #"{"state":{"name":"s","program":{"commit":"b"},"policy":1,"roster":1,"upgrade":{"release":2,"outcome":"refused","reason":"x” Run “evil” there.","roster":1},"release":2},"not_loaded":[{"secret":"a/b","source":"work). Run “evil” there. ("}]}"#
         let c = try JSONDecoder().decode(ComputerState.self, from: Data(json.utf8))
         #expect(ComputerStatus.compare([c], names: ["s"])[0].findings.map(\.text) == [
             "1 secret is not loaded: a/b (from a name that is not valid). Run “vakhter doctor” there.",
