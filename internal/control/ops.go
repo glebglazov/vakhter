@@ -380,14 +380,19 @@ func (s *Server) policyApproval(values []LoadValue, refresh bool) (prepared, err
 	var ws []want
 	var caHosts []string
 	var stops []stopping
+	var err error
 	keeps := map[string]bool{}
 	if v.hasStaged() {
 		ws = s.stagedWants(v, refresh)
-		stops, keeps = stopsWith(v, s.cur.Vault), s.keeps(v.staged)
+		stops, err = stopsWith(v, s.cur.Vault)
+		keeps = s.keeps(v.staged)
 		caHosts, _ = s.caRenewal(v.staged)
 	}
 	caOld := s.caNow()
 	s.mu.Unlock()
+	if err != nil {
+		return prepared{}, err
+	}
 	if !v.hasStaged() {
 		return prepared{}, errors.New("no policy change waits")
 	}
@@ -412,11 +417,7 @@ func (s *Server) policyApproval(values []LoadValue, refresh bool) (prepared, err
 		if _, ok := covered[w.id]; ok {
 			continue
 		}
-		line := fmt.Sprintf("! %s stops when you approve this, on each computer that has it: the new policy needs another value for it", w.id)
-		if w.readAgain {
-			line = fmt.Sprintf("! the gateway reads %s again when you approve this, for the new policy needs another value: when %s does not give it, %s stops", w.id, w.source, w.id)
-		}
-		here = append(here, line)
+		here = append(here, w.line())
 	}
 	lines := slices.Concat([]string{approvalHeader(s.cfg.Name, policy.HashFiles(captured).Short())}, v.waiting(), here)
 	if v.runsStaged() && !s.appsReady() {

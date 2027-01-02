@@ -435,6 +435,8 @@ type GatewayState struct {
 	CompareWarnings int `json:"compare_warnings,omitempty"`
 	// PolicyWaits: a staged policy waits for an approval there.
 	PolicyWaits bool `json:"policy_waits,omitempty"`
+	// StagedBroken: a policy was staged there, and this program cannot read it.
+	StagedBroken bool `json:"staged_broken,omitempty"`
 	// Requests counts what waits there for an approval of the owner now.
 	Requests int `json:"requests,omitempty"`
 	// PageCertEnds is when the certificate of its approval page ends.

@@ -76,7 +76,10 @@ func prepareUpOffer(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
 				return prepared{}, err
 			}
 			done := out.(LoadResult)
-			res.Load, wrong = &done, leftOut(done.Failed, nil)
+			s.mu.Lock()
+			keeps := s.keeps(s.view.Load().approved)
+			s.mu.Unlock()
+			res.Load, wrong = &done, leftOut(done.Failed, keeps)
 			break
 		}
 		offer.Load = prep.text

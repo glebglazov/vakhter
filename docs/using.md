@@ -434,13 +434,20 @@ the good one that it has. The app shows it too when you approve a policy change 
 load, but not when only secrets go to another computer. When the new policy cannot
 use the value that works now, for example because you changed its `public_key`, the
 approval says that the secret stops. Then do not approve: correct the value in
-1Password first. When the gateway reads the source itself, it reads the secret again
+1Password first. When a gateway reads the source itself, it reads the secret again
 after you approve, and the approval says that.
 
 After you changed a secret in 1Password, read each one again and send it:
 
 ```sh
 vakhter up --refresh
+```
+
+It leaves a source as it is that a gateway reads itself. For that one, run this on
+each computer that reads it:
+
+```sh
+vakhter secrets load --refresh SOURCE
 ```
 
 To leave vakhter itself as it is, which also needs no git, Go or Xcode:

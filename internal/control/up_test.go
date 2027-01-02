@@ -3,6 +3,7 @@ package control
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -605,7 +606,7 @@ func TestABatchSaysThatAKeyOfAnotherGatewayStops(t *testing.T) {
 	result[UpResult](t, s)
 	lead.stage(with(newPublic))
 	_, r = p.offer(leadA, UpArgs{})
-	if here := strings.Join(r.Batch.Policy.Here, "\n"); !strings.Contains(here, "! ssh/a stops when you approve this") {
+	if here := strings.Join(r.Batch.Policy.Here, "\n"); !strings.Contains(here, "! if another computer has ssh/a, it stops there when you approve this") {
 		t.Errorf("the approval says\n%s", here)
 	}
 }
@@ -712,5 +713,65 @@ func TestABatchCountsASendThatNamesMore(t *testing.T) {
 	p.put(leadA, "")
 	if srv.onTheWay(server, approval.Receiver{Gateway: key, Secrets: []string{"github/agent"}}) {
 		t.Error("it waits for a send that cannot arrive")
+	}
+}
+
+// The key is for the server alone, which reads its source itself.
+func TestABatchSaysThatAKeyForAnotherGatewayIsReadAgain(t *testing.T) {
+	p := newTrio(t)
+	oldPublic, _ := sshKeyPair(t, 1)
+	newPublic, _ := sshKeyPair(t, 2)
+	all := "public_key: %s, gateways: [" + strings.Join([]string{leadA, leadB, server}, ", ") + "]"
+	with := func(public string) map[string]string {
+		doc := p.withKey(public, "work")
+		only := strings.Replace(doc, fmt.Sprintf(all, public), "public_key: "+public+", gateways: ["+server+"]", 1)
+		if only == doc {
+			t.Fatal("the key is still for each gateway")
+		}
+		return map[string]string{"all.yaml": only}
+	}
+	p.up(leadA)
+	lead := p.rigs[leadA]
+	lead.stage(with(oldPublic))
+	s, r := p.offer(leadA, UpArgs{})
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	result[UpResult](t, s)
+	lead.stage(with(newPublic))
+	_, r = p.offer(leadA, UpArgs{})
+	if here := strings.Join(r.Batch.Policy.Here, "\n"); !strings.Contains(here, "! if another computer has ssh/a, it reads it again") {
+		t.Errorf("the approval says\n%s", here)
+	}
+}
+
+// A new program cannot read what was staged before it. That change is not done,
+// until a new stage replaces it, also one that changes nothing.
+func TestTheStateTellsOfAStagedPolicyThatIsNotValid(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA)
+	lead := p.rigs[leadA]
+	srv, files := lead.srv, map[string]string{"all.yaml": p.withBot()}
+	lead.stage(files)
+	s, r := p.offer(leadA, UpArgs{})
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	result[UpResult](t, s)
+	if err := replaceFolder(srv.stagedDir(), map[string][]byte{"all.yaml": []byte("no: policy")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if g := srv.gatewayState(); !g.StagedBroken || g.PolicyWaits {
+		t.Fatalf("%+v", g)
+	}
+	lead.stage(files)
+	if g := srv.gatewayState(); g.StagedBroken {
+		t.Fatal("the new stage did not replace it")
+	}
+	if files, err := readFolder(srv.stagedDir()); err != nil || len(files) > 0 {
+		t.Fatalf("%v %v", files, err)
 	}
 }

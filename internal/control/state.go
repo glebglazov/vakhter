@@ -40,6 +40,7 @@ type view struct {
 	approved, staged           policy.Policy
 	waits                      []string            // the approval diff of staged over approved
 	sameRights                 bool                // waits changes only the text of the files
+	stagedBroken               bool                // the files in the staged folder are no valid policy
 	notLoaded                  []string            // secrets of the running policy that did not load
 	notLoadedSources           map[string][]string // the same lines, by the name of their source
 }
@@ -138,7 +139,9 @@ func (s *Server) Load(ctx context.Context) error {
 	} else if len(stagedFiles) > 0 {
 		if staged, err := s.loadPolicy(stagedFiles, false); err != nil {
 			// A staged policy cannot hurt: it only waits. The next stage replaces it.
+			// The state tells it, for the change that waited is not done.
 			s.logf("the staged policy is not valid and is ignored: %v", err)
+			v.stagedBroken = true
 		} else {
 			v.stagedFiles, v.staged = stagedFiles, staged
 		}
@@ -534,6 +537,8 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles, sharedF
 		return nil, nil, err
 	}
 	v := &view{approvedFiles: approvedFiles, approved: approved}
+	before := s.view.Load()
+	v.stagedBroken = stagedFiles == nil && before.stagedBroken
 	if stagedFiles != nil && !(sameFiles(stagedFiles, approvedFiles) && (sharedFiles == nil || sameFiles(stagedFiles, sharedFiles))) {
 		if v.staged, err = s.loadPolicy(stagedFiles, false); err != nil {
 			return nil, nil, err
@@ -543,7 +548,6 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles, sharedF
 	if err := v.setWaits(sharedFiles); err != nil {
 		return nil, nil, fmt.Errorf("write the diff of the staged policy: %w", err)
 	}
-	before := s.view.Load()
 	changes, err := policy.Changes(before.approved, v.approved)
 	if err != nil {
 		return nil, nil, fmt.Errorf("write the diff of the running policy: %w", err)
@@ -574,7 +578,7 @@ func (s *Server) settle(ctx context.Context, approvedFiles, stagedFiles, sharedF
 			return nil, nil, fmt.Errorf("write the approved policy: %w", err)
 		}
 	}
-	if !sameFiles(v.stagedFiles, before.stagedFiles) || v.hasStaged() != before.hasStaged() {
+	if !sameFiles(v.stagedFiles, before.stagedFiles) || v.hasStaged() != before.hasStaged() || v.stagedBroken != before.stagedBroken {
 		if err := s.writeStaged(v); err != nil {
 			return nil, nil, fmt.Errorf("write the staged policy: %w", err)
 		}

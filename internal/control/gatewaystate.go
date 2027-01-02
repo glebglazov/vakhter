@@ -77,6 +77,7 @@ func (s *Server) gatewayState() GatewayState {
 	out.CALacks = !waits && s.roots.lacks.Load()
 	view := s.view.Load()
 	out.NotLoaded, out.PolicyWaits = len(view.notLoaded), len(view.waiting()) > 0
+	out.StagedBroken = view.stagedBroken
 	for _, name := range view.approved.OwnerSources() {
 		out.OwnerNotLoaded += len(view.notLoadedSources[name])
 	}

@@ -279,26 +279,47 @@ func (s *Server) keeps(p policy.Policy) map[string]bool {
 type stopping struct {
 	id        secrets.ID
 	source    string
-	readAgain bool // the gateway reads its source itself
+	isHeld    bool // this gateway has it. Of another one, nobody knows that here.
+	readAgain bool // each gateway that has it reads its source itself
+}
+
+func (w stopping) line() string {
+	switch {
+	case w.isHeld && w.readAgain:
+		return fmt.Sprintf("! the gateway reads %s again when you approve this, for the new policy needs another value: when %s does not give it, %s stops", w.id, w.source, w.id)
+	case w.isHeld:
+		return fmt.Sprintf("! %s stops when you approve this, on each computer that has it: the new policy needs another value for it", w.id)
+	case w.readAgain:
+		return fmt.Sprintf("! if another computer has %s, it reads it again when you approve this, for the new policy needs another value: when %s does not give it, %s stops there", w.id, w.source, w.id)
+	}
+	return fmt.Sprintf("! if another computer has %s, it stops there when you approve this: the new policy needs another value for it", w.id)
 }
 
 // stopsWith lists what stops with the staged policy of v if no new value comes.
-// Another gateway can hold what this one lacks, so a new place or a new
-// public_key counts without a value in vault too.
-func stopsWith(v *view, vault secrets.Vault) []stopping {
-	before := v.approved.GrantedLocations()
+// It reads the policies as a whole, for a secret that only another gateway has
+// is in no part of this one.
+func stopsWith(v *view, vault secrets.Vault) ([]stopping, error) {
+	from, err := policy.LoadApprovedFiles(v.approvedFiles)
+	if err != nil {
+		return nil, err
+	}
+	to, err := policy.LoadFiles(v.stagedFiles)
+	if err != nil {
+		return nil, err
+	}
+	before := from.GrantedLocations()
 	var out []stopping
-	for id, loc := range v.staged.GrantedLocations() {
+	for id, loc := range to.GrantedLocations() {
 		old, granted := before[id]
 		held, isHeld := vault[id]
-		changed := old != loc || publicKeyOf(v.approved, id) != publicKeyOf(v.staged, id)
-		if !granted || isHeld && old == loc && usable(v.staged, id, held.Value()) == nil || !isHeld && !changed {
+		changed := old != loc || publicKeyOf(from, id) != publicKeyOf(to, id)
+		if !granted || isHeld && old == loc && usable(to, id, held.Value()) == nil || !isHeld && !changed {
 			continue
 		}
-		out = append(out, stopping{id, loc.Source.Name, loc.Source.ReadBy != secrets.ByOwner})
+		out = append(out, stopping{id, loc.Source.Name, isHeld, loc.Source.ReadBy != secrets.ByOwner})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].id.String() < out[j].id.String() })
-	return out
+	return out, nil
 }
 
 func countBySource(covered map[secrets.ID]string) map[string]int {

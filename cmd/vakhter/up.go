@@ -19,7 +19,7 @@ import (
 func (c *cli) up(ctx context.Context, args []string) error {
 	fs, f := newFlags("up")
 	noRelease := fs.Bool("no-release", false, "leave vakhter itself as it is")
-	refresh := fs.Bool("refresh", false, "read every granted secret again, also the loaded ones, and send them to each gateway")
+	refresh := fs.Bool("refresh", false, "read every secret that you read from 1Password again, also the loaded ones, and send them to each gateway")
 	from := fs.String("from", vakhterRepository, "the repository to build: an address, or a folder with a clone")
 	noApp := fs.Bool("no-app", false, "leave the Mac app out of the release")
 	noTestFlight := fs.Bool("no-testflight", false, "do not upload the iPhone app to TestFlight")
@@ -134,7 +134,9 @@ func (c *cli) readForUp(ctx context.Context, f socketFlags, staged, refresh bool
 	}
 	for _, ns := range needs.Sources {
 		if ns.Source.ReadBy != secrets.ByOwner {
-			if !refresh {
+			if refresh {
+				fmt.Fprintf(c.errOut, "! the gateway reads source %s itself, so --refresh leaves it as it is: vakhter secrets load --refresh %s reads it again\n", ns.Source.Name, ns.Source.Name)
+			} else {
 				fmt.Fprintf(c.errOut, "! the gateway reads source %s itself, and lacks %d of its secrets: run vakhter secrets load %s\n", ns.Source.Name, len(ns.Needs), ns.Source.Name)
 			}
 			continue
@@ -189,7 +191,7 @@ func (c *cli) tellNoApproval(ctx context.Context, f socketFlags, before []contro
 		if !looked {
 			fmt.Fprintln(c.out, "It did not look for a new vakhter.")
 		}
-		fmt.Fprintln(c.out, "It does not see a value that you changed in 1Password: vakhter up --refresh reads each one again.")
+		fmt.Fprintln(c.out, "It does not see a value that you changed in 1Password. vakhter up --refresh reads each secret again that you read yourself. When a gateway reads the source itself, run vakhter secrets load --refresh SOURCE there.")
 		fmt.Fprintln(c.out, "It does not see policy files that you changed and did not stage.")
 	}
 	return nil

@@ -130,6 +130,9 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 		if g.CompareWarnings > 0 {
 			news = append(news, "somebody may guess secrets there: run vakhter status there")
 		}
+		if g.StagedBroken {
+			news = append(news, "a policy change was staged there, and vakhter cannot read it: run vakhter policy stage there")
+		}
 		if g.PolicyWaits {
 			news = append(news, "a policy change waits for approval: run vakhter policy approve there")
 		}

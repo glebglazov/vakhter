@@ -102,6 +102,8 @@ func TestCompareGateways(t *testing.T) {
 			with(func(g *control.GatewayState) { g.Release = 4 }),
 			with(func(g *control.GatewayState) { g.Program = old })}, newer,
 			[]string{"up to date", "old program (" + programLine(old) + ", the newest is " + programLine(newer) + "); the rest"}},
+		{"a staged policy that is not valid", []control.GatewayState{with(func(g *control.GatewayState) { g.StagedBroken = true })}, newer,
+			[]string{"a policy change was staged there, and vakhter cannot read it"}},
 		{"never paired", []control.GatewayState{{Error: "it is not paired", Unpaired: true}}, newer, []string{"it is not paired"}},
 		{"no answer", []control.GatewayState{good, {Error: "no answer in 5s"}, {Error: "too old", Old: true}}, newer,
 			[]string{"up to date", "unknown: no answer in 5s", "old program: too old"}},
