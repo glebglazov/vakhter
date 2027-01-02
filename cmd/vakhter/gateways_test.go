@@ -145,11 +145,11 @@ func TestStatusAndTheAppAgreeOnEachComputer(t *testing.T) {
 		}
 		for i, line := range compareGateways(states, control.Program{}, c.Now) {
 			want := c.Want[i]
-			if !strings.HasPrefix(line, want.CLI) {
-				t.Errorf("%s, %s: %q, want %q", c.Name, states[i].Name, line, want.CLI)
+			if !strings.HasPrefix(line.text, want.CLI) {
+				t.Errorf("%s, %s: %q, want %q", c.Name, states[i].Name, line.text, want.CLI)
 			}
-			if fine := strings.HasPrefix(line, "up to date"); fine != (want.App == "up to date") {
-				t.Errorf("%s, %s: status says %q, and the app %q", c.Name, states[i].Name, line, want.App)
+			if line.fine != (want.App == "up to date") {
+				t.Errorf("%s, %s: status says %q, and the app %q", c.Name, states[i].Name, line.text, want.App)
 			}
 		}
 	}
