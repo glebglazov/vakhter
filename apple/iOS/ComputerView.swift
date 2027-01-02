@@ -10,6 +10,14 @@ struct ComputerView: View {
     let repairPolicy: (SharedPolicy) -> Void
 
     var body: some View {
+        if model.book?.roster.gateways.contains(gateway) ?? false {
+            details
+        } else {
+            ContentUnavailableView("“\(gateway.name)” is not on your list", systemImage: "desktopcomputer.trianglebadge.exclamationmark")
+        }
+    }
+
+    @ViewBuilder private var details: some View {
         let status = model.statuses[gateway.name]
         List {
             Section {
@@ -27,7 +35,8 @@ struct ComputerView: View {
                 case .checking, nil: EmptyView()
                 }
                 if model.lastStates[gateway.name] == nil { ProgramNote(gateway: gateway) }
-                PolicyNote(gateway: gateway, showsBehind: false, repair: repairPolicy)
+                // What this app knows of the policy of a computer that is off is old.
+                if case .online = reach { PolicyNote(gateway: gateway, showsBehind: false, repair: repairPolicy) }
             }
             if let last = model.lastStates[gateway.name] {
                 Section {

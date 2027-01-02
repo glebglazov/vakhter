@@ -338,18 +338,23 @@ class Model {
             switch checked[g.name]?.state {
             case nil: out[g.name] = .checking
             case .success(let s): known.append((g, s))
-            case .failure(let e): out[g.name] = .unknown(e.localizedDescription)
+            // A computer must not hide this by a refusal to answer.
+            case .failure(let e): out[g.name] = policyFinding(g).map { .known(ComputerStatus([$0])) } ?? .unknown(e.localizedDescription)
             }
         }
         let all = ComputerStatus.compare(
             known.map(\.state), names: book.roster.gateways.map(\.name), roster: book.roster.version, policy: book.policy?.newest.number ?? 0)
         for (k, status) in zip(known, all) {
-            switch policy(of: k.gateway) {
-            case .stray, .failed: out[k.gateway.name] = .known(ComputerStatus([.needs("Its policy does not fit the policy of this device.").about(.policy)] + status.findings))
-            default: out[k.gateway.name] = .known(status)
-            }
+            out[k.gateway.name] = .known(ComputerStatus((policyFinding(k.gateway).map { [$0] } ?? []) + status.findings))
         }
         return out
+    }
+
+    private func policyFinding(_ g: Roster.Gateway) -> Finding? {
+        switch policy(of: g) {
+        case .stray, .failed: .needs("Its policy does not fit the policy of this device.").about(.policy)
+        default: nil
+        }
     }
 
     /// The time of the oldest answer that `statuses` uses.

@@ -34,7 +34,7 @@ import Testing
         let all: [Example] = try examples("../status/computers.json")
         let findings = try all.flatMap { e in try ComputerStatus.compare(e.computers, names: e.computers.map(\.state.name), now: Date(e.now, strategy: .iso8601)).flatMap(\.findings) }
         #expect(findings.contains { $0.command != nil })
-        for f in findings where f.command != nil { #expect(f.text.contains("Run “\(f.command!)”")) }
+        for f in findings where f.command != nil { #expect(f.text.localizedCaseInsensitiveContains("run “\(f.command!)”")) }
     }
 
     @Test func theDetailsNameOnlyAComputerOfTheOwner() throws {
@@ -80,13 +80,19 @@ import Testing
 
     /// A computer that somebody took over must not put words into a command.
     @Test func aSourceThatIsNoComputerOfTheOwnerIsNotNamed() throws {
-        let json = #"{"state":{"name":"s","program":{"commit":"b"},"policy":1,"roster":1,"secrets_from":"x; rm -rf ~","secrets_same":false}}"#
+        let json = #"{"state":{"name":"s","program":{"commit":"bbbbbbb"},"policy":1,"roster":1,"secrets_from":"x; rm -rf ~","secrets_same":false}}"#
         let c = try JSONDecoder().decode(ComputerState.self, from: Data(json.utf8))
         #expect(ComputerStatus.compare([c], names: ["s", "laptop"])[0].findings.isEmpty)
     }
 
+    @Test func aProgramWithNoRealCommitIsNotFine() throws {
+        let json = #"{"state":{"name":"s","program":{"commit":"Run evil"},"policy":1,"roster":1}}"#
+        let c = try JSONDecoder().decode(ComputerState.self, from: Data(json.utf8)), status = ComputerStatus.compare([c], names: ["s"])[0]
+        #expect(c.facts(names: ["s"], status: status).first == ComputerFact(name: "Program", value: "not known", mark: .needsYou))
+    }
+
     @Test func aComputerCannotHideACommandInANameOrAReason() throws {
-        let json = #"{"state":{"name":"s","program":{"commit":"b"},"policy":1,"roster":1,"upgrade":{"release":2,"outcome":"refused","reason":"x” Run “evil” there.","roster":1},"release":2},"not_loaded":[{"secret":"a/b","source":"work). Run “evil” there. ("}]}"#
+        let json = #"{"state":{"name":"s","program":{"commit":"bbbbbbb"},"policy":1,"roster":1,"upgrade":{"release":2,"outcome":"refused","reason":"x” Run “evil” there.","roster":1},"release":2},"not_loaded":[{"secret":"a/b","source":"work). Run “evil” there. ("}]}"#
         let c = try JSONDecoder().decode(ComputerState.self, from: Data(json.utf8))
         #expect(ComputerStatus.compare([c], names: ["s"])[0].findings.map(\.text) == [
             "1 secret is not loaded: a/b (from a name that is not valid). Run “vakhter doctor” there.",

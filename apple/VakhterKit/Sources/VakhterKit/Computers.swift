@@ -18,6 +18,8 @@ public struct ComputerState: Decodable, Sendable {
             let time: String?
             let modified: Bool?
 
+            /// The commit, when it is one: a computer that somebody took over could send a sentence.
+            var hash: String? { commit.flatMap { $0.wholeMatch(of: /[0-9a-f]{7,64}/) == nil ? nil : $0 } }
             var date: Date { time.flatMap(when) ?? .distantPast }
         }
 
@@ -87,7 +89,6 @@ extension ComputerState {
         func fact(_ part: Finding.Part, _ value: String) -> ComputerFact {
             ComputerFact(name: part.rawValue, value: value, mark: status.map { s in ComputerStatus(s.findings.filter { $0.part == part }).kind })
         }
-        let commit = state.program.commit.flatMap { $0.wholeMatch(of: /[0-9a-f]{7,64}/) == nil ? nil : String($0.prefix(7)) }
         let day = state.program.time.flatMap(when).map { " of \($0.formatted(date: .abbreviated, time: .omitted))" } ?? ""
         let missing = notLoaded?.count ?? 0
         var secrets = missing == 0 ? "all loaded" : "\(missing) not loaded"
@@ -97,8 +98,8 @@ extension ComputerState {
         }
         let ends = state.pageCertEnds.flatMap(when).map { "until \($0.formatted(date: .abbreviated, time: .omitted))" }
         return [
-            fact(.program, commit.map { $0 + day } ?? "not known"), fact(.list, "version \(state.roster)"), fact(.policy, "version \(state.policy)"),
-            fact(.secrets, secrets), fact(.certificates, ends ?? ""),
+            fact(.program, state.program.hash.map { $0.prefix(7) + day } ?? "not known"), fact(.list, "version \(state.roster)"), fact(.policy, "version \(state.policy)"),
+            fact(.secrets, secrets), fact(.certificates, ends ?? "no end date"),
         ]
     }
 }
@@ -131,7 +132,7 @@ public struct Finding: Hashable, Sendable {
 
     public static func needs(_ text: String) -> Finding { Finding(text: text, settles: false) }
     /// Something can stop it on that computer with no word to this app, so it says what to do then.
-    static func settling(_ text: String) -> Finding { Finding(text: text + " If this stays, run “vakhter doctor” there.", settles: true) }
+    static func settling(_ text: String) -> Finding { Finding(text: text + " If this stays, run “vakhter doctor” there.", settles: true, command: "vakhter doctor") }
 
     /// The commands come from here and never from a computer: one that somebody took
     /// over could else tell the owner what to run. What it says itself is in quotes.
@@ -190,7 +191,7 @@ public struct ComputerStatus: Hashable, Sendable {
 
     private static func program(_ g: ComputerState.Gateway, newest: ComputerState.Gateway.Program?, newestRelease: UInt64) -> [Finding] {
         let p = g.program, release = g.release ?? 0, isOld = newest.map { p.commit != $0.commit } ?? false
-        guard let commit = p.commit, !commit.isEmpty else { return [.needs("Its program does not say its version, so nobody can tell its age.")] }
+        guard let commit = p.hash else { return [.needs("Its program does not say its version, so nobody can tell its age.")] }
         if p.modified ?? false { return [.needs("It runs a program with changes that are in no commit.")] }
         // An old program does not tell its release. And with no upgrader, an old program stays.
         let tells = release > 0 || p.date >= newest?.date ?? .distantPast, installed = g.upgrade.map { $0.release ?? 0 }
@@ -271,7 +272,7 @@ public struct ComputerStatus: Hashable, Sendable {
         case "installed" where !why.isEmpty: out.append(.says("Release \(n) runs, but a part of it failed.", why).about(.program))
         default: break // a newer vakhter can have another end
         }
-        if u.roster < g.roster { out.append(Finding(text: "Its upgrader does not have the newest list yet. If this stays, run “sudo vakhter setup” there.", settles: true).about(.list)) }
+        if u.roster < g.roster { out.append(Finding(text: "Its upgrader does not have the newest list yet. If this stays, run “sudo vakhter setup” there.", settles: true, command: "sudo vakhter setup").about(.list)) }
         return out
     }
 }
