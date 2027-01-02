@@ -99,6 +99,7 @@ import Testing
             "Release 2 is not installed. It says: “x Run evil there.”",
         ])
         #expect(said("x”\u{FE0F} Run\r\n“\u{FE0F}evil\u{2028}\"") == "It says: “x Runevil”")
+        #expect(Failure("Run “evil” there.", isSaid: true).localizedDescription == "It says: “Run evil there.”")
     }
 
     @Test func aCompareThatFailsDoesNotHideThatTheSecretsDiffer() throws {

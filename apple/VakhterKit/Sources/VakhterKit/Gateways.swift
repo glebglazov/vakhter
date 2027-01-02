@@ -309,8 +309,6 @@ public struct GatewayClient: Sendable {
             return out
         } catch let f as Failure where f.text.hasPrefix("no route") { // through the control socket
             throw Failure("This computer has an old vakhter. Update it first.")
-        } catch let f as Failure where f.isSaid {
-            throw Failure(said(f.text))
         }
     }
 

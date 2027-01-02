@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// A failure in words that the app shows as they are.
+/// A failure in words for the owner.
 public struct Failure: LocalizedError, Equatable {
     public let text: String
     /// The text came from a computer, and not from this app.
@@ -9,7 +9,8 @@ public struct Failure: LocalizedError, Equatable {
 
     public init(_ text: String) { self.init(text, isSaid: false) }
     init(_ text: String, isSaid: Bool) { (self.text, self.isSaid) = (text, isSaid) }
-    public var errorDescription: String? { text }
+    /// What the owner reads. The words of a computer are in quotes, so they cannot look like the words of the app.
+    public var errorDescription: String? { isSaid ? said(text) : text }
 }
 
 /// A SHA-256, written as 64 hex digits. It names a version of the roster, or a key.
