@@ -46,18 +46,18 @@ public struct Roster: Codable, Equatable, Sendable {
         else { throw Failure("The list does not name the version before it.") }
         var names = Set<String>(), keys = Set<PublicKey>()
         for a in approvers {
-            guard Self.isShown(a.name) else { throw Failure("“\(a.name)” is not a good name for a device.") }
-            guard names.insert(a.name).inserted else { throw Failure("Two devices have the name “\(a.name)”.") }
+            guard Self.isShown(a.name) else { throw Failure("\(named(a.name)) is not a good name for a device.") }
+            guard names.insert(a.name).inserted else { throw Failure("Two devices have the name \(named(a.name)).") }
             // The read key works with no face or finger, so it must never be an approve key too.
             guard keys.insert(a.approve).inserted, keys.insert(a.read).inserted
-            else { throw Failure("A key of “\(a.name)” is on the list twice.") }
+            else { throw Failure("A key of \(named(a.name)) is on the list twice.") }
         }
         guard approvers.contains(where: { $0.kind == .phone })
         else { throw Failure("The list needs one iPhone or iPad, or nobody can change it again.") }
         for (i, g) in gateways.enumerated() {
-            guard Self.isGatewayName(g.name) else { throw Failure("“\(g.name)” is not the name of a computer.") }
+            guard Self.isGatewayName(g.name) else { throw Failure("\(named(g.name)) is not the name of a computer.") }
             guard !gateways[..<i].contains(where: { $0.name == g.name || $0.key == g.key })
-            else { throw Failure("Two computers have the name or the key of “\(g.name)”.") }
+            else { throw Failure("Two computers have the name or the key of \(named(g.name)).") }
         }
     }
 

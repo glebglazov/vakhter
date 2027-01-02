@@ -9,7 +9,7 @@ public struct Host: Hashable, Sendable, Codable, CustomStringConvertible {
     public init(_ text: String) throws {
         let t = text.lowercased()
         guard let m = t.wholeMatch(of: /([a-z0-9][a-z0-9.\-]*)(:[0-9]{1,5})?/), !m.1.hasSuffix("."), Roster.isGatewayName(Self.label(t))
-        else { throw Failure("“\(text)” is not the address of a computer.") }
+        else { throw Failure("\(named(text)) is not the address of a computer.") }
         description = m.2 == nil ? "\(t):\(Self.port)" : t
     }
 

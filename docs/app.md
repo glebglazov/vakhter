@@ -501,7 +501,8 @@ The iPhone and iPad app shows the same under **Computers**:
 Tap a computer to read each thing that it needs, and to copy the command for it.
 The details also mark its program, list, policy, secrets and certificates, each fine or not,
 and have the buttons that repair its list or policy.
-For a computer that is off, they show its last answer with the time.
+For a computer that is off, they show its last answer with the time, if it gave one since
+you started the app.
 
 The app names the secrets that are not loaded, and never shows a value. It checks when
 you open the list, and then each minute. It compares the secrets of two computers

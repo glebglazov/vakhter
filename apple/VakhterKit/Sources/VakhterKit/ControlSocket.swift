@@ -38,7 +38,7 @@ public struct ControlSocket: Sendable {
             let reply = try await send(Data(#"{"op":"app.call","args":{"route":"\#(url.path)","call":"#.utf8) + body + Data("}}".utf8))
             if reply.error == "refused" { return (403, Data()) }
             if let error = reply.error {
-                throw Failure(error.hasPrefix("unknown operation") ? "This Mac has an old vakhter. Update it first." : error)
+                throw error.hasPrefix("unknown operation") ? Failure("This Mac has an old vakhter. Update it first.") : Failure(error, isSaid: true)
             }
             return (200, reply.result ?? Data())
         }

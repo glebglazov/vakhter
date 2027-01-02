@@ -112,6 +112,18 @@ func said(_ words: String) -> String {
     "It says: “" + String(String.UnicodeScalarView(words.unicodeScalars.filter { (" "..."~").contains($0) && $0 != "\"" })) + "”"
 }
 
+/// A name or an address that can come from a computer, in quotes that it cannot close.
+/// It keeps the letters of each language, for it can be the name of the owner's device.
+func named(_ name: String) -> String {
+    let kept = name.unicodeScalars.filter { c in
+        switch c.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .otherLetter, .decimalNumber, .nonspacingMark, .spacingMark: true
+        default: " -_.:/()'’".unicodeScalars.contains(c)
+        }
+    }
+    return "“" + String(String.UnicodeScalarView(kept.prefix(100))) + "”"
+}
+
 /// One thing about a computer that is not as it must be.
 public struct Finding: Hashable, Sendable {
     public let text: String
