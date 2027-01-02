@@ -15,16 +15,23 @@ func (c *cli) printGateways(states []control.GatewayState) {
 	fmt.Fprintln(c.out, "gateways:")
 	w := tabwriter.NewWriter(c.out, 0, 0, 2, ' ', 0)
 	for i, line := range compareGateways(states, control.ThisProgram(), time.Now()) {
-		fmt.Fprintf(w, "  %s\t%s\n", states[i].Name, line)
+		fmt.Fprintf(w, "  %s\t%s\n", states[i].Name, line.text)
 	}
 	w.Flush()
+}
+
+// gatewayLine is what the owner reads about one gateway. fine: all there is up
+// to date, and nothing waits.
+type gatewayLine struct {
+	text string
+	fine bool
 }
 
 // compareGateways tells for each gateway if it is up to date, or what is old
 // and what waits for the owner there.
 // The newest program is that of the latest commit, among the gateways and the
 // command that the owner runs now. Nobody asks the internet for a newer one.
-func compareGateways(states []control.GatewayState, cli control.Program, now time.Time) []string {
+func compareGateways(states []control.GatewayState, cli control.Program, now time.Time) []gatewayLine {
 	newest := cli
 	var top control.GatewayState
 	for _, g := range states {
@@ -48,12 +55,12 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 	policySplit := split(func(g control.GatewayState) (uint64, string) { return g.Policy, g.PolicyFiles }, top.Policy)
 	rosterSplit := split(func(g control.GatewayState) (uint64, string) { return g.Roster, g.RosterHash }, top.Roster)
 
-	out := make([]string, len(states))
+	out := make([]gatewayLine, len(states))
 	for i, g := range states {
 		if g.Error != "" {
-			out[i] = "unknown: " + g.Error
+			out[i].text = "unknown: " + g.Error
 			if g.Old {
-				out[i] = "old program: " + g.Error
+				out[i].text = "old program: " + g.Error
 			}
 			continue
 		}
@@ -122,6 +129,12 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 		if g.PolicyWaits {
 			news = append(news, "a policy change waits for approval: run vakhter policy approve there")
 		}
+		switch n := g.Requests; {
+		case n == 1:
+			news = append(news, "1 request waits for your approval: open the vakhter app")
+		case n > 1:
+			news = append(news, fmt.Sprintf("%d requests wait for your approval: open the vakhter app", n))
+		}
 		if left := g.PageCertEnds.Sub(now); !g.PageCertEnds.IsZero() && left < minCertDays*24*time.Hour {
 			ends := fmt.Sprintf("ends in %d days", int(left/(24*time.Hour)))
 			if left <= 0 {
@@ -139,11 +152,11 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 		fine := "up to date (" + strings.Join(good, ", ") + ")"
 		switch {
 		case len(news) == 0:
-			out[i] = fine
+			out[i] = gatewayLine{fine, true}
 		case len(good) == 0:
-			out[i] = strings.Join(news, "; ")
+			out[i].text = strings.Join(news, "; ")
 		default:
-			out[i] = strings.Join(news, "; ") + "; the rest is " + fine
+			out[i].text = strings.Join(news, "; ") + "; the rest is " + fine
 		}
 	}
 	return out

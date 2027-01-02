@@ -105,6 +105,76 @@ func TestUpSaysWhenNothingWaits(t *testing.T) {
 	}
 }
 
+// Each of these is a reason why "nothing waits" would be wrong, although the
+// gateway asked for no approval.
+func TestUpDoesNotSayThatNothingWaitsWhen(t *testing.T) {
+	no := false
+	for name, c := range map[string]struct {
+		after func(mac, server *control.GatewayState)
+		left  []string
+		want  string
+	}{
+		"a gateway is off":                {func(_, g *control.GatewayState) { *g = control.GatewayState{Name: "server", Error: "no answer in 5s"} }, nil, "server: unknown: no answer in 5s"},
+		"a request waits here":            {func(g, _ *control.GatewayState) { g.Requests = 1 }, nil, "mac: 1 request waits"},
+		"a secret is missing there":       {func(_, g *control.GatewayState) { g.NotLoaded = 1 }, nil, "server: 1 secret is not loaded"},
+		"a policy waits there":            {func(_, g *control.GatewayState) { g.PolicyWaits = true }, nil, "server: a policy change waits"},
+		"a gateway has the old policy":    {func(g, _ *control.GatewayState) { g.Policy = 2 }, nil, "server: old policy"},
+		"the values differ":               {func(_, g *control.GatewayState) { g.SecretsFrom, g.SecretsSame = "mac", &no }, nil, "server: secrets differ from mac"},
+		"nobody could compare the values": {func(_, g *control.GatewayState) { g.SecretsFrom = "mac" }, nil, "server: nobody could compare its secrets with mac"},
+		"a send is on its way":            {func(_, _ *control.GatewayState) {}, []string{"server"}, "still on their way to server"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := upGateway(t, []control.GatewayState{computer("mac", "aaaaaaaaaa"), computer("server", "aaaaaaaaaa")}, nil, control.NeedsResult{}, control.UpResult{})
+			more := g.more
+			g.more = func(r control.Request) any {
+				switch r.Op {
+				case "status":
+					return control.Status{Name: "mac", Roster: &control.RosterStatus{}, SendsLeft: c.left}
+				case "up.offer": // it became so after the first answers
+					c.after(&g.states[0], &g.states[1])
+				}
+				return more(r)
+			}
+			fakeOwnerSession(t, nil)
+			out, _, err := runCLI(g.fakeGateway, "up", "--no-release")
+			if err != nil || strings.Contains(out, "nothing waits") || !strings.Contains(out, c.want) {
+				t.Errorf("%v, no %q in:\n%s", err, c.want, out)
+			}
+		})
+	}
+}
+
+// Both lack the secret, so they are the same, and the other one needs it too.
+func TestUpCountsWhatAGatewayLacksAlsoWhenItIsTheSame(t *testing.T) {
+	yes := true
+	server := computer("server", "")
+	server.OwnerNotLoaded, server.SecretsFrom, server.SecretsSame = 1, "mac", &yes
+	g := upGateway(t, []control.GatewayState{computer("mac", ""), server}, nil, control.NeedsResult{}, control.UpResult{Sent: []string{"server"}})
+	fakeOwnerSession(t, nil)
+	runCLI(g.fakeGateway, "up", "--no-release")
+	if a := g.offered(t); a.Behind["server"] != 1 {
+		t.Errorf("offered %+v", a)
+	}
+}
+
+// A value that the gateway did not take is named, and the command fails.
+func TestUpTellsWhichSecretTheGatewayDidNotTake(t *testing.T) {
+	line := "ssh/a (op://Private/a/private_key in personal): the private key is another one"
+	for name, done := range map[string]control.UpResult{
+		"with a policy": {Policy: &control.StageResult{Applied: true, Version: 7, Failed: []string{line}}},
+		"alone":         {Load: &control.LoadResult{Failed: []string{line}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := upGateway(t, []control.GatewayState{computer("mac", "")}, nil, control.NeedsResult{}, done)
+			fakeOwnerSession(t, nil)
+			out, errOut, err := runCLI(g.fakeGateway, "up", "--no-release")
+			if err == nil || !strings.Contains(err.Error(), "1 secrets did not load") || !strings.Contains(errOut, line) || strings.Contains(out, "nothing waits") || strings.Contains(out, "secrets loaded") {
+				t.Errorf("%v\n%s%s", err, out, errOut)
+			}
+		})
+	}
+}
+
 // A computer with no upgrader must not stop the policy and the secrets.
 func TestUpGoesOnWithNoRelease(t *testing.T) {
 	for name, args := range map[string][]string{"no upgrader": {"up"}, "--no-release": {"up", "--no-release", "--refresh"}} {

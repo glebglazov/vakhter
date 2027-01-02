@@ -1,6 +1,7 @@
 package control
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -322,5 +323,96 @@ func TestABatchTellsWhatItDidBeforeAPartFailed(t *testing.T) {
 	res := result[UpResult](t, s)
 	if res.Policy == nil || !slices.Equal(res.Sent, []string{server, leadB}) || res.Release != 0 || !strings.Contains(res.Failed, "a new vakhter") {
 		t.Fatalf("%+v", res)
+	}
+}
+
+// The server lacks a secret that the lead has, and the lead lacks one that the
+// server has. Their numbers are the same, so only the request of the server tells.
+func TestABatchAnswersARequestThatTheNumbersHide(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA, server)
+	p.load(leadA, "you-token")
+	p.rigs[leadA].stage(map[string]string{"all.yaml": p.withBot()})
+	s, r := p.offer(leadA, UpArgs{Behind: map[string]int{server: 2}})
+	p.post(leadA, p.signed(leadA, r))
+	result[UpResult](t, s)
+	p.has(server, "you-token")
+	eventually(t, "the server has the policy", func() bool { return p.rigs[server].srv.gatewayState().Policy == 1 })
+	srv := p.rigs[server].srv // another lead gives it the new secret
+	srv.mu.Lock()
+	srv.cur.Vault = maps.Clone(srv.cur.Vault)
+	srv.cur.Vault[githubBot] = secrets.NewSecret("bot-token")
+	srv.mu.Unlock()
+	p.put(server, "")
+	p.send(leadA)
+	if n := p.rigs[leadA].srv.gatewayState().Requests; n != 1 {
+		t.Fatalf("%d requests wait on the lead", n)
+	}
+	s, r = p.offer(leadA, UpArgs{Behind: map[string]int{server: 1}})
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	result[UpResult](t, s)
+	p.has(server, "you-token")
+	eventually(t, "no request waits", func() bool { return p.rigs[leadA].srv.gatewayState().Requests == 0 })
+}
+
+// A key that is not the key of its public_key is named before the approval. It
+// stops no other secret, and no gateway gets it.
+func TestABatchNamesAValueThatThePolicyCannotUse(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA, server)
+	p.load(leadA, "you-token")
+	public, good := sshKeyPair(t, 1)
+	_, wrong := sshKeyPair(t, 2)
+	doc := strings.Replace(p.withBot(), "callers:\n", "  ssh:\n    kind: ssh\n    secrets:\n      a: {source: personal, reference: op://Private/a/private_key, public_key: "+public+", gateways: ["+leadA+", "+server+"]}\ncallers:\n", 1)
+	doc = strings.Replace(doc, "github/agent: free,", "github/agent: free, ssh/a: free,", 1)
+	lead := p.rigs[leadA]
+	lead.stage(map[string]string{"all.yaml": doc})
+	key := func(value string) LoadValue {
+		return LoadValue{Source: "personal", Reference: "op://Private/a/private_key", Value: value}
+	}
+	rejected := func(lines []string) bool {
+		return len(lines) == 1 && strings.HasPrefix(lines[0], "ssh/a (") && !strings.Contains(lines[0], strings.Split(wrong, "\n")[1][:16])
+	}
+
+	s, r := p.offer(leadA, UpArgs{Values: []LoadValue{botValue, key(wrong)}})
+	if got := r.Batch.Send.For(p.keys[server].Public()); !slices.Equal(got, []string{"github/agent", "github/bot", "github/you"}) {
+		t.Fatalf("the send names %v", got)
+	}
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	if res := result[UpResult](t, s); res.Policy.Loaded["personal"] != 1 || !rejected(res.Policy.Failed) {
+		t.Fatalf("%+v", res.Policy)
+	}
+	eventually(t, "the server has the other secret", func() bool { return p.holdsBot(server) })
+
+	// With no other thing that waits, the phone gets nothing.
+	if res := result[UpResult](t, lead.open(lead.owner, "up.offer", UpArgs{Values: []LoadValue{key(wrong)}, Behind: map[string]int{server: 1}})); res.Load == nil || len(res.Load.Loaded) != 0 || !rejected(res.Load.Failed) || res.Sent != nil {
+		t.Fatalf("%+v", res)
+	}
+
+	s, r = p.offer(leadA, UpArgs{Values: []LoadValue{key(good)}, Behind: map[string]int{server: 1}})
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	result[UpResult](t, s)
+	eventually(t, "the server has the key", func() bool {
+		v, _ := p.rigs[server].held(secrets.ID{Tool: "ssh", Name: "a"})
+		return v == good
+	})
+
+	// A refresh that reads a wrong key keeps the good one, and tells it.
+	values := []LoadValue{ownerValues[0], ownerValues[1], botValue, key(wrong)}
+	s, r = p.offer(leadA, UpArgs{Values: values, Refresh: true})
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	if res := result[UpResult](t, s); res.Load.Loaded["personal"] != 3 || !rejected(res.Load.Failed) {
+		t.Fatalf("%+v", res.Load)
+	}
+	if v, _ := lead.held(secrets.ID{Tool: "ssh", Name: "a"}); v != good {
+		t.Fatal("the good key is gone")
 	}
 }

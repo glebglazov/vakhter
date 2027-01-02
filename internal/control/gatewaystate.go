@@ -80,10 +80,24 @@ func (s *Server) gatewayState() GatewayState {
 	for _, name := range view.approved.OwnerSources() {
 		out.OwnerNotLoaded += len(view.notLoadedSources[name])
 	}
+	out.Requests = s.requestsOpen()
 	out.CompareWarnings = len(s.compareWarnings())
 	out.PageCertEnds = s.pageCertEnds()
 	out.Upgrade = s.lastUpgrade()
 	return out
+}
+
+// requestsOpen counts the operations that wait for a proof.
+func (s *Server) requestsOpen() int {
+	s.pmu.Lock()
+	defer s.pmu.Unlock()
+	n, now := 0, s.cfg.Now()
+	for _, p := range s.pending {
+		if !p.isProven && now.Before(p.expires) {
+			n++
+		}
+	}
+	return n
 }
 
 // pageCertEnds reads the certificate file, which the renewal job replaces while

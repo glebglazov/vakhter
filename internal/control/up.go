@@ -11,6 +11,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/approval"
 	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/audit"
+	"github.com/glebglazov/vakhter/internal/gatewaykey"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/release"
 	"github.com/glebglazov/vakhter/internal/roster"
@@ -68,6 +69,15 @@ func prepareUpOffer(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
 		if err != nil {
 			return prepared{}, err
 		}
+		if prep.text == "" { // the policy can use none of the values, so there is nothing to approve
+			out, err := prep.run(nil)
+			if err != nil {
+				return prepared{}, err
+			}
+			done := out.(LoadResult)
+			res.Load = &done
+			break
+		}
 		offer.Load = prep.text
 		parts = append(parts, batchPart{approval.KindRequest, "secrets.load", approve.PastRequest, "secrets to load", prep.text, func(c *call) (any, error) {
 			out, err := prep.run(c)
@@ -86,10 +96,11 @@ func prepareUpOffer(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
 		// After the policy: a lead brings a send only to who gets it by the policy
 		// that runs.
 		parts = append(parts, batchPart{approval.KindSend, "secrets.sync", approve.PastSend, "secrets for " + strings.Join(names, ", "), s.sendWords(*send), func(c *call) (any, error) {
+			// Kept first, so that an ask in between makes no new request.
+			s.keepSigned(*c.proof.signed, *send)
 			s.rmu.Lock()
 			s.closeCovered(*send)
 			s.rmu.Unlock()
-			s.keepSigned(*c.proof.signed, *send)
 			c.entry.Reason = "approved by " + c.proof.by + ", for " + strings.Join(names, ", ")
 			res.Sent = names
 			return nil, nil
@@ -113,7 +124,7 @@ func prepareUpOffer(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
 		}})
 	}
 	if len(parts) == 0 {
-		return immediate(func(*call) (any, error) { return UpResult{}, nil })
+		return immediate(func(*call) (any, error) { return res, nil })
 	}
 	return prepared{text: batchText(offer, parts), batch: &offer, parts: parts, run: func(c *call) (any, error) {
 		var done []string
@@ -174,10 +185,12 @@ func sourcesOf(values []LoadValue) []string {
 // sendAfter is the Send that the gateways need once the rest of the batch ran,
 // with their names. A gateway needs one when the staged policy gives it a
 // secret that it does not have now, when it lacks more secrets than this gateway
-// lacks for it, and after a refresh. A gateway names no secret that it lacks, only
-// their number. When the numbers hide one, the gateway itself asks for it. It does not depend on what a value is: an offer needs no proof,
-// so it would tell who guesses a value if the guess is right. nil: none needs one,
-// or this gateway is then no lead.
+// lacks for it, when it lacks one and its request waits already, and after a refresh.
+// The state of a gateway gives only the number of secrets that it lacks. That
+// number can hide one, and then the gateway asks for it, which makes such a
+// request. The Send does not depend on what a value is, but for what usable
+// tells: an offer needs no proof, so it would tell who guesses a value if the
+// guess is right. nil: none needs one, or this gateway is then no lead.
 func (s *Server) sendAfter(a UpArgs) (*approval.Send, []string, error) {
 	s.mu.Lock()
 	v := s.view.Load()
@@ -193,10 +206,12 @@ func (s *Server) sendAfter(a UpArgs) (*approval.Send, []string, error) {
 	// The lead brings a send whole or not at all, so the send names no secret
 	// that this gateway will not hold.
 	willHold := func(id secrets.ID, loc secrets.Location) bool {
-		if _, ok := vault[id]; ok && runs[id] == loc {
+		if held, ok := vault[id]; ok && runs[id] == loc && usable(next, id, held.Value()) == nil {
 			return true
 		}
-		return slices.ContainsFunc(a.Values, func(v LoadValue) bool { return v.Source == loc.Source.Name && v.Reference == loc.Reference })
+		return slices.ContainsFunc(a.Values, func(v LoadValue) bool {
+			return v.Source == loc.Source.Name && v.Reference == loc.Reference && usable(next, id, v.Value) == nil
+		})
 	}
 	var to []approval.Receiver
 	var names []string
@@ -212,7 +227,7 @@ func (s *Server) sendAfter(a UpArgs) (*approval.Send, []string, error) {
 				lacks++
 			}
 		}
-		needs = needs || a.Behind[g.Name] > lacks
+		needs = needs || a.Behind[g.Name] > lacks || a.Behind[g.Name] > 0 && s.requestOpen(g.Key)
 		for id, loc := range next.Holds(g.Name).GrantedLocations() {
 			if loc.Source.ReadBy != secrets.ByOwner || !willHold(id, loc) {
 				continue
@@ -230,6 +245,13 @@ func (s *Server) sendAfter(a UpArgs) (*approval.Send, []string, error) {
 	}
 	send, err := s.newSend(to)
 	return &send, names, err
+}
+
+// requestOpen says if a send for the gateway with this key waits for the owner.
+func (s *Server) requestOpen(to gatewaykey.PublicKey) bool {
+	s.rmu.Lock()
+	defer s.rmu.Unlock()
+	return slices.ContainsFunc(s.relay.requests, func(r *sendRequest) bool { return len(r.p.send.For(to)) > 0 })
 }
 
 // onTheWay says if the owner approved already what r names, and the gateway did

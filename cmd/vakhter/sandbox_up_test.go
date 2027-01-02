@@ -99,8 +99,16 @@ func TestUpInTheSandboxDoesItAllWithOneTouch(t *testing.T) {
 	for _, name := range []string{"one", "two", "three"} {
 		waitFor(t, name+" has all of it", ready(name))
 	}
-	if out := b.run("one", "up"); !strings.Contains(out, "nothing waits") {
+	// The sandbox has a short certificate and a program of no commit, and up says
+	// so. Each gateway must have nothing else.
+	out = b.run("one", "up")
+	if strings.Contains(out, "nothing waits") || strings.Count(out, "the rest is up to date (policy version 1, no gateway CA waits, secrets in sync") != 3 {
 		t.Errorf("the second run:\n%s", out)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, ": ") && strings.Count(line, ";") != 2 || strings.Contains(line, "request") {
+			t.Errorf("something else waits: %s", line)
+		}
 	}
 
 	// A server that restarted has no secret any more.

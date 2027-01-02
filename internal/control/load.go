@@ -135,12 +135,12 @@ func (s *Server) loadApproval(a LoadArgs) (prepared, error) {
 	if err := s.mayTakeOwnerValues(a.Values); err != nil {
 		return prepared{}, err
 	}
-	plan, covered, err := planValues(ws, a.Values, a.Refresh)
+	plan, covered, err := planValues(v.approved, ws, a.Values, a.Refresh)
 	if err != nil {
 		return prepared{}, err
 	}
 	if len(covered) == 0 {
-		return immediate(func(*call) (any, error) { return LoadResult{Loaded: map[string]int{}}, nil })
+		return immediate(func(*call) (any, error) { return LoadResult{Loaded: map[string]int{}, Failed: plan.rejected}, nil })
 	}
 
 	read := s.cfg.Now() // not the time of the approval, which can be later
@@ -167,7 +167,7 @@ func (s *Server) loadApproval(a LoadArgs) (prepared, error) {
 		s.noteLoad(plan.given, read)
 		s.wakeDeliver() // a send can wait for what came
 
-		res := LoadResult{Loaded: map[string]int{}, Failed: plan.rereadFailed}
+		res := LoadResult{Loaded: map[string]int{}}
 		for id, source := range covered {
 			if _, ok := state.Vault[id]; ok {
 				res.Loaded[source]++
@@ -177,12 +177,7 @@ func (s *Server) loadApproval(a LoadArgs) (prepared, error) {
 		for id := range covered {
 			coveredNames[id.String()] = true
 		}
-		for _, line := range next.notLoaded {
-			if name, _, _ := strings.Cut(line, " ("); coveredNames[name] {
-				res.Failed = append(res.Failed, line)
-			}
-		}
-		sort.Strings(res.Failed)
+		res.Failed = next.notLoadedOf(coveredNames, slices.Concat(plan.rejected, plan.rereadFailed))
 		loaded := 0
 		for _, n := range res.Loaded {
 			loaded += n
@@ -210,9 +205,11 @@ func (s *Server) mayTakeOwnerValues(values []LoadValue) error {
 // planValues matches the owner's values to the wants. A want of a source that
 // the gateway reads is covered with no value, and is read again with refresh.
 // A want of a source that the owner reads is covered only by a value. A value
-// that no want asks for is refused, and so is an empty one. covered maps each
-// covered secret to the name of its source.
-func planValues(ws []want, values []LoadValue, refresh bool) (*load, map[secrets.ID]string, error) {
+// that no want asks for is refused, and so is an empty one. One that p cannot
+// use covers nothing: load.rejected names its secret, so the owner hears it
+// before an approval, and a good value that the gateway holds stays. covered maps
+// each covered secret to the name of its source.
+func planValues(p policy.Policy, ws []want, values []LoadValue, refresh bool) (*load, map[secrets.ID]string, error) {
 	type place struct {
 		source string
 		ref    secrets.Reference
@@ -228,20 +225,24 @@ func planValues(ws []want, values []LoadValue, refresh bool) (*load, map[secrets
 	covered := map[secrets.ID]string{}
 	used := map[place]bool{}
 	for _, w := range ws {
-		p := place{w.loc.Source.Name, w.loc.Reference}
+		at := place{w.loc.Source.Name, w.loc.Reference}
 		switch {
 		case w.loc.Source.ReadBy != secrets.ByOwner:
 			covered[w.id] = w.loc.Source.Name
 			plan.reread[w.id] = refresh
-		case given[p] != "":
+		case given[at] != "":
+			used[at] = true
+			if err := usable(p, w.id, given[at]); err != nil {
+				plan.rejected = append(plan.rejected, fmt.Sprintf("%s (%s): %v", w.id, w.loc, err))
+				continue
+			}
 			covered[w.id] = w.loc.Source.Name
-			plan.given[w.id] = secrets.NewSecret(given[p])
-			used[p] = true
+			plan.given[w.id] = secrets.NewSecret(given[at])
 		}
 	}
-	for p := range given {
-		if !used[p] {
-			return nil, nil, fmt.Errorf("refused: the gateway does not need a value for %s in source %s", p.ref, p.source)
+	for at := range given {
+		if !used[at] {
+			return nil, nil, fmt.Errorf("refused: the gateway does not need a value for %s in source %s", at.ref, at.source)
 		}
 	}
 	return plan, covered, nil

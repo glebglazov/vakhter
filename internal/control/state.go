@@ -172,6 +172,9 @@ type load struct {
 	// value, and its line goes to rereadFailed.
 	reread       map[secrets.ID]bool
 	rereadFailed []string
+	// rejected has a line for each value of the owner that the policy cannot
+	// use. given has none of them.
+	rejected []string
 	// newCA is a gateway CA made for this change, in memory. The build uses
 	// it in place of the CA on disk, and settle writes it to disk only when
 	// the build works. oldCA is then the CA that it replaced.
@@ -398,23 +401,14 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 		}
 		maps.Copy(vault, loaded)
 	}
-	// A seed that gives no code would fail each call for keys, and a private
-	// key that does not parse or is not the key of its public_key would fail
-	// each signature, so each is named now, as a secret that did not load.
-	// The error never holds the seed or the key.
+	// A value that the policy cannot use is named now, as a secret that did not
+	// load, and not at the first call.
 	for id, loc := range granted {
 		held, ok := vault[id]
 		if !ok {
 			continue
 		}
-		var err error
-		t, _ := running.Tool(id.Tool)
-		if id.Part == secrets.MFASeed && t.Kind == policy.ToolAWS {
-			_, err = totp.Parse(held.Value())
-		} else if t.Kind == policy.ToolSSH {
-			_, err = t.SSH[id.Name].Signer(held.Value())
-		}
-		if err != nil {
+		if err := usable(running, id, held.Value()); err != nil {
 			delete(vault, id)
 			line := fmt.Sprintf("%s (%s): %v", id, loc, err)
 			failed = append(failed, line)
@@ -425,6 +419,36 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 	v.notLoaded = failed
 	v.notLoadedSources = bySource
 	return proxy.State{Policy: running, Vault: vault, CA: ca}, nil
+}
+
+// usable says why the policy cannot use value for the secret id: a seed that
+// gives no code would fail each call for keys, and a private key that does not
+// parse or is not the key of its public_key would fail each signature. The
+// error never holds the value. It tells nobody more than the policy does, so a
+// caller with no proof can hear it: the public_key is public.
+func usable(p policy.Policy, id secrets.ID, value string) error {
+	t, _ := p.Tool(id.Tool)
+	var err error
+	if id.Part == secrets.MFASeed && t.Kind == policy.ToolAWS {
+		_, err = totp.Parse(value)
+	} else if t.Kind == policy.ToolSSH {
+		_, err = t.SSH[id.Name].Signer(value)
+	}
+	return err
+}
+
+// notLoadedOf adds to lines what v says about the secrets in names. A secret
+// that lines tell about already gets no second line.
+func (v *view) notLoadedOf(names map[string]bool, lines []string) []string {
+	nameOf := func(line string) string { name, _, _ := strings.Cut(line, " ("); return name }
+	out := slices.Clone(lines)
+	for _, line := range v.notLoaded {
+		if n := nameOf(line); names[n] && !slices.ContainsFunc(lines, func(l string) bool { return nameOf(l) == n }) {
+			out = append(out, line)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // commit makes state and v what the gateway runs. The caller holds s.mu.

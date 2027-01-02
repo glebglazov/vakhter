@@ -422,8 +422,14 @@ vakhter up
 4. Each computer gets its parts. One that is off gets the policy and the new
    vakhter when it is back, and the secrets when that is in 24 hours.
 
-When nothing waits, it asks for no approval. When something failed, run it again:
-it asks only for what is left.
+It says `nothing waits` only when each computer answered and all of them are up to
+date. Else it names what is open: a computer that is off, a request on your phone,
+a secret that is missing, a policy change that waits. When something failed, run it
+again: it asks only for what is left.
+
+It tests each secret before you approve, as far as the policy lets it: an SSH key
+must be the key of its `public_key`, and an MFA seed must give a code. It names one
+that is wrong, sends it to no computer, and keeps the good one that it has.
 
 After you changed a secret in 1Password, read each one again and send it:
 

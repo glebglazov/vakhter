@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -390,7 +391,7 @@ func (s *Server) policyApproval(values []LoadValue, refresh bool) (prepared, err
 	if err := s.mayTakeOwnerValues(values); err != nil {
 		return prepared{}, err
 	}
-	plan, covered, err := planValues(ws, values, false)
+	plan, covered, err := planValues(v.staged, ws, values, false)
 	if err != nil {
 		return prepared{}, fmt.Errorf("%w; the staged policy changed since secrets.needs, run policy approve again", err)
 	}
@@ -443,6 +444,13 @@ func (s *Server) policyApproval(values []LoadValue, refresh bool) (prepared, err
 				return nil, err
 			}
 		}
+		tried := map[string]bool{} // what this gateway must hold after it
+		for id := range covered {
+			tried[id.String()] = true
+		}
+		for id := range s.cur.Vault {
+			tried[id.String()] = true
+		}
 		// What was staged after the prepare step waits as it did before.
 		_, changes, err := s.settle(c.ctx, captured, now.stagedFiles, sharedFiles, plan)
 		if err != nil {
@@ -463,12 +471,15 @@ func (s *Server) policyApproval(values []LoadValue, refresh bool) (prepared, err
 			res.Version = next.newest().Version
 			c.entry.Reason = fmt.Sprintf("policy version %d", res.Version)
 		}
-		if len(covered) > 0 {
-			res.Loaded = countBySource(covered)
+		res.Failed = s.view.Load().notLoadedOf(tried, plan.rejected)
+		loaded := maps.Clone(covered)
+		maps.DeleteFunc(loaded, func(id secrets.ID, _ string) bool { _, ok := s.cur.Vault[id]; return !ok })
+		if len(loaded) > 0 {
+			res.Loaded = countBySource(loaded)
 			if c.entry.Reason != "" {
 				c.entry.Reason += ", "
 			}
-			c.entry.Reason += "loaded " + describeCounts(len(covered), res.Loaded)
+			c.entry.Reason += "loaded " + describeCounts(len(loaded), res.Loaded)
 		}
 		return res, nil
 	}}, nil

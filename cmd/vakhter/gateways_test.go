@@ -63,6 +63,8 @@ func TestCompareGateways(t *testing.T) {
 				"secrets differ from mac: run vakhter secrets load --refresh and vakhter secrets sync on one of the two;",
 				"secrets differ from laptop: run vakhter secrets load --refresh and vakhter secrets sync on one of the two;",
 				"secrets differ from mac: run vakhter secrets load --refresh and vakhter secrets sync on mac;"}},
+		{"requests on the phone", []control.GatewayState{with(func(g *control.GatewayState) { g.Requests = 1 }), with(func(g *control.GatewayState) { g.Requests = 2 })}, newer,
+			[]string{"1 request waits for your approval", "2 requests wait for your approval"}},
 		{"many wrong codes", []control.GatewayState{good, with(func(g *control.GatewayState) { g.CompareWarnings = 1 })}, newer,
 			[]string{"up to date", "somebody may guess secrets there: run vakhter status there"}},
 		{"a policy that waits", []control.GatewayState{good, with(func(g *control.GatewayState) { g.PolicyWaits = true })}, newer,
@@ -89,8 +91,8 @@ func TestCompareGateways(t *testing.T) {
 	} {
 		got := compareGateways(c.states, c.cli, now)
 		for i, want := range c.want {
-			if !strings.HasPrefix(got[i], want) {
-				t.Errorf("%s, gateway %d: %q, want %q", c.name, i, got[i], want)
+			if !strings.HasPrefix(got[i].text, want) || got[i].fine != (strings.HasPrefix(want, "up to date")) {
+				t.Errorf("%s, gateway %d: %q, want %q", c.name, i, got[i].text, want)
 			}
 		}
 	}
