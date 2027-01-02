@@ -16,6 +16,18 @@ struct ReachLabel: View {
     }
 }
 
+extension Model.Reach {
+    /// Why this app cannot use the answer of the computer.
+    var why: String? {
+        switch self {
+        case .connecting, .online: nil
+        case .refused: "It does not know this device. Run “sudo vakhter reset” there and scan the code again. If each computer says this, another device took this one off."
+        case .failed(let why): why
+        case .split: "Two devices changed the list at the same time."
+        }
+    }
+}
+
 /// If a computer that answers is up to date.
 struct StatusLabel: View {
     let status: Model.Status
@@ -34,7 +46,27 @@ struct StatusLabel: View {
     }
 }
 
-/// Why a computer is not up to date, and what to do.
+/// One line of the details of a computer, with its mark.
+struct FactRow: View {
+    let fact: ComputerFact
+
+    var body: some View {
+        LabeledContent {
+            Text(verbatim: fact.value)
+        } label: {
+            Label { Text(fact.name) } icon: {
+                switch fact.mark {
+                case .upToDate?: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).accessibilityLabel("Up to date")
+                case .needsYou?: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityLabel("Needs you")
+                case .updating?: Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.secondary).accessibilityLabel("Updating")
+                case nil: Image(systemName: "questionmark.circle").foregroundStyle(.secondary).accessibilityLabel("Not known now")
+                }
+            }
+        }
+    }
+}
+
+/// Why a computer is not up to date, in one line.
 struct StatusNote: View {
     let status: Model.Status
 
@@ -43,9 +75,7 @@ struct StatusNote: View {
         case .checking: EmptyView()
         case .unknown(let why): Text(why).font(.footnote).foregroundStyle(.secondary)
         case .known(let s):
-            ForEach(s.findings, id: \.self) { f in
-                Text(verbatim: f.text).font(.footnote).foregroundStyle(f.settles ? .secondary : .primary).textSelection(.enabled)
-            }
+            if let line = s.summary { Text(verbatim: line).font(.footnote).foregroundStyle(s.kind == .needsYou ? .primary : .secondary) }
         }
     }
 }

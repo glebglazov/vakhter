@@ -19,6 +19,44 @@ import Testing
         }
     }
 
+    @Test func theListHasOneLineForAComputer() throws {
+        func line(_ name: String, _ i: Int = 1) throws -> String? {
+            let all: [Example] = try examples("../status/computers.json"), e = try #require(all.first { $0.name == name })
+            return ComputerStatus.compare(e.computers, names: e.computers.map(\.state.name), now: try Date(e.now, strategy: .iso8601))[i].summary
+        }
+        #expect(try line("all is well") == nil)
+        #expect(try line("a request that waits") == "1 request waits for your approval.")
+        #expect(try line("certificates", 0) == "2 things need you.")
+        #expect(try line("what needs you wins over what settles")?.contains("on its way") == false)
+    }
+
+    @Test func aCommandToCopyIsTheOneInTheText() throws {
+        let all: [Example] = try examples("../status/computers.json")
+        let findings = try all.flatMap { e in try ComputerStatus.compare(e.computers, names: e.computers.map(\.state.name), now: Date(e.now, strategy: .iso8601)).flatMap(\.findings) }
+        #expect(findings.contains { $0.command != nil })
+        for f in findings where f.command != nil { #expect(f.text.contains("Run “\(f.command!)”")) }
+    }
+
+    @Test func theDetailsNameOnlyAComputerOfTheOwner() throws {
+        let fine = try #require(try (examples("../status/computers.json") as [Example]).first).computers[1]
+        func secrets(_ names: [String]) -> String? { fine.facts(names: names, status: nil).first { $0.name == "Secrets" }?.value }
+        #expect(secrets(["laptop", "server"]) == "all loaded, the same as on laptop")
+        #expect(secrets(["server"]) == "all loaded")
+    }
+
+    /// Each finding but a request marks a line, so no line is green next to its own problem.
+    @Test func theDetailsMarkTheLineThatIsWrong() throws {
+        for e in try examples("../status/computers.json") as [Example] {
+            let names = e.computers.map(\.state.name)
+            for (c, status) in zip(e.computers, ComputerStatus.compare(e.computers, names: names, now: try Date(e.now, strategy: .iso8601))) {
+                let wrong = Set(c.facts(names: names, status: status).filter { $0.mark != .upToDate }.map(\.name))
+                #expect(wrong == Set(status.findings.compactMap { $0.part?.rawValue }), "\(e.name)")
+                #expect(status.findings.allSatisfy { $0.part != nil || $0.text.contains("your approval") }, "\(e.name)")
+                #expect(c.facts(names: names, status: nil).allSatisfy { $0.mark == nil })
+            }
+        }
+    }
+
     @Test func aComputerIsBehindTheVersionsOfThisDevice() throws {
         let fine = try #require(try (examples("../status/computers.json") as [Example]).first).computers, names = fine.map(\.state.name)
         #expect(ComputerStatus.compare(fine, names: names, roster: 3, policy: 5).map(\.word) == ["up to date", "up to date"])

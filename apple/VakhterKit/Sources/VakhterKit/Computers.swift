@@ -74,6 +74,35 @@ public struct ComputerState: Decodable, Sendable {
     }
 }
 
+/// One part of a computer in its details. `mark` is how it is next to the others; nil: nobody knows now.
+public struct ComputerFact: Hashable, Sendable {
+    public let name, value: String
+    public let mark: ComputerStatus.Kind?
+}
+
+extension ComputerState {
+    /// What the computer runs and holds. `names` is each computer on the list: another
+    /// name is not shown. `status` is nil for an old answer, which gets no marks.
+    public func facts(names: [String], status: ComputerStatus?) -> [ComputerFact] {
+        func fact(_ part: Finding.Part, _ value: String) -> ComputerFact {
+            ComputerFact(name: part.rawValue, value: value, mark: status.map { s in ComputerStatus(s.findings.filter { $0.part == part }).kind })
+        }
+        let commit = state.program.commit.flatMap { $0.wholeMatch(of: /[0-9a-f]{7,64}/) == nil ? nil : String($0.prefix(7)) }
+        let day = state.program.time.flatMap(when).map { " of \($0.formatted(date: .abbreviated, time: .omitted))" } ?? ""
+        let missing = notLoaded?.count ?? 0
+        var secrets = missing == 0 ? "all loaded" : "\(missing) not loaded"
+        if let from = state.secretsFrom, names.contains(from) {
+            let compare = switch state.secretsSame { case true?: ", the same as on \(from)"; case false?: ", not the same as on \(from)"; case nil: ", not compared" }
+            secrets += compare
+        }
+        let ends = state.pageCertEnds.flatMap(when).map { "until \($0.formatted(date: .abbreviated, time: .omitted))" }
+        return [
+            fact(.program, commit.map { $0 + day } ?? "not known"), fact(.list, "version \(state.roster)"), fact(.policy, "version \(state.policy)"),
+            fact(.secrets, secrets), fact(.certificates, ends ?? ""),
+        ]
+    }
+}
+
 private func when(_ text: String) -> Date? { try? Date(text, strategy: .iso8601) }
 
 /// The words of a computer, in quotes that they cannot close. Only plain ASCII
@@ -87,6 +116,18 @@ public struct Finding: Hashable, Sendable {
     public let text: String
     /// It ends by itself. The others need the owner.
     public let settles: Bool
+    /// What `text` tells the owner to run, to copy it.
+    public var command: String?
+    /// The line of the details that it is about. nil: none of them.
+    public var part: Part?
+
+    public enum Part: String, Sendable { case program = "Program", list = "List", policy = "Policy", secrets = "Secrets", certificates = "Certificates" }
+
+    public func about(_ part: Part) -> Finding {
+        var out = self
+        out.part = part
+        return out
+    }
 
     public static func needs(_ text: String) -> Finding { Finding(text: text, settles: false) }
     /// Something can stop it on that computer with no word to this app, so it says what to do then.
@@ -99,7 +140,7 @@ public struct Finding: Hashable, Sendable {
     }
 
     fileprivate static func run(_ command: String, _ place: String = "there", because text: String) -> Finding {
-        needs("\(text) Run “\(command)” \(place).")
+        Finding(text: "\(text) Run “\(command)” \(place).", settles: false, command: command)
     }
 }
 
@@ -110,6 +151,13 @@ public struct ComputerStatus: Hashable, Sendable {
     public let findings: [Finding]
 
     public init(_ findings: [Finding]) { self.findings = findings }
+
+    /// The findings in one line, for the list. nil: there is none.
+    public var summary: String? {
+        let needs = findings.filter { !$0.settles }, all = needs.isEmpty ? findings : needs
+        guard all.count > 1 else { return all.first?.text }
+        return needs.isEmpty ? "\(all.count) things are on their way." : "\(all.count) things need you."
+    }
 
     public var kind: Kind { findings.isEmpty ? .upToDate : findings.allSatisfy(\.settles) ? .updating : .needsYou }
 
@@ -123,8 +171,8 @@ public struct ComputerStatus: Hashable, Sendable {
         let rosters = Versions(all.map { ($0.state.roster, $0.state.rosterHash) }, known: roster)
         return all.map { c in
             ComputerStatus(
-                program(c.state, newest: newest, newestRelease: release) + versions(c.state, policies: policies, rosters: rosters) + certificates(c.state)
-                    + secrets(c, among: all, names: names) + approvals(c.state, now: now) + upgrader(c.state))
+                program(c.state, newest: newest, newestRelease: release).map { $0.about(.program) } + versions(c.state, policies: policies, rosters: rosters)
+                    + certificates(c.state).map { $0.about(.certificates) } + secrets(c, among: all, names: names).map { $0.about(.secrets) } + approvals(c.state, now: now) + upgrader(c.state))
         }
     }
 
@@ -156,15 +204,15 @@ public struct ComputerStatus: Hashable, Sendable {
     private static func versions(_ g: ComputerState.Gateway, policies: Versions, rosters: Versions) -> [Finding] {
         var out: [Finding] = []
         if g.policy < policies.newest {
-            out.append(.settling("Policy version \(policies.newest) is on its way. It runs version \(g.policy)."))
+            out.append(.settling("Policy version \(policies.newest) is on its way. It runs version \(g.policy).").about(.policy))
         } else if policies.split {
-            out.append(.needs("Another computer has other policy files with the same version. Repair the policy in this app."))
+            out.append(.needs("Another computer has other policy files with the same version. Repair the policy in this app.").about(.policy))
         }
-        if g.policyLocal ?? false { out.append(.needs("Some policy changes run only there. Stage the files for each computer, and approve them.")) }
+        if g.policyLocal ?? false { out.append(.needs("Some policy changes run only there. Stage the files for each computer, and approve them.").about(.policy)) }
         if g.roster < rosters.newest {
-            out.append(.settling("Version \(rosters.newest) of your list is on its way. It has version \(g.roster)."))
+            out.append(.settling("Version \(rosters.newest) of your list is on its way. It has version \(g.roster).").about(.list))
         } else if rosters.split {
-            out.append(.needs("Another computer has another list with the same version. Repair the list in this app."))
+            out.append(.needs("Another computer has another list with the same version. Repair the list in this app.").about(.list))
         }
         return out
     }
@@ -202,13 +250,13 @@ public struct ComputerStatus: Hashable, Sendable {
 
     private static func approvals(_ g: ComputerState.Gateway, now: Date) -> [Finding] {
         var out: [Finding] = []
-        if g.stagedBroken ?? false { out.append(.run("vakhter policy stage", because: "A policy change was staged there, and its vakhter cannot read it.")) }
-        if g.policyWaits ?? false { out.append(.run("vakhter policy approve", because: "A policy change waits for your approval.")) }
+        if g.stagedBroken ?? false { out.append(.run("vakhter policy stage", because: "A policy change was staged there, and its vakhter cannot read it.").about(.policy)) }
+        if g.policyWaits ?? false { out.append(.run("vakhter policy approve", because: "A policy change waits for your approval.").about(.policy)) }
         if let n = g.requests, n > 0 { out.append(.needs(n == 1 ? "1 request waits for your approval." : "\(n) requests wait for your approval.")) }
         let day: TimeInterval = 24 * 3600
         if let left = g.pageCertEnds.flatMap(when)?.timeIntervalSince(now), left < 14 * day {
             let days = Int(left / day)
-            out.append(.run("sudo vakhter doctor --fix", because: "Its approval certificate " + (left <= 0 ? "ended." : days == 1 ? "ends in 1 day." : "ends in \(days) days.")))
+            out.append(.run("sudo vakhter doctor --fix", because: "Its approval certificate " + (left <= 0 ? "ended." : days == 1 ? "ends in 1 day." : "ends in \(days) days.")).about(.certificates))
         }
         return out
     }
@@ -218,12 +266,12 @@ public struct ComputerStatus: Hashable, Sendable {
         var out: [Finding] = []
         let n = u.release ?? 0, why = u.reason ?? ""
         switch u.outcome {
-        case "went-back": out.append(.says("Release \(n) did not start, so the old version runs again.", why))
-        case "refused": out.append(.says("Release \(n) is not installed.", why))
-        case "installed" where !why.isEmpty: out.append(.says("Release \(n) runs, but a part of it failed.", why))
+        case "went-back": out.append(.says("Release \(n) did not start, so the old version runs again.", why).about(.program))
+        case "refused": out.append(.says("Release \(n) is not installed.", why).about(.program))
+        case "installed" where !why.isEmpty: out.append(.says("Release \(n) runs, but a part of it failed.", why).about(.program))
         default: break // a newer vakhter can have another end
         }
-        if u.roster < g.roster { out.append(Finding(text: "Its upgrader does not have the newest list yet. If this stays, run “sudo vakhter setup” there.", settles: true)) }
+        if u.roster < g.roster { out.append(Finding(text: "Its upgrader does not have the newest list yet. If this stays, run “sudo vakhter setup” there.", settles: true).about(.list)) }
         return out
     }
 }
