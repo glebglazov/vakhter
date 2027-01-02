@@ -144,6 +144,25 @@ func TestUpDoesNotSayThatNothingWaitsWhen(t *testing.T) {
 	}
 }
 
+// A compare of values that differ counts as a wrong code, so up makes one only.
+func TestUpComparesValuesThatDifferOnlyOnce(t *testing.T) {
+	no := false
+	server := computer("server", "")
+	server.SecretsFrom, server.SecretsSame = "mac", &no
+	g := upGateway(t, []control.GatewayState{computer("mac", ""), server}, nil, control.NeedsResult{}, control.UpResult{})
+	fakeOwnerSession(t, nil)
+	out, _, err := runCLI(g.fakeGateway, "up", "--no-release")
+	compared := 0
+	for _, r := range g.asked("gateways") {
+		if strings.Contains(string(r.Args), "true") {
+			compared++
+		}
+	}
+	if err != nil || compared != 1 || !strings.Contains(out, "server: ") || !strings.Contains(out, "secrets differ from mac") {
+		t.Errorf("%v, %d compares\n%s", err, compared, out)
+	}
+}
+
 // Both lack the secret, so they are the same, and the other one needs it too.
 func TestUpCountsWhatAGatewayLacksAlsoWhenItIsTheSame(t *testing.T) {
 	yes := true
@@ -154,6 +173,18 @@ func TestUpCountsWhatAGatewayLacksAlsoWhenItIsTheSame(t *testing.T) {
 	runCLI(g.fakeGateway, "up", "--no-release")
 	if a := g.offered(t); a.Behind["server"] != 1 {
 		t.Errorf("offered %+v", a)
+	}
+}
+
+// One secret that 1Password did not give is one failure, not two.
+func TestUpCountsASecretThatWasNotReadOnce(t *testing.T) {
+	g := upGateway(t, []control.GatewayState{computer("mac", "")}, []string{"+ tool: new"}, twoSources, control.UpResult{
+		Policy: &control.StageResult{Applied: true, Version: 7, Failed: []string{"jira/you (op://Private/jira/token in personal): read by the owner"}},
+	})
+	fakeOwnerSession(t, map[secrets.Reference]bool{"op://Private/jira/token": true})
+	_, errOut, err := runCLI(g.fakeGateway, "up", "--no-release")
+	if err == nil || strings.Contains(err.Error(), "did not load") || !strings.Contains(err.Error(), "1 secrets were not read") || strings.Contains(errOut, "not loaded, and not sent") {
+		t.Errorf("%v\n%s", err, errOut)
 	}
 }
 

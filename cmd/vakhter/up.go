@@ -89,9 +89,9 @@ func (c *cli) up(ctx context.Context, args []string) error {
 		return err
 	}
 	if res.Policy == nil && res.Load == nil && len(res.Sent) == 0 && res.Release == 0 {
-		err = c.tellNoApproval(ctx, f, len(unread) > 0, b != nil)
+		err = c.tellNoApproval(ctx, f, states, len(unread) > 0, b != nil)
 	} else {
-		err = c.tellUp(res)
+		err = c.tellUp(res, unread)
 	}
 	if res.Release > 0 {
 		fmt.Fprintf(c.out, "Release %d is signed. Each computer installs it now:\n", res.Release)
@@ -147,14 +147,22 @@ func (c *cli) readForUp(ctx context.Context, f socketFlags, staged, refresh bool
 
 // tellNoApproval says that nothing waits only when each gateway says so. It asks
 // them again, for the answers from before the reads of 1Password are old.
-func (c *cli) tellNoApproval(ctx context.Context, f socketFlags, unread, looked bool) error {
-	states, err := askSoon[[]control.GatewayState](ctx, c, f, "gateways", control.GatewaysArgs{Secrets: true})
+func (c *cli) tellNoApproval(ctx context.Context, f socketFlags, before []control.GatewayState, unread, looked bool) error {
+	// Each compare of values that differ counts as a wrong code, and many of them
+	// warn the owner. So what differed before is not compared again.
+	differs := slices.ContainsFunc(before, func(g control.GatewayState) bool { return g.SecretsSame != nil && !*g.SecretsSame })
+	states, err := askSoon[[]control.GatewayState](ctx, c, f, "gateways", control.GatewaysArgs{Secrets: !differs})
 	if err != nil {
 		return fmt.Errorf("no approval was asked, but vakhter up cannot say if something waits: %w", err)
 	}
 	status, err := askSoon[control.Status](ctx, c, f, "status", nil)
 	if err != nil {
 		return fmt.Errorf("no approval was asked, but vakhter up cannot say if something waits: %w", err)
+	}
+	for i := range states {
+		if j := slices.IndexFunc(before, func(o control.GatewayState) bool { return o.Name == states[i].Name }); differs && j >= 0 {
+			states[i].SecretsFrom, states[i].SecretsSame = before[j].SecretsFrom, before[j].SecretsSame
+		}
 	}
 	var open []string
 	for i, line := range compareGateways(states, control.ThisProgram(), time.Now()) {
@@ -187,7 +195,7 @@ func (c *cli) tellNoApproval(ctx context.Context, f socketFlags, unread, looked 
 }
 
 // tellUp says what the approval did on this computer, and what goes on.
-func (c *cli) tellUp(res control.UpResult) error {
+func (c *cli) tellUp(res control.UpResult, unread []string) error {
 	var failed []error
 	var rejected []string
 	loaded := map[string]int{}
@@ -203,6 +211,7 @@ func (c *cli) tellUp(res control.UpResult) error {
 	if l := res.Load; l != nil {
 		loaded, rejected = l.Loaded, l.Failed
 	}
+	rejected = notTold(rejected, unread)
 	for _, line := range rejected {
 		fmt.Fprintf(c.errOut, "not loaded, and not sent to another gateway: %s\n", line)
 	}

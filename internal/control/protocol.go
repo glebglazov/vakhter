@@ -440,8 +440,12 @@ type GatewayState struct {
 	PageCertEnds time.Time `json:"page_cert_ends,omitzero"`
 	// Upgrade is what the upgrader of its computer said last. nil: it has none.
 	Upgrade *upgrade.Result `json:"upgrade,omitempty"`
-	Error   string          `json:"error,omitempty"`
-	Old     bool            `json:"old,omitempty"`
+	// Release is the number of the newest release that it has, installed or not.
+	Release uint64 `json:"release,omitempty"`
+	Error   string `json:"error,omitempty"`
+	// Unpaired: the policy has it, and it was never on the roster. Error says so.
+	Unpaired bool `json:"unpaired,omitempty"`
+	Old      bool `json:"old,omitempty"`
 }
 
 // RosterStatus is the roster of the gateway, for status and doctor.

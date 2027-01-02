@@ -38,6 +38,7 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 		if p := g.Program; !p.Modified && (newest.Modified || p.Time.After(newest.Time)) {
 			newest = p
 		}
+		top.Release = max(top.Release, g.Release)
 		top.Policy, top.Roster = max(top.Policy, g.Policy), max(top.Roster, g.Roster)
 	}
 	// Gateways with one version and other content are split: no version is the
@@ -59,6 +60,9 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 	for i, g := range states {
 		if g.Error != "" {
 			out[i].text = "unknown: " + g.Error
+			if g.Unpaired {
+				out[i].text = g.Error
+			}
 			if g.Old {
 				out[i].text = "old program: " + g.Error
 			}
@@ -143,6 +147,12 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 			news = append(news, "the approval certificate "+ends+": run "+doctorFixCommand+" there")
 		}
 		news = append(news, upgraderNews(g)...)
+		switch {
+		case g.Release < top.Release:
+			news = append(news, fmt.Sprintf("release %d is not there yet", top.Release))
+		case g.Upgrade != nil && g.Upgrade.Release < g.Release:
+			news = append(news, fmt.Sprintf("release %d is not installed yet", g.Release))
+		}
 		if g.CAWaits != nil && !*g.CAWaits && !g.RootsWait && !g.CALacks {
 			good = append(good, "no gateway CA waits")
 		}

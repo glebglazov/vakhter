@@ -84,6 +84,9 @@ func (s *Server) gatewayState() GatewayState {
 	out.CompareWarnings = len(s.compareWarnings())
 	out.PageCertEnds = s.pageCertEnds()
 	out.Upgrade = s.lastUpgrade()
+	if r, ok := s.releases.held.Load().chain.Newest(); ok {
+		out.Release = r.Number
+	}
 	return out
 }
 
@@ -206,10 +209,13 @@ func decodeAnswer(body io.Reader, signed *gatewaykey.Signed) error {
 	return nil
 }
 
+const notPaired = "it is not paired with the vakhter app: run sudo vakhter setup there"
+
 var errOldGateway = errors.New("its vakhter is too old to say what it runs")
 
-// prepareGateways gives the state of this gateway, and then of each other one
-// of the roster, in its order.
+// prepareGateways gives the state of this gateway, then of each other one of
+// the roster, in its order, and then each one that only the policy has. That one
+// gets no secret, so it must not stay unseen.
 func prepareGateways(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
 	a, err := decode[GatewaysArgs](args)
 	if err != nil {
@@ -226,15 +232,16 @@ func prepareGateways(s *Server, _ Peer, args json.RawMessage) (prepared, error) 
 			}
 		}
 		var wg sync.WaitGroup
-		if a.Secrets {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				out[0].SecretsFrom, out[0].SecretsSame = s.compareWithSource(c.ctx)
-			}()
+		for _, g := range s.otherGateways() {
+			if !slices.ContainsFunc(out, func(o GatewayState) bool { return o.Name == g.Name }) {
+				out = append(out, GatewayState{Name: g.Name, Unpaired: true, Error: notPaired})
+			}
 		}
 		for i := range out[1:] {
 			g := &out[i+1]
+			if g.Unpaired {
+				continue
+			}
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
@@ -250,6 +257,9 @@ func prepareGateways(s *Server, _ Peer, args json.RawMessage) (prepared, error) 
 				}
 				*g = state
 			}()
+		}
+		if a.Secrets {
+			out[0].SecretsFrom, out[0].SecretsSame = s.compareWithSource(c.ctx)
 		}
 		wg.Wait()
 		return out, nil

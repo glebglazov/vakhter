@@ -44,7 +44,7 @@ func wants(p policy.Policy, held secrets.Vault, names []string, refresh bool) ([
 
 // stagedWants lists the secrets of the staged policy that a policy.approve
 // can take values for: the granted ones of sources that the owner reads, that
-// the gateway does not hold at that reference, or all of them with refresh. It is
+// the gateway does not hold at that reference or cannot use any more, or all of them with refresh. It is
 // sorted by secret. The caller holds s.mu.
 func (s *Server) stagedWants(v *view, refresh bool) []want {
 	running := s.cur.Policy.GrantedLocations()
@@ -53,7 +53,7 @@ func (s *Server) stagedWants(v *view, refresh bool) []want {
 		if loc.Source.ReadBy != secrets.ByOwner {
 			continue
 		}
-		if _, ok := s.cur.Vault[id]; ok && running[id] == loc && !refresh {
+		if held, ok := s.cur.Vault[id]; ok && running[id] == loc && !refresh && usable(v.staged, id, held.Value()) == nil {
 			continue
 		}
 		out = append(out, want{id, loc})

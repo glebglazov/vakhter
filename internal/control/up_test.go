@@ -11,6 +11,7 @@ import (
 	"github.com/glebglazov/vakhter/internal/approval"
 	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/release"
+	"github.com/glebglazov/vakhter/internal/roster"
 	"github.com/glebglazov/vakhter/internal/secrets"
 )
 
@@ -414,5 +415,64 @@ func TestABatchNamesAValueThatThePolicyCannotUse(t *testing.T) {
 	}
 	if v, _ := lead.held(secrets.ID{Tool: "ssh", Name: "a"}); v != good {
 		t.Fatal("the good key is gone")
+	}
+}
+
+// A new public_key for a key that each gateway holds: one touch brings the new one.
+func TestABatchBringsARotatedKey(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA, server)
+	oldPublic, oldKey := sshKeyPair(t, 1)
+	newPublic, newKey := sshKeyPair(t, 2)
+	with := func(public string) string {
+		doc := strings.Replace(p.withBot(), "callers:\n", "  ssh:\n    kind: ssh\n    secrets:\n      a: {source: personal, reference: op://Private/a/private_key, public_key: "+public+", gateways: ["+leadA+", "+server+"]}\ncallers:\n", 1)
+		return strings.Replace(doc, "github/agent: free,", "github/agent: free, ssh/a: free,", 1)
+	}
+	lead := p.rigs[leadA]
+	holds := func(name, want string) func() bool {
+		return func() bool { v, _ := p.rigs[name].held(secrets.ID{Tool: "ssh", Name: "a"}); return v == want }
+	}
+	var before []approval.Signed
+	for i, c := range []struct{ public, key string }{{oldPublic, oldKey}, {newPublic, newKey}} {
+		lead.stage(map[string]string{"all.yaml": with(c.public)})
+		needs := result[NeedsResult](t, lead.open(lead.owner, "secrets.needs", NeedsArgs{Staged: true}))
+		asked := false
+		for _, n := range needs.Sources[0].Needs {
+			asked = asked || n.ID == "ssh/a"
+		}
+		if !asked {
+			t.Fatalf("round %d: the lead does not ask for the key: %+v", i, needs)
+		}
+		s, r := p.offer(leadA, UpArgs{Values: []LoadValue{{Source: "personal", Reference: "op://Private/a/private_key", Value: c.key}}})
+		if r.Batch.Send == nil || !slices.Contains(r.Batch.Send.For(p.keys[server].Public()), "ssh/a") {
+			t.Fatalf("round %d: the send is %+v", i, r.Batch.Send)
+		}
+		a := p.signed(leadA, r)
+		for j := range a.Parts {
+			if a.Parts[j].Signed.Kind == approval.KindPolicy {
+				a.Parts[j].Signed = p.app.version(uint64(i+1), r.Batch.Policy.Files, before...)
+				before = append(before, a.Parts[j].Signed)
+			}
+		}
+		if refused := p.post(leadA, a); refused != "" {
+			t.Fatal(refused)
+		}
+		if res := result[UpResult](t, s); len(res.Policy.Failed) != 0 {
+			t.Fatalf("round %d: %+v", i, res.Policy)
+		}
+		eventually(t, "both have the key", func() bool { return holds(leadA, c.key)() && holds(server, c.key)() })
+	}
+}
+
+// The policy has a gateway that no phone knows. It gets no secret, so the lead
+// must name it.
+func TestAGatewayThatWasNeverPairedIsInTheList(t *testing.T) {
+	p := newTrio(t)
+	p.app.versions = nil
+	p.app.sign(roster.Gateway{Name: leadA, Key: p.keys[leadA].Public()}, roster.Gateway{Name: leadB, Key: p.keys[leadB].Public()})
+	p.up(leadA, leadB)
+	got := gatewaysSeenFrom(t, p.rigs[leadA])
+	if g := got[server]; len(got) != 3 || !g.Unpaired || !strings.Contains(g.Error, "run sudo vakhter setup there") || got[leadB].Error != "" {
+		t.Fatalf("%+v", got)
 	}
 }

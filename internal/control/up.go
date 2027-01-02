@@ -184,7 +184,7 @@ func sourcesOf(values []LoadValue) []string {
 
 // sendAfter is the Send that the gateways need once the rest of the batch ran,
 // with their names. A gateway needs one when the staged policy gives it a
-// secret that it does not have now, when it lacks more secrets than this gateway
+// secret that it does not have now or another public_key for one, when it lacks more secrets than this gateway
 // lacks for it, when it lacks one and its request waits already, and after a refresh.
 // The state of a gateway gives only the number of secrets that it lacks. That
 // number can hide one, and then the gateway asks for it, which makes such a
@@ -233,7 +233,7 @@ func (s *Server) sendAfter(a UpArgs) (*approval.Send, []string, error) {
 				continue
 			}
 			ids = append(ids, id.String())
-			needs = needs || has[id] != loc
+			needs = needs || has[id] != loc || publicKeyOf(v.approved, id) != publicKeyOf(next, id)
 		}
 		slices.Sort(ids)
 		if r := (approval.Receiver{Gateway: g.Key, Secrets: ids}); needs && len(ids) > 0 && (a.Refresh || !s.onTheWay(g.Name, r)) {
@@ -245,6 +245,11 @@ func (s *Server) sendAfter(a UpArgs) (*approval.Send, []string, error) {
 	}
 	send, err := s.newSend(to)
 	return &send, names, err
+}
+
+func publicKeyOf(p policy.Policy, id secrets.ID) string {
+	t, _ := p.Tool(id.Tool)
+	return t.SSH[id.Name].PublicKey
 }
 
 // requestOpen says if a send for the gateway with this key waits for the owner.

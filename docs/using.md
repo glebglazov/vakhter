@@ -423,8 +423,8 @@ vakhter up
    vakhter when it is back, and the secrets when that is in 24 hours.
 
 It says `nothing waits` only when each computer answered and all of them are up to
-date. Else it names what is open: a computer that is off, a request on your phone,
-a secret that is missing, a policy change that waits. When something failed, run it
+date. Else it names what is open: a computer that is off or not paired, a request on your phone,
+a secret that is missing, a policy change or a new vakhter that is not there yet. When something failed, run it
 again: it asks only for what is left.
 
 It tests each secret before you approve, as far as the policy lets it: an SSH key

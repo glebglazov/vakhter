@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/control"
+	"github.com/glebglazov/vakhter/internal/upgrade"
 )
 
 func TestCompareGateways(t *testing.T) {
@@ -86,6 +87,12 @@ func TestCompareGateways(t *testing.T) {
 				"a new gateway CA waits, and calls to its new hosts fail: run vakhter ca trust there; the root of an iPhone or iPad waits: run vakhter ca trust there; the rest is " + upToDate + ")",
 				"old program (commit aaaaaaa of " + old.Time.Local().Format(time.DateTime) + ", the newest is commit bbbbbbb of " + newer.Time.Local().Format(time.DateTime) + "); the rest is up to date (policy version 5, no gateway CA waits)",
 				"old policy (version 4, the newest is 5); the rest is up to date (commit bbbbbbb of " + newer.Time.Local().Format(time.DateTime) + ", secrets in sync with mac)"}},
+		{"a release on its way", []control.GatewayState{
+			with(func(g *control.GatewayState) { g.Release, g.Upgrade = 4, &upgrade.Result{Release: 3, Roster: 3} }),
+			with(func(g *control.GatewayState) { g.Release, g.Upgrade = 3, &upgrade.Result{Release: 3, Roster: 3} }),
+			with(func(g *control.GatewayState) { g.Release, g.Upgrade = 4, &upgrade.Result{Release: 4, Roster: 3} })}, newer,
+			[]string{"release 4 is not installed yet", "release 4 is not there yet", "up to date"}},
+		{"never paired", []control.GatewayState{{Error: "it is not paired", Unpaired: true}}, newer, []string{"it is not paired"}},
 		{"no answer", []control.GatewayState{good, {Error: "no answer in 5s"}, {Error: "too old", Old: true}}, newer,
 			[]string{"up to date", "unknown: no answer in 5s", "old program: too old"}},
 	} {

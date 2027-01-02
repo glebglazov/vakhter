@@ -587,7 +587,7 @@ func (s *Server) leadSync() (SyncResult, error) {
 	for _, name := range s.receivers() {
 		if g, _ := s.gateway(name); !s.rosterNow().Lists(name, g.Key) {
 			// The app signs for no gateway that it does not know.
-			res.Failed = append(res.Failed, name+": it is not paired with the vakhter app: run sudo vakhter setup there")
+			res.Failed = append(res.Failed, name+": "+notPaired)
 			continue
 		}
 		values := s.relayValues(name)
