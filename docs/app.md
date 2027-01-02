@@ -493,12 +493,18 @@ The iPhone and iPad app shows the same under **Computers**:
 | The app says | What it means |
 | --- | --- |
 | Up to date | The line of that computer in `vakhter status` has no problem |
-| Needs you | Something waits for you there. The row says what, and the command to run |
+| Needs you | Something waits for you there. The row says what. With more than one thing, it gives their number |
 | Updating | Something is on its way there, such as a policy version. It normally ends by itself, and the row says what to run when it stays |
 | No answer | The computer is off, or its vakhter is too old to say |
 | Not paired, Split | The list there is not the one of this device. The row says how to repair it |
 
-It names the secrets that are not loaded, and never shows a value. It checks when
+Tap a computer to read each thing that it needs, and to copy the command for it.
+The details also mark its program, list, policy, secrets and certificates, each fine or not,
+and have the buttons that repair its list or policy.
+For a computer that is off, they show its last answer with the time, if it gave one since
+you started the app.
+
+The app names the secrets that are not loaded, and never shows a value. It checks when
 you open the list, and then each minute. It compares the secrets of two computers
 only when you open the list or pull it down. So pull the list down after you
 repaired secrets that differ

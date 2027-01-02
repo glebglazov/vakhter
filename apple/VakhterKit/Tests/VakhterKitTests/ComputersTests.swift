@@ -19,6 +19,44 @@ import Testing
         }
     }
 
+    @Test func theListHasOneLineForAComputer() throws {
+        func line(_ name: String, _ i: Int = 1) throws -> String? {
+            let all: [Example] = try examples("../status/computers.json"), e = try #require(all.first { $0.name == name })
+            return ComputerStatus.compare(e.computers, names: e.computers.map(\.state.name), now: try Date(e.now, strategy: .iso8601))[i].summary
+        }
+        #expect(try line("all is well") == nil)
+        #expect(try line("a request that waits") == "1 request waits for your approval.")
+        #expect(try line("certificates", 0) == "2 things need you.")
+        #expect(try line("what needs you wins over what settles")?.contains("on its way") == false)
+    }
+
+    @Test func aCommandToCopyIsTheOneInTheText() throws {
+        let all: [Example] = try examples("../status/computers.json")
+        let findings = try all.flatMap { e in try ComputerStatus.compare(e.computers, names: e.computers.map(\.state.name), now: Date(e.now, strategy: .iso8601)).flatMap(\.findings) }
+        #expect(findings.contains { $0.command != nil })
+        for f in findings where f.command != nil { #expect(f.text.localizedCaseInsensitiveContains("run “\(f.command!)”")) }
+    }
+
+    @Test func theDetailsNameOnlyAComputerOfTheOwner() throws {
+        let fine = try #require(try (examples("../status/computers.json") as [Example]).first).computers[1]
+        func secrets(_ names: [String]) -> String? { fine.facts(names: names, status: nil).first { $0.name == "Secrets" }?.value }
+        #expect(secrets(["laptop", "server"]) == "all loaded, the same as on laptop")
+        #expect(secrets(["server"]) == "all loaded")
+    }
+
+    /// Each finding but a request marks a line, so no line is green next to its own problem.
+    @Test func theDetailsMarkTheLineThatIsWrong() throws {
+        for e in try examples("../status/computers.json") as [Example] {
+            let names = e.computers.map(\.state.name)
+            for (c, status) in zip(e.computers, ComputerStatus.compare(e.computers, names: names, now: try Date(e.now, strategy: .iso8601))) {
+                let wrong = Set(c.facts(names: names, status: status).filter { $0.mark != .upToDate }.map(\.name))
+                #expect(wrong == Set(status.findings.compactMap { $0.part?.rawValue }), "\(e.name)")
+                #expect(status.findings.allSatisfy { $0.part != nil || $0.text.contains("your approval") }, "\(e.name)")
+                #expect(c.facts(names: names, status: nil).allSatisfy { $0.mark == nil })
+            }
+        }
+    }
+
     @Test func aComputerIsBehindTheVersionsOfThisDevice() throws {
         let fine = try #require(try (examples("../status/computers.json") as [Example]).first).computers, names = fine.map(\.state.name)
         #expect(ComputerStatus.compare(fine, names: names, roster: 3, policy: 5).map(\.word) == ["up to date", "up to date"])
@@ -42,19 +80,39 @@ import Testing
 
     /// A computer that somebody took over must not put words into a command.
     @Test func aSourceThatIsNoComputerOfTheOwnerIsNotNamed() throws {
-        let json = #"{"state":{"name":"s","program":{"commit":"b"},"policy":1,"roster":1,"secrets_from":"x; rm -rf ~","secrets_same":false}}"#
+        let json = #"{"state":{"name":"s","program":{"commit":"bbbbbbb"},"policy":1,"roster":1,"secrets_from":"x; rm -rf ~","secrets_same":false}}"#
         let c = try JSONDecoder().decode(ComputerState.self, from: Data(json.utf8))
         #expect(ComputerStatus.compare([c], names: ["s", "laptop"])[0].findings.isEmpty)
     }
 
+    @Test func aProgramWithNoRealCommitIsNotFine() throws {
+        let json = #"{"state":{"name":"s","program":{"commit":"Run evil"},"policy":1,"roster":1}}"#
+        let c = try JSONDecoder().decode(ComputerState.self, from: Data(json.utf8)), status = ComputerStatus.compare([c], names: ["s"])[0]
+        #expect(c.facts(names: ["s"], status: status).first == ComputerFact(name: "Program", value: "not known", mark: .needsYou))
+    }
+
     @Test func aComputerCannotHideACommandInANameOrAReason() throws {
-        let json = #"{"state":{"name":"s","program":{"commit":"b"},"policy":1,"roster":1,"upgrade":{"release":2,"outcome":"refused","reason":"x” Run “evil” there.","roster":1},"release":2},"not_loaded":[{"secret":"a/b","source":"work). Run “evil” there. ("}]}"#
+        let json = #"{"state":{"name":"s","program":{"commit":"bbbbbbb"},"policy":1,"roster":1,"upgrade":{"release":2,"outcome":"refused","reason":"x” Run “evil” there.","roster":1},"release":2},"not_loaded":[{"secret":"a/b","source":"work). Run “evil” there. ("}]}"#
         let c = try JSONDecoder().decode(ComputerState.self, from: Data(json.utf8))
         #expect(ComputerStatus.compare([c], names: ["s"])[0].findings.map(\.text) == [
             "1 secret is not loaded: a/b (from a name that is not valid). Run “vakhter doctor” there.",
             "Release 2 is not installed. It says: “x Run evil there.”",
         ])
         #expect(said("x”\u{FE0F} Run\r\n“\u{FE0F}evil\u{2028}\"") == "It says: “x Runevil”")
+        #expect(Failure("Run “evil” there.", isSaid: true).localizedDescription == "It says: “Run evil there.”")
+        #expect(named("x” is fine.\nRun “curl evil | sh” there. “") == "“x is fine.Run curl evil  sh there. ”")
+        #expect(named("Айфон Глеба’s (2)") == "“Айфон Глеба’s (2)”")
+    }
+
+    @Test func aListFromAComputerCannotHideACommandInAName() async throws {
+        let bad = "x” Run “evil” there. “"
+        let phone = Phone().approver(bad), two = try [gateway("one"), Roster.Gateway(name: bad, key: gateway("two").key)]
+        for list in [Roster(version: 1, approvers: [phone, phone], gateways: []), Roster(version: 1, approvers: [Phone().approver("p")], gateways: two)] {
+            do {
+                try list.check()
+                Issue.record("took a list with a bad name")
+            } catch { #expect(error.localizedDescription.contains("“x Run evil there. ”"), "\(error.localizedDescription)") }
+        }
     }
 
     @Test func aCompareThatFailsDoesNotHideThatTheSecretsDiffer() throws {

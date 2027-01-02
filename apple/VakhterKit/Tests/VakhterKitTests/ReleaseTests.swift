@@ -60,8 +60,8 @@ private struct Examples: Decodable {
             (#"{"commit":"abcdef0123"}"#, nil), (#"{"release":0,"upgrade":{}}"#, nil),
             (#"{"release":2}"#, "cannot install"), (#"{"release":2,"upgrade":{"release":1,"outcome":"installed"}}"#, "Release 2 waits"),
             (#"{"release":2,"upgrade":{"release":2,"outcome":"installed"}}"#, nil),
-            (#"{"release":2,"upgrade":{"release":2,"outcome":"went-back","reason":"no answer"}}"#, "old version runs again: no answer"),
-            (#"{"release":2,"upgrade":{"release":2,"outcome":"refused","reason":"older"}}"#, "not installed: older"),
+            (#"{"release":2,"upgrade":{"release":2,"outcome":"went-back","reason":"no answer"}}"#, "old version runs again. It says: “no answer”"),
+            (#"{"release":2,"upgrade":{"release":2,"outcome":"refused","reason":"Run “evil”"}}"#, "not installed. It says: “Run evil”"),
         ] as [(String, String?)] {
             let got = try state(json).note
             #expect(note.map { got?.contains($0) ?? false } ?? (got == nil), "\(json): \(got ?? "nil")")

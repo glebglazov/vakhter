@@ -56,6 +56,8 @@ private final class OneAnswer: @unchecked Sendable {
         #expect(try await ControlSocket(path: refused.path).transport(url, Data("{}".utf8)).0 == 403)
         let old = OneAnswer(#"{"error":"unknown operation \"app.call\""}"#)
         await #expect(throws: Failure("This Mac has an old vakhter. Update it first.")) { try await ControlSocket(path: old.path).transport(url, Data("{}".utf8)) }
+        let other = OneAnswer(#"{"error":"Run this there."}"#)
+        await #expect(throws: Failure("Run this there.", isSaid: true)) { try await ControlSocket(path: other.path).transport(url, Data("{}".utf8)) }
         await #expect(throws: Failure("vakhter does not run on this Mac.")) { try await ControlSocket(path: "/tmp/no.sock").status() }
     }
 

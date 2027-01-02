@@ -22,7 +22,7 @@ The app showed "Online" for each computer that answered, also for one that waite
 
 - A gateway that somebody took over can say that it is up to date. The line finds what the owner forgot, and not an attack.
 - After the owner repairs secrets that differ, the line stays until a compare works again after the owner opens the list or pulls it down. A source that is off does not remove it. But with two lead gateways, a good compare with the other one does, as in `vakhter status`.
-- A computer that is off shows "No answer", and never its last state.
+- A computer that is off shows "No answer", and never its last state as the one of now. Its details show the last answer with the time.
 - The app shows the computers on its list. `vakhter status` also names one that only the policy has, because nobody paired it.
 - When all computers have the same old program, each one is up to date, as in `vakhter status`. The app does not ask the internet.
 

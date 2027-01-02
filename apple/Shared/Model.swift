@@ -311,7 +311,8 @@ class Model {
     enum Status {
         case checking
         case known(ComputerStatus)
-        case unknown(String)
+        /// It gives no status. `warning` is what this app sees by itself, so a computer cannot hide it by a refusal to answer.
+        case unknown(String, warning: Finding?)
     }
 
     private struct Checked {
@@ -322,8 +323,8 @@ class Model {
     /// By gateway name; none while the computer does not answer, so an old answer never
     /// shows as a good one.
     private var checked: [String: Checked] = [:]
-    /// By gateway name: the last good answer, for its secrets compare.
-    @ObservationIgnored private var lastStates: [String: ComputerState] = [:]
+    /// By gateway name: the last good answer, also when the computer is off now.
+    private(set) var lastStates: [String: (state: ComputerState, at: Date)] = [:]
 
     /// What is on its way arrives in seconds, so the list asks for it sooner.
     private static func checkEach(_ status: Status?) -> TimeInterval {
@@ -338,18 +339,22 @@ class Model {
             switch checked[g.name]?.state {
             case nil: out[g.name] = .checking
             case .success(let s): known.append((g, s))
-            case .failure(let e): out[g.name] = .unknown(e.localizedDescription)
+            case .failure(let e): out[g.name] = .unknown(e.localizedDescription, warning: policyFinding(g))
             }
         }
         let all = ComputerStatus.compare(
             known.map(\.state), names: book.roster.gateways.map(\.name), roster: book.roster.version, policy: book.policy?.newest.number ?? 0)
         for (k, status) in zip(known, all) {
-            switch policy(of: k.gateway) {
-            case .stray, .failed: out[k.gateway.name] = .known(ComputerStatus([.needs("Its policy does not fit the policy of this device.")] + status.findings))
-            default: out[k.gateway.name] = .known(status)
-            }
+            out[k.gateway.name] = .known(ComputerStatus((policyFinding(k.gateway).map { [$0] } ?? []) + status.findings))
         }
         return out
+    }
+
+    private func policyFinding(_ g: Roster.Gateway) -> Finding? {
+        switch policy(of: g) {
+        case .stray, .failed: .needs("Its policy does not fit the policy of this device.").about(.policy)
+        default: nil
+        }
     }
 
     /// The time of the oldest answer that `statuses` uses.
@@ -412,8 +417,8 @@ class Model {
         do {
             var state = try await client(of: g).state(compare: compare)
             if Task.isCancelled || reach[g.name] != .online { return false }
-            state = state.keepingCompare(of: lastStates[g.name], asked: compare)
-            lastStates[g.name] = state
+            state = state.keepingCompare(of: lastStates[g.name]?.state, asked: compare)
+            lastStates[g.name] = (state, .now)
             checked[g.name] = Checked(state: .success(state), at: .now)
             return true
         } catch {

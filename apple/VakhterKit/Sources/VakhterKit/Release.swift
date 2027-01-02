@@ -149,9 +149,9 @@ public struct ProgramState: Decodable, Hashable, Sendable {
         let done = upgrade.release ?? 0, why = upgrade.reason ?? ""
         if done < release { return "Release \(release) waits to be installed." }
         switch upgrade.outcome {
-        case "installed": return why.isEmpty ? nil : "Release \(done) runs, but a part of it failed: \(why)"
-        case "went-back": return "Release \(done) did not start, so the old version runs again: \(why)"
-        case "refused": return "Release \(done) is not installed: \(why)"
+        case "installed": return why.isEmpty ? nil : "Release \(done) runs, but a part of it failed. \(said(why))"
+        case "went-back": return "Release \(done) did not start, so the old version runs again. \(said(why))"
+        case "refused": return "Release \(done) is not installed. \(said(why))"
         default: return nil // a newer vakhter can have another end
         }
     }

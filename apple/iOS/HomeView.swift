@@ -49,26 +49,30 @@ struct HomeView: View {
             }
             .navigationTitle("vakhter")
             .task(id: model.openTag) { await model.watchOpen() }
-            // The owner opens the list when the app comes back, too.
-            .task(id: phase == .background) { if phase != .background { await model.watchStates() } }
             // Its own task: a change of the list must not cancel the check.
             .refreshable { await Task { await model.checkNow() }.value }
             .toolbar {
                 Button("Add", systemImage: "plus") { sheet = .add }
             }
-            .sheet(item: $sheet) { s in
-                NavigationStack {
-                    switch s {
-                    case .add: AddView()
-                    case .remove(let name, let change):
-                        ChangeView(title: "Take “\(name)” off") { try model.proposal(change) }
-                    case .rename(let a): RenameView(device: a)
-                    case .repair(let other):
-                        ChangeView(title: "Repair the list") { try model.proposal(repairing: other) }
-                    case .repairPolicy(let other):
-                        RepairPolicyView(other: other) { sheet = nil }
-                    case .certificates: CAView()
-                    }
+            .navigationDestination(for: Roster.Gateway.self) { g in
+                ComputerView(gateway: g, reach: reach(g), repairList: { sheet = .repair($0) }, repairPolicy: { sheet = .repairPolicy($0) })
+            }
+        }
+        // On the stack and not on the list, for the details of a computer need them too.
+        // The owner opens the list when the app comes back, too.
+        .task(id: phase == .background) { if phase != .background { await model.watchStates() } }
+        .sheet(item: $sheet) { s in
+            NavigationStack {
+                switch s {
+                case .add: AddView()
+                case .remove(let name, let change):
+                    ChangeView(title: "Take “\(name)” off") { try model.proposal(change) }
+                case .rename(let a): RenameView(device: a)
+                case .repair(let other):
+                    ChangeView(title: "Repair the list") { try model.proposal(repairing: other) }
+                case .repairPolicy(let other):
+                    RepairPolicyView(other: other) { sheet = nil }
+                case .certificates: CAView()
                 }
             }
         }
@@ -99,31 +103,20 @@ struct HomeView: View {
         }
     }
 
-    private func hasFindings(_ s: Model.Status?) -> Bool { if case .known(let s) = s { !s.findings.isEmpty } else { false } }
-
     private var computers: some View {
         let statuses = model.statuses
         return Section {
             ForEach(model.book?.roster.gateways ?? [], id: \.name) { g in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(g.name)
-                        Spacer()
-                        if let status = statuses[g.name] { StatusLabel(status: status) } else { ReachLabel(reach: reach(g)) }
+                NavigationLink(value: g) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(g.name)
+                            Spacer()
+                            if let status = statuses[g.name] { StatusLabel(status: status) } else { ReachLabel(reach: reach(g)) }
+                        }
+                        if let why = reach(g).why { note(why) } else if let status = statuses[g.name] { StatusNote(status: status) }
                     }
-                    switch reach(g) {
-                    case .refused:
-                        note("It does not know this device. Run “sudo vakhter reset” there and scan the code again. If each computer says this, another device took this one off.")
-                    case .failed(let why):
-                        note(why)
-                    case .split(let other):
-                        note("Two devices changed the list at the same time.")
-                        Button("Repair the list") { sheet = .repair(other) }
-                    default:
-                        if let status = statuses[g.name] { StatusNote(status: status) }
-                        ProgramNote(gateway: g, showsNote: !hasFindings(statuses[g.name]))
-                        PolicyNote(gateway: g, showsBehind: false) { sheet = .repairPolicy($0) }
-                    }
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                 }
                 // Not .destructive: the list would take the row away before the approval.
                 .swipeActions {

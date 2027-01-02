@@ -166,7 +166,7 @@ public struct CANeed: Codable, Hashable, Sendable {
     func said(_ roster: Roster) throws -> (key: PublicKey, time: Int64) {
         struct Said: Decodable { let kind: String, gateway: String, key: PublicKey, time: Int64 }
         guard let g = roster.gateways.first(where: { $0.name == gateway })
-        else { throw Failure("“\(gateway)” is not on your list of computers.") }
+        else { throw Failure("\(named(gateway)) is not on your list of computers.") }
         let said = try JSONDecoder().decode(Said.self, from: g.key.open(key))
         guard said.kind == "vakhter/ca-key/1", said.gateway == gateway else { throw Failure("“\(gateway)” did not say this CA key.") }
         return (said.key, said.time)
@@ -209,7 +209,7 @@ public struct CAChange: Hashable, Sendable {
         for n in needs {
             let said = try n.said(roster)
             if let strange = n.hosts.first(where: { !words.contains($0) || !$0.contains(".") || $0.hasPrefix(".") }) {
-                throw Failure("“\(n.gateway)” asks for a CA for “\(strange)”, and that host is not in your policy. Do not go on before you know why.")
+                throw Failure("\(named(n.gateway)) asks for a CA for \(named(strange)), and that host is not in your policy. Do not go on before you know why.")
             }
             guard !n.hosts.isEmpty, all[n.gateway].map({ $0.time < said.time || $0.time == said.time && $0.ca.hosts.count < n.hosts.count }) ?? true
             else { continue }

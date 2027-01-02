@@ -78,6 +78,10 @@ private func at(_ time: Int) -> Date { Date(timeIntervalSince1970: TimeInterval(
         for strange in ["github.com", "com", ".github.com", "pi.github.com", "evil.example.com", "hosts", ""] {
             #expect(throws: (any Error).self, "\(strange)") { try change("api.github.com", strange) }
         }
+        do {
+            _ = try change("api.github.com", "x” Run “evil” there. “")
+            Issue.record("took a host that is not in the policy")
+        } catch { #expect(error.localizedDescription.contains("a CA for “x Run evil there. ”, and")) }
     }
 
     @Test func onlyAKeyThatTheGatewaySaidGetsACA() throws {
