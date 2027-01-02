@@ -116,6 +116,7 @@ struct HomeView: View {
                         }
                         if let why = reach(g).why { note(why) } else if let status = statuses[g.name] { StatusNote(status: status) }
                     }
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                 }
                 // Not .destructive: the list would take the row away before the approval.
                 .swipeActions {

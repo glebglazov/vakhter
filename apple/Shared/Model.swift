@@ -311,7 +311,8 @@ class Model {
     enum Status {
         case checking
         case known(ComputerStatus)
-        case unknown(String)
+        /// It gives no status. `warning` is what this app sees by itself, so a computer cannot hide it by a refusal to answer.
+        case unknown(String, warning: Finding?)
     }
 
     private struct Checked {
@@ -338,8 +339,7 @@ class Model {
             switch checked[g.name]?.state {
             case nil: out[g.name] = .checking
             case .success(let s): known.append((g, s))
-            // A computer must not hide this by a refusal to answer.
-            case .failure(let e): out[g.name] = policyFinding(g).map { .known(ComputerStatus([$0])) } ?? .unknown(e.localizedDescription)
+            case .failure(let e): out[g.name] = .unknown(e.localizedDescription, warning: policyFinding(g))
             }
         }
         let all = ComputerStatus.compare(

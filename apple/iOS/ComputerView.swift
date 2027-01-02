@@ -31,12 +31,16 @@ struct ComputerView: View {
                 if case .split(let other) = reach { Button("Repair the list") { repairList(other) } }
                 switch status {
                 case .known(let s): ForEach(s.findings, id: \.self) { FindingRow(finding: $0) }
-                case .unknown(let why): note(why)
+                case .unknown(let why, let warning):
+                    if let warning { FindingRow(finding: warning) }
+                    note("It gives no status. \(why)")
                 case .checking, nil: EmptyView()
                 }
-                if model.lastStates[gateway.name] == nil { ProgramNote(gateway: gateway) }
-                // What this app knows of the policy of a computer that is off is old.
-                if case .online = reach { PolicyNote(gateway: gateway, showsBehind: false, repair: repairPolicy) }
+                // What this app knows of a computer that is off is old.
+                if case .online = reach {
+                    if model.lastStates[gateway.name] == nil { ProgramNote(gateway: gateway) }
+                    PolicyNote(gateway: gateway, showsBehind: false, repair: repairPolicy)
+                }
             }
             if let last = model.lastStates[gateway.name] {
                 Section {
@@ -53,6 +57,7 @@ struct ComputerView: View {
         .refreshable { await Task { await model.checkNow() }.value }
     }
 
+    /// Only a fresh answer: the rows of an old one get no marks.
     private func known(_ s: Model.Status?) -> ComputerStatus? { if case .known(let s) = s { s } else { nil } }
 
     private func note(_ text: String) -> some View { Text(text).font(.footnote).foregroundStyle(.secondary) }

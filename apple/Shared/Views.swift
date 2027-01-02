@@ -35,15 +35,18 @@ struct StatusLabel: View {
     var body: some View {
         switch status {
         case .checking: ProgressView()
+        case .unknown(_, .some): needsYou
         case .unknown: Label("No answer", systemImage: "questionmark.circle").foregroundStyle(.secondary)
         case .known(let s):
             switch s.kind {
             case .upToDate: Label("Up to date", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-            case .needsYou: Label("Needs you", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            case .needsYou: needsYou
             case .updating: Label("Updating", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.secondary)
             }
         }
     }
+
+    private var needsYou: some View { Label("Needs you", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
 }
 
 /// One line of the details of a computer, with its mark.
@@ -73,7 +76,8 @@ struct StatusNote: View {
     var body: some View {
         switch status {
         case .checking: EmptyView()
-        case .unknown(let why): Text(why).font(.footnote).foregroundStyle(.secondary)
+        case .unknown(let why, let warning):
+            if let warning { Text(verbatim: warning.text).font(.footnote) } else { Text(why).font(.footnote).foregroundStyle(.secondary) }
         case .known(let s):
             if let line = s.summary { Text(verbatim: line).font(.footnote).foregroundStyle(s.kind == .needsYou ? .primary : .secondary) }
         }
