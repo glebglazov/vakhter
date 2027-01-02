@@ -166,7 +166,8 @@ type StageResult struct {
 	Earlier uint64 `json:"earlier,omitempty"`
 	// Loaded counts, by source, the secrets that policy.approve took values for
 	// and that the gateway holds now. Failed has a line for each value that it did
-	// not take, and for each secret that it held and cannot use any more.
+	// not take, for each secret that it held and cannot use any more, and for each
+	// one that it could not read itself.
 	Loaded map[string]int `json:"loaded,omitempty"`
 	Failed []string       `json:"failed,omitempty"`
 	// Version is the policy version that runs; after policy.approve, 0 when the

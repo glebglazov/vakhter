@@ -1,6 +1,8 @@
 package control
 
 import (
+	"context"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -421,11 +423,12 @@ func TestABatchNamesAValueThatThePolicyCannotUse(t *testing.T) {
 // A new public_key for a key that each gateway holds: one touch brings the new one.
 func TestABatchBringsARotatedKey(t *testing.T) {
 	p := newTrio(t)
-	p.up(leadA, server)
+	p.up(leadA, leadB, server)
+	p.load(leadA, "you-token")
 	oldPublic, oldKey := sshKeyPair(t, 1)
 	newPublic, newKey := sshKeyPair(t, 2)
 	with := func(public string) string {
-		doc := strings.Replace(p.withBot(), "callers:\n", "  ssh:\n    kind: ssh\n    secrets:\n      a: {source: personal, reference: op://Private/a/private_key, public_key: "+public+", gateways: ["+leadA+", "+server+"]}\ncallers:\n", 1)
+		doc := strings.Replace(p.withBot(), "callers:\n", "  ssh:\n    kind: ssh\n    secrets:\n      a: {source: personal, reference: op://Private/a/private_key, public_key: "+public+", gateways: ["+leadA+", "+leadB+", "+server+"]}\ncallers:\n", 1)
 		return strings.Replace(doc, "github/agent: free,", "github/agent: free, ssh/a: free,", 1)
 	}
 	lead := p.rigs[leadA]
@@ -443,7 +446,11 @@ func TestABatchBringsARotatedKey(t *testing.T) {
 		if !asked {
 			t.Fatalf("round %d: the lead does not ask for the key: %+v", i, needs)
 		}
-		s, r := p.offer(leadA, UpArgs{Values: []LoadValue{{Source: "personal", Reference: "op://Private/a/private_key", Value: c.key}}})
+		values := []LoadValue{{Source: "personal", Reference: "op://Private/a/private_key", Value: c.key}}
+		if i == 0 {
+			values = append(values, botValue)
+		}
+		s, r := p.offer(leadA, UpArgs{Values: values})
 		if r.Batch.Send == nil || !slices.Contains(r.Batch.Send.For(p.keys[server].Public()), "ssh/a") {
 			t.Fatalf("round %d: the send is %+v", i, r.Batch.Send)
 		}
@@ -460,7 +467,15 @@ func TestABatchBringsARotatedKey(t *testing.T) {
 		if res := result[UpResult](t, s); len(res.Policy.Failed) != 0 {
 			t.Fatalf("round %d: %+v", i, res.Policy)
 		}
-		eventually(t, "both have the key", func() bool { return holds(leadA, c.key)() && holds(server, c.key)() })
+		eventually(t, "each one has the key", func() bool { return holds(leadA, c.key)() && holds(leadB, c.key)() && holds(server, c.key)() })
+		eventually(t, "no request and no secret is open", func() bool {
+			for _, name := range []string{leadA, leadB, server} {
+				if g := p.rigs[name].srv.gatewayState(); g.Requests+g.NotLoaded > 0 || g.Policy != uint64(i+1) {
+					return false
+				}
+			}
+			return true
+		})
 	}
 }
 
@@ -474,5 +489,23 @@ func TestAGatewayThatWasNeverPairedIsInTheList(t *testing.T) {
 	got := gatewaysSeenFrom(t, p.rigs[leadA])
 	if g := got[server]; len(got) != 3 || !g.Unpaired || !strings.Contains(g.Error, "run sudo vakhter setup there") || got[leadB].Error != "" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// A source that the gateway reads itself and that gives no value is told too.
+func TestABatchTellsWhatTheGatewayCouldNotRead(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA)
+	p.load(leadA, "you-token")
+	lead := p.rigs[leadA]
+	lead.srv.cfg.Resolve = func(context.Context, secrets.Location) (string, error) { return "", errors.New("no such item") }
+	doc := strings.Replace(p.withBot(), "      account: {", "      other: {source: work, reference: op://Backend/pd/other, gateways: ["+leadA+"]}\n      account: {", 1)
+	lead.stage(map[string]string{"all.yaml": strings.Replace(doc, "github/agent: free,", "github/agent: free, pagerduty/other: free,", 1)})
+	s, r := p.offer(leadA, UpArgs{Values: []LoadValue{botValue}})
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	if res := result[UpResult](t, s); len(res.Policy.Failed) != 1 || !strings.HasPrefix(res.Policy.Failed[0], "pagerduty/other (") {
+		t.Fatalf("%+v", res.Policy)
 	}
 }

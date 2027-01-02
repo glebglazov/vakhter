@@ -451,6 +451,11 @@ func (s *Server) policyApproval(values []LoadValue, refresh bool) (prepared, err
 		for id := range s.cur.Vault {
 			tried[id.String()] = true
 		}
+		for id, loc := range staged.GrantedLocations() {
+			if loc.Source.ReadBy != secrets.ByOwner { // the build reads it
+				tried[id.String()] = true
+			}
+		}
 		// What was staged after the prepare step waits as it did before.
 		_, changes, err := s.settle(c.ctx, captured, now.stagedFiles, sharedFiles, plan)
 		if err != nil {

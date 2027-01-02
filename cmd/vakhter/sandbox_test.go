@@ -117,7 +117,7 @@ type sandboxBox struct {
 func startSandbox(t *testing.T, args ...string) *sandboxBox {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "vakhter-sandbox")
-	if out, err := exec.Command("go", "build", "-tags", "sandbox", "-o", bin, ".").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-buildvcs=false", "-tags", "sandbox", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	b := &sandboxBox{t: t, proc: exec.Command(bin, append([]string{"sandbox"}, args...)...), out: &syncBuf{}}

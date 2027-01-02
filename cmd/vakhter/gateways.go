@@ -148,7 +148,7 @@ func compareGateways(states []control.GatewayState, cli control.Program, now tim
 		}
 		news = append(news, upgraderNews(g)...)
 		switch {
-		case g.Release < top.Release:
+		case g.Release < top.Release && (g.Upgrade == nil || g.Upgrade.Release < top.Release):
 			news = append(news, fmt.Sprintf("release %d is not there yet", top.Release))
 		case g.Upgrade != nil && g.Upgrade.Release < g.Release:
 			news = append(news, fmt.Sprintf("release %d is not installed yet", g.Release))
