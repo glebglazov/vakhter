@@ -49,6 +49,7 @@ func prepareUpOffer(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
 	var res UpResult
 	offer := approve.BatchOffer{ID: id}
 	var parts []batchPart // in the order in which they run
+	var wrong []string    // values that no part has, so no other text names them
 	staged := s.view.Load().hasStaged()
 	switch {
 	case staged:
@@ -75,7 +76,7 @@ func prepareUpOffer(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
 				return prepared{}, err
 			}
 			done := out.(LoadResult)
-			res.Load = &done
+			res.Load, wrong = &done, leftOut(done.Failed, nil)
 			break
 		}
 		offer.Load = prep.text
@@ -126,7 +127,7 @@ func prepareUpOffer(s *Server, _ Peer, args json.RawMessage) (prepared, error) {
 	if len(parts) == 0 {
 		return immediate(func(*call) (any, error) { return res, nil })
 	}
-	return prepared{text: batchText(offer, parts), batch: &offer, parts: parts, run: func(c *call) (any, error) {
+	return prepared{text: batchText(offer, wrong, parts), batch: &offer, parts: parts, run: func(c *call) (any, error) {
 		var done []string
 		for _, p := range parts {
 			if err := s.runPart(c, p); err != nil {
@@ -162,12 +163,15 @@ func (s *Server) runPart(c *call, p batchPart) error {
 }
 
 // batchText is the batch in words. The first line goes into a notice.
-func batchText(offer approve.BatchOffer, parts []batchPart) string {
+func batchText(offer approve.BatchOffer, wrong []string, parts []batchPart) string {
 	var names []string
 	for _, p := range parts {
 		names = append(names, p.name)
 	}
 	lines := []string{"Approve all that waits: " + strings.Join(names, ", "), "", "Code: " + release.CodeGroups(offer.Code())}
+	if len(wrong) > 0 {
+		lines = append(append(lines, ""), wrong...)
+	}
 	for _, p := range parts {
 		lines = append(lines, "", p.text)
 	}
@@ -260,14 +264,24 @@ func (s *Server) requestOpen(to gatewaykey.PublicKey) bool {
 }
 
 // onTheWay says if the owner approved already what r names, and the gateway did
-// not take it yet. A send that names more does not count: this gateway does not
-// hold the rest any more, so it can never bring that send.
+// not take it yet. A send that names a secret that this gateway lost does not
+// count: a lead brings a send whole, so that one can never arrive.
 func (s *Server) onTheWay(name string, r approval.Receiver) bool {
+	s.mu.Lock()
+	vault := s.cur.Vault
+	s.mu.Unlock()
+	arrives := func(names []string) bool {
+		return !slices.ContainsFunc(names, func(n string) bool {
+			id, err := secrets.ParseID(n)
+			_, held := vault[id]
+			return !slices.Contains(r.Secrets, n) && (err != nil || !held)
+		})
+	}
 	s.rmu.Lock()
 	defer s.rmu.Unlock()
 	return slices.ContainsFunc(s.relay.Approved, func(a *signedSend) bool {
 		_, counts := s.rosterNow().Approver(a.Signed.By)
-		return counts && slices.Contains(a.Left, name) && a.send.Check(s.cfg.Now()) == nil && isSubset(r.Secrets, a.send.For(r.Gateway)) && isSubset(a.send.For(r.Gateway), r.Secrets)
+		return counts && slices.Contains(a.Left, name) && a.send.Check(s.cfg.Now()) == nil && isSubset(r.Secrets, a.send.For(r.Gateway)) && arrives(a.send.For(r.Gateway))
 	})
 }
 

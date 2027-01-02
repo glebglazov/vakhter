@@ -45,9 +45,10 @@ func TestStepsAreThirtySeconds(t *testing.T) {
 func TestParseRefusesWhatAWSDoesNotTakeAndNeverPrintsTheSeed(t *testing.T) {
 	const secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 	for _, c := range []struct{ text, want string }{
-		{"otpauth://totp/x?secret=" + secret + "&algorithm=SHA256", "algorithm=SHA256"},
-		{"otpauth://totp/x?secret=" + secret + "&digits=8", "digits=8"},
-		{"otpauth://totp/x?secret=" + secret + "&period=60", "period=60"},
+		{"otpauth://totp/x?secret=" + secret + "&algorithm=SHA256", "another algorithm than SHA1"},
+		{"otpauth://totp/x?secret=" + secret + "&digits=8", "another digits than 6"},
+		{"otpauth://totp/x?secret=" + secret + "&period=60", "another period than 30"},
+		{"otpauth://totp/x?algorithm=SHA1secret=" + secret, "another algorithm than SHA1"}, // a & is missing
 		{"otpauth://hotp/x?secret=" + secret + "&counter=1", "not of type totp"},
 		{"otpauth://totp/x?issuer=AWS", "no secret"},
 		{"not base32! " + secret, "not base32"},

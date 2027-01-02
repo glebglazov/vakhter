@@ -110,7 +110,7 @@ func prepareSecretsNeeds(s *Server, _ Peer, args json.RawMessage) (prepared, err
 // secrets.load needs a proof. Without it, a process of the owner's user could
 // send values that it made up, for example its own token in place of the
 // owner's, so that the owner's calls reach an account that the process owns.
-// The text names only sources and counts. A value is accepted only for a
+// The text names sources and counts, and each secret with a value that is wrong. A value is accepted only for a
 // reference that secrets.needs lists for a source that the owner reads; the
 // gateway reads the other sources itself. Values go into memory and nowhere
 // else: the audit entry has sources and counts, and the arguments are not
@@ -127,6 +127,7 @@ func (s *Server) loadApproval(a LoadArgs) (prepared, error) {
 	s.mu.Lock()
 	v := s.view.Load()
 	ws, err := wants(v.approved, s.cur.Vault, a.Sources, a.Refresh)
+	keeps := s.keeps(v.approved)
 	s.mu.Unlock()
 	if err != nil {
 		return prepared{}, err
@@ -149,7 +150,7 @@ func (s *Server) loadApproval(a LoadArgs) (prepared, error) {
 	if a.Refresh {
 		verb = "Reload"
 	}
-	text := append([]string{fmt.Sprintf("%s %s.", verb, describeCounts(len(covered), counts))}, leftOut(plan.rejected)...)
+	text := append([]string{fmt.Sprintf("%s %s.", verb, describeCounts(len(covered), counts))}, leftOut(plan.rejected, keeps)...)
 	return prepared{text: strings.Join(text, "\n"), run: func(c *call) (any, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -250,11 +251,53 @@ func planValues(p policy.Policy, ws []want, values []LoadValue, refresh bool) (*
 }
 
 // leftOut is what an approval says about the values that it does not load.
-func leftOut(rejected []string) []string {
+func leftOut(rejected []string, keeps map[string]bool) []string {
 	var out []string
 	for _, line := range rejected {
-		out = append(out, "! not in this approval: "+line)
+		say := "! not in this approval: "
+		if name, _, _ := strings.Cut(line, " ("); keeps[name] {
+			say = "! a wrong value was read, so the one that works stays: "
+		}
+		out = append(out, say+line)
 	}
+	return out
+}
+
+// keeps names the secrets that this gateway holds and that p can use as they
+// are. The caller holds s.mu.
+func (s *Server) keeps(p policy.Policy) map[string]bool {
+	running, out := s.cur.Policy.GrantedLocations(), map[string]bool{}
+	for id, loc := range p.GrantedLocations() {
+		held, ok := s.cur.Vault[id]
+		out[id.String()] = ok && running[id] == loc && usable(p, id, held.Value()) == nil
+	}
+	return out
+}
+
+// stopping is a secret that the running policy grants, and whose value the
+// staged one cannot use.
+type stopping struct {
+	id        secrets.ID
+	source    string
+	readAgain bool // the gateway reads its source itself
+}
+
+// stopsWith lists what stops with the staged policy of v if no new value comes.
+// Another gateway can hold what this one lacks, so a new place or a new
+// public_key counts without a value in vault too.
+func stopsWith(v *view, vault secrets.Vault) []stopping {
+	before := v.approved.GrantedLocations()
+	var out []stopping
+	for id, loc := range v.staged.GrantedLocations() {
+		old, granted := before[id]
+		held, isHeld := vault[id]
+		changed := old != loc || publicKeyOf(v.approved, id) != publicKeyOf(v.staged, id)
+		if !granted || isHeld && old == loc && usable(v.staged, id, held.Value()) == nil || !isHeld && !changed {
+			continue
+		}
+		out = append(out, stopping{id, loc.Source.Name, loc.Source.ReadBy != secrets.ByOwner})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].id.String() < out[j].id.String() })
 	return out
 }
 

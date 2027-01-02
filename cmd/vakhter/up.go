@@ -217,7 +217,7 @@ func (c *cli) tellUp(res control.UpResult, unread []string) error {
 		fmt.Fprintf(c.errOut, "not loaded: %s\n", line)
 	}
 	if len(rejected) > 0 {
-		failed = append(failed, fmt.Errorf("%d secrets did not load, and no other gateway gets them from here: see above. Repair them, then run vakhter up again, or vakhter secrets load SOURCE for a source that the gateway reads itself", len(rejected)))
+		failed = append(failed, fmt.Errorf("%d secrets did not load: see above. Repair them, then run vakhter up again, or vakhter secrets load SOURCE for a source that the gateway reads itself", len(rejected)))
 	}
 	n := 0
 	for _, of := range loaded {

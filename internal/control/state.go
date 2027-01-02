@@ -376,7 +376,11 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 			vault[id] = given
 			continue
 		}
-		if held, ok := s.cur.Vault[id]; ok && oldRefs[id] == loc && !l.reread[id] {
+		held, isHeld := s.cur.Vault[id]
+		isHeld = isHeld && oldRefs[id] == loc
+		works := isHeld && usable(running, id, held.Value()) == nil
+		// Only a source that the gateway reads can give a better one here.
+		if isHeld && !l.reread[id] && (works || loc.Source.ReadBy == secrets.ByOwner) {
 			vault[id] = held
 			continue
 		}
@@ -387,9 +391,14 @@ func (s *Server) build(ctx context.Context, v *view, l *load) (proxy.State, erro
 			continue
 		}
 		loaded, err := secrets.Load(ctx, map[secrets.ID]secrets.Location{id: loc}, s.cfg.Resolve)
+		line := ""
 		if err != nil {
-			line := strings.TrimPrefix(err.Error(), "secrets did not resolve:\n  ")
-			if held, ok := s.cur.Vault[id]; ok && oldRefs[id] == loc {
+			line = strings.TrimPrefix(err.Error(), "secrets did not resolve:\n  ")
+		} else if err = usable(running, id, loaded[id].Value()); err != nil {
+			line = fmt.Sprintf("%s (%s): %v", id, loc, err)
+		}
+		if err != nil {
+			if works {
 				// A read again that fails leaves the value that works.
 				vault[id] = held
 				l.rereadFailed = append(l.rereadFailed, line)

@@ -30,6 +30,13 @@ func (p *trio) withBot() string {
 	return doc
 }
 
+// withKey is withBot with the SSH key ssh/a, for each gateway.
+func (p *trio) withKey(public, source string) string {
+	all := strings.Join([]string{leadA, leadB, server}, ", ")
+	doc := strings.Replace(p.withBot(), "callers:\n", "  ssh:\n    kind: ssh\n    secrets:\n      a: {source: "+source+", reference: op://Private/a/private_key, public_key: "+public+", gateways: ["+all+"]}\ncallers:\n", 1)
+	return strings.Replace(doc, "github/agent: free,", "github/agent: free, ssh/a: free,", 1)
+}
+
 var botValue = LoadValue{Source: "personal", Reference: "op://Private/github-bot/token", Value: "bot-token"}
 
 // offer runs up.offer on a lead and gives the batch that the phone sees.
@@ -383,7 +390,7 @@ func TestABatchNamesAValueThatThePolicyCannotUse(t *testing.T) {
 	}
 
 	s, r := p.offer(leadA, UpArgs{Values: []LoadValue{botValue, key(wrong)}})
-	if here := strings.Join(r.Batch.Policy.Here, "\n"); !strings.Contains(here, "! not in this approval: ssh/a (") || strings.Contains(here, "works now") {
+	if here := strings.Join(r.Batch.Policy.Here, "\n"); !strings.Contains(here, "! not in this approval: ssh/a (") || strings.Contains(here, "stops") {
 		t.Fatalf("the approval says\n%s", here)
 	}
 	if got := r.Batch.Send.For(p.keys[server].Public()); !slices.Equal(got, []string{"github/agent", "github/bot", "github/you"}) {
@@ -415,7 +422,7 @@ func TestABatchNamesAValueThatThePolicyCannotUse(t *testing.T) {
 	// A refresh that reads a wrong key keeps the good one, and tells it.
 	values := []LoadValue{ownerValues[0], ownerValues[1], botValue, key(wrong)}
 	s, r = p.offer(leadA, UpArgs{Values: values, Refresh: true})
-	if !strings.Contains(r.Batch.Load, "\n! not in this approval: ssh/a (") {
+	if !strings.Contains(r.Batch.Load, "\n! a wrong value was read, so the one that works stays: ssh/a (") {
 		t.Fatalf("the approval says %q", r.Batch.Load)
 	}
 	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
@@ -542,7 +549,7 @@ func TestABatchSaysThatAKeyStops(t *testing.T) {
 	}
 	result[UpResult](t, s)
 	lead.stage(with(newPublic))
-	const stops = "! ssh/a works now and stops when you approve this"
+	const stops = "! ssh/a stops when you approve this, on each computer"
 	for name, c := range map[string]struct {
 		values []LoadValue
 		stops  bool
@@ -578,4 +585,132 @@ func TestABatchReplacesASendThatCannotArrive(t *testing.T) {
 		v, _ := p.rigs[server].held(secrets.ID{Tool: "github", Name: "agent"})
 		return v == ownerValues[0].Value
 	})
+}
+
+// Only another gateway holds the key that the new policy cannot use.
+func TestABatchSaysThatAKeyOfAnotherGatewayStops(t *testing.T) {
+	p := newTrio(t)
+	oldPublic, _ := sshKeyPair(t, 1)
+	newPublic, _ := sshKeyPair(t, 2)
+	with := func(public string) map[string]string {
+		return map[string]string{"all.yaml": p.withKey(public, "personal")}
+	}
+	p.up(leadA)
+	lead := p.rigs[leadA]
+	lead.stage(with(oldPublic))
+	s, r := p.offer(leadA, UpArgs{})
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	result[UpResult](t, s)
+	lead.stage(with(newPublic))
+	_, r = p.offer(leadA, UpArgs{})
+	if here := strings.Join(r.Batch.Policy.Here, "\n"); !strings.Contains(here, "! ssh/a stops when you approve this") {
+		t.Errorf("the approval says\n%s", here)
+	}
+}
+
+// The gateway reads the source of the key itself, so it takes the new key with
+// the new policy. It says before that the old one goes.
+func TestABatchReadsARotatedKeyAgain(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA)
+	p.load(leadA, "you-token")
+	oldPublic, oldKey := sshKeyPair(t, 1)
+	newPublic, newKey := sshKeyPair(t, 2)
+	lead := p.rigs[leadA]
+	stored := oldKey
+	resolve := lead.srv.cfg.Resolve
+	lead.srv.cfg.Resolve = func(ctx context.Context, at secrets.Location) (string, error) {
+		if at.Reference == "op://Private/a/private_key" {
+			return stored, nil
+		}
+		return resolve(ctx, at)
+	}
+	var before []approval.Signed
+	for i, c := range []struct{ public, key string }{{oldPublic, oldKey}, {newPublic, newKey}} {
+		stored = c.key
+		lead.stage(map[string]string{"all.yaml": p.withKey(c.public, "work")})
+		args := UpArgs{}
+		if i == 0 {
+			args.Values = []LoadValue{botValue}
+		}
+		s, r := p.offer(leadA, args)
+		if here := strings.Join(r.Batch.Policy.Here, "\n"); strings.Contains(here, "! the gateway reads ssh/a again") != (i == 1) {
+			t.Errorf("round %d: the approval says\n%s", i, here)
+		}
+		a := p.signed(leadA, r)
+		for j := range a.Parts {
+			if a.Parts[j].Signed.Kind == approval.KindPolicy {
+				a.Parts[j].Signed = p.app.version(uint64(i+1), r.Batch.Policy.Files, before...)
+				before = append(before, a.Parts[j].Signed)
+			}
+		}
+		if refused := p.post(leadA, a); refused != "" {
+			t.Fatal(refused)
+		}
+		if res := result[UpResult](t, s); len(res.Policy.Failed) != 0 {
+			t.Fatalf("round %d: %+v", i, res.Policy)
+		}
+		if v, _ := lead.held(secrets.ID{Tool: "ssh", Name: "a"}); v != c.key {
+			t.Fatalf("round %d: the gateway does not hold the key of the policy", i)
+		}
+	}
+
+	// A refresh that reads a wrong key keeps the good one.
+	stored = oldKey
+	s := lead.open(lead.owner, "secrets.load", LoadArgs{Sources: []string{"work"}, Refresh: true})
+	ch, key := s.challenge(), p.keys[leadA].Public()
+	signed := p.app.approve.Sign(approval.KindRequest, approval.Request{Gateway: key, Nonce: ch.Nonce, Text: ch.Text})
+	if ans, status := p.app.call(lead.srvURL(p), key, approve.AppApprove, signed); status != 200 || ans.Error != "" {
+		t.Fatalf("approve the load: %d %+v", status, ans)
+	}
+	if res := result[LoadResult](t, s); len(res.Failed) != 1 || !strings.HasPrefix(res.Failed[0], "ssh/a (") {
+		t.Fatalf("%+v", res)
+	}
+	if v, _ := lead.held(secrets.ID{Tool: "ssh", Name: "a"}); v != newKey {
+		t.Fatal("the good key is gone")
+	}
+}
+
+// Nothing but a send waits, and the one value that was read is wrong.
+func TestABatchNamesAWrongValueBesideASend(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA)
+	p.load(leadA, "you-token")
+	public, _ := sshKeyPair(t, 1)
+	_, wrong := sshKeyPair(t, 2)
+	p.rigs[leadA].stage(map[string]string{"all.yaml": p.withKey(public, "personal")})
+	s, r := p.offer(leadA, UpArgs{Values: []LoadValue{botValue}})
+	if refused := p.post(leadA, p.signed(leadA, r)); refused != "" {
+		t.Fatal(refused)
+	}
+	result[UpResult](t, s)
+	p.put(leadA, "") // so the send that is on its way does not cover it
+	lead := p.rigs[leadA]
+	s = lead.open(lead.owner, "up.offer", UpArgs{
+		Values: []LoadValue{{Source: "personal", Reference: "op://Private/a/private_key", Value: wrong}}, Behind: map[string]int{server: 4}})
+	if text := s.challenge().Text; !strings.Contains(text, "\n! not in this approval: ssh/a (") || !strings.Contains(text, "secrets for") {
+		t.Fatalf("the terminal says\n%s", text)
+	}
+}
+
+// The policy took a secret of the send away from the server. The lead still
+// brings that send, so it asks for no other one.
+func TestABatchCountsASendThatNamesMore(t *testing.T) {
+	p := newTrio(t)
+	p.up(leadA)
+	p.load(leadA, "you-token")
+	s, r := p.offer(leadA, UpArgs{Behind: map[string]int{server: 2}})
+	p.post(leadA, p.signed(leadA, r))
+	result[UpResult](t, s)
+	srv := p.rigs[leadA].srv
+	key := p.keys[server].Public()
+	if !srv.onTheWay(server, approval.Receiver{Gateway: key, Secrets: []string{"github/agent"}}) {
+		t.Error("it asks again for a send that arrives")
+	}
+	p.put(leadA, "")
+	if srv.onTheWay(server, approval.Receiver{Gateway: key, Secrets: []string{"github/agent"}}) {
+		t.Error("it waits for a send that cannot arrive")
+	}
 }

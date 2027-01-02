@@ -379,14 +379,11 @@ func (s *Server) policyApproval(values []LoadValue, refresh bool) (prepared, err
 	v := s.view.Load()
 	var ws []want
 	var caHosts []string
-	var stops []secrets.ID // what the gateway holds and the staged policy cannot use
+	var stops []stopping
+	keeps := map[string]bool{}
 	if v.hasStaged() {
 		ws = s.stagedWants(v, refresh)
-		for _, w := range s.stagedWants(v, false) {
-			if _, held := s.cur.Vault[w.id]; held {
-				stops = append(stops, w.id)
-			}
-		}
+		stops, keeps = stopsWith(v, s.cur.Vault), s.keeps(v.staged)
 		caHosts, _ = s.caRenewal(v.staged)
 	}
 	caOld := s.caNow()
@@ -410,11 +407,16 @@ func (s *Server) policyApproval(values []LoadValue, refresh bool) (prepared, err
 	if caHosts != nil {
 		here = append(here, fileDiff(caFile, caOld, caText(madeAfterTheTap, caHosts))...)
 	}
-	here = append(here, leftOut(plan.rejected)...)
-	for _, id := range stops {
-		if _, ok := covered[id]; !ok {
-			here = append(here, fmt.Sprintf("! %s works now and stops when you approve this: the new policy needs another value for it", id))
+	here = append(here, leftOut(plan.rejected, keeps)...)
+	for _, w := range stops {
+		if _, ok := covered[w.id]; ok {
+			continue
 		}
+		line := fmt.Sprintf("! %s stops when you approve this, on each computer that has it: the new policy needs another value for it", w.id)
+		if w.readAgain {
+			line = fmt.Sprintf("! the gateway reads %s again when you approve this, for the new policy needs another value: when %s does not give it, %s stops", w.id, w.source, w.id)
+		}
+		here = append(here, line)
 	}
 	lines := slices.Concat([]string{approvalHeader(s.cfg.Name, policy.HashFiles(captured).Short())}, v.waiting(), here)
 	if v.runsStaged() && !s.appsReady() {

@@ -56,7 +56,8 @@ func Parse(text string) (Key, error) {
 }
 
 // secretOfURI checks the parameters of an otpauth URI and gives its secret.
-// An error names a parameter, never the URI: the URI holds the seed.
+// An error names a parameter, never its value or the URI: with a missing &, the
+// value of any parameter can hold the seed.
 func secretOfURI(text string) (string, error) {
 	u, err := url.Parse(text)
 	if err != nil || u.Scheme != "otpauth" {
@@ -68,7 +69,7 @@ func secretOfURI(text string) (string, error) {
 	q := u.Query()
 	for _, p := range []struct{ name, want string }{{"algorithm", "SHA1"}, {"digits", "6"}, {"period", "30"}} {
 		if got := q.Get(p.name); got != "" && !strings.EqualFold(got, p.want) {
-			return "", fmt.Errorf("the otpauth URI has %s=%s, and AWS takes only %s=%s", p.name, url.QueryEscape(got), p.name, p.want)
+			return "", fmt.Errorf("the otpauth URI has another %s than %s, and AWS takes only that one", p.name, p.want)
 		}
 	}
 	secret := q.Get("secret")

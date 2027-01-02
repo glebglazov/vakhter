@@ -429,10 +429,13 @@ again: it asks only for what is left.
 
 It tests each secret before you approve, as far as the policy lets it: an SSH key
 must be the key of its `public_key`, and an MFA seed must give a code. It names one
-that is wrong in the approval, sends it to no computer, and keeps the good one that
-it has. When the new policy cannot use the value that works now, for example because
-you changed its `public_key`, the approval says that the secret stops. Then do not
-approve: correct the value in 1Password first.
+that is wrong in the terminal before you approve, sends it to no computer, and keeps
+the good one that it has. The app shows it too when you approve a policy change or a
+load, but not when only secrets go to another computer. When the new policy cannot
+use the value that works now, for example because you changed its `public_key`, the
+approval says that the secret stops. Then do not approve: correct the value in
+1Password first. When the gateway reads the source itself, it reads the secret again
+after you approve, and the approval says that.
 
 After you changed a secret in 1Password, read each one again and send it:
 
