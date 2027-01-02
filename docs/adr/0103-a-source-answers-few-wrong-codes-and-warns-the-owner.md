@@ -1,6 +1,8 @@
 # A source answers few wrong codes and warns the owner
 
 > **Changes [ADR 0101](0101-a-receiving-gateway-asks-its-source-if-both-hold-the-same-secrets.md):** the source answers only for all the secrets that it sends to the receiver, and only a few wrong codes.
+>
+> **Changed by [ADR 0106](0106-the-app-shows-if-each-computer-is-up-to-date.md):** the app asks about the secrets too, when the owner opens its list or pulls it down.
 
 A receiver asks its source if both hold the same secrets. Somebody with the gateway key of the receiver, and with none of its secrets, could ask too: for one secret alone, as fast as the network lets them, with no approval. A test found a value of 4 digits in 2.3 seconds. The gateway key is in a file, so a backup of the disk can have it, and owner values are in no file.
 

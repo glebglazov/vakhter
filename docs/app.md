@@ -488,8 +488,23 @@ type. vakhter does not look for a newer one on the internet. The list does not
 show the versions of the apps. It also does not check that macOS trusts the
 gateway CA that runs: run `vakhter doctor` on that Mac for this.
 
-The app shows the version of each computer too, under **Computers**, and says
-when the last release did not start there.
+The iPhone and iPad app shows the same under **Computers**:
+
+| The app says | What it means |
+| --- | --- |
+| Up to date | `vakhter status` finds no problem there |
+| Needs you | Something waits for you there. The row says what, and the command to run |
+| Updating | Something is on its way there, such as a policy version. It ends by itself |
+| No answer | The computer is off, or its vakhter is too old to say |
+
+It names the secrets that are not loaded, and never shows a value. It checks when
+you open the list, and then each minute. It compares the secrets of two computers
+only when you open the list or pull it down. So pull the list down after you
+repaired secrets that differ
+([ADR 0106](adr/0106-the-app-shows-if-each-computer-is-up-to-date.md)).
+
+Each app also shows the version of each computer there. The Mac app says when the
+last release did not start.
 
 To go back to a version before your iPhone signed the gateway CAs, install that
 version. It uses the CA that the computer made itself, which your Mac still

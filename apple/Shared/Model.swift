@@ -160,6 +160,7 @@ class Model {
         BookStore.delete()
         (book, keys, problem, reach, requests) = (nil, nil, nil, [:], [:])
         (policies, brought, changes, accesses, programs, cas) = ([:], [:], [:], [:], [:], [:])
+        (checked, lastStates) = ([:], [:])
     }
 
     /// The keys of this device. A device that is on no roster makes new ones, so
@@ -305,6 +306,96 @@ class Model {
 
     var newestProgram: Int64 { programs.values.compactMap(\.time).max() ?? 0 }
 
+    // MARK: The state of each computer
+
+    enum Status {
+        case checking
+        case known(ComputerStatus)
+        case unknown(String)
+    }
+
+    private struct Checked {
+        let state: Result<ComputerState, any Error>
+        let at: Date
+    }
+
+    /// By gateway name; none while the computer does not answer, so an old answer never
+    /// shows as a good one.
+    private var checked: [String: Checked] = [:]
+    /// By gateway name: the last good answer, for its secrets compare.
+    @ObservationIgnored private var lastStates: [String: ComputerState] = [:]
+
+    /// What is on its way arrives in seconds, so the list asks for it sooner.
+    private static func checkEach(_ status: Status?) -> TimeInterval {
+        if case .known(let s) = status, s.findings.contains(where: \.settles) { 5 } else { 60 }
+    }
+
+    /// How each computer that answers is, next to the others.
+    var statuses: [String: Status] {
+        guard let book else { return [:] }
+        var out: [String: Status] = [:], known: [(gateway: Roster.Gateway, state: ComputerState)] = []
+        for g in online {
+            switch checked[g.name]?.state {
+            case nil: out[g.name] = .checking
+            case .success(let s): known.append((g, s))
+            case .failure(let e): out[g.name] = .unknown(e.localizedDescription)
+            }
+        }
+        let all = ComputerStatus.compare(
+            known.map(\.state), names: book.roster.gateways.map(\.name), roster: book.roster.version, policy: book.policy?.newest.number ?? 0)
+        for (k, status) in zip(known, all) {
+            switch policy(of: k.gateway) {
+            case .stray, .failed: out[k.gateway.name] = .known(ComputerStatus([.needs("Its policy does not fit the policy of this device.")] + status.findings))
+            default: out[k.gateway.name] = .known(status)
+            }
+        }
+        return out
+    }
+
+    /// The time of the oldest answer that `statuses` uses.
+    var checkedAt: Date? { online.compactMap { checked[$0.name]?.at }.min() }
+
+    /// Asks each computer again and again while the list shows. Only the first ask
+    /// compares the secrets, for the owner opened the list.
+    func watchStates() async {
+        var compared: Set<String> = [], requests = waiting.map(\.id)
+        while !Task.isCancelled {
+            let now = waiting.map(\.id), changed = now != requests // what the owner approved can be done there
+            requests = now
+            let shown = statuses
+            let due = online.filter { g in changed || checked[g.name].map { Date.now.timeIntervalSince($0.at) >= Self.checkEach(shown[g.name]) } ?? true }
+            await withTaskGroup(of: (String, Bool).self) { group in
+                for g in due {
+                    let compare: SecretsCompare = compared.contains(g.name) ? .no : .recent
+                    group.addTask { (g.name, await self.check(g, compare: compare)) }
+                }
+                for await (name, good) in group where good { compared.insert(name) }
+            }
+            try? await Task.sleep(for: .seconds(3))
+        }
+    }
+
+    /// Asks each computer now, and each one compares its secrets again.
+    func checkNow() async {
+        await withTaskGroup(of: Void.self) { group in
+            for g in online { group.addTask { _ = await self.check(g, compare: .now) } }
+        }
+    }
+
+    private func check(_ g: Roster.Gateway, compare: SecretsCompare) async -> Bool {
+        do {
+            var state = try await client(of: g).state(compare: compare)
+            if Task.isCancelled || reach[g.name] != .online { return false }
+            if compare == .no { state = state.keepingCompare(of: lastStates[g.name]) }
+            lastStates[g.name] = state
+            checked[g.name] = Checked(state: .success(state), at: .now)
+            return true
+        } catch {
+            if !Task.isCancelled { checked[g.name] = Checked(state: .failure(error), at: .now) }
+            return false
+        }
+    }
+
     // MARK: The policy
 
     /// How the policy of a gateway fits the one of this app.
@@ -429,6 +520,8 @@ class Model {
         policies = policies.filter { p in book.roster.gateways.contains { $0.name == p.key } }
         programs = programs.filter { p in book.roster.gateways.contains { $0.name == p.key } }
         cas = cas.filter { c in book.roster.gateways.contains { $0.name == c.key } }
+        checked = checked.filter { c in book.roster.gateways.contains { $0.name == c.key } }
+        lastStates = lastStates.filter { s in book.roster.gateways.contains { $0.name == s.key } }
         requests = requests.filter { r in book.roster.gateways.contains { $0.name == r.key } }
         await withTaskGroup(of: Void.self) { group in
             for g in book.roster.gateways { group.addTask { await self.watch(g) } }
@@ -457,10 +550,10 @@ class Model {
                 if met { continue }
             } catch is Refused {
                 if Task.isCancelled { return }
-                (reach[g.name], requests[g.name], showing) = (.refused, [], Shown())
+                (reach[g.name], requests[g.name], checked[g.name], showing) = (.refused, [], nil, Shown())
             } catch {
                 if Task.isCancelled { return }
-                (reach[g.name], requests[g.name], showing) = (.failed(error.localizedDescription), [], Shown())
+                (reach[g.name], requests[g.name], checked[g.name], showing) = (.failed(error.localizedDescription), [], nil, Shown())
             }
             try? await Task.sleep(for: .seconds(3))
         }

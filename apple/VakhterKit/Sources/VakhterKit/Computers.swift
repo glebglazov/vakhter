@@ -1,0 +1,203 @@
+import Foundation
+
+/// When a computer compares its secrets with their source. While they differ, each
+/// compare counts there as a wrong code, and many of them warn of an attack. So only
+/// an act of the owner asks for one, and never a timer.
+public enum SecretsCompare: String, Encodable, Sendable {
+    case no = ""
+    case recent // the owner opened the list: an answer of the last minute will do
+    case now // the owner pulled the list down
+}
+
+/// What a computer says of itself: the gateway state, as `vakhter status` gets it,
+/// with the names of the secrets that are not loaded.
+public struct ComputerState: Decodable, Sendable {
+    struct Gateway: Decodable, Sendable {
+        struct Program: Decodable, Sendable {
+            let commit: String?
+            let time: String?
+            let modified: Bool?
+
+            var date: Date { time.flatMap(when) ?? .distantPast }
+        }
+
+        struct Upgrade: Decodable, Sendable {
+            let release: UInt64?
+            let outcome: String?
+            let reason: String?
+            let roster: UInt64
+        }
+
+        var name: String
+        let program: Program
+        let policy: UInt64
+        let policyFiles: String?
+        let policyLocal: Bool?
+        let roster: UInt64
+        let rosterHash: String?
+        let caWaits: Bool?
+        let rootsWait: Bool?
+        let caLacks: Bool?
+        var secretsFrom: String?
+        var secretsSame: Bool?
+        let compareWarnings: Int?
+        let policyWaits: Bool?
+        let pageCertEnds: String?
+        let upgrade: Upgrade?
+
+        enum CodingKeys: String, CodingKey {
+            case name, program, policy, policyFiles = "policy_files", policyLocal = "policy_local", roster, rosterHash = "roster_hash"
+            case caWaits = "ca_waits", rootsWait = "roots_wait", caLacks = "ca_lacks", secretsFrom = "secrets_from", secretsSame = "secrets_same"
+            case compareWarnings = "compare_warnings", policyWaits = "policy_waits", pageCertEnds = "page_cert_ends", upgrade
+        }
+    }
+
+    struct NotLoaded: Decodable, Sendable { let secret, source: String }
+
+    var state: Gateway
+    /// The number of the newest release that the computer has.
+    let release: UInt64?
+    let notLoaded: [NotLoaded]?
+
+    enum CodingKeys: String, CodingKey { case state, release, notLoaded = "not_loaded" }
+
+    /// This answer with the secrets compare of an older one, for an ask with no compare.
+    public func keepingCompare(of old: ComputerState?) -> ComputerState {
+        var out = self
+        (out.state.secretsFrom, out.state.secretsSame) = (old?.state.secretsFrom, old?.state.secretsSame)
+        return out
+    }
+}
+
+private func when(_ text: String) -> Date? { try? Date(text, strategy: .iso8601) }
+
+/// One thing about a computer that is not as it must be.
+public struct Finding: Hashable, Sendable {
+    public let text: String
+    /// It ends by itself. The others need the owner.
+    public let settles: Bool
+
+    public static func needs(_ text: String) -> Finding { Finding(text: text, settles: false) }
+    static func settling(_ text: String) -> Finding { Finding(text: text, settles: true) }
+
+    /// The commands come from here and never from a computer: one that somebody took
+    /// over could else tell the owner what to run.
+    fileprivate static func run(_ command: String, _ place: String = "there", because text: String) -> Finding {
+        needs("\(text) Run “\(command)” \(place).")
+    }
+}
+
+/// How one computer is, next to the others.
+public struct ComputerStatus: Hashable, Sendable {
+    public enum Kind: Sendable { case upToDate, needsYou, updating }
+
+    public let findings: [Finding]
+
+    public init(_ findings: [Finding]) { self.findings = findings }
+
+    public var kind: Kind { findings.isEmpty ? .upToDate : findings.allSatisfy(\.settles) ? .updating : .needsYou }
+
+    /// What `vakhter status` checks, in its order and with the words of the apps: see
+    /// compareGateways in cmd/vakhter. `all` is the computers that answer, `names` is each
+    /// one on the list, and `roster` and `policy` are the versions that this app has.
+    public static func compare(_ all: [ComputerState], names: [String], roster: UInt64 = 0, policy: UInt64 = 0, now: Date = .now) -> [ComputerStatus] {
+        let newest = all.map(\.state.program).filter { !($0.modified ?? false) }.max { $0.date < $1.date }
+        let policies = Versions(all.map { ($0.state.policy, $0.state.policyFiles) }, known: policy)
+        let rosters = Versions(all.map { ($0.state.roster, $0.state.rosterHash) }, known: roster)
+        return all.map { c in
+            ComputerStatus(
+                program(c, newest: newest) + versions(c.state, policies: policies, rosters: rosters) + certificates(c.state)
+                    + secrets(c, among: all, names: names) + approvals(c.state, now: now) + upgrader(c))
+        }
+    }
+
+    /// Computers with one version and other content are split: no version is the newer one.
+    private struct Versions {
+        let newest: UInt64
+        let split: Bool
+
+        init(_ all: [(version: UInt64, hash: String?)], known: UInt64) {
+            let newest = max(known, all.map(\.version).max() ?? 0)
+            self.newest = newest
+            split = Set(all.filter { $0.version == newest }.compactMap(\.hash)).count > 1
+        }
+    }
+
+    private static func program(_ c: ComputerState, newest: ComputerState.Gateway.Program?) -> [Finding] {
+        let p = c.state.program, release = c.release ?? 0
+        guard let commit = p.commit, !commit.isEmpty else { return [.needs("Its program does not say its version, so nobody can tell its age.")] }
+        if p.modified ?? false { return [.needs("It runs a program with changes that are in no commit.")] }
+        if let u = c.state.upgrade, (u.release ?? 0) < release { return [.settling("Release \(release) is on its way.")] }
+        guard let newest, commit != newest.commit else { return [] }
+        if p.date == newest.date { return [.run("vakhter up", "on a Mac", because: "It runs another program than the other computers.")] }
+        if c.state.upgrade == nil, release > 0 { return [.run("sudo vakhter setup", because: "It cannot install release \(release) by itself.")] }
+        return [.run("vakhter up", "on a Mac", because: "Its vakhter is old.")]
+    }
+
+    private static func versions(_ g: ComputerState.Gateway, policies: Versions, rosters: Versions) -> [Finding] {
+        var out: [Finding] = []
+        if g.policy < policies.newest {
+            out.append(.settling("Policy version \(policies.newest) is on its way. It runs version \(g.policy)."))
+        } else if policies.split {
+            out.append(.needs("Another computer has other policy files with the same version. Repair the policy in this app."))
+        }
+        if g.policyLocal ?? false { out.append(.needs("Some policy changes run only there. Stage the files for each computer, and approve them.")) }
+        if g.roster < rosters.newest {
+            out.append(.settling("Version \(rosters.newest) of your list is on its way. It has version \(g.roster)."))
+        } else if rosters.split {
+            out.append(.needs("Another computer has another list with the same version. Repair the list in this app."))
+        }
+        return out
+    }
+
+    private static func certificates(_ g: ComputerState.Gateway) -> [Finding] {
+        var out: [Finding] = []
+        if g.caWaits ?? false { out.append(.run("vakhter ca trust", because: "Calls to new hosts fail, because a new gateway CA waits.")) }
+        if g.rootsWait ?? false { out.append(.run("vakhter ca trust", because: "The certificate of an iPhone or iPad waits.")) }
+        if g.caLacks ?? false { out.append(.needs("Calls to new hosts fail until you sign its certificate on an iPhone or iPad.")) }
+        return out
+    }
+
+    private static func secrets(_ c: ComputerState, among all: [ComputerState], names: [String]) -> [Finding] {
+        var out: [Finding] = [], g = c.state
+        if let missing = c.notLoaded, !missing.isEmpty {
+            let names = Dictionary(grouping: missing, by: \.source).sorted { $0.key < $1.key }
+                .map { "\($1.map(\.secret).sorted().joined(separator: ", ")) (from \($0))" }.joined(separator: "; ")
+            out.append(.run("vakhter doctor", because: (missing.count == 1 ? "1 secret is" : "\(missing.count) secrets are") + " not loaded: \(names)."))
+        }
+        // The owner reads the name in a command, so it must be one of their computers.
+        if g.secretsSame == false, let from = g.secretsFrom, names.contains(from) {
+            // Two lead gateways compare with each other, and neither must send the owner to the other one.
+            let both = all.contains { $0.state.name == from && $0.state.secretsFrom == g.name && $0.state.secretsSame == false }
+            out.append(.run("vakhter secrets load --refresh && vakhter secrets sync", "on \(both ? "one of the two" : from)",
+                            because: "Its secrets are not the same as on \(from)."))
+        }
+        if (g.compareWarnings ?? 0) > 0 { out.append(.run("vakhter status", because: "Somebody may be guessing secrets there.")) }
+        return out
+    }
+
+    private static func approvals(_ g: ComputerState.Gateway, now: Date) -> [Finding] {
+        var out: [Finding] = []
+        if g.policyWaits ?? false { out.append(.run("vakhter policy approve", because: "A policy change waits for your approval.")) }
+        let day: TimeInterval = 24 * 3600
+        if let left = g.pageCertEnds.flatMap(when)?.timeIntervalSince(now), left < 14 * day {
+            let days = Int(left / day)
+            out.append(.run("sudo vakhter doctor --fix", because: "Its approval certificate " + (left <= 0 ? "ended." : days == 1 ? "ends in 1 day." : "ends in \(days) days.")))
+        }
+        return out
+    }
+
+    private static func upgrader(_ c: ComputerState) -> [Finding] {
+        guard let u = c.state.upgrade else { return [] }
+        var out: [Finding] = []
+        let n = u.release ?? 0, why = u.reason ?? ""
+        switch u.outcome {
+        case "went-back": out.append(.needs("Release \(n) did not start, so the old version runs again: \(why)"))
+        case "refused": out.append(.needs("Release \(n) is not installed: \(why)"))
+        case "installed" where !why.isEmpty: out.append(.needs("Release \(n) runs, but a part of it failed: \(why)"))
+        default: break // a newer vakhter can have another end
+        }
+        if u.roster < c.state.roster { out.append(.settling("Its upgrader does not have the newest list yet. If this stays, run “sudo vakhter setup” there.")) }
+        return out
+    }
+}

@@ -252,8 +252,12 @@ The signed list of the approvers and the gateways of one owner, with their publi
 _Avoid_: device list, trust store, member list
 
 **Gateway state**:
-What a gateway says about itself to another gateway of the roster: the commit of its program, its policy version, its roster version, how its last upgrade ended, and what needs its owner: a new gateway CA or a staged policy that waits, the number of secrets that are not loaded, and when its approval certificate ends. It is signed, but only that gateway vouches for it (ADR 0084). `vakhter status` compares the states and names what is old.
+What a gateway says about itself to another gateway of the roster: the commit of its program, its policy version, its roster version, how its last upgrade ended, and what needs its owner: a new gateway CA or a staged policy that waits, the number of secrets that are not loaded, and when its approval certificate ends. It is signed, but only that gateway vouches for it (ADR 0084). `vakhter status` compares the states and names what is old. An app gets the same state, with the names of the secrets that are not loaded (ADR 0106).
 _Avoid_: health, inventory, attestation
+
+**Computer status**:
+What the app shows for one computer, from the gateway states of all of them: up to date, updating, needs you, or no answer. Up to date means that `vakhter status` finds no problem there. Needs you has a reason for the owner to act on (ADR 0106).
+_Avoid_: online, synced, healthy
 
 **Release**:
 A new vakhter for every computer of the owner: a commit, its changes, and the hash of each file: a program for each kind of computer, and the Mac app. A `phone` approver signs it, and a `mac` may not. Each release names the one before it. The gateways carry the newest one and its files to each other and only keep them. The upgrader installs it.

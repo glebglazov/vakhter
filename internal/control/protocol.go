@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/glebglazov/vakhter/internal/approval"
+	"github.com/glebglazov/vakhter/internal/approve"
 	"github.com/glebglazov/vakhter/internal/audit"
 	"github.com/glebglazov/vakhter/internal/policy"
 	"github.com/glebglazov/vakhter/internal/release"
@@ -436,6 +437,17 @@ type GatewayState struct {
 	Upgrade *upgrade.Result `json:"upgrade,omitempty"`
 	Error   string          `json:"error,omitempty"`
 	Old     bool            `json:"old,omitempty"`
+}
+
+// AppState is what an app gets to show if this computer is up to date. An app
+// holds the whole policy, so it may have the names of the secrets. It gets no
+// reference and no error text.
+type AppState struct {
+	State GatewayState `json:"state"`
+	// Release is the number of the newest release that the gateway has. One
+	// above State.Upgrade.Release is on its way.
+	Release   uint64              `json:"release,omitempty"`
+	NotLoaded []approve.NotLoaded `json:"not_loaded,omitempty"`
 }
 
 // RosterStatus is the roster of the gateway, for status and doctor.

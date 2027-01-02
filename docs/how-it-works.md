@@ -43,6 +43,7 @@ cannot make one.
 | Your approval of a request | the device | only to the gateway that asked |
 | A send of secrets from a [lead gateway](../GLOSSARY.md) | any device on the list | from the device to the lead gateway, and with the secrets to each gateway that the send names |
 | A notice | nobody: it approves nothing | from the notice hub, through Apple. Neither can read what a request is about |
+| What a computer runs, and what needs you there | its gateway | the app reads it from each gateway, and the gateways tell each other |
 | The history, and the open accesses | nobody | the app reads them from each gateway |
 | "Close" of an open access | the device, with the key that it reads with | only to the gateway that has it |
 

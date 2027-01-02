@@ -1,0 +1,1244 @@
+[
+ {
+  "name": "all is well",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "secrets_from": "laptop",
+     "secrets_same": true,
+     "upgrade": {
+      "release": 7,
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "outcome": "installed",
+      "roster": 3
+     }
+    },
+    "release": 7
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   }
+  ]
+ },
+ {
+  "name": "an old program",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "time": "2026-12-01T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "old program",
+    "app": "needs you",
+    "findings": [
+     "Its vakhter is old. Run “vakhter up” on a Mac."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "a release on its way",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "time": "2026-12-01T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "upgrade": {
+      "release": 7,
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "outcome": "installed",
+      "roster": 3
+     }
+    },
+    "release": 8
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "old program",
+    "app": "updating",
+    "findings": [
+     "Release 8 is on its way."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "a release that did not start",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "time": "2026-12-01T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "upgrade": {
+      "release": 8,
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "outcome": "went-back",
+      "reason": "no answer",
+      "roster": 3
+     }
+    },
+    "release": 8
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "old program",
+    "app": "needs you",
+    "findings": [
+     "Its vakhter is old. Run “vakhter up” on a Mac.",
+     "Release 8 did not start, so the old version runs again: no answer"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "a release that was refused",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "upgrade": {
+      "release": 8,
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "outcome": "refused",
+      "reason": "it has no program for linux/arm64",
+      "roster": 3
+     }
+    },
+    "release": 8
+   }
+  ],
+  "want": [
+   {
+    "cli": "release 8",
+    "app": "needs you",
+    "findings": [
+     "Release 8 is not installed: it has no program for linux/arm64"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "a release that failed in part",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "upgrade": {
+      "release": 8,
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "outcome": "installed",
+      "reason": "no Mac app",
+      "roster": 3
+     }
+    },
+    "release": 8
+   }
+  ],
+  "want": [
+   {
+    "cli": "release 8",
+    "app": "needs you",
+    "findings": [
+     "Release 8 runs, but a part of it failed: no Mac app"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "an old program and no upgrader",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "time": "2026-12-01T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    },
+    "release": 8
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "old program",
+    "app": "needs you",
+    "findings": [
+     "It cannot install release 8 by itself. Run “sudo vakhter setup” there."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "another program of the same time",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "dddddddddddddddddddddddddddddddddddddddd",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "another program",
+    "app": "needs you",
+    "findings": [
+     "It runs another program than the other computers. Run “vakhter up” on a Mac."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "changes in no commit make nobody old",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "time": "2026-12-03T12:00:00Z",
+      "modified": true
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "a program with changes",
+    "app": "needs you",
+    "findings": [
+     "It runs a program with changes that are in no commit."
+    ]
+   },
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   }
+  ]
+ },
+ {
+  "name": "a build outside git",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {},
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "a program with no commit",
+    "app": "needs you",
+    "findings": [
+     "Its program does not say its version, so nobody can tell its age."
+    ]
+   },
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   }
+  ]
+ },
+ {
+  "name": "an old policy",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 4,
+     "policy_files": "p4",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "old policy",
+    "app": "updating",
+    "findings": [
+     "Policy version 5 is on its way. It runs version 4."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "a split policy",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "other",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "another policy",
+    "app": "needs you",
+    "findings": [
+     "Another computer has other policy files with the same version. Repair the policy in this app."
+    ]
+   },
+   {
+    "cli": "another policy",
+    "app": "needs you",
+    "findings": [
+     "Another computer has other policy files with the same version. Repair the policy in this app."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "a policy that runs only there",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "policy_local": true
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "policy changes that run only there",
+    "app": "needs you",
+    "findings": [
+     "Some policy changes run only there. Stage the files for each computer, and approve them."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "an old list",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 2,
+     "roster_hash": "r2",
+     "ca_waits": false
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "old roster",
+    "app": "updating",
+    "findings": [
+     "Version 3 of your list is on its way. It has version 2."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "a split list",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "other",
+     "ca_waits": false
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "another roster",
+    "app": "needs you",
+    "findings": [
+     "Another computer has another list with the same version. Repair the list in this app."
+    ]
+   },
+   {
+    "cli": "another roster",
+    "app": "needs you",
+    "findings": [
+     "Another computer has another list with the same version. Repair the list in this app."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "certificates",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": true,
+     "roots_wait": true
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "ca_lacks": true
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "a new gateway CA waits",
+    "app": "needs you",
+    "findings": [
+     "Calls to new hosts fail, because a new gateway CA waits. Run “vakhter ca trust” there.",
+     "The certificate of an iPhone or iPad waits. Run “vakhter ca trust” there."
+    ]
+   },
+   {
+    "cli": "calls to new hosts fail",
+    "app": "needs you",
+    "findings": [
+     "Calls to new hosts fail until you sign its certificate on an iPhone or iPad."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "secrets that are not loaded",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "not_loaded": 1
+    },
+    "not_loaded": [
+     {
+      "secret": "github/work",
+      "source": "work"
+     }
+    ]
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "not_loaded": 3
+    },
+    "not_loaded": [
+     {
+      "secret": "github/home",
+      "source": "home"
+     },
+     {
+      "secret": "github/work",
+      "source": "work"
+     },
+     {
+      "secret": "npm/work",
+      "source": "work"
+     }
+    ]
+   }
+  ],
+  "want": [
+   {
+    "cli": "1 secret is not loaded",
+    "app": "needs you",
+    "findings": [
+     "1 secret is not loaded: github/work (from work). Run “vakhter doctor” there."
+    ]
+   },
+   {
+    "cli": "3 secrets are not loaded",
+    "app": "needs you",
+    "findings": [
+     "3 secrets are not loaded: github/home (from home); github/work, npm/work (from work). Run “vakhter doctor” there."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "other secrets than the source",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "secrets_from": "laptop",
+     "secrets_same": false
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "secrets differ from laptop",
+    "app": "needs you",
+    "findings": [
+     "Its secrets are not the same as on laptop. Run “vakhter secrets load --refresh && vakhter secrets sync” on laptop."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "two lead gateways with other secrets",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "secrets_from": "mac",
+     "secrets_same": false
+    }
+   },
+   {
+    "state": {
+     "name": "mac",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "secrets_from": "laptop",
+     "secrets_same": false
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "secrets_from": "mac",
+     "secrets_same": false
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "secrets differ from mac",
+    "app": "needs you",
+    "findings": [
+     "Its secrets are not the same as on mac. Run “vakhter secrets load --refresh && vakhter secrets sync” on one of the two."
+    ]
+   },
+   {
+    "cli": "secrets differ from laptop",
+    "app": "needs you",
+    "findings": [
+     "Its secrets are not the same as on laptop. Run “vakhter secrets load --refresh && vakhter secrets sync” on one of the two."
+    ]
+   },
+   {
+    "cli": "secrets differ from mac",
+    "app": "needs you",
+    "findings": [
+     "Its secrets are not the same as on mac. Run “vakhter secrets load --refresh && vakhter secrets sync” on mac."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "nobody could compare the secrets",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "secrets_from": "laptop"
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   }
+  ]
+ },
+ {
+  "name": "many wrong codes",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "compare_warnings": 1
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "somebody may guess secrets",
+    "app": "needs you",
+    "findings": [
+     "Somebody may be guessing secrets there. Run “vakhter status” there."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "a policy that waits",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "policy_waits": true
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "a policy change waits",
+    "app": "needs you",
+    "findings": [
+     "A policy change waits for your approval. Run “vakhter policy approve” there."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "the approval certificate",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "page_cert_ends": "2026-12-24T12:00:00Z"
+    }
+   },
+   {
+    "state": {
+     "name": "mac",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "page_cert_ends": "2026-12-19T13:00:00Z"
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "page_cert_ends": "2026-12-10T11:00:00Z"
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "the approval certificate ends in 9 days",
+    "app": "needs you",
+    "findings": [
+     "Its approval certificate ends in 9 days. Run “sudo vakhter doctor --fix” there."
+    ]
+   },
+   {
+    "cli": "the approval certificate ended",
+    "app": "needs you",
+    "findings": [
+     "Its approval certificate ended. Run “sudo vakhter doctor --fix” there."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "an upgrader with an old list",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "upgrade": {
+      "release": 7,
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "outcome": "installed",
+      "roster": 2
+     }
+    },
+    "release": 7
+   }
+  ],
+  "want": [
+   {
+    "cli": "the upgrader there",
+    "app": "updating",
+    "findings": [
+     "Its upgrader does not have the newest list yet. If this stays, run “sudo vakhter setup” there."
+    ]
+   }
+  ]
+ },
+ {
+  "name": "what needs you wins over what settles",
+  "now": "2026-12-10T12:00:00Z",
+  "computers": [
+   {
+    "state": {
+     "name": "laptop",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 5,
+     "policy_files": "p5",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false
+    }
+   },
+   {
+    "state": {
+     "name": "server",
+     "program": {
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "time": "2026-12-02T12:00:00Z"
+     },
+     "policy": 4,
+     "policy_files": "p4",
+     "roster": 3,
+     "roster_hash": "r3",
+     "ca_waits": false,
+     "policy_waits": true
+    }
+   }
+  ],
+  "want": [
+   {
+    "cli": "up to date",
+    "app": "up to date",
+    "findings": []
+   },
+   {
+    "cli": "old policy",
+    "app": "needs you",
+    "findings": [
+     "Policy version 5 is on its way. It runs version 4.",
+     "A policy change waits for your approval. Run “vakhter policy approve” there."
+    ]
+   }
+  ]
+ }
+]
