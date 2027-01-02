@@ -309,9 +309,10 @@ class Model {
     // MARK: The state of each computer
 
     enum Status {
-        case checking
+        /// `warning` is what this app sees by itself, so a computer cannot hide it by a slow answer or a refusal.
+        case checking(warning: Finding?)
         case known(ComputerStatus)
-        /// It gives no status. `warning` is what this app sees by itself, so a computer cannot hide it by a refusal to answer.
+        /// It gives no status.
         case unknown(String, warning: Finding?)
     }
 
@@ -337,7 +338,7 @@ class Model {
         var out: [String: Status] = [:], known: [(gateway: Roster.Gateway, state: ComputerState)] = []
         for g in online {
             switch checked[g.name]?.state {
-            case nil: out[g.name] = .checking
+            case nil: out[g.name] = .checking(warning: policyFinding(g))
             case .success(let s): known.append((g, s))
             case .failure(let e): out[g.name] = .unknown(e.localizedDescription, warning: policyFinding(g))
             }

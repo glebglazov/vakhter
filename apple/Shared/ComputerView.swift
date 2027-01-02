@@ -1,12 +1,57 @@
 import SwiftUI
 import VakhterKit
 
+/// One computer in the list: how it is, and why in one line. A click opens the details.
+struct ComputerRow: View {
+    @Environment(Model.self) private var model
+    let gateway: Roster.Gateway
+    let title: String
+    let reach: Model.Reach
+
+    var body: some View {
+        let status = model.statuses[gateway.name]
+        NavigationLink(value: gateway) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(title)
+                    Spacer()
+                    if let status { StatusLabel(status: status) } else { ReachLabel(reach: reach) }
+                }
+                if let why = reach.why {
+                    Text(why).font(.footnote).foregroundStyle(.secondary)
+                } else if let status {
+                    StatusNote(status: status)
+                }
+            }
+            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+        }
+    }
+}
+
+/// When the app checked, and how to check again.
+struct CheckedText: View {
+    @Environment(Model.self) private var model
+    let at: String
+
+    var body: some View {
+        #if os(macOS)
+        HStack {
+            Text("Checked \(at).")
+            Button("Check again") { Task { await model.checkNow() } }.buttonStyle(.link)
+        }
+        #else
+        Text("Checked \(at). Pull down to check again.")
+        #endif
+    }
+}
+
 /// All that this app knows about one computer, and how to repair it.
 struct ComputerView: View {
-    @Environment(PhoneModel.self) private var model
+    @Environment(Model.self) private var model
     let gateway: Roster.Gateway
     let reach: Model.Reach
-    let repairList: (Chain) -> Void
+    /// nil: this app cannot repair the list.
+    var repairList: ((Chain) -> Void)?
     let repairPolicy: (SharedPolicy) -> Void
 
     var body: some View {
@@ -19,7 +64,7 @@ struct ComputerView: View {
 
     @ViewBuilder private var details: some View {
         let status = model.statuses[gateway.name]
-        List {
+        Form {
             Section {
                 HStack {
                     Text("Status")
@@ -28,18 +73,19 @@ struct ComputerView: View {
                 }
                 .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                 if let why = reach.why { note(why) }
-                if case .split(let other) = reach { Button("Repair the list") { repairList(other) } }
+                if case .split(let other) = reach, let repairList { Button("Repair the list") { repairList(other) } }
                 switch status {
                 case .known(let s): ForEach(s.findings, id: \.self) { FindingRow(finding: $0) }
                 case .unknown(let why, let warning):
                     if let warning { FindingRow(finding: warning) }
                     note("It gives no status. \(why)")
-                case .checking, nil: EmptyView()
+                case .checking(let warning): if let warning { FindingRow(finding: warning) }
+                case nil: EmptyView()
                 }
                 // What this app knows of a computer that is off is old.
                 if case .online = reach {
                     if model.lastStates[gateway.name] == nil { ProgramNote(gateway: gateway) }
-                    PolicyNote(gateway: gateway, showsBehind: false, repair: repairPolicy)
+                    PolicyNote(gateway: gateway, repair: repairPolicy)
                 }
             }
             if let last = model.lastStates[gateway.name] {
@@ -48,19 +94,31 @@ struct ComputerView: View {
                 } header: {
                     if known(status) != nil { Text("What it has") } else { Text("Its last answer") }
                 } footer: {
-                    Text("Checked on \(last.at.formatted(date: .abbreviated, time: .shortened)). Pull down to check again.")
+                    CheckedText(at: "on \(last.at.formatted(date: .abbreviated, time: .shortened))")
                 }
             }
         }
+        .formStyle(.grouped)
         .navigationTitle(gateway.name)
+        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await Task { await model.checkNow() }.value }
+        #endif
     }
 
     /// Only a fresh answer: the rows of an old one get no marks.
     private func known(_ s: Model.Status?) -> ComputerStatus? { if case .known(let s) = s { s } else { nil } }
 
     private func note(_ text: String) -> some View { Text(text).font(.footnote).foregroundStyle(.secondary) }
+}
+
+@MainActor private func copy(_ text: String) {
+    #if os(macOS)
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+    #else
+    UIPasteboard.general.string = text
+    #endif
 }
 
 /// What is not as it must be, with the command to copy.
@@ -70,7 +128,7 @@ private struct FindingRow: View {
     var body: some View {
         Text(verbatim: finding.text).font(.subheadline).foregroundStyle(finding.settles ? .secondary : .primary).textSelection(.enabled)
         if let command = finding.command {
-            Button("Copy the command", systemImage: "doc.on.doc") { UIPasteboard.general.string = command }.font(.subheadline)
+            Button("Copy the command", systemImage: "doc.on.doc") { copy(command) }.font(.subheadline)
         }
     }
 }

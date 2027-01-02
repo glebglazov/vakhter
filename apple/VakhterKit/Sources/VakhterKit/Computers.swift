@@ -225,7 +225,7 @@ public struct ComputerStatus: Hashable, Sendable {
         if g.roster < rosters.newest {
             out.append(.settling("Version \(rosters.newest) of your list is on its way. It has version \(g.roster).").about(.list))
         } else if rosters.split {
-            out.append(.needs("Another computer has another list with the same version. Repair the list in this app.").about(.list))
+            out.append(.needs("Another computer has another list with the same version. Repair the list on your iPhone or iPad.").about(.list))
         }
         return out
     }

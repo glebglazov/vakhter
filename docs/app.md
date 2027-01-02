@@ -488,7 +488,7 @@ type. vakhter does not look for a newer one on the internet. The list does not
 show the versions of the apps. It also does not check that macOS trusts the
 gateway CA that runs: run `vakhter doctor` on that Mac for this.
 
-The iPhone and iPad app shows the same under **Computers**:
+Each app shows the same under **Computers**:
 
 | The app says | What it means |
 | --- | --- |
@@ -500,18 +500,15 @@ The iPhone and iPad app shows the same under **Computers**:
 
 Tap a computer to read each thing that it needs, and to copy the command for it.
 The details also mark its program, list, policy, secrets and certificates, each fine or not,
-and have the buttons that repair its list or policy.
+and have the buttons that repair its list or policy. You repair the list on an iPhone or iPad.
 For a computer that is off, they show its last answer with the time, if it gave one since
 you started the app.
 
 The app names the secrets that are not loaded, and never shows a value. It checks when
 you open the list, and then each minute. It compares the secrets of two computers
-only when you open the list or pull it down. So pull the list down after you
-repaired secrets that differ
+only when you open the list or ask for a new check. So ask for one after you
+repaired secrets that differ: pull the list down, or press **Check again** on a Mac
 ([ADR 0106](adr/0106-the-app-shows-if-each-computer-is-up-to-date.md)).
-
-Each app also shows the version of each computer there. The Mac app says when the
-last release did not start.
 
 To go back to a version before your iPhone signed the gateway CAs, install that
 version. It uses the CA that the computer made itself, which your Mac still
