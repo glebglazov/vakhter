@@ -104,20 +104,9 @@ struct HomeView: View {
     }
 
     private var computers: some View {
-        let statuses = model.statuses
-        return Section {
+        Section {
             ForEach(model.book?.roster.gateways ?? [], id: \.name) { g in
-                NavigationLink(value: g) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(g.name)
-                            Spacer()
-                            if let status = statuses[g.name] { StatusLabel(status: status) } else { ReachLabel(reach: reach(g)) }
-                        }
-                        if let why = reach(g).why { note(why) } else if let status = statuses[g.name] { StatusNote(status: status) }
-                    }
-                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
-                }
+                ComputerRow(gateway: g, title: g.name, reach: reach(g))
                 // Not .destructive: the list would take the row away before the approval.
                 .swipeActions {
                     Button("Take off") { sheet = .remove(g.name) { $0.gateways.removeAll { $0 == g } } }.tint(.red)
@@ -127,7 +116,7 @@ struct HomeView: View {
             Text("Computers")
         } footer: {
             if let at = model.checkedAt {
-                Text("Checked at \(at.formatted(date: .omitted, time: .shortened)). Pull down to check again.")
+                CheckedText(at: "at \(at.formatted(date: .omitted, time: .shortened))")
             }
         }
     }
@@ -162,10 +151,6 @@ struct HomeView: View {
                 PolicyVersionText()
             }
         }
-    }
-
-    private func note(_ text: String) -> some View {
-        Text(text).font(.footnote).foregroundStyle(.secondary)
     }
 }
 

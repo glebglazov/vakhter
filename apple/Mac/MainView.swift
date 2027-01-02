@@ -11,7 +11,7 @@ struct MainView: View {
         } else if model.book == nil {
             JoinView()
         } else {
-            NavigationStack { ListView() }
+            ListView()
         }
     }
 }
@@ -54,6 +54,17 @@ struct ListView: View {
     @State private var repairs: SharedPolicy?
 
     var body: some View {
+        // The sheet and the check are on the stack, for the details of a computer cover the list.
+        NavigationStack { list }
+            .task { await model.watchStates() }
+            .sheet(isPresented: Binding { repairs != nil } set: { if !$0 { repairs = nil } }) {
+                if let repairs {
+                    RepairPolicySheet(other: repairs) { self.repairs = nil }
+                }
+            }
+    }
+
+    private var list: some View {
         Form {
             if let ends = model.ends, ends.timeIntervalSinceNow < Profile.warning {
                 Label("This app stops on \(ends.formatted(date: .long, time: .omitted)). \(Profile.renewal)", systemImage: "exclamationmark.triangle")
@@ -76,17 +87,15 @@ struct ListView: View {
             }
             OpenSection()
             HistoryLink()
-            Section("Computers") {
+            Section {
                 ForEach(model.book?.roster.gateways ?? [], id: \.name) { g in
-                    let reach = model.reach[g.name] ?? .connecting
-                    VStack(alignment: .leading, spacing: 4) {
-                        LabeledContent(model.isHere(g) ? "\(g.name) (this Mac)" : g.name) { ReachLabel(reach: reach) }
-                        if let note = note(reach) { Text(note).font(.footnote).foregroundStyle(.secondary) }
-                        ProgramNote(gateway: g)
-                        PolicyNote(gateway: g) { repairs = $0 }
-                    }
+                    ComputerRow(gateway: g, title: model.isHere(g) ? "\(g.name) (this Mac)" : g.name, reach: reach(g))
                 }
                 if refusedHere { Button("Start again", role: .destructive) { model.startAgain() } }
+            } header: {
+                Text("Computers")
+            } footer: {
+                if let at = model.checkedAt { CheckedText(at: "at \(at.formatted(date: .omitted, time: .shortened))") }
             }
             Section {
                 ForEach(model.book?.roster.approvers ?? [], id: \.name) { a in
@@ -114,11 +123,7 @@ struct ListView: View {
         }
         .formStyle(.grouped)
         .task(id: model.openTag) { await model.watchOpen() }
-        .sheet(isPresented: Binding { repairs != nil } set: { if !$0 { repairs = nil } }) {
-            if let repairs {
-                RepairPolicySheet(other: repairs) { self.repairs = nil }
-            }
-        }
+        .navigationDestination(for: Roster.Gateway.self) { g in ComputerView(gateway: g, reach: reach(g)) { repairs = $0 } }
     }
 
     /// The gateway of this Mac has the newest list, so when it refuses the app, a
@@ -127,14 +132,7 @@ struct ListView: View {
         model.book?.roster.gateways.contains { model.isHere($0) && model.reach[$0.name] == .refused } ?? false
     }
 
-    private func note(_ reach: Model.Reach) -> String? {
-        switch reach {
-        case .refused: "It does not know this app. If this Mac says it, a phone took the app off the list: start again and scan the new code."
-        case .failed(let why): why
-        case .split: "Two devices changed the list at the same time. Repair it on your iPhone."
-        default: nil
-        }
-    }
+    private func reach(_ g: Roster.Gateway) -> Model.Reach { model.reach[g.name] ?? .connecting }
 }
 
 /// Signs a policy version that no computer asks for: the repair after a split,

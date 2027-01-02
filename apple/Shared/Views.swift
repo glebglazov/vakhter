@@ -21,9 +21,14 @@ extension Model.Reach {
     var why: String? {
         switch self {
         case .connecting, .online: nil
+        #if os(macOS)
+        case .refused: "It does not know this app. If this Mac says it, a phone took the app off the list: start again and scan the new code."
+        case .split: "Two devices changed the list at the same time. Repair it on your iPhone."
+        #else
         case .refused: "It does not know this device. Run “sudo vakhter reset” there and scan the code again. If each computer says this, another device took this one off."
-        case .failed(let why): why
         case .split: "Two devices changed the list at the same time."
+        #endif
+        case .failed(let why): why
         }
     }
 }
@@ -34,8 +39,8 @@ struct StatusLabel: View {
 
     var body: some View {
         switch status {
+        case .checking(.some), .unknown(_, .some): needsYou
         case .checking: ProgressView()
-        case .unknown(_, .some): needsYou
         case .unknown: Label("No answer", systemImage: "questionmark.circle").foregroundStyle(.secondary)
         case .known(let s):
             switch s.kind {
@@ -75,9 +80,9 @@ struct StatusNote: View {
 
     var body: some View {
         switch status {
+        case .checking(let warning?), .unknown(_, let warning?): Text(verbatim: warning.text).font(.footnote)
         case .checking: EmptyView()
-        case .unknown(let why, let warning):
-            if let warning { Text(verbatim: warning.text).font(.footnote) } else { Text(why).font(.footnote).foregroundStyle(.secondary) }
+        case .unknown(let why, nil): Text(why).font(.footnote).foregroundStyle(.secondary)
         case .known(let s):
             if let line = s.summary { Text(verbatim: line).font(.footnote).foregroundStyle(s.kind == .needsYou ? .primary : .secondary) }
         }
@@ -190,12 +195,11 @@ extension String {
 struct ProgramNote: View {
     @Environment(Model.self) private var model
     let gateway: Roster.Gateway
-    var showsNote = true // not when a finding says the same
 
     var body: some View {
         if let p = model.program(of: gateway) {
             Text(p.title(newest: model.newestProgram)).font(.footnote).foregroundStyle(.secondary)
-            if showsNote, let note = p.note { Text(note).font(.footnote).foregroundStyle(.orange) }
+            if let note = p.note { Text(note).font(.footnote).foregroundStyle(.orange) }
         }
     }
 }
@@ -204,15 +208,12 @@ struct ProgramNote: View {
 struct PolicyNote: View {
     @Environment(Model.self) private var model
     let gateway: Roster.Gateway
-    var showsBehind = true // StatusNote says the same
     let repair: (SharedPolicy) -> Void
 
     var body: some View {
         switch model.policy(of: gateway) {
-        case nil, .same: EmptyView()
+        case nil, .same, .behind: EmptyView() // a finding says it
         case .unsigned: note("No app signed its policy yet.")
-        case .behind where !showsBehind: EmptyView()
-        case .behind(let n): note("It runs policy version \(n), and not the newest one yet.")
         case .failed(let why): note("Its policy: \(why)")
         case .stray(let p):
             note(model.book?.policy == nil
